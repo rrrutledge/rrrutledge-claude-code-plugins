@@ -87,10 +87,6 @@ def us_holidays(year):
     }
 
 
-def is_business_day(day):
-    return day.weekday() < 5 and day not in us_holidays(day.year) | us_holidays(day.year + 1)
-
-
 def business_hours_between(start, end):
     """Hours between two moments counting business days only (weekdays that aren't a US holiday), in the
     machine's local time zone."""
@@ -101,7 +97,7 @@ def business_hours_between(start, end):
     total = 0.0
     while cur < stop:
         seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if is_business_day(cur.date()):
+        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year) | us_holidays(cur.year + 1):
             total += (seg_end - cur).total_seconds() / 3600
         cur = seg_end
     return total
