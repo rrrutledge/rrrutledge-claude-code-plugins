@@ -7,7 +7,7 @@ written down in advance:
   conversation's newest message that isn't Russell's and isn't a chaser, no reply from Russell since, not
   already acked, not screen-flagged, not a self-email), with the deterministic vetoes that sit on top of
   triage's `sender` and `chaser` calls;
-- the business-hours clock, which skips weekends and US holidays;
+- the business-hours clock, which skips weekends and the days `us_holidays` returns;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
@@ -63,9 +63,9 @@ _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messagi
 # ---------------------------------------------------------------------------- the clock
 
 def us_holidays(year):
-    """The regular holidays dated in `year` on which most US offices are closed. A fixed-date holiday on a
-    Saturday is observed the Friday before and one on a Sunday the Monday after, so a Saturday New Year's
-    Day lands in the year before."""
+    """The observed dates of `year`'s regular holidays, the ones most US offices close for. A fixed-date
+    holiday on a Saturday is observed the Friday before and one on a Sunday the Monday after, so for a
+    Saturday New Year's Day this returns Dec 31 of `year - 1`."""
     def nth(month, weekday, n):
         first = date(year, month, 1)
         return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
@@ -88,7 +88,7 @@ def us_holidays(year):
 
 
 def business_hours_between(start, end):
-    """Hours between two moments counting business days only (weekdays that aren't a US holiday), in the
+    """Hours between two moments counting business days only (weekdays outside `us_holidays`), in the
     machine's local time zone."""
     if not start or not end or end <= start:
         return 0.0

@@ -62,7 +62,7 @@ check("on the Saturday after Thanksgiving that message has waited 25",
 check("2026's holidays, with Independence Day observed on Friday Jul 3",
       sorted(d.isoformat() for d in ack_sweep.us_holidays(2026)),
       ["2026-01-01", "2026-05-25", "2026-07-03", "2026-09-07", "2026-11-26", "2026-11-27", "2026-12-25"])
-check("the observed Friday doesn't count",
+check("Friday Jul 3, 2026 (Independence Day observed) doesn't count",
       round(ack_sweep.business_hours_between(local(2026, 7, 2, 9), local(2026, 7, 6, 9)), 3), 24.0)
 check("a Sunday holiday is observed the Monday after (Jul 5, 2027)",
       ack_sweep.business_hours_between(local(2027, 7, 5, 0), local(2027, 7, 6, 0)), 0.0)
