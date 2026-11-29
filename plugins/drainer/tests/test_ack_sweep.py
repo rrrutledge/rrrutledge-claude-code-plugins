@@ -55,9 +55,10 @@ check("an end before the start is zero", ack_sweep.business_hours_between(FRI_9,
 
 # Thanksgiving 2026 is Thursday Nov 26.
 TUE_11PM = local(2026, 11, 24, 23)
-check("Tuesday 11pm before Thanksgiving reaches 48 only the next Monday 11pm (Thursday and Friday don't count)",
+check("a message from Tuesday 11pm before Thanksgiving reaches 48 business hours only the next Monday 11pm "
+      "(Thursday and Friday don't count)",
       round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 30, 23)), 3), 48.0)
-check("on the Saturday after Thanksgiving that message has waited 25",
+check("on the Saturday after Thanksgiving the Tuesday 11pm message has waited 25 business hours",
       round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 28, 17)), 3), 25.0)
 check("2026's holidays, with Independence Day observed on Friday Jul 3",
       sorted(d.isoformat() for d in ack_sweep.us_holidays(2026)),
