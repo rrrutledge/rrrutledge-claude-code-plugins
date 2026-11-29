@@ -7,7 +7,7 @@ written down in advance:
   conversation's newest message that isn't Russell's and isn't a chaser, no reply from Russell since, not
   already acked, not screen-flagged, not a self-email), with the deterministic vetoes that sit on top of
   triage's `sender` and `chaser` calls;
-- the business-hours clock;
+- the business-hours clock, which skips weekends and US holidays;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
@@ -32,7 +32,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
@@ -62,8 +62,38 @@ _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messagi
 
 # ---------------------------------------------------------------------------- the clock
 
+def us_holidays(year):
+    """The regular holidays dated in `year` on which most US offices are closed. A fixed-date holiday on a
+    Saturday is observed the Friday before and one on a Sunday the Monday after, so a Saturday New Year's
+    Day lands in the year before."""
+    def nth(month, weekday, n):
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+
+    def observed(month, day):
+        actual = date(year, month, day)
+        return actual + timedelta(days={5: -1, 6: 1}.get(actual.weekday(), 0))
+
+    may_31 = date(year, 5, 31)
+    thanksgiving = nth(11, 3, 4)
+    return {
+        observed(1, 1),                            # New Year's Day
+        may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
+        observed(7, 4),                            # Independence Day
+        nth(9, 0, 1),                              # Labor Day
+        thanksgiving,
+        thanksgiving + timedelta(days=1),
+        observed(12, 25),                          # Christmas
+    }
+
+
+def is_business_day(day):
+    return day.weekday() < 5 and day not in us_holidays(day.year) | us_holidays(day.year + 1)
+
+
 def business_hours_between(start, end):
-    """Hours between two moments counting weekdays only, in the machine's local time zone."""
+    """Hours between two moments counting business days only (weekdays that aren't a US holiday), in the
+    machine's local time zone."""
     if not start or not end or end <= start:
         return 0.0
     cur = start.astimezone().replace(tzinfo=None)
@@ -71,7 +101,7 @@ def business_hours_between(start, end):
     total = 0.0
     while cur < stop:
         seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if cur.weekday() < 5:
+        if is_business_day(cur.date()):
             total += (seg_end - cur).total_seconds() / 3600
         cur = seg_end
     return total

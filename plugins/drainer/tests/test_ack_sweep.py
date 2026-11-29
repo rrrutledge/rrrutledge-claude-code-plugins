@@ -53,6 +53,22 @@ check("Wednesday 9am to Friday 9am is 48",
       round(ack_sweep.business_hours_between(local(2026, 10, 14, 9), FRI_9), 3), 48.0)
 check("an end before the start is zero", ack_sweep.business_hours_between(FRI_9, FRI_9 - timedelta(hours=1)), 0.0)
 
+# Thanksgiving 2026 is Thursday Nov 26.
+TUE_11PM = local(2026, 11, 24, 23)
+check("Tuesday 11pm before Thanksgiving reaches 48 only the next Monday 11pm (Thursday and Friday don't count)",
+      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 30, 23)), 3), 48.0)
+check("on the Saturday after Thanksgiving that message has waited 25",
+      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 28, 17)), 3), 25.0)
+check("2026's holidays, with Independence Day observed on Friday Jul 3",
+      sorted(d.isoformat() for d in ack_sweep.us_holidays(2026)),
+      ["2026-01-01", "2026-05-25", "2026-07-03", "2026-09-07", "2026-11-26", "2026-11-27", "2026-12-25"])
+check("the observed Friday doesn't count",
+      round(ack_sweep.business_hours_between(local(2026, 7, 2, 9), local(2026, 7, 6, 9)), 3), 24.0)
+check("a Sunday holiday is observed the Monday after (Jul 5, 2027)",
+      ack_sweep.business_hours_between(local(2027, 7, 5, 0), local(2027, 7, 6, 0)), 0.0)
+check("a Saturday New Year's Day is observed Dec 31 of the year before",
+      ack_sweep.business_hours_between(local(2027, 12, 31, 0), local(2028, 1, 1, 0)), 0.0)
+
 
 # --- a fake source -----------------------------------------------------------------------------------------
 ack_sweep.SOURCES.add("demo")
