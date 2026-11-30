@@ -107,6 +107,8 @@ Don't present a menu of options or stack a numbered list of questions.
   Give the timeframe as a plain span in everyday words, not a formal date, and state the barrier firmly.
   The wish and the reopening carry the warmth.
   A decline that leaves the idea open follows the group-channel decline bullet under **Keep asks open and tentative** instead.
+- **Decline a covered offer with "we can".**
+  When another route already covers the need, name that route as the reason, and end on one short sentence saying the route gets you what they offered, which serves as the whole close and is an in-voice exception to the helper-tail rule.
 - **When the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask.**
   Say you got mixed up, tell them not to bother, and stop.
 - **When asking someone to do something — or for their genuine read on an open question — just ask; don't pre-fill the answer.**
@@ -161,6 +163,7 @@ Use for: Confluence specs, how-to guides, PRDs, PR descriptions, Word docs, publ
   **A handoff or acknowledgement completes the current item and says nothing about what happens next.**
   A sentence about a later step the recipient has no part in (who will review the item, what the org does with it) is a helper tail and gets cut, whether it forecasts the step or states it as a plain fact; only a closing line that names no step, owner, or timing stays.
   A next step the message genuinely names for the recipient falls under the next-step wording rules below (**"We" for coordinating follow-up**, **When Russell owns the next step**, **Energizing close**).
+  The closing sentence of a covered-offer decline (see **Asks**) also stays.
   **Point at attachments generically.**
   Write "see screenshot", "other screenshot", or "more screenshots" in place of numbered pointers, because the mail client sets images apart from the body and "(screenshot 3)" refers to nothing the reader can match.
 - Avoid corporate filler ("leverage", "streamline", "as per"), long compound sentences, and effusive sign-offs.
@@ -214,6 +217,7 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
 
 Messages are **short**. Default to the fewest sentences that carry the point.
 Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further.
+The closing sentence of a covered-offer decline (see **Asks**) stays.
 A single clear sentence ending in a question is usually the whole message — resist padding it.
 
 - **A clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement.**
