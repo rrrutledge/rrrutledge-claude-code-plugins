@@ -9,9 +9,9 @@
 // PROBE_TIMEOUT_MS is the wedged one. The window is wide because a sleeping
 // (Edge) or discarded tab takes seconds to wake on its first attach, and a
 // narrow one reports it as hung. The thrown error lists those tabs along with
-// the chauffeur.py command that finds each tab's owning session, and points the
-// caller at SKILL.md Resilient Connection. The hung tab stays open for its owner
-// to close, since it may be another live session's work.
+// the chauffeur.py command that closes each one a Claude session owns, and
+// points the caller at SKILL.md Resilient Connection. Probing only names the
+// tabs; closing is that command's job, so this throw changes nothing.
 
 const path = require('path');
 const { CDPSession, httpJson, withTimeout } = require('./cdp-session');
@@ -82,7 +82,7 @@ async function connectBrowser(cdpPort = '9222') {
   if (found == null) {
     finding = `The tabs could not be listed or probed.`;
   } else if (found.hung.length) {
-    finding = `Unresponsive tab(s):\n${describe(found.hung)}\nFind each one's owning session with:\n` +
+    finding = `Unresponsive tab(s):\n${describe(found.hung)}\nClose each one a Claude session owns, and get the message for its owner, with:\n` +
       `  python "${CHAUFFEUR_PY}" --hung-tabs ${found.hung.map(t => t.id).join(' ')}`;
   } else {
     finding = `Every tab open before the connect answered the probe; the stall may come from the tab count or a worker.`;
