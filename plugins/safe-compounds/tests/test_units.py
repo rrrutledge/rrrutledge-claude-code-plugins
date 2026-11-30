@@ -190,7 +190,8 @@ class TestAnsiQuoting:
         ("echo $'\\'' ; ls", ["echo $'\\'' ", " ls"]),
         ("echo $$'\\' ; ls", ["echo $$'\\' ", " ls"]),
         ("echo \\$'\\' ; ls", ["echo \\$'\\' ", " ls"]),
-        ("echo $\\\n'\\'' ; ls", ["echo $\\\n'\\'' ", " ls"]),    ])
+        ("echo $\\\n'\\'' ; ls", ["echo $\\\n'\\'' ", " ls"]),
+    ])
     def test_escaped_quote_closes_only_where_bash_closes_it(self, cmd, segments):
         assert split_segments(cmd) == segments
 

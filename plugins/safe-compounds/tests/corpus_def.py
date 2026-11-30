@@ -33,6 +33,7 @@ CASES = [
     {"id": "ansi_quote_then_untrusted", "tool": "Bash", "command": "echo $'\\'' & shutdown /s", "expect": "PROMPT"},
     {"id": "ansi_quote_after_continuation_then_untrusted", "tool": "Bash", "command": "echo $\\\n'\\'' ; shutdown /s ; echo \\'", "expect": "PROMPT"},
     {"id": "hash_in_test_pattern_then_untrusted", "tool": "Bash", "command": "[[ a =~ (#) ]] || shutdown /s", "expect": "PROMPT"},
+    {"id": "hash_in_glob_bracket_then_untrusted", "tool": "Bash", "command": "ls a[ #]b ; shutdown /s", "expect": "PROMPT"},
     {"id": "hash_in_array_subscript_then_untrusted", "tool": "Bash", "command": "BASH_CMDS=([ #]=1); shutdown /s", "expect": "BLOCK"},
 
     # --- git allowlist (deny-by-default) ------------------------------------

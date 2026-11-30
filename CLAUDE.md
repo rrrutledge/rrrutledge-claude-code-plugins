@@ -68,7 +68,7 @@ For every Bash call, the steps judge the text `rewrite_for_judging` returns: the
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
-   Only this trust check opts in, with `split_segments(judged, process_substitution=True)` on the rewritten text; the text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
+   The trust check opts in with `split_segments(judged, process_substitution=True)` on the rewritten text; the text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
 3. For each segment: `is_segment_trusted()`. If any segment fails → **PROMPT**.
 4. All segments trusted → **ALLOW**.
 
