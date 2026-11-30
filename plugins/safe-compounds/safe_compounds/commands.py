@@ -1,20 +1,21 @@
 """Per-command safety checkers for commands that need more than name-trust:
 git/gh write-protection, curl destination rules, sed -i, package managers,
-start/cmd launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
 """
 import os
 import re
 import subprocess
 
 from . import ai, config, curl_judge
+from .cloud import CLOUD_SPECS, check_nested_segment
 from .learned import add_learned_command, add_learned_subcommand, learned_subcommands
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir, read_script_file,
+    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
 )
-from .shell import ASSIGNMENT_ONLY, get_subcommands, shell_tokenize
+from .shell import get_subcommands, shell_tokenize
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -103,9 +104,10 @@ def is_sed_command_safe(seg):
 # find the subcommand, check it against an allowlist, and (for most) fall back
 # to an AI judgment that is then remembered. They are expressed declaratively in
 # SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
-# doesn't fit (curl, sed, start, .cmd files, cp/mv/...) stay bespoke below.
+# doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
-# A spec is a dict with:
+# A spec is a dict with the keys below, except a `nested` spec, whose keys the
+# cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
 #   category      - learned-store key (None disables AI fallback + learning)
 #   conditional   - {subcommand: {destructive flags}} -> allow unless a flag is present
@@ -166,6 +168,8 @@ def _extract_subcommand(tokens, global_opts, flag_style):
 
 def _check_subcommand_tool(seg, spec):
     """Generic evaluator for a subcommand-shaped tool (see SUBCOMMAND_SPECS)."""
+    if spec.get('nested'):
+        return check_nested_segment(seg, spec)
     tokens = shell_tokenize(seg)
     sub, args = _extract_subcommand(tokens, spec.get('global_opts', set()), spec.get('flag_style', 'simple'))
     if sub is None:
@@ -507,6 +511,7 @@ SUBCOMMAND_SPECS = {
     'wevtutil': {'command': 'wevtutil', 'trusted': WEVTUTIL_TRUSTED_SUBCOMMANDS,   'category': None, 'case_insensitive': True},
     'gh':   is_gh_command_safe,
     'wmic': is_wmic_safe,
+    **CLOUD_SPECS,
 }
 
 SUBCOMMAND_TOOLS = set(SUBCOMMAND_SPECS)
@@ -632,12 +637,13 @@ def is_headless_browser_safe(seg):
 
 # ---------------------------------------------------------- powershell --------
 POWERSHELL_ENV_PATTERN = re.compile(
-    r'^powershell\s+-NoProfile\s+-Command\s+"?\[System\.Environment\]::GetEnvironmentVariable\('
+    r'^powershell\s+-NoProfile\s+-Command\s+"\[System\.Environment\]::GetEnvironmentVariable\('
+    r"'\w+'(\s*,\s*'(User|Machine|Process)')?\)\"$"
 )
 
 
 def is_powershell_safe(seg):
-    return bool(POWERSHELL_ENV_PATTERN.match(seg.strip()))
+    return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
 
 
 # ------------------------------------------------------------ taskkill --------
@@ -705,53 +711,6 @@ def is_taskkill_safe(seg):
         pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid)
         for pid in pids
     )
-
-
-# ----------------------------------------------------------- cmd files --------
-CMD_BATCH_SAFE_PATTERNS = [
-    re.compile(r'^@?echo\s+(off|on)\s*$', re.IGNORECASE),
-    re.compile(r'^setlocal\b', re.IGNORECASE),
-    re.compile(r'^endlocal\b', re.IGNORECASE),
-    re.compile(r'^exit\s*/b', re.IGNORECASE),
-    re.compile(r'^goto\s+:eof\s*$', re.IGNORECASE),
-    re.compile(r'^:[a-zA-Z_]'),
-    re.compile(r'^set\s+', re.IGNORECASE),
-    re.compile(r'^for\s+%%', re.IGNORECASE),
-    re.compile(r'^if\s+', re.IGNORECASE),
-    re.compile(r'^echo\b', re.IGNORECASE),
-]
-
-
-def is_cmd_file_safe(filepath, trusted):
-    from .approve import is_segment_trusted
-    filepath = filepath.strip('"\'')
-    if is_in_trusted_script_dir(filepath):
-        return True
-    content = read_script_file(filepath)
-    if content is None:
-        return False
-    batch_trusted = trusted | {ASSIGNMENT_ONLY}
-    for raw in content.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith('::') or re.match(r'^rem\b', line, re.IGNORECASE):
-            continue
-        if line.startswith('@'):
-            line = line[1:].strip()
-        if any(p.match(line) for p in CMD_BATCH_SAFE_PATTERNS):
-            continue
-        if re.match(r'^call\s+', line, re.IGNORECASE):
-            line = line[5:].strip()
-        if '%' in line:
-            from .scripts import ask_ai_about_script
-            return ask_ai_about_script(content, 'batch', filepath) is True
-        # cmd.exe never treats a backslash as an escape, so it is a path
-        # separator here; the bash-rules check would otherwise drop it and
-        # read `tools\git.exe` as a program named `toolsgit`.
-        if not is_segment_trusted(line.replace('\\', '/'), batch_trusted):
-            return False
-    return True
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

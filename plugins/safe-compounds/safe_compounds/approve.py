@@ -4,6 +4,7 @@ passes this check."""
 import re
 
 from . import commands
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
@@ -13,8 +14,7 @@ SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
-# script dispatch in is_segment_trusted does; .cmd is exempted separately,
-# case-insensitively, to match its own dispatch.
+# script dispatch in is_segment_trusted does.
 CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 
@@ -26,7 +26,7 @@ def runs_unvetted_copy(seg):
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
         return False
-    if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith('.cmd'):
+    if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
     return not is_admin_only_program(token)
 
@@ -51,7 +51,8 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. None when `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name, so it can't
+    be learned. None when `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -83,6 +84,25 @@ def is_segment_trusted(seg, trusted):
 
     word = first_word(seg)
 
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
+
+    # Ahead of every name-trust path below, so a learned or configured name is
+    # judged by the tool's subcommand rules, behind a shell keyword too.
+    if word in SHELL_BODY_KEYWORDS:
+        body = seg[len(word):].strip()
+        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+            return is_segment_trusted(body, trusted)
+    cloud_tool = cloud_tool_name(word)
+    if cloud_tool:
+        return commands.check_subcommand_tool(cloud_tool, seg)
+    wrapped = check_wrapped_cloud_tool(seg)
+    if wrapped is not None:
+        return wrapped
+
     if word == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
@@ -101,7 +121,7 @@ def is_segment_trusted(seg, trusted):
         return commands.check_cwd_file_command(seg, word)
     if word == 'start':
         return commands.is_start_safe(seg)
-    if word == 'powershell':
+    if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)
@@ -113,10 +133,6 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-    if word.lower().endswith('.cmd'):
-        tokens = shell_tokenize(seg)
-        filepath = tokens[0] if tokens else seg.strip()
-        return commands.is_cmd_file_safe(filepath, trusted)
 
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:

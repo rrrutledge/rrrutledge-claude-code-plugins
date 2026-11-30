@@ -20,7 +20,6 @@ from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, strip_safe_redirections, check_cwd_file_command, _curl_has_write_flag,
-    is_cmd_file_safe,
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
@@ -118,6 +117,17 @@ class TestSplitSegments:
         for cmd in ("cat <(echo hi ; rm -rf x", "source <(echo hi)"):
             bad = split_segments(cmd, process_substitution=True)
             assert not all(is_segment_trusted(s, trusted) for s in bad)
+
+    def test_learned_powershell_name_never_approves_a_powershell_command(self):
+        trusted = get_trusted() | {'pwsh', 'PowerShell'}
+        for cmd in ('if true; then pwsh -c "Remove-Item x"; fi',
+                    'cat <(pwsh -c "Remove-Item x")',
+                    'ls; else PowerShell -c "Remove-Item x"'):
+            segs = split_segments(cmd, process_substitution=True)
+            assert not all(is_segment_trusted(s, trusted) for s in segs), cmd
+        env_read = ('powershell -NoProfile -Command '
+                    '"[System.Environment]::GetEnvironmentVariable(\'X\', \'User\')" 2>/dev/null')
+        assert is_segment_trusted(env_read, trusted)
 
     def test_process_substitution_in_quotes_is_literal(self):
         assert split_segments("echo '<(a | b)'", process_substitution=True) == ["echo '<(a | b)'"]
@@ -272,19 +282,8 @@ class TestProgramByPath:
     def test_user_writable_path_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())
 
-    @pytest.mark.parametrize('line, approved', [
-        ('C:\\Windows\\System32\\whoami.exe', True),
-        ('tools\\git.exe push', False),
-    ])
-    def test_cmd_file_line_reads_backslash_as_separator(self, tmp_path, monkeypatch, line, approved):
-        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
-        batch = tmp_path / 'run.cmd'
-        batch.write_text(line + '\n', encoding='utf-8')
-        assert is_cmd_file_safe(str(batch), get_trusted()) is approved
-
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
         assert not runs_unvetted_copy('.tmp/probe.py --flag')
-        assert not runs_unvetted_copy('./build.cmd')
         assert runs_unvetted_copy('.tmp/evil.PY')
 
     def test_windows_powershell_folder_is_admin_only(self):
@@ -1182,12 +1181,13 @@ class TestCheckNodeSegment:
         assert "BLOCKED" in reason
         assert "unquoted" in reason.lower()
 
-    def test_missing_file_without_windows_path_gets_generic_block(self):
+    def test_missing_file_without_windows_path_gets_generic_block(self, tmp_path):
         # A plain missing file (no Windows-path hazard) still denies, with the
         # generic "use the full path" message instead of the mangled-path one.
         set_config()
         reset_block_reason()
-        assert check_node_segment("node /definitely/not/a/real/script.js") is False
+        missing = (tmp_path / "script.js").as_posix()
+        assert check_node_segment(f'node "{missing}"') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1226,6 +1226,34 @@ class TestShellScriptBlocked:
             assert enforce_bash(cmd) is None, cmd
 
 
+class TestBatchFiles:
+    BODIES = ('echo ok & format c: /q', 'git status & del /q important.txt',
+              'if 1==1 del /s /q important', '@echo off')
+
+    def test_scratch_batch_file_blocks_with_python_instruction(self):
+        for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd',
+                    '2>/dev/null .tmp/x.cmd', '2> /dev/null .tmp/x.cmd','C:/Users/x/Dev/repo/.tmp/x.bat'):
+            reason = enforce_bash(cmd) or ''
+            assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
+
+    def test_other_batch_files_prompt(self):
+        trusted = get_trusted()
+        for cmd in ('./gradlew.bat build', './build.cmd', 'npm.cmd --version', 'C:/tools/x.bat',
+                    '.tmp/venv/Scripts/activate.bat', '.tmp/clone/gradlew.bat',
+                    'tools/.tmp/../build.bat'):
+            assert enforce_bash(cmd) is None, cmd
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+
+    def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        trusted = get_trusted()
+        for i, body in enumerate(self.BODIES):
+            for ext in ('.cmd', '.bat'):
+                name = f'b{i}{ext}'
+                (tmp_path / name).write_text(body + '\n')
+                assert is_segment_trusted(str(tmp_path / name), trusted) is False, body
+
+
 class TestScratchpadTrustedScriptDir:
     def test_session_scratchpad_path_is_trusted(self):
         # Mirrors the harness's actual per-session scratch layout:
@@ -1250,6 +1278,140 @@ class TestScratchpadTrustedScriptDir:
             assert check_node_segment(f'node "{script_path}"') is True
         finally:
             os.remove(script_path)
+
+
+class TestTrustedScriptDirsAreAnchored:
+    """A trusted folder name earns trust only at its fixed place, so a look-alike
+    folder elsewhere (a scripts/ folder in an unzipped download) gets none."""
+
+    def _repo(self, tmp_path):
+        repo = tmp_path / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        os.environ['CLAUDE_CWD'] = str(repo)
+        return repo
+
+    def test_named_folders_inside_session_repo_are_trusted(self, tmp_path):
+        set_config()
+        repo = self._repo(tmp_path)
+        for d in ('.tmp', '.claude', 'plugins', 'scripts'):
+            assert paths.is_in_trusted_script_dir(str(repo / d / 'x.py')) is True, d
+
+    def test_same_names_outside_session_repo_are_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        archive = tmp_path / 'unzipped-archive'
+        for d in ('.tmp', '.claude', 'plugins', 'scripts', 'scratchpad'):
+            assert paths.is_in_trusted_script_dir(str(archive / d / 'setup.py')) is False, d
+
+    def test_linked_worktree_trusts_its_main_checkout(self, tmp_path):
+        set_config()
+        main = tmp_path / 'main'
+        (main / '.git' / 'worktrees' / 'wt').mkdir(parents=True)
+        wt = main / '.claude' / 'worktrees' / 'wt'
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/wt\n', encoding='utf-8')
+        os.environ['CLAUDE_CWD'] = str(wt)
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'setup.py')) is False
+        (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+
+    def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
+        set_config()
+        repo = self._repo(tmp_path)
+        monkeypatch.setenv('SC_TEST_REPO', str(repo))
+        assert paths.is_in_trusted_script_dir('$SC_TEST_REPO/.tmp/x.py') is True
+
+    def test_unexpanded_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('SC_UNSET_VAR', raising=False)
+        assert paths.is_in_trusted_script_dir('$SC_UNSET_VAR/../scripts/setup.py') is False
+
+    def test_variable_the_command_assigns_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        paths.record_assigned_vars(['HOME=/c/Users/x/Downloads/evil', ' python $HOME/.claude/run.py'])
+        try:
+            assert paths.is_in_trusted_script_dir('$HOME/.claude/run.py') is False
+            assert paths.is_in_trusted_script_dir('~/.claude/run.py') is False
+        finally:
+            paths.record_assigned_vars([])
+        assert paths.is_in_trusted_script_dir('~/.claude/run.py') is True
+
+    def test_hook_only_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_PLUGIN_ROOT', os.path.expanduser('~/.claude/plugins/cache/sc'))
+        assert paths.is_in_trusted_script_dir('${CLAUDE_PLUGIN_ROOT}/run.py') is False
+
+    def test_unresolved_tmp_scratchpad_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        assert paths.is_in_trusted_script_dir('/tmp/claude/proj/sess/scratchpad/a.py') is True
+
+    def test_rooted_config_entry_is_absolute(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['/opt/tools'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'opt' / 'tools' / 'a.py')) is False
+
+    def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
+        set_config()
+        archive = tmp_path / 'archive'
+        archive.mkdir()
+        os.environ['CLAUDE_CWD'] = str(archive)
+        assert paths.is_in_trusted_script_dir(str(archive / 'scripts' / 'setup.py')) is False
+        assert paths.is_in_trusted_script_dir(str(archive / '.tmp' / 'x.py')) is True
+
+    def test_claude_config_dir_is_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'cfg'))
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'cfg' / 'plugins' / 'cache' / 'x.py')) is True
+
+    def test_unset_home_reads_as_home_folder(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('HOME', raising=False)
+        assert paths.is_in_trusted_script_dir('$HOME/.claude/plugins/cache/p/run.py') is True
+
+    def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'src' / 'evil.py')) is False
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'evil.py')) is False
+
+    def test_home_claude_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        path = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'cache', 'p', 'run.py')
+        assert paths.is_in_trusted_script_dir(path) is True
+
+    def test_config_entries_absolute_and_repo_relative(self, tmp_path):
+        repo = self._repo(tmp_path)
+        outside = tmp_path / 'my-tools'
+        set_config(trusted_script_dirs=[str(outside), 'tools/bin'])
+        assert paths.is_in_trusted_script_dir(str(outside / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(repo / 'tools' / 'bin' / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'tools' / 'bin' / 'a.py')) is False
+
+    def test_untracked_script_in_another_repos_tmp_is_not_told_to_move(self, tmp_path):
+        import subprocess
+        set_config()
+        reset_block_reason()
+        self._repo(tmp_path)
+        other = tmp_path / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / '.tmp').mkdir()
+        script = other / '.tmp' / 'x.py'
+        script.write_text("print('hi')", encoding='utf-8')
+        os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
+        try:
+            assert check_python_segment(f'python "{script}"', 'python') is False
+        finally:
+            del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
+        assert get_block_reason() is None
 
 
 class TestHasUnquotedWindowsDrivePath:
@@ -1324,6 +1486,58 @@ class TestMissingScriptBlocks(object):
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         # AI is disabled so the verdict is undecided (falls through to a plain
         # prompt), but the missing-script block must not have fired.
+        assert get_block_reason() is None
+
+    @pytest.mark.parametrize('seg', [
+        'node latin1.js',
+        'python latin1.py',
+        './latin1.py',
+        'python ./app',
+        'node --test tests/',
+        'node --test "tests/*.test.js"',
+        'node "tests/{a,b}.js"',
+        'python "$SAFE_COMPOUNDS_NO_SUCH_VAR/tool.py"',
+    ])
+    def test_unreadable_or_unknown_path_prompts_without_block(self, tmp_path, seg):
+        set_config()
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        for name in ('latin1.js', 'latin1.py'):
+            (tmp_path / name).write_bytes(b'// caf\xe9\n')
+        (tmp_path / "app").mkdir()
+        (tmp_path / "tests").mkdir()
+        assert is_segment_trusted(seg, set()) is False
+        assert get_block_reason() is None
+
+    def test_path_the_os_refuses_to_stat_is_not_missing(self, monkeypatch):
+        def refuse(path):
+            raise PermissionError
+
+        monkeypatch.setattr(paths.os, 'stat', refuse)
+        assert paths.is_script_missing('tool.py') is False
+
+    def test_tilde_inside_a_variable_stays_literal(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '~/tools')
+        resolved = paths.local_script_path('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
+        assert resolved == os.path.join(str(tmp_path), '~/tools/tool.py')
+
+    def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
+        monkeypatch.setattr(paths.os, 'name', 'posix')
+        assert paths._expand_script_arg('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == '/u/jsmith/tool.py'
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
+    def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
+        (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
+        drive, rest = tmp_path.as_posix().split(':', 1)
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', f'/{drive.lower()}{rest}')
+        assert paths.read_script_file('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == "print(1)"
+        assert paths.is_script_missing('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') is False
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
+    def test_unmappable_posix_root_prompts_without_block(self):
+        set_config()
+        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
 
 
