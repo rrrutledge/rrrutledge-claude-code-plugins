@@ -22,6 +22,15 @@ The **Formal writing** and **Conversational writing** sections describe **regist
 
 ---
 
+## Warm sandwich
+
+**Start a message on something warm and end it on something warm.**
+This holds wherever **Register** calls for warmth, difficult words above all, and the closing line stays even when the opening already carried the same wish.
+**Open with warmth** and **Energizing close** say how each end runs.
+Where another rule sets how a particular message opens or ends, that rule holds.
+
+---
+
 ## Links
 
 `authoring-rules`' **Anchor every link on descriptive text** rule is the canonical one.
@@ -219,7 +228,7 @@ A single clear sentence ending in a question is usually the whole message — re
 - **A clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement.**
   Splitting a chained sentence per the "own sentence" rule can leave a clause that only restates what the sentence next to it already implies; a closing "you too" line that just hands back a wish the correspondent voiced in the message being answered is the same move, and so is a closing "I'll bear that in mind" after an acknowledgement that already took the information in.
   A closing line that restates an agreement, decision, or plan already settled earlier in the conversation is the same move, even when you proposed it yourself; the short scheduling or coordination closes allowed elsewhere in this file stay.
-  A closing wish that rewords a sentiment your own earlier message on the thread already voiced is the same move too, while a warm close that voices a new sentiment stays, as do the repeat closes **Register** and **Light, genuine appreciation** call for.
+  A closing wish that rewords a sentiment your own earlier message on the thread already voiced is the same move too, while a warm close that voices a new sentiment stays, as do the repeat closes **Register**, **Light, genuine appreciation**, and **Warm sandwich** call for.
   Cut each of these restating lines, even one that now stands as its own sentence.
   The same over-split shows up as a bare topic-naming sentence with no content of its own ("The steering committee is one specific case.") standing ahead of the sentence that actually says something about it - merge the name and its first fact into one sentence instead of giving the announcement its own empty one.
 - **Open a reply on the reaction itself, not a clause re-describing what arrived or what happened.** The thread, the attachment, or the completed action already established the situation, so naming it again before reacting is the same restatement this section already bars: lead straight with the reaction ("Thank you!") and drop the scene-setting clause in front of it.
@@ -504,7 +513,8 @@ The specifics that most often separate a message that reads as Russell's from on
   Let the record carry the point; skip the "I've been responsive" editorializing.
 - **Open groups with "Hey guys / folks / everyone"** — but skip the group greeting when replying to a specific quoted message or directly continuing an active conversation thread; the existing context replaces it.
   The greeting alone is what drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
-- **Soften a flaw you're flagging in someone else's work into a suggestion, not a defect.** "Website would be good to point to X" reads better than "the website link is broken" when the material belongs to a teammate — say what you'd change, skip diagnosing what's wrong with it.
+- **Deliver difficult words as your own experience or a suggestion.**
+  Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
 - **When someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis.** A screenshot or description is evidence, not proof — a genuine "How did you get to that page?" finds the real cause and reads as curious, not defensive, where a stated conclusion ("that page is misconfigured") can turn out wrong and commits you to it in writing.
 - **1:1s often open with no greeting at all, or the person's name.**
   **Replying to someone who just messaged in an active Slack or Teams 1:1 thread, open with a terse contextual acknowledgment of what they said** ("Ah, got it.", "Ah - thanks for letting me know.") instead of a named warm greeting plus explicit thanks ("Hey Nora, thanks for the nudge on this") - the existing thread already carries the context, so a fuller opener reads as over-warm for a reply that's continuing a conversation already in progress. **This is a chat-surface pattern, not an email one** - an email reply keeps the `1on1` persona's own "Hi [Name] -" greeting even inside an active back-and-forth, since a threaded email reply doesn't carry the same immediate, in-progress feel a Slack/Teams thread does.
@@ -565,7 +575,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Two spaces after a period** — a real typing habit.
 - **Answer critical feedback instead of closing warmly.**
   Credit what they did or took part in one line, acknowledge the barrier or concern in one plain sentence without itemizing each point (as in the critique-as-decline exception above), and state what you will consider changing, committing to nothing beyond what **When unsure** allows.
-  This holds for critical feedback from anyone, and the reply ends there: every warm close, a sponsor's offer of further help included, belongs to replies that carry no critique.
+  This holds for critical feedback from anyone, and the reply ends there: every warm close, a sponsor's offer of further help included, belongs to replies that answer no critique.
 
 ### Emoji
 
@@ -620,6 +630,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
   A next step that's only conditional on someone else's action (e.g. "once the rest sign off", or offered times they still have to confirm) isn't settled, so it still earns a brief hedged note of hope afterward - a next step drops the note only once it is itself already settled and dated between you and the recipient.
   Skip the note too while the recipient is still deciding whether to take part, and close by asking what they think, as on the first invitation (see **Inviting someone into a new format or initiative** under `outreach`); a sponsor or partner uncertain about renewing takes the closing question set below.
   These skip-exceptions apply only when Russell doesn't lead the recipient — where he does, the close holds regardless of what the message is about (subject to the mid-conversation status-check carve-out in Register's warm-by-default bullet above), including as a bare, meeting-specific line naming the call itself on a reply that's otherwise just confirming a booked call.
+  **Difficult words keep a warm close through every skip above.**
   **Exception — a sponsor or partner relationship may carry an offer of further help in its warm close, except in a reply to critical feedback (see **Core voice**).**
   In a sponsor or partner close the offer counts as warmth, and genuine personal warmth about the relationship may accompany it or stand in its place.
   **Exception to that latitude - when the sponsor or partner is uncertain about renewing, the close is a direct question about how to make the engagement more valuable to their organization, after the no-pressure release per **Core voice**.**
