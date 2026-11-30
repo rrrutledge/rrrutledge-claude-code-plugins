@@ -1,12 +1,23 @@
 """Unit tests for the learned->PR sync's text-insertion logic (no gh/network)."""
+import json
 import os
 import sys
+
+import pytest
 
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
 
 import sync_learned  # noqa: E402
+
+
+def test_tools_with_subcommand_rules_are_never_promoted(tmp_path, monkeypatch):
+    store = tmp_path / "learned.json"
+    store.write_text(json.dumps({"commands": ["az", "terraform", "tofu"]}), encoding="utf-8")
+    monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(store))
+    monkeypatch.setattr(sync_learned, "gh_json", lambda *a: pytest.fail("nothing to promote"))
+    sync_learned.main()
 
 
 def test_insert_adds_new():

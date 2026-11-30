@@ -4,8 +4,9 @@ passes this check."""
 import re
 
 from . import commands
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+from .shell import first_word
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -13,23 +14,23 @@ SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
 def check_shell_keyword(word, seg, trusted):
     """Handle shell structure keywords (if/then/for/...). Returns True when the
-    keyword is structural or introduces a trusted command; False otherwise."""
+    keyword is structural or introduces a trusted command; False otherwise. The
+    keyword itself is never judged as a command name, so it can't be learned."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
-    if word in SHELL_BODY_KEYWORDS:
-        rest = seg.lstrip()
-        if rest.startswith(word):
-            rest = rest[len(word):]
-            if not rest or rest[0] in (' ', '\t'):
-                rest = rest.strip()
-        if not rest:
-            return True
-        return is_segment_trusted(rest, trusted)
-    return False
+    rest = seg.lstrip()
+    if rest.startswith(word):
+        rest = rest[len(word):]
+        if not rest or rest[0] in (' ', '\t'):
+            rest = rest.strip()
+    if not rest:
+        return True
+    return is_segment_trusted(rest, trusted)
 
 
 # Commands that run another command named in their own arguments. Each maps to
-# (its flags, its options that take a value), spelled exactly, so the parser
+# (its flags, its options that take a value), spelled exactly (a short one may
+# carry its value attached, as in -n1), so the parser
 # can step over them to reach the command it launches; that inner command is
 # then judged as its own segment. Any other option prompts, since it may
 # change which word is the command.
@@ -86,6 +87,10 @@ def is_wrapped_command_trusted(word, seg, trusted):
                 i += 2
             elif w.startswith('--') and w.split('=', 1)[0] in valued:
                 i += 1
+            elif not w.startswith('--') and w[:2] in valued:
+                if w[:2] == '-I':
+                    replace = w[2:]
+                i += 1
             else:
                 return False
             continue
@@ -97,7 +102,8 @@ def is_wrapped_command_trusted(word, seg, trusted):
         if i < len(words) and not re.fullmatch(r'\d+(\.\d+)?[smhd]?', words[i]):
             return False
         i += 1
-    if any(c in w for w in words[:i] if w != '{}' for c in '"\'\\$`{}*?['):
+    # Braces expand only around a comma or .., so {} itself stays plain.
+    if any(re.search(r'["\'\\$`*?\[]|\{[^}]*(,|\.\.)', w) for w in words[:i]):
         return False
     if i >= len(words):
         return True
@@ -137,6 +143,25 @@ def is_segment_trusted(seg, trusted):
 
     word = first_word(seg)
 
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
+
+    # Ahead of every name-trust path below, so a learned or configured name is
+    # judged by the tool's subcommand rules, behind a shell keyword too.
+    if word in SHELL_BODY_KEYWORDS:
+        body = seg[len(word):].strip()
+        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+            return is_segment_trusted(body, trusted)
+    cloud_tool = cloud_tool_name(word)
+    if cloud_tool:
+        return commands.check_subcommand_tool(cloud_tool, seg)
+    wrapped = check_wrapped_cloud_tool(seg)
+    if wrapped is not None:
+        return wrapped
+
     if word == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
@@ -160,7 +185,7 @@ def is_segment_trusted(seg, trusted):
         return commands.is_start_safe(seg)
     if word.lower() == 'explorer':
         return commands.is_explorer_safe(seg)
-    if word == 'powershell':
+    if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)
@@ -172,13 +197,8 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-    if word.lower().endswith(('.cmd', '.bat')):
-        # A batch file can hide what it runs behind & chains, %-expansion and
-        # call, so it always goes to a manual prompt. A scratch one Claude
-        # wrote is blocked earlier with a rewrite-in-Python message.
-        return False
 
-    if word in SHELL_BODY_KEYWORDS or word in SHELL_STRUCTURE_ONLY:
+    if word in SHELL_STRUCTURE_ONLY or word in SHELL_BODY_KEYWORDS:
         return check_shell_keyword(word, seg, trusted)
     if word in trusted:
         return True

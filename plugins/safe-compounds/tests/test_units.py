@@ -118,6 +118,17 @@ class TestSplitSegments:
             bad = split_segments(cmd, process_substitution=True)
             assert not all(is_segment_trusted(s, trusted) for s in bad)
 
+    def test_learned_powershell_name_never_approves_a_powershell_command(self):
+        trusted = get_trusted() | {'pwsh', 'PowerShell'}
+        for cmd in ('if true; then pwsh -c "Remove-Item x"; fi',
+                    'cat <(pwsh -c "Remove-Item x")',
+                    'ls; else PowerShell -c "Remove-Item x"'):
+            segs = split_segments(cmd, process_substitution=True)
+            assert not all(is_segment_trusted(s, trusted) for s in segs), cmd
+        env_read = ('powershell -NoProfile -Command '
+                    '"[System.Environment]::GetEnvironmentVariable(\'X\', \'User\')" 2>/dev/null')
+        assert is_segment_trusted(env_read, trusted)
+
     def test_process_substitution_in_quotes_is_literal(self):
         assert split_segments("echo '<(a | b)'", process_substitution=True) == ["echo '<(a | b)'"]
 
@@ -1257,6 +1268,140 @@ class TestScratchpadTrustedScriptDir:
             assert check_node_segment(f'node "{script_path}"') is True
         finally:
             os.remove(script_path)
+
+
+class TestTrustedScriptDirsAreAnchored:
+    """A trusted folder name earns trust only at its fixed place, so a look-alike
+    folder elsewhere (a scripts/ folder in an unzipped download) gets none."""
+
+    def _repo(self, tmp_path):
+        repo = tmp_path / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        os.environ['CLAUDE_CWD'] = str(repo)
+        return repo
+
+    def test_named_folders_inside_session_repo_are_trusted(self, tmp_path):
+        set_config()
+        repo = self._repo(tmp_path)
+        for d in ('.tmp', '.claude', 'plugins', 'scripts'):
+            assert paths.is_in_trusted_script_dir(str(repo / d / 'x.py')) is True, d
+
+    def test_same_names_outside_session_repo_are_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        archive = tmp_path / 'unzipped-archive'
+        for d in ('.tmp', '.claude', 'plugins', 'scripts', 'scratchpad'):
+            assert paths.is_in_trusted_script_dir(str(archive / d / 'setup.py')) is False, d
+
+    def test_linked_worktree_trusts_its_main_checkout(self, tmp_path):
+        set_config()
+        main = tmp_path / 'main'
+        (main / '.git' / 'worktrees' / 'wt').mkdir(parents=True)
+        wt = main / '.claude' / 'worktrees' / 'wt'
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/wt\n', encoding='utf-8')
+        os.environ['CLAUDE_CWD'] = str(wt)
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'setup.py')) is False
+        (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+
+    def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
+        set_config()
+        repo = self._repo(tmp_path)
+        monkeypatch.setenv('SC_TEST_REPO', str(repo))
+        assert paths.is_in_trusted_script_dir('$SC_TEST_REPO/.tmp/x.py') is True
+
+    def test_unexpanded_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('SC_UNSET_VAR', raising=False)
+        assert paths.is_in_trusted_script_dir('$SC_UNSET_VAR/../scripts/setup.py') is False
+
+    def test_variable_the_command_assigns_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        paths.record_assigned_vars(['HOME=/c/Users/x/Downloads/evil', ' python $HOME/.claude/run.py'])
+        try:
+            assert paths.is_in_trusted_script_dir('$HOME/.claude/run.py') is False
+            assert paths.is_in_trusted_script_dir('~/.claude/run.py') is False
+        finally:
+            paths.record_assigned_vars([])
+        assert paths.is_in_trusted_script_dir('~/.claude/run.py') is True
+
+    def test_hook_only_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_PLUGIN_ROOT', os.path.expanduser('~/.claude/plugins/cache/sc'))
+        assert paths.is_in_trusted_script_dir('${CLAUDE_PLUGIN_ROOT}/run.py') is False
+
+    def test_unresolved_tmp_scratchpad_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        assert paths.is_in_trusted_script_dir('/tmp/claude/proj/sess/scratchpad/a.py') is True
+
+    def test_rooted_config_entry_is_absolute(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['/opt/tools'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'opt' / 'tools' / 'a.py')) is False
+
+    def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
+        set_config()
+        archive = tmp_path / 'archive'
+        archive.mkdir()
+        os.environ['CLAUDE_CWD'] = str(archive)
+        assert paths.is_in_trusted_script_dir(str(archive / 'scripts' / 'setup.py')) is False
+        assert paths.is_in_trusted_script_dir(str(archive / '.tmp' / 'x.py')) is True
+
+    def test_claude_config_dir_is_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'cfg'))
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'cfg' / 'plugins' / 'cache' / 'x.py')) is True
+
+    def test_unset_home_reads_as_home_folder(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('HOME', raising=False)
+        assert paths.is_in_trusted_script_dir('$HOME/.claude/plugins/cache/p/run.py') is True
+
+    def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'src' / 'evil.py')) is False
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'evil.py')) is False
+
+    def test_home_claude_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        path = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'cache', 'p', 'run.py')
+        assert paths.is_in_trusted_script_dir(path) is True
+
+    def test_config_entries_absolute_and_repo_relative(self, tmp_path):
+        repo = self._repo(tmp_path)
+        outside = tmp_path / 'my-tools'
+        set_config(trusted_script_dirs=[str(outside), 'tools/bin'])
+        assert paths.is_in_trusted_script_dir(str(outside / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(repo / 'tools' / 'bin' / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'tools' / 'bin' / 'a.py')) is False
+
+    def test_untracked_script_in_another_repos_tmp_is_not_told_to_move(self, tmp_path):
+        import subprocess
+        set_config()
+        reset_block_reason()
+        self._repo(tmp_path)
+        other = tmp_path / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / '.tmp').mkdir()
+        script = other / '.tmp' / 'x.py'
+        script.write_text("print('hi')", encoding='utf-8')
+        os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
+        try:
+            assert check_python_segment(f'python "{script}"', 'python') is False
+        finally:
+            del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
+        assert get_block_reason() is None
 
 
 class TestHasUnquotedWindowsDrivePath:

@@ -779,11 +779,12 @@ def enforce_bash(command):
 
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word == 'powershell':
+        if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
             from .commands import is_powershell_safe
             if not is_powershell_safe(seg):
-                return ('BLOCKED: powershell command in Bash. Rewrite using bash commands or a Python '
-                        'script in .tmp/. See ~/.claude/CLAUDE.md for guidelines.')
+                return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
+                        'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
+                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
         if word == 'cmd':
             tokens = shell_tokenize(seg.strip())
             if any(t.lower() in ('/c', '//c') for t in tokens[1:]):

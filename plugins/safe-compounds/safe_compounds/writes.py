@@ -16,7 +16,7 @@ import tempfile
 from . import ai
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, is_in_git_repo, is_path_within_allowed_edits,
+    PLUGIN_CACHE_PATTERN, claude_temp_dirs, convert_msys_path_to_windows, is_in_git_repo, is_path_within_allowed_edits,
     is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
     is_within_claude_jobs_dir, path_under, resolve_against_cwd,
 )
@@ -73,25 +73,13 @@ def _file_exists(file_path):
 
 
 def _is_system_temp(file_path):
-    """Whether the path is under system temp, outside Claude Code's own area there.
-
-    That area (which holds the session scratchpad) is claude/ on every platform,
-    and also claude-<uid>/ on macOS and Linux, under the OS temp dir, /tmp, or
-    CLAUDE_CODE_TMPDIR. /tmp is compared unresolved, because Windows Python
-    would otherwise read it as a folder on the current drive.
+    """Whether the path is under system temp, outside Claude Code's own area
+    there (claude_temp_dirs). /tmp is compared unresolved, because Windows
+    Python would otherwise read it as a folder on the current drive.
     """
-    temp_roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
-    harness_roots = list(temp_roots)
-    if os.environ.get('CLAUDE_CODE_TMPDIR'):
-        harness_roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
-    harness_dirs = ['claude']
-    if hasattr(os, 'getuid'):
-        harness_dirs.append(f'claude-{os.getuid()}')
-    if any(
-        path_under(file_path, f'{root}/{name}', resolve_cwd=resolve_cwd)
-        for root, resolve_cwd in harness_roots for name in harness_dirs
-    ):
+    if any(path_under(file_path, base, resolve_cwd=resolve_cwd) for base, resolve_cwd in claude_temp_dirs()):
         return False
+    temp_roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
     return any(path_under(file_path, root, resolve_cwd=resolve_cwd) for root, resolve_cwd in temp_roots)
 
 
