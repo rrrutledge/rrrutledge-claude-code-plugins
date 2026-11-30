@@ -127,24 +127,13 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Learned commands
 
-When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...)
-that the hook didn't already recognize, it records it in
-`~/.claude/safe-compounds-learned.json` so future runs approve it instantly
-without re-asking. The store is machine-local; the running hook only ever reads
-its own source, never rewrites it.
+When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...) that the hook didn't already recognize, it records it in `~/.claude/safe-compounds-learned.json` so future runs approve it instantly without re-asking.
+The store is machine-local; the running hook only ever reads its own source, never rewrites it.
 
-A command from a program the hook doesn't recognize is different: the AI judges
-that one command and nothing is remembered, so the next command from the same
-program is judged again.
-Remembering the program's name would approve every form of it, deletes included.
-A program safe in every form is added to `TRUSTED_COMMANDS` by hand in a PR, and
-one safe only in some forms gets its own rules the same way.
-The store's `commands` list, written by earlier versions, is ignored.
+A command from a program the hook doesn't recognize is judged on its own and never remembered; the repo's `CLAUDE.md` (§4) says why.
 
-Those learnings are promoted to a shared PR **automatically at session end**: a
-`SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned
-subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling
-`safe-compounds-learned` PR via the GitHub API. It needs no local checkout
+Those learnings are promoted to a shared PR **automatically at session end**: a `SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling `safe-compounds-learned` PR via the GitHub API.
+It needs no local checkout
 (works from the installed plugin), never touches your working tree, and is
 best-effort - if `gh` isn't authed it just leaves the learnings local for next
 time. Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.

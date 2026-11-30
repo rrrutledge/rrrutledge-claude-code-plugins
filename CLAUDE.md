@@ -151,9 +151,9 @@ prompt never appears again for that command on this machine.
 
 An unknown program (outside `TRUSTED_COMMANDS` and the `cloud.py` specs) is judged one command at a time, with nothing remembered (`is_unknown_command_safe`).
 Haiku is asked whether that exact command only reads or has effects that are easily undone, and every later command from the same program is asked about again.
-A remembered program name would approve every form of the program, the way one harmless `net user` once approved `net user someone /delete`.
+A remembered program name would approve every form of the program: one harmless `net user` would approve `net user someone /delete`.
 A program safe in every form goes into `TRUSTED_COMMANDS`, and one safe only in some forms gets its own rules; either is added by hand in a reviewed PR.
-The store's `commands` list, written by earlier versions, is ignored.
+The store's `commands` list is ignored.
 
 A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
 
