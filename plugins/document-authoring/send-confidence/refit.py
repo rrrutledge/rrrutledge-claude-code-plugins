@@ -48,11 +48,9 @@ One run:
 
 Every run builds a record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
-held back, the back-test (the kept drafts each model passes per kind, how many the live model
-passes in all as `protected`, and each of those the new fit fails as `lost`, which a shipped
-fit can have), passing and kept counts per kind and cluster under the model live after the run
-(in a dry run, the one that would be), each cluster's verdict, the noise figures, and the new
-fit's clearly nonzero effects.
+held back, the back-test (fields in `backtest`'s docstring), passing and kept counts per kind
+and cluster under the model live after the run (in a dry run, the one that would be), each
+cluster's verdict, the noise figures, and the new fit's clearly nonzero effects.
 
 CLI:
     python refit.py [--dry-run] [--json]
