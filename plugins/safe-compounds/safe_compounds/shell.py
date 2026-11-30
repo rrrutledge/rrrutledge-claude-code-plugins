@@ -365,15 +365,11 @@ def command_token(segment):
     if not segment:
         return ASSIGNMENT_ONLY
     segment = re.sub(r'^\d*[<>]+\S*\s*', '', segment).strip()
-    # A quoted executable path may contain spaces ("/c/Program Files/.../x.exe"),
-    # so take the whole quoted string rather than the text up to the first space.
-    quoted = re.match(r'^"([^"]*)"|^\'([^\']*)\'', segment)
-    if quoted:
-        cmd = quoted.group(1) if quoted.group(1) is not None else quoted.group(2)
-    else:
-        words = segment.split()
-        cmd = words[0] if words else ''
-    return cmd.strip('"\'').lstrip('(')
+    # Unquote the word the way bash does, so a quoted path with spaces
+    # ("/c/Program Files/.../x.exe") stays whole and quotes or escapes inside
+    # a path can't make it read as a different folder than bash runs.
+    words = shell_tokenize(segment)
+    return (words[0] if words else '').lstrip('(')
 
 
 def first_word(segment):

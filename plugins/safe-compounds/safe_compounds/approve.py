@@ -1,6 +1,8 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
+import re
+
 from . import commands
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -9,9 +11,10 @@ from .shell import command_token, first_word, shell_tokenize
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
-# Scripts and batch files whose own checkers read the file's contents, so
-# where the file sits doesn't decide whether it's safe.
-CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts', '.cmd')
+# Scripts and .cmd files whose own checkers read the file's contents, so
+# where the file sits doesn't decide whether it's safe. The case rules match
+# the checker dispatch in is_segment_trusted.
+CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 
 def runs_unvetted_copy(seg):
@@ -22,26 +25,21 @@ def runs_unvetted_copy(seg):
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
         return False
-    if token.lower().endswith(CONTENT_CHECKED_SUFFIXES):
+    if token.endswith(CONTENT_CHECKED_SUFFIXES) or token.lower().endswith('.cmd'):
         return False
     return not is_admin_only_program(token)
 
 
 def check_shell_keyword(word, seg, trusted):
-    """Handle shell structure keywords (if/then/for/...). Returns True when the
-    keyword is structural or introduces a trusted command; False otherwise."""
+    """Judge a segment led by a shell keyword (if/then/for/...): True for a
+    purely structural keyword, otherwise the full verdict on the command the
+    keyword introduces. None when `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
-        rest = seg.lstrip()
-        if rest.startswith(word):
-            rest = rest[len(word):]
-            if not rest or rest[0] in (' ', '\t'):
-                rest = rest.strip()
-        if not rest:
-            return True
-        return first_word(rest) in trusted and not runs_unvetted_copy(rest)
-    return False
+        rest = re.sub(rf'^\s*{word}(?=\s|$)', '', seg, count=1)
+        return rest != seg and is_segment_trusted(rest, trusted)
+    return None
 
 
 def is_segment_trusted(seg, trusted):
@@ -102,8 +100,9 @@ def is_segment_trusted(seg, trusted):
         filepath = tokens[0] if tokens else seg.strip()
         return commands.is_cmd_file_safe(filepath, trusted)
 
-    if check_shell_keyword(word, seg, trusted):
-        return True
+    keyword_verdict = check_shell_keyword(word, seg, trusted)
+    if keyword_verdict is not None:
+        return keyword_verdict
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)

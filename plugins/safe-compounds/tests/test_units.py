@@ -225,9 +225,10 @@ class TestProgramByPath:
         '/usr/bin/ls -la',
         '"/c/Program Files/Git/usr/bin/ls.exe" -la',
         '"C:/Program Files (x86)/Git/bin/git.exe" status',
-        'C:/Python314/python.exe --version',
+        '/c/Program\\ Files/Git/usr/bin/ls',
         'C:/Windows/System32/whoami.exe',
         'then /usr/bin/ls',
+        'if git status',
     ])
     def test_admin_only_or_bare_name_still_approved(self, seg):
         assert is_segment_trusted(seg, get_trusted())
@@ -243,7 +244,14 @@ class TestProgramByPath:
         '"/c/Program Files/../Users/someone/Downloads/ls.exe"',
         'C:/Windows/Temp/ls.exe',
         '$HOME/bin/ls',
+        'C:/Python314/Scripts/git.exe status',
+        '/usr/bin/"../../c/Users/someone/ls"',
+        '/usr/bin/{../../home/someone/x,.}/ls -la',
+        '/home/someone/link/../../../usr/bin/ls',
+        '//usr/bin/ls',
         'then ./ls',
+        'if /c/Users/someone/ls',
+        'then git push --force',
     ])
     def test_user_writable_path_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())
@@ -251,6 +259,7 @@ class TestProgramByPath:
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
         assert not runs_unvetted_copy('.tmp/probe.py --flag')
         assert not runs_unvetted_copy('./build.cmd')
+        assert runs_unvetted_copy('.tmp/evil.PY')
 
 
 class TestStripVarAssignment:
