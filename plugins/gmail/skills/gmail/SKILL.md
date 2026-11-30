@@ -185,7 +185,7 @@ Under `scripts/` (run with `node`):
 Whether a staged draft may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
 To send one:
 
-1. On Russ's say-so, re-show (or confirm he just saw) the exact draft text that will go out.
+1. Re-show Russ the exact draft text that will go out (or confirm he just saw it).
 2. Run `node gmail.js --send-draft --draft-id=<draft-id>` with the id from the latest staging of the draft he approved, since `--reply` replaces prior drafts on the thread.
 
 ## Filter management
