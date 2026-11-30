@@ -141,12 +141,15 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
-def _background_operator_positions(cmd):
-    """Return the indexes of each `&` control operator in `cmd`, which
-    backgrounds the command before it. Quoted, escaped, commented, and `${...}`
-    text is skipped, and so are the other operators spelled with `&`: `&&`,
-    `|&`, `;&`, and the redirects (`2>&1`, `<&0`, `&>file`)."""
-    positions = set()
+def rewrite_for_judging(cmd):
+    """Return `cmd` with comments removed and each `&` control operator, which
+    backgrounds the command before it, written as `;`. Quoted, escaped, and
+    `${...}` text is kept as it is, and so are the other operators spelled with
+    `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`, `<&0`, `&>file`).
+
+    The comment rule is approximate, so the hook judges this reading alongside
+    the command as written, never in place of it."""
+    rewritten = list(cmd)
     tok = ShellTokenizer(cmd)
     prev = ' '
     open_expansions = 0  # depth of `${...}`
@@ -158,11 +161,6 @@ def _background_operator_positions(cmd):
                 prev = escaped
             continue
         if not tok.update_quote_state() and not tok.in_quotes():
-            if tok.peek() == '$' and tok.peek(1) == '$':
-                # `$$` is the process id, so a `{` after it opens no expansion.
-                prev = '$$'
-                tok.advance(2)
-                continue
             if tok.peek() == '{' and prev == '$':
                 open_expansions += 1
             elif tok.peek() == '}' and open_expansions:
@@ -170,20 +168,21 @@ def _background_operator_positions(cmd):
             elif not open_expansions:
                 if tok.peek() == '#' and prev in (' ', '\t', '\n', ';', '&', '|', '('):
                     while not tok.at_end() and tok.peek() != '\n':
+                        rewritten[tok.pos] = ''
                         tok.advance()
                     continue
                 if tok.peek() == '&' and tok.peek(1) not in ('&', '>') and prev not in ('<', '>', '|', ';', '&'):
-                    positions.add(tok.pos)
-        prev = tok.peek()
+                    rewritten[tok.pos] = ';'
+        # `$$` is the process id, so a `{` after it opens no expansion.
+        prev = '$$' if prev == tok.peek() == '$' else tok.peek()
         tok.advance()
-    return positions
+    return ''.join(rewritten)
 
 
 def split_segments(cmd, process_substitution=False):
-    """Split a compound command into segments on &&, ||, ;, |, &, and bare
-    newline operators, only when those operators appear outside quotes --
-    matching real bash, where an unquoted newline terminates a statement exactly
-    like `;`.
+    """Split a compound command into segments on &&, ||, ;, |, and bare newline
+    operators, only when those operators appear outside quotes -- matching real
+    bash, where an unquoted newline terminates a statement exactly like `;`.
     A backslash-newline line continuation is consumed whole by consume_escape()
     before reaching this check, so it stays part of the current segment instead
     of splitting -- exactly like a `\\<newline>`-continued command runs as one
@@ -198,7 +197,6 @@ def split_segments(cmd, process_substitution=False):
     inner_segments = []
     current = []
     tok = ShellTokenizer(cmd)
-    background = _background_operator_positions(cmd)
 
     while not tok.at_end():
         escaped = tok.consume_escape()
@@ -208,14 +206,6 @@ def split_segments(cmd, process_substitution=False):
 
         if tok.update_quote_state():
             current.append(tok.peek())
-            tok.advance()
-            continue
-
-        # Checked ahead of the quote state below: the `&` scan skips comments,
-        # so a quote mark inside a comment leaves a later `&` splitting.
-        if tok.pos in background:
-            segments.append(''.join(current))
-            current = []
             tok.advance()
             continue
 

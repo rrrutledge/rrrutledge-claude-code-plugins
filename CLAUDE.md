@@ -58,12 +58,14 @@ enumerate everything dangerous.
 
 ### Decision pipeline (`hook.py`)
 
-For every Bash call:
+For every Bash call, steps 1-3 run on two readings of the command: as written, and as `rewrite_for_judging` returns it (comments removed, each backgrounding `&` written as `;`).
+A block or an untrusted segment in either reading decides the call, so the second reading only adds scrutiny.
+
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
    It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
-2. Split compound command (`a && b | c & d`) into segments.
+2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
    Only this trust check opts in, with `split_segments(command, process_substitution=True)`; the raw-text detectors in `enforce.py` keep the default and see the command unchanged, so a new caller in the trust path must pass the flag.

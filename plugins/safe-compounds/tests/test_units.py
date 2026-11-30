@@ -12,7 +12,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    has_unquoted_windows_drive_path, split_segments, strip_var_assignment,
+    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -129,20 +129,25 @@ class TestSplitSegments:
     def test_newline_inside_quotes_does_not_split(self):
         assert split_segments('echo "a\nb"') == ['echo "a\nb"']
 
-    @pytest.mark.parametrize("cmd, segments", [
-        ("ls & shutdown /s", ["ls ", " shutdown /s"]),
-        ("ls&shutdown /s", ["ls", "shutdown /s"]),
-        ("node a.js & node b.js & wait", ["node a.js ", " node b.js ", " wait"]),
-        ("npm run dev &", ["npm run dev ", ""]),
-        ("node a.js 2>&1 &\nwait", ["node a.js 2>&1 ", "", "wait"]),
-        ("ls \\\n& shutdown /s", ["ls \\\n", " shutdown /s"]),
-        ("ls a\\ #b & shutdown /s", ["ls a\\ #b ", " shutdown /s"]),
-        ("echo ${x:- #} & shutdown /s", ["echo ${x:- #} ", " shutdown /s"]),
-        ("echo $$ & shutdown /s", ["echo $$ ", " shutdown /s"]),
-        ("echo $${ & shutdown /s", ["echo $${ ", " shutdown /s"]),
+
+
+class TestRewriteForJudging:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("ls & shutdown /s", "ls ; shutdown /s"),
+        ("ls&shutdown /s", "ls;shutdown /s"),
+        ("node a.js & node b.js & wait", "node a.js ; node b.js ; wait"),
+        ("npm run dev &", "npm run dev ;"),
+        ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
+        ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
+        ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
+        ("echo ${x:- #} & shutdown /s", "echo ${x:- #} ; shutdown /s"),
+        ("echo $$ & shutdown /s", "echo $$ ; shutdown /s"),
+        ("echo $${ & shutdown /s", "echo $${ ; shutdown /s"),
+        ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
+        ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
     ])
-    def test_single_ampersand_splits(self, cmd, segments):
-        assert split_segments(cmd) == segments
+    def test_background_ampersands_and_comments(self, cmd, rewritten):
+        assert rewrite_for_judging(cmd) == rewritten
 
     @pytest.mark.parametrize("cmd", [
         "ls missing 2>&1",
@@ -152,22 +157,10 @@ class TestSplitSegments:
         'curl "https://example.com/?a=1&b=2"',
         "grep 'a & b' file.txt",
         "grep a\\&b file.txt",
-        "ls # this & that",
-        "ls ${x} # this & that",
-        # Bash reads this `&` as part of the word, so `--force` belongs to the push.
         "git push origin ${x:-&ls} --force",
     ])
-    def test_other_ampersands_stay_in_their_segment(self, cmd):
-        assert split_segments(cmd) == [cmd]
-
-    def test_quote_in_comment_leaves_a_later_ampersand_splitting(self):
-        assert split_segments("ls # it's fine\nls & shutdown /s")[-1] == " shutdown /s"
-
-    def test_each_side_of_an_ampersand_is_judged(self):
-        trusted = get_trusted()
-        for cmd, allowed in (("ls & wc -l x & wait", True), ("ls & shutdown /s", False)):
-            segments = [s for s in split_segments(cmd) if s.strip()]
-            assert all(is_segment_trusted(s, trusted) for s in segments) is allowed
+    def test_other_ampersands_are_kept(self, cmd):
+        assert rewrite_for_judging(cmd) == cmd
 
 
 class TestFirstWord:

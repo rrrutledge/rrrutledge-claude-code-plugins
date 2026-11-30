@@ -36,7 +36,7 @@ from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
-from safe_compounds.shell import split_segments  # noqa: E402
+from safe_compounds.shell import rewrite_for_judging, split_segments  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
@@ -74,12 +74,16 @@ def handle_bash(command):
 
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
-    reason = enforce_bash(command)
-    if reason:
-        log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
-        deny(reason)
+    # Both readings must pass, so the rewritten one can only add scrutiny.
+    readings = dict.fromkeys((command, rewrite_for_judging(command)))
+    for reading in readings:
+        reason = enforce_bash(reading)
+        if reason:
+            log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
+            deny(reason)
 
-    segments = split_segments(command, process_substitution=True)
+    segments = dict.fromkeys(
+        s for reading in readings for s in split_segments(reading, process_substitution=True))
     non_empty = [s for s in segments if s.strip()]
     if not non_empty:
         defer()
