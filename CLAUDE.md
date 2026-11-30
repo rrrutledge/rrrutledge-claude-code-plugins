@@ -85,6 +85,13 @@ A Python set of ~60 command names (`git`, `gh`, `npm`, `ls`, `rm`, `touch`, etc.
 Being in this set means the *name* is recognized; it does NOT auto-approve all
 subcommands - each tool with subcommands has its own checker (see below).
 
+A name is trusted as written bare (`git`) or as a full path into a folder only an administrator can write; `is_admin_only_program` in `paths.py` holds that folder list and why each one qualifies.
+A path anywhere else prompts, because anything running as the user can drop a file there under any name, so a downloaded binary called `git` would otherwise pass as git.
+Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) skip this folder rule and go to their own checkers instead.
+A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
+A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
+The folder rule judges the program a segment starts with, so a trusted command that runs another program named in its arguments (`env`, `exec`, `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that program unchecked.
+
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
 checker in `commands.py` validates its subcommands; cloud and database CLIs get a spec in
