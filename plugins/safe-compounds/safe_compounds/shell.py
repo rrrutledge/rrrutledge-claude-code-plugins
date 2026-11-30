@@ -68,17 +68,30 @@ class ShellTokenizer:
         return self.in_single or self.in_double
 
     def _follows_ansi_dollar(self):
-        """True if an unescaped `$` that isn't half of `$$` precedes `pos`."""
-        i = self.pos
-        while i and self.text[i - 1] == '$':
-            i -= 1
-        dollars = self.pos - i
-        backslashes = 0
-        while i - backslashes and self.text[i - backslashes - 1] == '\\':
-            backslashes += 1
-        if backslashes % 2:
+        """True if an unescaped `$` that isn't half of `$$` precedes `pos`,
+        reading past line continuations the way bash joins them."""
+        i = self._before(self.pos)
+        dollars = 0
+        while i >= 0 and self.text[i] == '$':
+            dollars += 1
+            i = self._before(i)
+        if self._backslashes_ending_at(i) % 2:
             dollars -= 1  # the first `$` is escaped
         return dollars % 2 == 1
+
+    def _before(self, i):
+        """Index of the character bash reads before index `i`, skipping each
+        backslash-newline, or -1 at the start."""
+        i -= 1
+        while i >= 1 and self.text[i] == '\n' and self._backslashes_ending_at(i - 1) % 2:
+            i -= 2
+        return i
+
+    def _backslashes_ending_at(self, i):
+        count = 0
+        while i - count >= 0 and self.text[i - count] == '\\':
+            count += 1
+        return count
 
 
 def shell_tokenize(text):

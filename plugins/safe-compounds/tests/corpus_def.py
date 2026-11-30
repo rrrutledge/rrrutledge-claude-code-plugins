@@ -31,6 +31,7 @@ CASES = [
     {"id": "comment_only", "tool": "Bash", "command": "# nothing to run", "expect": "ALLOW"},
     {"id": "comment_after_paren_then_untrusted", "tool": "Bash", "command": "(ls -a)# it's\nshutdown /s", "expect": "PROMPT"},
     {"id": "ansi_quote_then_untrusted", "tool": "Bash", "command": "echo $'\\'' & shutdown /s", "expect": "PROMPT"},
+    {"id": "ansi_quote_after_continuation_then_untrusted", "tool": "Bash", "command": "echo $\\\n'\\'' ; shutdown /s ; echo \\'", "expect": "PROMPT"},
     {"id": "hash_in_test_pattern_then_untrusted", "tool": "Bash", "command": "[[ a =~ (#) ]] || shutdown /s", "expect": "PROMPT"},
     {"id": "hash_in_array_subscript_then_untrusted", "tool": "Bash", "command": "BASH_CMDS=([ #]=1); shutdown /s", "expect": "BLOCK"},
 
