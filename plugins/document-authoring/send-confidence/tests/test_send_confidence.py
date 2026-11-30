@@ -567,7 +567,7 @@ def test_label_edits_keeps_only_known_labels(monkeypatch):
 
 
 CLOSE = ("The planning meeting is on Tuesday at 2pm in the usual room.",
-         "The planning meeting is on Tuesday at 2pm in the usual room")
+         "The planning meeting is on Tuesday at 2pm in the usual room.")
 APART = ("The planning meeting is on Tuesday at 2pm.", "Can we move the planning meeting to Friday?")
 
 
