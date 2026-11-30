@@ -173,7 +173,7 @@ def is_within_claude_jobs_dir(path):
     """True if `.claude/jobs` appears as consecutive path segments, anywhere --
     ~/.claude/jobs/<job-id>/tmp/... is the harness's own disposable scratch
     directory for background-agent jobs, the same Claude-owned role as the
-    session `scratchpad` dir already in TRUSTED_SCRIPT_DIRS, just for
+    session `scratchpad` dir is_in_trusted_script_dir trusts, just for
     background jobs rather than the interactive session. Segment-matched
     rather than anchored to expanduser('~') so it still matches regardless of
     whose home directory the job lives under, mirroring the "anywhere" scope
@@ -361,42 +361,81 @@ def read_script_file(filename):
         return None
 
 
-# Generic, organization-agnostic directories whose scripts are trusted: the
-# temp dir and Claude's own authored content. Consumers add their own plugin
-# directories via the "trusted_script_dirs" config key.
-#
-# 'scratchpad' covers the per-session harness scratch directory Claude Code
-# itself assigns (e.g. .../Temp/claude/<project-hash>/<session-id>/scratchpad)
-# -- the same disposable, non-shared role as .tmp/, just outside the repo and
-# under a name this plugin predates.
-TRUSTED_SCRIPT_DIRS = [
-    '.tmp',
-    '.claude',
-    'plugins',
-    'scripts',
-    'scratchpad',
-]
+def claude_temp_dirs():
+    """Claude Code's own area under system temp, which holds the session scratchpad.
+
+    It is claude/ on every platform, and also claude-<uid>/ on macOS and Linux,
+    under the OS temp dir, /tmp, or CLAUDE_CODE_TMPDIR. Each entry pairs the dir
+    with whether to resolve it against the cwd: /tmp is compared unresolved,
+    because Windows Python would otherwise read it as a folder on the current drive.
+    """
+    roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
+    if os.environ.get('CLAUDE_CODE_TMPDIR'):
+        roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
+    names = ['claude']
+    if hasattr(os, 'getuid'):
+        names.append(f'claude-{os.getuid()}')
+    return [(f'{root}/{name}', resolve_cwd) for root, resolve_cwd in roots for name in names]
 
 
-def _path_segments(path):
-    return [seg for seg in path.replace('\\', '/').split('/') if seg]
+def _session_repo_roots():
+    """The repo the session works in: the git root above CLAUDE_CWD and, for a
+    linked worktree, its main checkout too. Falls back to CLAUDE_CWD itself
+    when it is outside any repo."""
+    cwd = os.path.abspath(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    path = cwd
+    while True:
+        dot_git = os.path.join(path, '.git')
+        if os.path.isdir(dot_git):
+            return [path]
+        if os.path.isfile(dot_git):
+            roots = [path]
+            try:
+                with open(dot_git, encoding='utf-8') as f:
+                    gitdir = f.read().strip().removeprefix('gitdir:').strip().replace('\\', '/')
+                main, sep, _ = gitdir.partition('/.git/worktrees/')
+                if sep:
+                    roots.append(main)
+            except OSError:
+                pass
+            return roots
+        parent = os.path.dirname(path)
+        if parent == path:
+            return [cwd]
+        path = parent
+
+
+# Folders whose scripts run without being read, each tied to a fixed place, so
+# a folder that merely shares one of these names (say a scripts/ folder in an
+# unzipped download) gets no trust from its name.
+# Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
+# (which also holds its worktrees), and its plugins/ and scripts/ code.
+REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
 
 
 def is_in_trusted_script_dir(filename):
-    """True if the script lives in a known-safe directory (.tmp, .claude, or a
-    consumer-configured directory). Matches whole path segments, not a raw
-    substring -- a repo whose own name merely ends in e.g. "plugins" (like
-    this plugin's own repo) must not false-match just because that text
-    happens to appear inside the longer directory name."""
+    """True if the script lives in a trusted folder: one of
+    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, ~/.claude (installed
+    plugins and background-job scratch), the harness session scratchpad, or a
+    "trusted_script_dirs" config entry. An absolute config entry is that
+    folder; a relative one is that folder inside the session's repo."""
     from . import config
-    resolved = _abs_against_cwd(filename)
-    path_segs = _path_segments(resolved)
-    dirs = TRUSTED_SCRIPT_DIRS + list(config.get_config().get('trusted_script_dirs', []))
-    for d in dirs:
-        d_segs = _path_segments(d)
-        if not d_segs:
-            continue
-        n = len(d_segs)
-        if any(path_segs[i:i + n] == d_segs for i in range(len(path_segs) - n + 1)):
-            return True
-    return False
+    path = _abs_against_cwd(filename)
+    if path_under(path, os.path.expanduser('~/.claude'), resolve_cwd=False):
+        return True
+    if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
+        path_under(path, base, resolve_cwd=resolve_cwd) for base, resolve_cwd in claude_temp_dirs()
+    ):
+        return True
+    repo_dirs = list(REPO_TRUSTED_SCRIPT_DIRS)
+    for entry in config.get_config().get('trusted_script_dirs', []):
+        entry = os.path.expanduser(entry)
+        if os.path.isabs(entry) or re.match(r'^/[a-zA-Z]/', entry):
+            if path_under(path, entry, resolve_cwd=False):
+                return True
+        else:
+            repo_dirs.append(entry)
+    return any(
+        path_under(path, os.path.join(root, d), resolve_cwd=False)
+        for root in _session_repo_roots() for d in repo_dirs
+    )

@@ -193,7 +193,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `trusted_commands` | Private commands - trusted locally but never synced to the PR |
 | `curl_domains` | Trusted domains for curl (e.g. `atlassian.net`) |
 | `mcp_blanket_servers` | MCP server names to blanket-allow |
-| `trusted_script_dirs` | Directories containing safe scripts |
+| `trusted_script_dirs` | Extra folders whose scripts run unread: an absolute path is that folder, a relative one is that folder inside the session's repo (built-ins and the anchoring rule: `is_in_trusted_script_dir` in `paths.py`) |
 | `learned_sync_exclude` | Learned commands to exclude from PR sync |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to blanket-allow - never matches an inline/dynamic script, which is instead judged fresh each run by the AI content check in `workflow.py` |
 | `trusted_destination_dirs` | Extra dirs `cp`/`mv`/`ln` and the Write/Edit tools may write to outside the repo, beyond the built-in default (`~/Downloads`) |

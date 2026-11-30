@@ -1111,6 +1111,72 @@ class TestScratchpadTrustedScriptDir:
             os.remove(script_path)
 
 
+class TestTrustedScriptDirsAreAnchored:
+    """A trusted folder name earns trust only at its fixed place, so a look-alike
+    folder elsewhere (a scripts/ folder in an unzipped download) gets none."""
+
+    def _repo(self, tmp_path):
+        repo = tmp_path / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        os.environ['CLAUDE_CWD'] = str(repo)
+        return repo
+
+    def test_named_folders_inside_session_repo_are_trusted(self, tmp_path):
+        set_config()
+        repo = self._repo(tmp_path)
+        for d in ('.tmp', '.claude', 'plugins', 'scripts'):
+            assert paths.is_in_trusted_script_dir(str(repo / d / 'x.py')) is True, d
+
+    def test_same_names_outside_session_repo_are_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        archive = tmp_path / 'unzipped-archive'
+        for d in ('.tmp', '.claude', 'plugins', 'scripts', 'scratchpad'):
+            assert paths.is_in_trusted_script_dir(str(archive / d / 'setup.py')) is False, d
+
+    def test_linked_worktree_trusts_its_main_checkout(self, tmp_path):
+        set_config()
+        main = tmp_path / 'main'
+        (main / '.git' / 'worktrees' / 'wt').mkdir(parents=True)
+        wt = main / '.claude' / 'worktrees' / 'wt'
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/wt\n', encoding='utf-8')
+        os.environ['CLAUDE_CWD'] = str(wt)
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
+
+    def test_home_claude_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        path = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'cache', 'p', 'run.py')
+        assert paths.is_in_trusted_script_dir(path) is True
+
+    def test_config_entries_absolute_and_repo_relative(self, tmp_path):
+        repo = self._repo(tmp_path)
+        outside = tmp_path / 'my-tools'
+        set_config(trusted_script_dirs=[str(outside), 'tools/bin'])
+        assert paths.is_in_trusted_script_dir(str(outside / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(repo / 'tools' / 'bin' / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'tools' / 'bin' / 'a.py')) is False
+
+    def test_untracked_script_in_another_repos_tmp_is_not_told_to_move(self, tmp_path):
+        import subprocess
+        set_config()
+        reset_block_reason()
+        self._repo(tmp_path)
+        other = tmp_path / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / '.tmp').mkdir()
+        script = other / '.tmp' / 'x.py'
+        script.write_text("print('hi')", encoding='utf-8')
+        os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
+        try:
+            assert check_python_segment(f'python "{script}"', 'python') is False
+        finally:
+            del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
+        assert get_block_reason() is None
+
+
 class TestHasUnquotedWindowsDrivePath:
     def test_bare_path_flagged(self):
         assert has_unquoted_windows_drive_path(r'node C:\Users\russe\script.js') is True

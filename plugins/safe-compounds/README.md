@@ -92,10 +92,15 @@ blanket-approved, etc.).
   "curl_domains": ["atlassian.net", "mycorp.sharepoint.com"],
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
-  "trusted_script_dirs": ["my-plugins/"],
+  "trusted_script_dirs": ["~/Dev/my-tools", "my-plugins/"],
   "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
 }
 ```
+
+A script in a trusted folder runs without being read.
+Built in, those folders are `.tmp/`, `.claude/`, `plugins/` and `scripts/` inside the session's repo (and a worktree's main checkout), `~/.claude/` (installed plugins and job scratch), and Claude Code's session scratchpad.
+A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
+A folder elsewhere that merely shares one of these names earns no trust, so its scripts go to the AI check.
 
 ### Environment variables
 

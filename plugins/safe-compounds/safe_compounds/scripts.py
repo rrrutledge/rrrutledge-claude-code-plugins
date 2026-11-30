@@ -18,7 +18,9 @@ import re
 
 from . import ai, config
 from .log import log_debug
-from .paths import is_in_trusted_script_dir, is_untracked_in_git_repo, read_script_file, resolve_against_cwd
+from .paths import (
+    is_in_trusted_script_dir, is_untracked_in_git_repo, is_within_any_tmp_dir, read_script_file, resolve_against_cwd,
+)
 from .shell import ASSIGNMENT_ONLY, has_unquoted_windows_drive_path, shell_tokenize
 from .trust import get_trusted
 
@@ -58,6 +60,13 @@ def _record_untracked_script_block(filename):
         '(e.g. .tmp/<name>.py) and run it from there. If it is real project code, commit it '
         'first and rerun.'
     )
+
+
+def _is_misplaced_helper(filename):
+    """An untracked script in a repo, outside any .tmp/ folder. A script in
+    another repo's .tmp/ is already where helpers belong, so it is read by the
+    AI check instead of being told to move to .tmp/."""
+    return is_untracked_in_git_repo(filename) and not is_within_any_tmp_dir(filename)
 
 
 def _record_missing_script(filename, language):
@@ -249,7 +258,7 @@ def _check_segment(seg, command, language, inline_flag):
         if content is None:
             _record_missing_script(filename, language)
             return False
-        if is_untracked_in_git_repo(filename):
+        if _is_misplaced_helper(filename):
             _record_untracked_script_block(filename)
             return False
         verdict, reason = ask_ai_about_script(content, language, command_line=seg)
@@ -287,7 +296,7 @@ def check_direct_script_segment(seg, language):
     if content is None:
         _record_missing_script(filename, language)
         return False
-    if is_untracked_in_git_repo(filename):
+    if _is_misplaced_helper(filename):
         _record_untracked_script_block(filename)
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)
