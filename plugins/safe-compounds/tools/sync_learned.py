@@ -24,6 +24,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from safe_compounds.archives import CHECKERS  # noqa: E402
+from safe_compounds.cloud import cloud_tool_name  # noqa: E402
 
 REPO = "rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
@@ -131,8 +132,10 @@ def main():
     exclude = share_exclusions()
     plan = {}  # learned-key -> [values]
     if learned.get("commands"):
-        # A command with its own checker is judged per call, so its bare name stays out of the source.
-        vals = [v for v in learned["commands"] if v not in exclude and v not in CHECKERS]
+        # A command with its own checker or cloud.py spec is judged per call, so its bare name
+        # stays out of the source.
+        vals = [v for v in learned["commands"]
+                if v not in exclude and v not in CHECKERS and not cloud_tool_name(v)]
         if vals:
             plan["commands"] = vals
     for key, vals in (learned.get("subcommands") or {}).items():

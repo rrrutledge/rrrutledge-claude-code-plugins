@@ -48,8 +48,8 @@ from safe_compounds.writes import decide_write_edit  # noqa: E402
 POWERSHELL_TOOL_REASON = (
     'BLOCKED: PowerShell tool is disabled per global CLAUDE.md rule '
     '("Always use Bash tool, never PowerShell tool"). Re-issue this command using the Bash tool. '
-    'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. If PowerShell '
-    'is genuinely required, invoke it from Bash via `powershell -NoProfile -Command "..."`.'
+    'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. '
+    'Running pwsh or powershell from Bash is blocked too.'
 )
 
 
@@ -92,6 +92,7 @@ def handle_bash(command):
 
     trusted = get_trusted()
     paths.extract_pending_worktree_paths(non_empty)
+    paths.record_assigned_vars(non_empty)
 
     if not all(is_segment_trusted(seg, trusted) for seg in non_empty):
         block = scripts.get_block_reason()
