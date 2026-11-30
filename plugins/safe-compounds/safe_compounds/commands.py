@@ -14,7 +14,7 @@ from .paths import (
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir, read_script_file,
 )
-from .shell import ASSIGNMENT_ONLY, get_subcommands, shell_tokenize
+from .shell import ASSIGNMENT_ONLY, get_subcommands, set_variables_may_change, shell_tokenize
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -731,6 +731,9 @@ def is_cmd_file_safe(filepath, trusted):
     if content is None:
         return False
     batch_trusted = trusted | {ASSIGNMENT_ONLY}
+    # A `set` line can set PYTHONPATH or NODE_OPTIONS for a python or node line after it.
+    if re.search(r'^\s*@?\s*(set|cd|chdir|pushd|popd)\b', content, re.IGNORECASE | re.MULTILINE):
+        set_variables_may_change(True)
     for raw in content.splitlines():
         line = raw.strip()
         if not line:

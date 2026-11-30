@@ -102,7 +102,7 @@ _PYTHON_X_OPTIONS = {
 # `python -i` is left out: it reads code from stdin after the script ends.
 _INTERPRETER_OPTIONS = {
     'python': {
-        'no_code': {'--version', '-V', '-VV', '--help', '-h', '-?', '--help-all'},
+        'no_code': {'--version', '-V', '-VV', '--help', '-h', '--help-all'},
         'inline': {'-c'},
         'module': {'-m'},
         'flag': {'-u', '-B', '-E', '-s', '-S', '-I', '-O', '-OO', '-q', '-b', '-bb', '-d', '-P', '-R'},
@@ -130,32 +130,51 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# pytest options that load code from outside the repo's own tests.
-_PYTEST_CODE_OPTIONS = {'-c', '--rootdir', '--confcutdir', '--pyargs', '-o', '--override-ini', '--config-file'}
+# pytest options that only pick tests, shape terminal output, or stop early.
+# Any other option prompts: some load code, and some write or delete files
+# (--basetemp, --junitxml) or upload results (--pastebin).
+_PYTEST_FLAGS = {
+    '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
+    '--last-failed', '--failed-first', '--exitfirst', '--showlocals', '--quiet', '--verbose',
+    '--no-header', '--no-summary', '--disable-warnings', '--strict-markers', '--capture=no',
+}
+_PYTEST_VALUED = {
+    '-k': None, '-m': None, '--tb': None, '--maxfail': None, '--durations': None, '--color': None,
+    '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
+    '-W': lambda v: '.' not in v,
+}
 
 
 def command_words(segment):
-    """bash_words for a command, or None when unsure or when it starts with a
-    `NAME=value` word, which can change the code an interpreter loads."""
+    """bash_words for a command, or None when unsure, when it starts with a
+    `NAME=value` word, or when another segment can set variables: either can
+    change the code an interpreter loads."""
     words = bash_words(segment)
-    if words and re.match(r'[A-Za-z_]\w*=', words[0]):
+    if variables_may_change() or (words and re.match(r'[A-Za-z_]\w*=', words[0])):
         return None
     return words
 
 
 def _pytest_stays_in_repo(args):
-    """True when `python -m pytest args` runs only committed tests under CWD and
-    loads no plugin or config from elsewhere (`-p no:name` only disables one).
-    A .tmp/ or untracked test path gets no file check here, so it doesn't pass."""
-    for i, arg in enumerate(args):
+    """True when `python -m pytest args` uses only the options above and names
+    only test paths under CWD that are outside .tmp/ and tracked by git.
+    A test path gets no file check here, so a scratch or untracked one doesn't pass."""
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
         if arg.startswith('-'):
-            name = arg.split('=', 1)[0]
-            if name == '-p' and i + 1 < len(args) and args[i + 1].startswith('no:'):
+            name, has_value, value = arg.partition('=')
+            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+', arg):
                 continue
-            if name in _PYTEST_CODE_OPTIONS or (name.startswith('-p') and not name.startswith('--')):
+            if name not in _PYTEST_VALUED or (not has_value and i >= len(args)):
                 return False
-            continue
-        if args[i - 1:i] == ['-p']:
+            if not has_value:
+                value = args[i]
+                i += 1
+            check = _PYTEST_VALUED[name]
+            if check and not check(value):
+                return False
             continue
         target = arg.split('::', 1)[0]
         path = local_script_path(target)
@@ -183,7 +202,7 @@ def classify_interpreter_call(segment, command):
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
     words = command_words(segment)
-    if variables_may_change() or not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
     syntax_only = False
     test_runner = False
@@ -379,7 +398,7 @@ def check_python_segment(seg, command):
 def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
     words = command_words(seg)
-    if variables_may_change() or not words:
+    if not words:
         return False
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)

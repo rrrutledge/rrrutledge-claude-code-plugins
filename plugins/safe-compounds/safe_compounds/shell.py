@@ -111,8 +111,29 @@ _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # for the segments after them.
 VARIABLE_SETTERS = frozenset({
     ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
-    'readonly', 'set', 'eval', 'mapfile', 'readarray', 'printf', 'cd', 'pushd', 'popd',
+    'readonly', 'eval', 'mapfile', 'readarray', 'cd', 'pushd', 'popd',
 })
+
+# Words that can come before a command in a segment without being the command.
+_COMMAND_PREFIXES = frozenset({
+    'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!', 'command', 'builtin', 'time',
+})
+
+
+def sets_variables(segment):
+    """True when `segment` can set or clear a variable, or change the folder,
+    for the segments after it."""
+    words = segment.split()
+    while words and words[0] in _COMMAND_PREFIXES:
+        words = words[1:]
+    if not words:
+        return False
+    word = first_word(' '.join(words))
+    if word == 'printf':
+        return '-v' in words
+    if word == 'set':
+        return '-a' in words or 'allexport' in words
+    return word in VARIABLE_SETTERS
 
 # Set per hook run: True when another segment of the command can change a
 # variable, so this process's environment may not be the one bash runs with.
@@ -167,6 +188,9 @@ def bash_words(segment):
             if i + 1 >= n:
                 return None
             following = segment[i + 1]
+            if following == '\n':
+                i += 2  # a line continuation: bash drops both characters
+                continue
             if quote == '"' and following not in _DOUBLE_QUOTE_ESCAPES:
                 current.append(c)
                 i += 1

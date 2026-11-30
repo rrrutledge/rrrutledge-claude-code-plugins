@@ -118,8 +118,8 @@ Some commands are approved based on their *arguments*, not just their name:
   A SAFE verdict is remembered per exact URL plus the body with its numbers masked, in the learned store on this machine only (see "Learned → source promotion").
 - **`python`, `node`** (`scripts.py`) - approved only when the hook has checked the code that runs, or the call runs none.
   The call is read as bash reads it (`bash_words`: quotes, `~`, `$VAR`; `%VAR%` and single-quoted text stay literal), so the trusted-folder check and the AI read the file that actually runs.
-  When another segment of the same command can change a variable or the folder (an assignment, `export`, `source`, `cd`, and the rest of `VARIABLE_SETTERS`), the call prompts, since that segment could also set `NODE_OPTIONS` or `PYTHONPATH`.
-  Help, version, and `node --check` run no code; a script file goes through the trusted-folder, untracked, and AI checks; `python -m pytest` with only committed in-repo test paths outside `.tmp/` and no plugin or config options, and `node --test`, run the repo's own tests; `python -m pip` gets the `pip` check.
+  When another segment of the same command can change a variable or the folder (an assignment, `export`, `source`, `cd`, and the rest of `sets_variables`), the call prompts, since that segment could also set `NODE_OPTIONS` or `PYTHONPATH`.
+  Help, version, and `node --check` run no code; a script file goes through the trusted-folder, untracked, and AI checks; `python -m pytest` with only the options in `_PYTEST_FLAGS` / `_PYTEST_VALUED` and only committed in-repo test paths outside `.tmp/`, and `node --test`, run the repo's own tests; `python -m pip` gets the `pip` check.
   Everything else prompts: code piped in on stdin, any other `-m` module, an option or option value the tables in `scripts.py` don't allow, a script under `node_modules/.bin`, and on Windows a `/tmp`-style path the hook can't map to the folder Git Bash uses.
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),

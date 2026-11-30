@@ -1358,6 +1358,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -X presite=evilmod .tmp/x.py',
         'python ~-/x.py',
         'python .tmp/*.py',
+        'python -m pytest --basetemp=/c/Users/x/Documents',
+        'python -m pytest --junitxml=/c/Users/x/out.xml',
+        'python -m pytest --pastebin=all',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1388,6 +1391,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted('python ~/x.py', set()) is False
         assert is_segment_trusted('node --test', set()) is False
         assert is_segment_trusted('.tmp/x.py', set()) is False
+
+    @pytest.mark.parametrize('seg, sets', [
+        ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
+        ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
+    ])
+    def test_sets_variables(self, seg, sets):
+        from safe_compounds.shell import sets_variables
+        assert sets_variables(seg) is sets
+
+    def test_cmd_file_set_line_makes_later_python_prompt(self, cwd, monkeypatch):
+        from safe_compounds import commands, shell
+        monkeypatch.setattr(shell, '_variables_may_change', False)
+        (cwd / "run.cmd").write_text("set PYTHONPATH=.tmp\npython .tmp/x.py\n", encoding="utf-8")
+        assert commands.is_cmd_file_safe(str(cwd / "run.cmd"), {'python'}) is False
 
     def test_bare_node_name_prompts_without_missing_block(self, cwd):
         (cwd / "server.js").write_text("console.log(1)", encoding="utf-8")
@@ -1427,6 +1445,9 @@ class TestBashWords(object):
 
     def test_escapes(self):
         assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
+
+    def test_line_continuation_disappears(self):
+        assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
 
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
