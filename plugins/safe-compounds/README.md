@@ -68,8 +68,9 @@ For each tool call the hook produces one of:
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and is judged by its contents.
-  A wrapper (`env`, `exec`, `timeout`, `xargs`, ...) runs the program in its arguments without that check, and a writable folder already on PATH is an accepted risk; the `approve.py` docstrings give the reasons.
+  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
+  A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
+  Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
@@ -129,7 +130,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Learned commands kept out of the shared PR |
-| `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve; an inline script never matches and is judged by the AI each run |
+| `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 
 ### Environment variables
 
@@ -171,8 +172,8 @@ in `learned_sync_exclude`. Put internal tool names in config, not the shared PR.
 
 ## Adding a safe command
 
-When a command prompted and you believe it is safe, apply the test in Philosophy first: an operation that is read-only or surely reversible belongs in the allowlist, and one that is neither, or unknowable, stays a prompt.
-Then put it where its form belongs:
+When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its looking-only standard for cloud and database CLIs.
+One that passes goes where its form belongs:
 
 | Case | Where to add |
 |------|-------------|
@@ -185,7 +186,7 @@ Then put it where its form belongs:
 | `curl` to a new domain | `curl_domains` in your config |
 | Private or company command, kept out of the public repo | `trusted_commands` in your config |
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
-| `cp`/`mv`/`ln`, `unzip -n`, or a new Write/Edit file in a folder outside the repo | `trusted_destination_dirs` in your config |
+| A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
 
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
