@@ -42,13 +42,14 @@
 //                 newest-first)
 // Show one:      node gmail.js --show=<message-id>
 //                (<message-id> is the RFC822 Message-ID header, e.g. <abc@mail.gmail.com>; looked up
-//                 across every label, Spam and Trash included, so it shows a message wherever it's filed;
+//                 across All Mail, so it shows whether the message is still in the inbox or archived,
+//                 then in Spam and Trash when All Mail has no match;
 //                 an "Attachments:" header line names each file attachment when it carries any)
 // Auth headers:  node gmail.js --auth=<message-id>
 //                (emits a JSON object with the message's envelope-authentication headers as Gmail
 //                 stamped them - the raw Authentication-Results value(s) and any Received-SPF value(s),
 //                 plus the From. This is the SPF/DKIM/DMARC provenance the spoofable From: line can't
-//                 give; the drainer's security screen reads it per item. Looked up like --show.)
+//                 give; the drainer's security screen reads it per item. Looked up in All Mail like --show.)
 // Show one (IMAP):  node gmail.js --show-imap=<uid>
 //                (same text output as --show, fetched over IMAP by the message's INBOX UID - the `uid`
 //                 field --list-inbox-imap returns for each item - with a Google App Password instead of
@@ -64,8 +65,8 @@
 //                 Read-only; the drainer's acknowledgement sweep reads it.)
 // List drafts:   node gmail.js --list-drafts [--top=30]
 // Save attachments: node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]
-//                (downloads every attachment on a message to <dir> (default: cwd); looked up like
-//                 --show; --name keeps only attachments whose filename contains the substring
+//                (downloads every attachment on a message to <dir> (default: cwd); looked up in All Mail
+//                 like --show; --name keeps only attachments whose filename contains the substring
 //                 (case-insensitive). Prints each saved path + size. Attachments with no filename are named
 //                 "attachment-N".)
 // Save attachments (IMAP): node gmail.js --save-attachments-imap=<uid> [--out-dir=<dir>] [--name=<substring>]
@@ -74,7 +75,7 @@
 //                 drainer's capture saves each item's attachments this way.)
 // Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote]
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
-//                 thread; prints a draft-id for --send-draft. <id> is looked up like --show, then the
+//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail, then the
 //                 reply threads off the NEWEST non-draft, non-emoji-reaction message in that message's
 //                 thread (it prints which one: subject, sender, send time), so a stale id from a filtered
 //                 search is corrected; --exact-message threads off the given id as-is. A reply to the
@@ -264,10 +265,11 @@ async function account() {
   return _account;
 }
 
-// Resolve an RFC822 Message-ID header to Gmail's internal message id (or null). Searches every label,
-// Spam and Trash included, so it finds a message wherever a filter or Gmail's spam check filed it.
-async function findMessageId(messageId) {
-  const q = `in:anywhere rfc822msgid:${stripId(messageId)}`;
+// Resolve an RFC822 Message-ID header to Gmail's internal message id (or null). Searches All Mail (every
+// label except Spam/Trash), so it finds a message whether it's in the inbox, archived, or sent; a `scope`
+// of 'in:anywhere' widens it to Spam and Trash.
+async function findMessageId(messageId, scope = '') {
+  const q = `${scope} rfc822msgid:${stripId(messageId)}`.trim();
   const r = await gmail.users.messages.list({ userId: USER_ID, q, maxResults: 5 });
   const msgs = r.data.messages || [];
   return msgs.length ? msgs[0].id : null;
@@ -587,7 +589,9 @@ async function readSentSince(day) {
 }
 
 async function show() {
-  const gid = await findMessageId(args.show);
+  // A message only in Spam or Trash (a sign-in code Gmail filed as spam) is shown too; All Mail goes first
+  // so a live copy wins over a discarded duplicate.
+  const gid = await findMessageId(args.show) || await findMessageId(args.show, 'in:anywhere');
   if (!gid) { console.log('Message not found.'); return; }
   const { parsed } = await getParsed(gid);
   console.log(renderShow(parsed));
