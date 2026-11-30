@@ -2,8 +2,9 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+from .shell import first_word
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -46,6 +47,25 @@ def is_segment_trusted(seg, trusted):
 
     word = first_word(seg)
 
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
+
+    # Ahead of every name-trust path below, so a learned or configured name is
+    # judged by the tool's subcommand rules, behind a shell keyword too.
+    if word in SHELL_BODY_KEYWORDS:
+        body = seg[len(word):].strip()
+        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+            return is_segment_trusted(body, trusted)
+    cloud_tool = cloud_tool_name(word)
+    if cloud_tool:
+        return commands.check_subcommand_tool(cloud_tool, seg)
+    wrapped = check_wrapped_cloud_tool(seg)
+    if wrapped is not None:
+        return wrapped
+
     if word == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
@@ -75,11 +95,6 @@ def is_segment_trusted(seg, trusted):
         # and nothing here validates that inner command's arguments, so it
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
-        return False
-    if word.lower().endswith(('.cmd', '.bat')):
-        # A batch file can hide what it runs behind & chains, %-expansion and
-        # call, so it always goes to a manual prompt. A scratch one Claude
-        # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
     if check_shell_keyword(word, seg, trusted):
