@@ -3,6 +3,7 @@
 ## Why
 
 Auto-send is the end goal, so a draft that reaches the auto-send bar stays there when the model updates.
+Among drafts Russell sends himself, going out totally unchanged is the biggest aim.
 Drafts below the bar may score worse under a new model that is better overall.
 A ship gate that compares only average log loss lets a model with a better average drop a draft below the auto-send bar, so the gate gets a second check.
 A weekly research pass will find new attributes to measure.
@@ -16,11 +17,21 @@ Reactions auto-send today, and written drafts are scored against the same bar.
 The model's fit, the back-test, the weekly report, and the research pass all sort outcomes the same way.
 
 - **Good outcomes count together.**
-  The draft went out unchanged or near as-is, with at most 5% of its characters changed and any emoji intact.
+  The draft went out unchanged, or with [cosmetic changes](#material-or-cosmetic-changes) only.
+  Until [step E](#build-order) lands, a changed draft is good when at most 5% of its characters changed and any emoji is intact.
 - **Misses count against the model.**
-  Russell edited the draft further, discarded it for its wording, sent it back with feedback, or undid its auto-send.
+  Russell made a material change, discarded the draft for its wording, sent it back with feedback, or undid its auto-send.
 - **Kept drafts can earn back-test protection.**
   A draft is kept when it has a good outcome, or it is an auto-sent reaction Russell left in place.
+
+### Material or cosmetic changes
+
+A change is material when it alters what the message says or asks, and cosmetic when the message says and asks the same thing.
+A changed reaction emoji is material.
+
+For each written draft that went out changed, a small AI call compares the draft with the sent copy and labels every change.
+The labels are recorded with the outcome, including outcomes settled by the outcome sweep, which matches pending drafts to sent messages.
+Past changed drafts are judged once from their saved sent copies.
 
 ### Reaction fix
 
@@ -79,5 +90,7 @@ The steps, in build order:
   The [weekly report](#weekly-report) additions go in the run record first, then in the report in `personal-ai-pod`.
 - **D. Add the weekly research pass.**
   The gathering goes in the report script and the walk-through step in the State of the Pod session's prompt, both in `personal-ai-pod`.
+- **E. Judge changes as material or cosmetic.**
+  It builds on B, and the [judgment](#material-or-cosmetic-changes) takes over the sorting of changed drafts.
 
 A and B land before the refit on the night of Wednesday 2026-12-02, so that refit is back-tested as well as checked on log loss.
