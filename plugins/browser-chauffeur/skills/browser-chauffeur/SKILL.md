@@ -32,7 +32,7 @@ You are operating the browser on the user's behalf. You are the chauffeur - you 
 
 ## How it works
 
-Every task uses the same flow: ensure a persistent Edge or Chrome browser is running with CDP enabled, validate that the target page loads, write or run a Node.js script that connects through `connectBrowser(cdpPort)` (**Resilient Connection**), watch the output, and recover autonomously if anything fails.
+Every task uses the same flow: ensure a CDP-enabled Edge or Chrome browser is running (the persistent one, or an isolated one per Phase 0), validate that the target page loads, write or run a Node.js script that connects through `connectBrowser(cdpPort)` (**Resilient Connection**), watch the output, and recover autonomously if anything fails.
 The persistent browser keeps its profile across tasks, so logins and sessions survive - the user signs in once, and all subsequent tasks reuse those sessions.
 
 ## Two usage modes
@@ -96,9 +96,9 @@ A skill whose own contract is stage-only keeps its run at the staged state.
 ### The help-channel
 
 On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab.
-The user acts directly in the persistent browser.
+The user acts directly in the chauffeur browser window.
 When they confirm, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
-If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
+If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the open tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
 The orchestrator's final report lists a page as not read for one reason: the subagent's `DONE` named a cause no one can fix.
@@ -163,39 +163,41 @@ Adjust the path to wherever your skill is mounted.
 
 **Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess. Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session. So a tab is reclaimed precisely when its session ends, with nothing to set up. This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself. Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
 
-**Take an isolated browser instead when the shared one would cost the task more than its logins save.**
-`chauffeur.py --isolated` launches a browser that only this session drives, on its own port (9300-9399) and a new, empty profile, so no other session's tab can stall its connects.
-Choose it when any of these holds:
-
-- **The user signs in for this task anyway** - the site isn't signed in on the persistent profile, or it signs out between tasks, so the persistent profile's logins buy nothing.
-- **The site's session is time-limited** - a bank, a checkout, a payment, a government portal that signs out when idle, where a connect stall of a few minutes fails the task.
-- **The persistent browser keeps stalling** - `connectOverCDP` times out on tabs another session owns (**Resilient Connection**), and the task can't wait for those owners to answer.
-
-Stay on the persistent browser when the task relies on a login it already holds (Outlook, Teams, Trello, Google), or when a sign-in should survive for later tasks.
-
-```bash
-python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --isolated --url <target-url>
-```
-
-- Running it again in the same session reuses that session's isolated browser and prints the same port.
-- Every tab in it is this session's, the launch page included, so `findTab` finds any of them; use the printed `PORT` everywhere the persistent port would go.
-- A subagent shares its orchestrator's `CLAUDE_PID`, so it drives the orchestrator's isolated browser; a separately launched session gets its own.
-- The profile is not signed in to the Windows Microsoft account and has no saved passwords, so the user types each sign-in in that window.
-- The profile has granted no site permissions yet, so a site may raise a browser permission prompt the persistent profile answered long ago.
-  That prompt sits in the browser's own chrome, where CDP can neither read nor screenshot it, and a page screenshot can time out while it is open.
-  When a screenshot or read times out on a page that otherwise loaded, ask the user to answer the prompt in that window, per **User Intervention**.
-- **Close it when the task ends** - once the user no longer needs a staged tab - with `chauffeur.py --close-isolated`, which closes the browser and deletes its profile.
-  The profile holds the session cookies the user signed in with, so close it promptly rather than leaving it for later.
-  When a session ends without closing it, the next `chauffeur.py` run by any session closes it and deletes the profile.
-
-**Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`. The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the browser stays running and the profile persists.
+**Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`. The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the persistent browser stays running and its profile persists.
 
 If the script reports "Reusing existing browser," CDP is already responding - skip the wait. If it launched a fresh browser, wait 3–5s then verify:
 ```bash
 curl -s http://localhost:<port>/json/version
 ```
 
-**Known quirk - Edge sync dialog:** On the persistent profile, the "We are now syncing your browsing data" dialog on first launch is rendered in Edge's browser chrome layer, outside the page DOM. Playwright cannot see or dismiss it. It does **not** block script execution - scripts can interact with page elements behind it. Do not waste time trying to close it. This only appears once since the profile persists.
+**Take an isolated browser instead when the shared one would cost the task more than its logins save.**
+`chauffeur.py --isolated` launches a browser that only this session drives, on its own port and a new, empty profile, so no other session's tab can stall its connects.
+Choose it when any of these holds:
+
+- **The user signs in for this task anyway** - the site isn't signed in on the persistent profile, or it signs out between tasks, so the persistent profile's logins buy nothing.
+- **The site's session is time-limited** - it signs out when idle or after a fixed window, so a connect stall of a few minutes fails the task.
+- **The persistent browser keeps stalling** - `connectOverCDP` times out on tabs another session owns (**Resilient Connection**), and the task can't wait for those owners to answer.
+
+Stay on the persistent browser when the task relies on a login it already holds, or when a sign-in should survive for later tasks.
+
+```bash
+python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --isolated --url <target-url>
+```
+
+- **Use the printed port** - pass the printed `PORT` everywhere the persistent port would go.
+- **Subagents share the orchestrator's browser** - a subagent has its orchestrator's `CLAUDE_PID`, so it drives the orchestrator's isolated browser; a separately launched session gets its own.
+- **The user signs in by hand** - the profile is not signed in to the Windows Microsoft account and has no saved passwords, so the user types each sign-in in that window.
+- **Site permission prompts can appear** - the profile has granted no site permissions yet, so a site may raise a browser permission prompt the persistent profile answered long ago.
+  That prompt sits in the browser's own chrome, where CDP can neither read nor screenshot it, and a page screenshot can time out while it is open.
+  When a screenshot or read times out on a page that otherwise loaded, ask the user to answer the prompt in that window, per **User Intervention**.
+- **Close it when the task ends** - once the user no longer needs a staged tab - with `chauffeur.py --close-isolated`, which closes the browser and deletes its profile.
+  The profile holds the session cookies the user signed in with, so close it promptly.
+
+**Known quirk - Edge sync dialog:** On the persistent profile, the "We are now syncing your browsing data" dialog on first launch is rendered in Edge's browser chrome layer, outside the page DOM.
+Playwright cannot see or dismiss it.
+It does **not** block script execution - scripts can interact with page elements behind it.
+Do not waste time trying to close it.
+This only appears once since the profile persists.
 
 **Known quirk - Edge welcome popup window:** On the very first launch, Edge may spawn a small "welcome" popup as a separate browser window. This appears as a separate CDP context and may sort before the main maximized window in `browser.contexts()`. The templates handle this by selecting the context that already has a real `http`/`https` page, falling back to `contexts()[0]`. This only happens once per profile.
 
@@ -224,7 +226,7 @@ Text matching, DOM selectors, and URL heuristics can't reliably tell a login wal
 1. **Read the screenshot** with the Read tool.
 2. **Decide visually**:
    - **Logged in** - app shell visible, real content, no login form or sign-up wall → record the CDP port and proceed with the next script.
-   - **Not logged in** - no account is signed in: a login form is visible, a wall like "Sign up to see this board" / "Sign in to access X", or the `FINAL_URL` is on an auth provider (e.g. `*.okta.com`, `login.microsoftonline.com`, `accounts.google.com`, `id.atlassian.com`) → ask the user to sign in, per **User Intervention**. The page is left open. Re-run `snapshot-target.js` once they confirm. Once they sign in, the persistent profile preserves the session for all future tasks.
+   - **Not logged in** - no account is signed in: a login form is visible, a wall like "Sign up to see this board" / "Sign in to access X", or the `FINAL_URL` is on an auth provider (e.g. `*.okta.com`, `login.microsoftonline.com`, `accounts.google.com`, `id.atlassian.com`) → ask the user to sign in, per **User Intervention**. The page is left open. Re-run `snapshot-target.js` once they confirm. On the persistent profile, the sign-in carries over to future tasks.
    - **Wrong account** - signed in, but as a different account than the task needs, or an access-denied page ("You need access", "Request access") that names the account it saw → switch accounts per **Wrong account - switch it yourself**, and re-run `snapshot-target.js` once on the right one.
    - **Ambiguous** (loading spinner, blank page) - re-run `snapshot-target.js` once more; if still ambiguous, ask the user to confirm, per **User Intervention**.
 
@@ -282,8 +284,7 @@ For `CLOSED` and `YOURS`, follow the step printed with it; the other two need yo
 - **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
 
 Escalate per **User Intervention** too when the owner replies that it can't close the tab, sends no reply within 10 minutes, or the retry still times out.
-A task on a time-limited site moves to an isolated browser (Phase 0, **Take an isolated browser**) rather than wait on another session's tab.
-In an isolated browser every tab is yours, so each verdict there is `YOURS` or `CLOSED`.
+When the task can't wait for the owners, take an isolated browser (Phase 0, **Take an isolated browser**).
 
 **If the error names no hung tab:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
 If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, so the user decides whether to close tabs or reset.
@@ -306,7 +307,7 @@ Before touching anything:
    const { findTab, openTab } = require('browser-chauffeur-helpers'); // resolve via the try/catch pattern in Prerequisite Check / templates/script-template.js
 
    // Reuse YOUR OWN session's tab by URL - findTab returns only a tab this
-   // session opened, and marks it active so a tab you keep returning to isn't
+   // session owns, and marks it active so a tab you keep returning to isn't
    // reaped as idle. A tab another session (or the user) opened is never
    // returned, so you can't grab and clobber someone else's work.
    let myTab = await findTab(context, p => p.url().includes('example.com/my-section'));
@@ -325,7 +326,7 @@ Before touching anything:
    Targeting by index is unreliable, and a bare `context.pages().find(...)` would hand you whichever session's tab matched first, so you could navigate another session's tab out from under it.
    **Get a tab with `openTab(context, url)` for a fresh one you own, or `findTab(context, predicate)` to reuse one you already own.**
    `openTab` bundles registration so the tab is tracked and reclaimable (see **Resilient Connection**) and navigates for you; a tab created any other way (`context.newPage()`, a fresh page you `goto()` yourself) is unregistered, escapes the orphan sweep, and lingers until the TTL/count backstop reaps it or the browser crashes under the accumulated count.
-   `findTab` is owner-scoped so it can only ever return your own tab.
+   `findTab` returns only a tab this session owns: one it opened, or any tab in an isolated browser it launched (Phase 0, **Take an isolated browser**).
    Save the page object reference and reuse it throughout the script.
 
    **Tabs a click spawns are owned automatically.**

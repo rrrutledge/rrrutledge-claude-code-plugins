@@ -100,6 +100,8 @@ ISOLATED_ARGS = ("--disable-sync",)
 # How long a profile delete retries while Edge lets go of its files: briefly on
 # the reap every run does, longer when a session closes its own browser.
 REAP_WAIT_SECONDS = 2
+# Edge has held them for minutes after its CDP went down; past this wait the
+# reap on a later run finishes the delete.
 CLOSE_WAIT_SECONDS = 30
 
 # Backstop tab hygiene. The primary cleanup is the owner reap - a tab is closed
@@ -533,33 +535,6 @@ def save_state(pid: int, port: int, profile_dir: str) -> None:
         json.dump({"pid": pid, "port": port, "profile_dir": profile_dir}, f)
 
 
-def close_isolated_tab(only: str, port: int, iso: dict, owner: int) -> int:
-    """--close-tab on an isolated browser: every tab there is its launcher's."""
-    if iso.get("ownerPid") != owner:
-        print(f"The isolated browser on port {port} belongs to another session - tab {only} left open.")
-        return 1
-    try:
-        targets = json.loads(urlopen(f"http://localhost:{port}/json", timeout=5).read())
-    except (URLError, OSError, json.JSONDecodeError):
-        print(f"The isolated browser on port {port} did not answer.")
-        return 1
-    pages = [t["id"] for t in targets if t.get("type") == "page" and "id" in t]
-    if only not in pages:
-        print(f"Tab {only} is already closed.")
-        return 0
-    if len(pages) <= 1:
-        print(f"Tab {only} is the browser's last page - left open. "
-              f"Close the whole browser with --close-isolated when the task is done.")
-        return 1
-    try:
-        urlopen(f"http://localhost:{port}/json/close/{only}", timeout=5).read()
-    except (URLError, OSError):
-        print(f"Tab {only} stayed open (the close failed).")
-        return 1
-    print(f"Closed tab {only}.")
-    return 0
-
-
 def close_owned_tabs(only: str | None = None, port: int | None = None) -> int:
     """Close every tab owned by the current session - level-1 self-cleanup.
 
@@ -581,15 +556,18 @@ def close_owned_tabs(only: str | None = None, port: int | None = None) -> int:
         print("No CLAUDE_PID set (not running under a Claude session) - nothing owned to close.")
         return 0 if only is None else 1
 
+    # --close-tab --port <isolated port>: every tab there is its launcher's.
     iso = isolated_state(port) if port is not None and only is not None else None
     if iso is not None:
-        return close_isolated_tab(only, port, iso, owner)
-
-    state = load_state()
-    if not state or not is_cdp_alive(state["port"]):
-        print("No live browser - nothing to close.")
-        return 0 if only is None else 1
-    port = state["port"]
+        if not owns_isolated(iso, owner):
+            print(f"The isolated browser on port {port} belongs to another session - tab {only} left open.")
+            return 1
+    else:
+        state = load_state()
+        if not state or not is_cdp_alive(state["port"]):
+            print("No live browser - nothing to close.")
+            return 0 if only is None else 1
+        port = state["port"]
 
     try:
         resp = urlopen(f"http://localhost:{port}/json", timeout=5)
@@ -602,7 +580,8 @@ def close_owned_tabs(only: str | None = None, port: int | None = None) -> int:
 
     closed = 0
     matched = False
-    for rec in read_tabs():
+    records = [record_for(tid, owner) for tid in live] if iso is not None else read_tabs()
+    for rec in records:
         if rec.owner_pid != owner:
             continue  # another session's tab, or one nobody claimed
         if only is not None and rec.target_id != only:
@@ -631,6 +610,9 @@ def close_owned_tabs(only: str | None = None, port: int | None = None) -> int:
             return 1
         if not closed:
             print(f"Tab {only} stayed open (the browser's last page, or the close failed).")
+            if iso is not None:
+                print("In an isolated browser, close the whole browser with --close-isolated, "
+                      "then launch a new one with --isolated.")
             return 1
     print(f"Closed {closed} tab(s) owned by this session.")
     return 0
@@ -709,10 +691,9 @@ def hung_tab_owners(target_ids: list[str], port: int | None = None) -> int:
 
     if iso is None:
         owners = {r.target_id: r.owner_pid for r in read_tabs() if r.owner_pid is not None}
-        close_cmd = f'python "{CHAUFFEUR_PY}" --close-tab'
     else:
         owners = {tid: iso.get("ownerPid") for tid in targets}
-        close_cmd = f'python "{CHAUFFEUR_PY}" --port {port} --close-tab'
+    close_cmd = f'python "{CHAUFFEUR_PY}" --port {port} --close-tab'
     me = _resolve_owner_pid()
     asker = claude_session(me) if me is not None else None
     reported = set()
@@ -744,9 +725,10 @@ def hung_tab_owners(target_ids: list[str], port: int | None = None) -> int:
         print(f"  session: {session['name']} ({session.get('kind', 'unknown')}, "
               f"started {started(session)})")
         print("  message:")
+        blocks = (f"connects to your isolated browser on port {port}" if iso is not None
+                  else "every Claude session's browser connect on this machine")
         print(f"    Your browser-chauffeur tab {label} is not responding, and it blocks "
-              f"every Claude session's browser connect on this machine. Please close it "
-              f"by running:")
+              f"{blocks}. Please close it by running:")
         print(f"      {close_cmd} {tid}")
         print(f"    and reply to {reply_to} once it's closed, or say so if you can't close it.")
     return 0
@@ -817,6 +799,8 @@ def isolated_state(port: int) -> dict | None:
 
 
 def write_isolated_state(port: int, state: dict) -> None:
+    # Atomic, because a torn file reads as a crashed reservation and gets reaped
+    # out from under a live browser.
     target = ISOLATED_DIR / str(port) / "state.json"
     tmp = target.with_name(f"state.json.{os.getpid()}.tmp")
     try:
@@ -863,11 +847,12 @@ def stop_isolated(port: int, state: dict | None, wait_s: float) -> bool:
     wait_s; the state file then stays, so the next reap retries.
     """
     pid = (state or {}).get("pid")
-    if isinstance(pid, int) and same_process(pid, state.get("pidStart")):
+    killed = isinstance(pid, int) and same_process(pid, state.get("pidStart"))
+    if killed:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
     if is_cdp_alive(port):
         close_all_pages(port)
-    deadline = time.time() + 10
+    deadline = time.time() + (10 if killed else 90)
     while is_cdp_alive(port) and time.time() < deadline:
         time.sleep(0.5)
     if is_cdp_alive(port):
@@ -876,7 +861,11 @@ def stop_isolated(port: int, state: dict | None, wait_s: float) -> bool:
     # Profile first: the state file goes only once the logins are gone, so a
     # profile that resists deletion stays on record for the next reap.
     d = ISOLATED_DIR / str(port)
-    return remove_tree(d / "profile", wait_s) and remove_tree(d, wait_s)
+    if remove_tree(d / "profile", wait_s) and remove_tree(d, wait_s):
+        return True
+    print(f"The isolated browser on port {port} is closed, but Edge still holds files in its "
+          f"profile; the next chauffeur.py run by any session deletes it.")
+    return False
 
 
 def reap_isolated() -> None:
@@ -905,14 +894,20 @@ def reap_isolated() -> None:
                   and not is_cdp_alive(port))
         if (ended or closed) and stop_isolated(port, state, REAP_WAIT_SECONDS):
             print(f"Closed the isolated browser on port {port} "
-                  f"({'its session ended' if ended else 'its window was closed'}) and deleted its profile.")
+                  f"({'its session ended' if ended else 'its browser had exited'}) and deleted its profile.")
+
+
+def owns_isolated(state: dict, owner: int) -> bool:
+    """Start time included: a recycled CLAUDE_PID must not inherit a dead
+    session's signed-in browser."""
+    return state.get("ownerPid") == owner and not owner_has_ended(owner, state.get("ownerStart"))
 
 
 def my_isolated(owner: int) -> list[tuple[int, dict]]:
     found = []
     for port in isolated_ports():
         state = isolated_state(port)
-        if state and state.get("ownerPid") == owner:
+        if state and owns_isolated(state, owner):
             found.append((port, state))
     return found
 
@@ -944,14 +939,20 @@ def run_isolated(url: str) -> int:
         print("--isolated needs CLAUDE_PID (a Claude session) to own the browser and to "
               "clean it up when the session ends.", file=sys.stderr)
         return 1
-    reap_isolated()
-
     for port, state in my_isolated(owner):
+        # Another run in this session (a subagent shares CLAUDE_PID) may still
+        # be launching it: no pid recorded yet, or its process up before CDP.
+        pid = state.get("pid")
+        if pid is None or same_process(pid, state.get("pidStart")):
+            deadline = time.time() + 20
+            while not is_cdp_alive(port) and time.time() < deadline:
+                time.sleep(0.5)
         if is_cdp_alive(port):
             print(f"Reusing this session's isolated browser on port {port}")
             print_isolated(port, state)
             return 0
-        stop_isolated(port, state, REAP_WAIT_SECONDS)  # mine, but its browser is gone
+        if pid is not None:
+            stop_isolated(port, state, REAP_WAIT_SECONDS)  # mine, but its browser is gone
 
     port = reserve_isolated_port()
     if port is None:
@@ -993,14 +994,11 @@ def close_isolated() -> int:
         if stop_isolated(port, state, CLOSE_WAIT_SECONDS):
             print(f"Closed the isolated browser on port {port} and deleted its profile.")
         else:
-            print(f"The isolated browser on port {port} is closed, but Edge still holds files in its "
-                  f"profile; the next chauffeur.py run by any session deletes it.")
             ok = False
     return 0 if ok else 1
 
 
 def run_persistent(url: str) -> int:
-    reap_isolated()
     state = load_state()
     if state:
         pid, port, profile_dir = state["pid"], state["port"], state["profile_dir"]
@@ -1086,6 +1084,10 @@ def main() -> int:
                    help="Close this session's isolated browser, delete its profile, and exit")
     args = p.parse_args()
 
+    # Every mode reaps first, so an ended session's isolated profile, and the
+    # logins in it, outlives no chauffeur.py run - and no later session whose
+    # CLAUDE_PID recycles the dead one's ever finds that browser still up.
+    reap_isolated()
     if args.close_owned:
         return close_owned_tabs()
     if args.hung_tabs:
