@@ -285,11 +285,11 @@ def label_edits(draft_text, sent_text, api_key):
     error): labels are the distinct labels in first-seen order, and material is True when any
     change alters what the message says or asks, False when every change is cosmetic, and None,
     with the error set, when the call failed, a change came back malformed or unmarked, or the
-    reply lists no changes for copies more than NEAR_AS_IS_MAX_DISTANCE apart.
-    A reply listing no changes for copies closer than that is cosmetic: an outcome's recorded
-    distance can come from text the two copies only render differently.
+    reply lists no changes for copies further apart than the sent-as-is distance.
+    A reply listing no changes for copies within it is cosmetic: an outcome's recorded distance
+    can come from text the two copies only render differently.
     A reply lists every change, so its token cap and timeout leave room for a long rewrite."""
-    import send_confidence_model as scm
+    sent_as_is_max = {**DEFAULT_WEIGHTS["thresholds"], **_load_weights().get("thresholds", {})}["sent_as_is_max_distance"]
     user = json.dumps({"draft": draft_text, "sent": sent_text})
     parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 4096, timeout=90)
     if error:
@@ -297,7 +297,7 @@ def label_edits(draft_text, sent_text, api_key):
     raw = parsed.get("changes")
     if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
         return [], [], None, "labeller returned no well-formed change list"
-    if not raw and _edit_distance(draft_text, sent_text) > scm.NEAR_AS_IS_MAX_DISTANCE:
+    if not raw and _edit_distance(draft_text, sent_text) > sent_as_is_max:
         return [], [], None, "labeller listed no changes for copies that differ"
     changes = [c for c in raw if c.get("label") in EDIT_LABELS]
     labels = []
