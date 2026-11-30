@@ -19,6 +19,7 @@ against a different question, since that script has no filesystem/network
 access of its own - see its docstring.
 """
 import os
+import re
 import shlex
 
 from . import ai, config
@@ -119,9 +120,53 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# Modules `python -m` may run unread. pytest runs the repo's own tests, the same
-# trust a test script gets; pip goes to the check plain `pip` gets.
-_TRUSTED_PYTHON_MODULES = {'pytest'}
+# pytest options that load code from outside the repo's own tests.
+_PYTEST_CODE_OPTIONS = {'-p', '-c', '--rootdir', '--confcutdir', '--pyargs', '-o', '--override-ini', '--config-file'}
+
+# Variables a call may set inline without changing which code runs.
+_HARMLESS_ENV = {
+    'PYTHONIOENCODING', 'PYTHONUTF8', 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE',
+    'NODE_ENV', 'NO_COLOR', 'FORCE_COLOR', 'CI',
+}
+
+
+def _cwd():
+    return os.environ.get('CLAUDE_CWD', os.getcwd())
+
+
+def _is_under(path, base):
+    path, base = os.path.normcase(path), os.path.normcase(os.path.normpath(base))
+    return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
+
+
+def command_words(segment):
+    """bash_words for a command, with leading harmless `NAME=value` words dropped.
+    None when unsure, or when a leading assignment could change which code runs."""
+    words = bash_words(segment)
+    while words and re.match(r'[A-Za-z_]\w*=', words[0]):
+        if words[0].split('=', 1)[0] not in _HARMLESS_ENV:
+            return None
+        words = words[1:]
+    return words
+
+
+def _pytest_stays_in_repo(args):
+    """True when `python -m pytest args` runs only tests under CWD and loads no
+    plugin or config from elsewhere (`-p no:name` only disables one)."""
+    for i, arg in enumerate(args):
+        if arg.startswith('-'):
+            name = arg.split('=', 1)[0]
+            if name == '-p' and i + 1 < len(args) and args[i + 1].startswith('no:'):
+                continue
+            if name in _PYTEST_CODE_OPTIONS or (name.startswith('-p') and not name.startswith('--')):
+                return False
+            continue
+        if args[i - 1:i] == ['-p']:
+            continue
+        path = local_script_path(arg.split('::', 1)[0])
+        if path is None or not _is_under(path, _cwd()):
+            return False
+    return True
 
 
 def classify_interpreter_call(segment, command):
@@ -133,14 +178,14 @@ def classify_interpreter_call(segment, command):
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
-      ('installed-tool', path) a dependency's command under node_modules/.bin.
+      ('installed-tool', None) a dependency's command in CWD's node_modules/.bin.
       ('unknown', None)       code runs that the hook can't name or read, such as
                               code piped in on stdin, an unrecognized option, or a
                               command bash may read differently.
     """
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
-    words = bash_words(segment)
+    words = command_words(segment)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
     syntax_only = False
@@ -152,10 +197,10 @@ def classify_interpreter_call(segment, command):
         name, has_value, value = word.partition('=')
         if word in options['no_code']:
             return 'no-code', None
-        if word == '--' and language == 'node':
+        if word == '--':
             i += 1
             break
-        if word in ('-', '--') or not word.startswith('-'):
+        if word == '-' or not word.startswith('-'):
             break
         if name in options['inline'] or name in options['module']:
             code = value if has_value else (rest[i + 1] if i + 1 < len(rest) else None)
@@ -173,7 +218,7 @@ def classify_interpreter_call(segment, command):
             i += 1 if has_value else 2
             continue
         return 'unknown', None
-    positional = rest[i:] if i < len(rest) else []
+    positional = rest[i:]
     if not positional:
         if test_runner:
             return 'test-runner', None
@@ -183,8 +228,10 @@ def classify_interpreter_call(segment, command):
         return 'unknown', None
     if syntax_only:
         return 'no-code', None
-    if '/node_modules/.bin/' in '/' + script.replace('\\', '/'):
-        return 'installed-tool', script
+    path = local_script_path(script)
+    bin_dir = os.path.join(_cwd(), 'node_modules', '.bin')
+    if path and os.path.normcase(os.path.dirname(path)) == os.path.normcase(os.path.normpath(bin_dir)):
+        return 'installed-tool', None
     return 'file', script
 
 
@@ -300,16 +347,6 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-def _check_python_module(name, args):
-    if name in _TRUSTED_PYTHON_MODULES:
-        return True
-    if name == 'pip':
-        from . import commands
-        return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
-    log_debug(f"python -m {name}: module code is not checked, prompting")
-    return False
-
-
 def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
@@ -318,7 +355,11 @@ def _check_segment(seg, command, language):
     if kind in ('no-code', 'test-runner', 'installed-tool'):
         return True
     if kind == 'module':
-        return _check_python_module(*value)
+        name, args = value
+        if name == 'pip':
+            from . import commands
+            return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
+        return name == 'pytest' and _pytest_stays_in_repo(args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:
@@ -340,7 +381,7 @@ def check_python_segment(seg, command):
 
 def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
-    words = bash_words(seg)
+    words = command_words(seg)
     if not words:
         return False
     log_debug(f"Direct {language} script execution: {words[0]}")

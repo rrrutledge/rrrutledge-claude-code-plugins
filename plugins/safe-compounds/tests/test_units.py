@@ -1343,6 +1343,13 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'node .tmp/../evil.js',
         'python "$SAFE_COMPOUNDS_NO_SUCH_VAR"',
         'python -uc "print(1)"',
+        'node node_modules/.bin/../../evil.js',
+        'PYTHONSTARTUP=x.py python .tmp/x.py',
+        'NODE_OPTIONS=--require=evil.js node .tmp/x.js',
+        'FOO=1 .tmp/x.py',
+        'python -m pytest -p evilplugin',
+        'python -m pytest ../elsewhere/test_x.py',
+        'python -m pytest --rootdir=/c/other',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1350,7 +1357,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     @pytest.mark.parametrize('seg', [
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
         'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
+        'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
         'python -m pip list', 'node node_modules/.bin/jest --ci', 'python .tmp/x.py',
+        'PYTHONIOENCODING=utf-8 python .tmp/x.py', 'python -- .tmp/x.py',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -1360,6 +1369,27 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         claude_cwd.mkdir(parents=True)
         monkeypatch.setenv('CLAUDE_CWD', str(claude_cwd))
         assert is_segment_trusted('python "$HOME/Downloads/x.py"', set()) is False
+        assert is_segment_trusted('python -- "$HOME/Downloads/x.py"', set()) is False
+
+    def test_variable_an_earlier_segment_can_change_is_unknown(self, cwd, monkeypatch):
+        from safe_compounds import shell
+        monkeypatch.setenv('SC_DIR', '.tmp')
+        assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is True
+        monkeypatch.setattr(shell, '_variables_may_change', True)
+        assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is False
+        assert is_segment_trusted('python ~/x.py', set()) is False
+
+    def test_redirect_does_not_hide_subprocess_in_tmp_script(self, cwd):
+        (cwd / ".tmp").mkdir()
+        (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
+        assert 'subprocess' in (enforce_bash('python .tmp/sub.py 2>&1') or '')
+
+    def test_workflow_script_path_expands_home(self, cwd, monkeypatch):
+        from safe_compounds import workflow
+        seen = []
+        monkeypatch.setattr(workflow, 'read_script_file', lambda p: seen.append(p))
+        workflow.classify_workflow_tool({'scriptPath': '~/w.js'})
+        assert seen == [os.path.expanduser('~/w.js')]
 
     def test_pip_module_gets_the_pip_check(self, cwd, monkeypatch):
         from safe_compounds import commands

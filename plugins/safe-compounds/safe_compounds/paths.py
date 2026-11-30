@@ -331,7 +331,7 @@ def is_untracked_in_git_repo(filename):
     """
     try:
         path = local_script_path(filename)
-        if path is None or not os.path.isfile(path):
+        if not os.path.isfile(path):
             return False
         result = subprocess.run(
             ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],

@@ -106,8 +106,25 @@ _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 _UNSURE_UNQUOTED = set(';|&<>(){}`')
 
+# Commands that can set or clear a shell variable for the segments after them.
+VARIABLE_SETTERS = frozenset({
+    ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
+    'readonly', 'set', 'eval', 'mapfile', 'readarray', 'printf',
+})
+
+# Set per hook run: True when an earlier segment of the command can change a
+# variable, so this process's environment may not be the one bash expands from.
+_variables_may_change = False
+
+
+def set_variables_may_change(value):
+    global _variables_may_change
+    _variables_may_change = value
+
 
 def _variable_value(name):
+    if _variables_may_change:
+        return None
     value = os.environ.get(name)
     if value is None and name == 'HOME':
         value = os.path.expanduser('~')
@@ -121,7 +138,8 @@ def bash_words(segment):
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash.
-    Unsure means bash could read it otherwise: an unset variable, a value that
+    Unsure means bash could read it otherwise: an unset variable, a variable or
+    `~` after set_variables_may_change(True), a value that
     word splitting would break up, any other `$` form, a backtick, an unquoted
     operator or brace, or an unclosed quote.
     """
@@ -178,7 +196,10 @@ def bash_words(segment):
         elif c in _UNSURE_UNQUOTED:
             return None
         elif c == '~' and not in_word and (i + 1 == n or segment[i + 1] in '/ \t\n'):
-            current.append(_variable_value('HOME'))
+            home = _variable_value('HOME')
+            if home is None:
+                return None
+            current.append(home)
             in_word = True
         else:
             current.append(c)
