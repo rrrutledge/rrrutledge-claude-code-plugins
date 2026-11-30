@@ -502,7 +502,7 @@ When a site's MFA step sends a one-time code to a mailbox you can read (see **Re
 
 1. Note the destination the page names ("We just sent a code to `user@example.com`") and the field waiting for it.
 2. List everything that reached that mailbox since the site sent the code, across every folder, newest first, and read the newest message whose subject reads like a code.
-   Look it up by arrival time: mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it under its own name and domain, so the inbox and a search on the site's name both miss it.
+   Look it up by arrival time across every folder: mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it under its own name and domain.
    The mailbox's skill names the command for this lookup.
    Codes expire in minutes, so look right after the site sends it.
 3. Enter the code and submit immediately, the same way you'd fill any other field.

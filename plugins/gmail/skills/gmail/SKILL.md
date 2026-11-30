@@ -101,7 +101,7 @@ Under `scripts/` (run with `node`):
     before concluding a thread is unresponded.)
     An emailed sign-in code is found with `--search="in:anywhere -in:sent -in:drafts newer_than:1h"`, which reaches Spam as well as All Mail.
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
-    angle brackets, e.g. `<abc@mail.gmail.com>`; opens a message in Spam or Trash too)
+    angle brackets, e.g. `<abc@mail.gmail.com>`)
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]`
     (writes each attachment to `<dir>`, default cwd, under its sanitized original filename and prints one
     `Saved <path>` line per file; `--name` keeps only filenames containing the substring; works in All Mail
