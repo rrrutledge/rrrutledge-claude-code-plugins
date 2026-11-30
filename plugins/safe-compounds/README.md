@@ -60,7 +60,7 @@ For each tool call the hook produces one of:
   CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start`/`explorer` on viewable file types.
-  A wrapper (`env`, `exec`, `command`, `time`, `nohup`, `timeout`, `xargs`) is judged by the command it launches.
+  A wrapper command such as `env` or `timeout` (`WRAPPERS` in `approve.py`) is judged by the command it launches.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
@@ -150,7 +150,7 @@ safe_compounds/
   learned.py             machine-local store of AI-approved commands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
-                         spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
+                         spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe

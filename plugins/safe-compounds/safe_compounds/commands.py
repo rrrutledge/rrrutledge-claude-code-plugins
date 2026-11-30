@@ -550,7 +550,7 @@ START_SAFE_EXTENSIONS = {
 CLAUDE_PREFILL_URL = re.compile(r'claude://code/new\?q=[A-Za-z0-9%._~-]*')
 
 
-# start's own switches. Any other token, "/c/x/evil.bat" included, is a
+# start's own switches. Any other token, a /-led path included, is a
 # positional: the first one is what start launches, and the rest are its
 # arguments.
 START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', 'normal',
@@ -582,13 +582,16 @@ def is_start_safe(seg):
 def is_explorer_safe(seg):
     """explorer opens its one argument with the default handler, as start does;
     with no argument it opens a window, and /select,<path> highlights a file in
-    its folder without opening it."""
+    its folder without opening it. explorer splits its argument on commas, so
+    any other argument holding one prompts."""
     args = shell_tokenize(seg)[1:]
     if not args:
         return True
     if len(args) != 1:
         return False
-    return args[0].lower().startswith('/select,') or is_launch_target_safe(args[0])
+    if args[0].lower().startswith('/select,'):
+        return True
+    return ',' not in args[0] and is_launch_target_safe(args[0])
 
 
 def is_launch_target_safe(target):

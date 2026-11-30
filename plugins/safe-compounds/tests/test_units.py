@@ -854,7 +854,8 @@ class TestExplorer:
         trusted = get_trusted()
         for cmd, ok in (('explorer', True), ('explorer .', True), ('explorer report.pdf', True),
                         ('explorer /select,C:\\x\\evil.bat', True), ('explorer .tmp\\x.bat', False),
-                        ('explorer evil.exe', False), ('explorer a.txt b.txt', False)):
+                        ('explorer evil.exe', False), ('explorer a.txt b.txt', False),
+                        ('explorer evil.exe,report.pdf', False)):
             assert is_segment_trusted(cmd, trusted) is ok, cmd
 
 
@@ -864,13 +865,17 @@ class TestWrappers:
         for cmd in ('timeout 60 git push --force origin main', 'env C:/tools/x.cmd', 'exec ./build.bat',
                     'command ./build.cmd', 'time ./build.bat', 'nohup ./build.bat',
                     'env FOO=1 -u BAR ./x.cmd', 'timeout -k 5 60 ./x.cmd', 'env -S "./x.cmd"',
-                    'env timeout 5 ./x.cmd', 'timeout 5 cmd //c del x', 'env wt'):
+                    'env timeout 5 ./x.cmd', 'timeout 5 cmd //c del x', 'env wt',
+                    "env -iS'git push --force origin main'", "env --split='git push --force origin main'",
+                    'env -iC ls git push --force origin main', 'env --ch ls git push --force origin main',
+                    'timeout 60 find / -name x', 'env python -c "print(1)"', 'env "FOO=a b" ls'):
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
     def test_wrapped_trusted_command_still_approved(self):
         trusted = get_trusted()
         for cmd in ('env', 'env FOO=1 ls -la', 'timeout 60 git status', 'command -v git', 'exec ls',
-                    'time git log -1', 'timeout --signal KILL 5 ls'):
+                    'time git log -1', 'timeout --signal KILL 5 ls', 'timeout --signal=KILL 5 ls',
+                    'FOO=1 timeout 60 git status', 'env -i ls'):
             assert is_segment_trusted(cmd, trusted) is True, cmd
 
     def test_xargs_trusts_only_name_trusted_inner_commands(self):

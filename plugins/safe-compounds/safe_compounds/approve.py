@@ -1,7 +1,7 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
-import shlex
+import re
 
 from . import commands
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -29,54 +29,73 @@ def check_shell_keyword(word, seg, trusted):
 
 
 # Commands that run another command named in their own arguments. Each maps to
-# its options that take a value, so the parser can step over them to reach the
-# command it launches; that inner command is then judged as its own segment.
+# (its flags, its options that take a value), spelled exactly, so the parser
+# can step over them to reach the command it launches; that inner command is
+# then judged as its own segment. Any other option - a bundle like -iS, a
+# shortened --split - prompts, since it may change which word is the command.
 WRAPPERS = {
-    'env': {'-u', '--unset', '-C', '--chdir'},
-    'exec': {'-a'},
-    'command': set(),
-    'time': set(),
-    'nohup': set(),
-    'timeout': {'-s', '--signal', '-k', '--kill-after'},
-    'xargs': {'-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '-n', '--max-args',
-              '-P', '--max-procs', '-s', '--max-chars', '--process-slot-var'},
+    'env': ({'-i', '--ignore-environment', '-0', '--null'}, {'-u', '--unset', '-C', '--chdir'}),
+    'exec': ({'-c', '-l'}, {'-a'}),
+    'command': ({'-p'}, set()),
+    'time': ({'-p'}, set()),
+    'nohup': (set(), set()),
+    'timeout': ({'--preserve-status', '--foreground', '-v', '--verbose'},
+                {'-s', '--signal', '-k', '--kill-after'}),
+    'xargs': ({'-0', '--null', '-r', '--no-run-if-empty', '-t', '--verbose', '-x', '--exit'},
+              {'-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '-n', '--max-args',
+               '-P', '--max-procs', '-s', '--max-chars'}),
 }
 
 # Commands whose safety depends on their arguments. xargs appends arguments the
-# hook never sees, so it trusts only an inner command trusted by name alone.
+# hook can't see, so an inner command it runs must be trusted by name alone.
 ARGUMENT_JUDGED = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell',
-                   'taskkill', 'wt'}
+                   'taskkill'}
 
 
 def is_wrapped_command_trusted(word, seg, trusted):
     """Judge the command a wrapper launches instead of the wrapper. A wrapper
     with no command left to run (`env` printing the environment, `command -v`
-    looking a name up) is trusted as before."""
-    tokens = shell_tokenize(seg)
-    i = 1
-    while i < len(tokens):
-        tok = tokens[i]
-        if word == 'env' and (tok in ('-S', '--split-string') or tok.startswith(('-S', '--split-string='))):
-            return False
-        if word == 'command' and tok in ('-v', '-V'):
+    looking a name up) is trusted.
+
+    The inner command is passed on as its original text, so checks that read
+    quoting and globs see what the shell sees. That needs the wrapper's own
+    words to be plain, so a quoted or expanded one prompts."""
+    from .enforce import enforce_bash
+    flags, valued = WRAPPERS[word]
+    words = seg.split()
+    i = 0
+    while re.match(r'^(\w+=|\d*[<>])', words[i]):
+        i += 1
+    i += 1
+    while i < len(words):
+        w = words[i]
+        if word == 'command' and w in ('-v', '-V'):
             return True
-        if tok == '--':
+        if w == '--':
             i += 1
             break
-        if tok.startswith('-') and tok != '-':
-            i += 2 if tok in WRAPPERS[word] else 1
+        if w.startswith('-') and w != '-':
+            if w in flags:
+                i += 1
+            elif w in valued:
+                i += 2
+            elif w.startswith('--') and w.split('=', 1)[0] in valued:
+                i += 1
+            else:
+                return False
             continue
-        if word == 'env' and '=' in tok:
+        if word == 'env' and re.match(r'^\w+=', w):
             i += 1
             continue
         break
     if word == 'timeout':
         i += 1
-    inner = tokens[i:]
-    if not inner:
+    if any(c in w for w in words[:i] for c in '"\'\\$`'):
+        return False
+    if i >= len(words):
         return True
-    inner_seg = ' '.join(shlex.quote(t) for t in inner)
-    if not is_segment_trusted(inner_seg, trusted):
+    inner_seg = re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg)
+    if enforce_bash(inner_seg) or not is_segment_trusted(inner_seg, trusted):
         return False
     if word != 'xargs':
         return True
