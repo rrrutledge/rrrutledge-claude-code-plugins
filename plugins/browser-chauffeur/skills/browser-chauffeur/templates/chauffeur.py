@@ -96,13 +96,12 @@ ISOLATED_PORTS = range(9300, 9400)
 ISOLATED_ORPHAN_SECONDS = 300
 # --disable-sync keeps a new profile from signing in to the Windows Microsoft
 # account, which also removes the edge://sync-confirmation-dialog page.
-ISOLATED_ARGS = ("--disable-sync", "--disable-extensions",
-                 "--disable-component-extensions-with-background-pages")
+ISOLATED_ARGS = ("--disable-sync",)
 # How long a profile delete retries while Edge lets go of its files: briefly on
 # the reap every run does, longer when a session closes its own browser.
 REAP_WAIT_SECONDS = 2
 # Longer than a launch takes to bind CDP: a reservation younger than this may
-# still be launching, and an older per-session launch lock is a dead holder's.
+# still be launching.
 LAUNCH_GRACE_SECONDS = 60
 # Edge has held them for minutes after its CDP went down; past this wait the
 # reap on a later run finishes the delete.
@@ -687,6 +686,10 @@ def hung_tab_owners(target_ids: list[str], port: int | None = None) -> int:
         if not state or not is_cdp_alive(state["port"]):
             print("No live browser - nothing to look up.")
             return 1
+        if port is not None and port != state["port"]:
+            print(f"Port {port} is neither the persistent browser nor an isolated one, so no tab "
+                  f"there has a recorded owner. Escalate per SKILL.md User Intervention.")
+            return 1
         port = state["port"]
         sweep_tabs(port)
     elif not is_cdp_alive(port):
@@ -845,7 +848,7 @@ def close_all_pages(port: int) -> None:
                 pass
 
 
-def stop_isolated(port: int, state: dict | None, wait_s: float) -> bool:
+def stop_isolated(port: int, state: dict | None, wait_s: float, shut_down: bool = True) -> bool:
     """Shut an isolated browser down and delete its profile and reservation.
 
     The profile holds whatever the user signed in to, so deleting it is the
@@ -855,18 +858,29 @@ def stop_isolated(port: int, state: dict | None, wait_s: float) -> bool:
     (its process handed off) is closed by closing all its pages. Returns False
     when the browser was not down within wait_s, or its profile was still held
     after it; the state file then stays, so the next reap retries.
+
+    shut_down=False only clears up after a browser already judged gone: one
+    that answers after all was a missed probe of a live session's browser, so
+    it is left running.
     """
+    if not shut_down and is_cdp_alive(port):
+        return False
     pid = (state or {}).get("pid")
-    killed = isinstance(pid, int) and same_process(pid, state.get("pidStart"))
+    killed = shut_down and isinstance(pid, int) and same_process(pid, state.get("pidStart"))
     if killed:
         subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True)
-    if is_cdp_alive(port):
+    if shut_down and is_cdp_alive(port):
         close_all_pages(port)
     deadline = time.time() + max(wait_s, 10 if killed else 0)
     while is_cdp_alive(port) and time.time() < deadline:
         time.sleep(0.5)
     if is_cdp_alive(port):
         print(f"Isolated browser on port {port} would not shut down; its profile is left in place.")
+        return False
+    # The port may have been reaped and reserved again by another session
+    # since `state` was read; that new launch's files are not ours to delete.
+    current = isolated_state(port)
+    if current is not None and state is not None and current.get("launchedAt") != state.get("launchedAt"):
         return False
     # Profile first: the state file goes only once the logins are gone, so a
     # profile that resists deletion stays on record for the next reap.
@@ -891,6 +905,10 @@ def reap_isolated() -> None:
         d = ISOLATED_DIR / str(port)
         state = isolated_state(port)
         if state is None:
+            # Only a truly missing state file marks a crashed launch; one that
+            # failed to read may belong to a live browser.
+            if (d / "state.json").exists() or is_cdp_alive(port):
+                continue
             try:
                 age = time.time() - d.stat().st_mtime
             except OSError:
@@ -906,7 +924,7 @@ def reap_isolated() -> None:
         pid = state.get("pid")
         closed = (settled and not (isinstance(pid, int) and same_process(pid, state.get("pidStart")))
                   and not is_cdp_alive(port))
-        if (ended or closed) and stop_isolated(port, state, REAP_WAIT_SECONDS):
+        if (ended or closed) and stop_isolated(port, state, REAP_WAIT_SECONDS, shut_down=ended):
             print(f"Closed the isolated browser on port {port} "
                   f"({'its session ended' if ended else 'its browser had exited'}) and deleted its profile.")
 
@@ -929,13 +947,14 @@ def my_isolated(owner: int) -> list[tuple[int, dict]]:
 def reserve_isolated_port() -> int | None:
     ISOLATED_DIR.mkdir(parents=True, exist_ok=True)
     for port in ISOLATED_PORTS:
-        if not is_port_available(port):
-            continue
+        d = ISOLATED_DIR / str(port)
         try:
-            (ISOLATED_DIR / str(port)).mkdir()
+            d.mkdir()
         except FileExistsError:
             continue  # another session holds it, launched or mid-launch
-        return port
+        if is_port_available(port):
+            return port
+        d.rmdir()  # something outside the chauffeur listens there
     return None
 
 
@@ -947,29 +966,28 @@ def print_isolated(port: int, state: dict) -> None:
     print(f'When the task ends: python "{CHAUFFEUR_PY}" --close-isolated')
 
 
-def wait_for_cdp(port: int, seconds: float) -> bool:
-    deadline = time.time() + seconds
-    while not is_cdp_alive(port):
-        if time.time() >= deadline:
-            return False
-        time.sleep(0.5)
-    return True
-
-
 def acquire_lock(lock: Path) -> bool:
-    """Take an O_EXCL lock file, waiting out a holder; a lock older than any
-    launch takes is a dead holder's and is broken."""
-    deadline = time.time() + LAUNCH_GRACE_SECONDS
+    """Take an O_EXCL lock file naming its holder process, waiting out a live
+    holder however long its launch takes, and breaking a dead holder's."""
+    me = f"{os.getpid()} {probe_owner(os.getpid())[1]}"
+    deadline = time.time() + 2 * LAUNCH_GRACE_SECONDS
     while True:
         try:
-            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, me.encode())
+            os.close(fd)
             return True
         except FileExistsError:
             try:
-                if time.time() - lock.stat().st_mtime > LAUNCH_GRACE_SECONDS:
+                holder = lock.read_text().split()
+                if holder:
+                    gone = owner_has_ended(int(holder[0]), int(holder[1]) if holder[1:] and holder[1] != "None" else None)
+                else:  # created but not yet written, or its writer died there
+                    gone = time.time() - lock.stat().st_mtime > 5
+                if gone:
                     lock.unlink()
                     continue
-            except OSError:
+            except (OSError, ValueError):
                 continue
         if time.time() >= deadline:
             return False
@@ -1016,7 +1034,10 @@ def run_isolated(url: str) -> int:
         state.update(pid=pid, pidStart=probe_owner(pid)[1])
         write_isolated_state(port, state)
 
-        if not wait_for_cdp(port, 20):
+        deadline = time.time() + 20
+        while not is_cdp_alive(port) and time.time() < deadline:
+            time.sleep(0.5)
+        if not is_cdp_alive(port):
             print(f"[!] ERROR: CDP port {port} did not bind; cleaning up.", file=sys.stderr)
             stop_isolated(port, state, REAP_WAIT_SECONDS)
             return 1

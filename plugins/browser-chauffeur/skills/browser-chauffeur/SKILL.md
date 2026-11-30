@@ -68,8 +68,9 @@ A browser subagent ends by returning one of two structured results, and it never
 
 - **`DONE`** - the task finished.
   Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, a screenshot of the staged state (staged as below).
+  A run on an isolated browser also returns its port, so the orchestrator can reach the tab and close the browser.
 - **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA, MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
-  Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
+  Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable, plus the port when the run is on an isolated browser), exactly what the user must do, and how far the run got.
   Leave the tab open on the correct page.
   Return `HELP_NEEDED` for such a gate whatever the brief says about asking the user, because returning it is how a subagent asks.
 
@@ -98,7 +99,7 @@ A skill whose own contract is stage-only keeps its run at the staged state.
 On `HELP_NEEDED`, the orchestrator (the live thread with the user) surfaces the request through `AskUserQuestion`, the same visible, blocking prompt this skill already uses, naming the site, the gate, and that the browser window is open on the right tab.
 The user acts directly in the chauffeur browser window.
 When they confirm, the orchestrator continues the subagent via SendMessage; the subagent picks up per **After the user resolves the blocker**, then resumes from Phase 2.
-If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the open tab makes either path work.
+If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>" (and "in the isolated browser on port <port>" when the run returned one), and the open tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
 The orchestrator's final report lists a page as not read for one reason: the subagent's `DONE` named a cause no one can fix.
@@ -161,10 +162,13 @@ Adjust the path to wherever your skill is mounted.
 
 **Automatic tab sweep.** When reusing an existing browser, this script keeps the tab count low. Reclaiming is driven by idleness; ownership just lets it clean up promptly. Three layers: (1) **owner reap** - a tab whose owning Claude session has ended is closed right away. Each tab is tied to the session that opened it (its `CLAUDE_PID`), not the short-lived script (a session fires many scripts), so a tab stays alive as long as its session runs and is cleaned up when that session ends. (2) **Idle age-out** - any tab idle longer than the TTL (default 12h, override with `BROWSER_CHAUFFEUR_TAB_TTL`) is closed, regardless of owner, catching genuinely abandoned tabs. (3) **Count cap** - if more than `MAX_TABS` (default 15, override with `BROWSER_CHAUFFEUR_MAX_TABS`) remain, close the least-recently-active until back under it. Activity is tracked automatically - a tab created or reused via `openTab`/`findTab`, or one whose URL/title the sweep sees change between runs, counts as recently active, so an in-use tab is never the one closed. It never closes the browser's last page. Layers 2–3 also cover tabs opened without the `openTab` helper (which have no owner to reap). This keeps `connectOverCDP` fast and reliable and stops the browser accumulating enough tabs to crash (see **Resilient Connection**). It's automatic - you don't invoke it directly.
 
-**Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, or, in an isolated browser, the session that launched that browser (**Take an isolated browser**), identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess. Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session. So a tab is reclaimed precisely when its session ends, with nothing to set up. This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself. Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
+**Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, or, in an isolated browser, the session that launched that browser (**Take an isolated browser**), identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess.
+Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session.
+So a tab is reclaimed precisely when its session ends, with nothing to set up.
+This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself.
+Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
 
 **Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`.
-The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the persistent browser stays running and its profile persists.
 
 If the script reports "Reusing existing browser," CDP is already responding - skip the wait. If it launched a fresh browser, wait 3–5s then verify:
 ```bash
@@ -186,13 +190,13 @@ python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py
 ```
 
 - **Use the printed port** - pass the printed `PORT` everywhere the persistent port would go.
-- **The orchestrator closes it** - a subagent shares its orchestrator's isolated browser, so it leaves `--close-isolated` to the orchestrator.
 - **The user signs in by hand** - the profile is not signed in to the Windows Microsoft account and has no saved passwords, so the user types each sign-in in that window.
 - **Site permission prompts can appear** - the profile has granted no site permissions yet, so a site may raise a browser permission prompt the persistent profile answered long ago.
   That prompt sits in the browser's own chrome, where CDP can neither read nor screenshot it, and a page screenshot can time out while it is open.
   When a screenshot or read times out on a page that otherwise loaded, ask the user to answer the prompt in that window, per **User Intervention**.
 - **Close it when the task ends** - once the user no longer needs a staged tab - with `chauffeur.py --close-isolated`, which closes the browser and deletes its profile.
   The profile holds the session cookies the user signed in with, so close it promptly.
+  A subagent shares its orchestrator's isolated browser, so it leaves the close to the orchestrator.
 
 **Known quirk - Edge sync dialog:** On the persistent profile, the "We are now syncing your browsing data" dialog on first launch is rendered in Edge's browser chrome layer, outside the page DOM.
 Playwright cannot see or dismiss it.
@@ -681,7 +685,9 @@ Fix without asking: a violation is always wrong.
 
 **Stale State Cleanup** - Before the main loop in any multi-step batch script, call `cleanupStaleState(page)` from `browser-chauffeur-helpers`. If a previous run aborted mid-flow (e.g., a Save click timed out), the editor may still be open with dirty changes. The next run then hits a "Discard changes?" dialog that intercepts pointer events and silently blocks all subsequent clicks. This helper detects visible `[role="dialog"]`, `[role="alertdialog"]`, and `[role="menu"]` elements, clicks safe-close buttons in priority order (`Cancel` → `Discard` → `OK` → `Close`), falls back to Escape, and loops until no popup remains.
 
-**Overlay Dismissal** - A fresh browser profile will show first-run overlays - cookie consent banners, "What's new" modals, and on the persistent profile Edge sync prompts ("We are now syncing your browsing data"). These block the real UI and cause element waits to time out. The `dismissOverlays(page)` helper in `templates/overlay-dismissal.js` clears them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
+**Overlay Dismissal** - A fresh browser profile will show first-run overlays - cookie consent banners, "What's new" modals, and on the persistent profile Edge sync prompts ("We are now syncing your browsing data").
+These block the real UI and cause element waits to time out.
+The `dismissOverlays(page)` helper in `templates/overlay-dismissal.js` clears them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
 
 **Screenshot on Failure** - Scripts save screenshots to `.tmp/diag-*.png` on failure so the recovery loop can read them. The `screenshotOnFailure(context, label)` helper in `templates/screenshot-on-failure.js` saves them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
 

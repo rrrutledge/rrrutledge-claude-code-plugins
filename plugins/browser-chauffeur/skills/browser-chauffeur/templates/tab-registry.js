@@ -360,8 +360,10 @@ async function findTab(context, predicate) {
     } catch {
       continue;
     }
-    // An isolated tab with no registry file ranks as least recent.
-    const entry = owned.get(targetId) || (isolated.has(targetId) ? { mtimeMs: 0 } : null);
+    // An isolated tab whose registry file the persistent browser's sweep
+    // deleted ranks below any recorded tab, and the newest opened of them
+    // (latest in context.pages()) first.
+    const entry = owned.get(targetId) || (isolated.has(targetId) ? { mtimeMs: candidates.indexOf(page) } : null);
     if (!entry) continue;  // not ours - never adopt
     if (!best || entry.mtimeMs > best.mtimeMs) best = { page, mtimeMs: entry.mtimeMs };
   }
