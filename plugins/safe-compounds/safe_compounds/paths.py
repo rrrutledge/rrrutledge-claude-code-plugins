@@ -330,9 +330,7 @@ def is_untracked_in_git_repo(filename):
     is False: only an uncommitted file inside a repo reads as scratch.
     """
     try:
-        path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
-        if not os.path.isabs(path):
-            path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+        path = local_script_path(filename)
         if not os.path.isfile(path):
             return False
         result = subprocess.run(
@@ -345,19 +343,51 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
-def read_script_file(filename):
-    """Read a script file (handling /c/ <-> C:/ and CWD-relative paths)."""
-    original = filename
+def _expand_script_arg(filename):
+    """Expand ~ and variables, then on Windows convert a /c/ path, which either
+    may produce."""
+    expanded = os.path.expandvars(os.path.expanduser(filename))
+    return convert_msys_path_to_windows(expanded) if os.name == 'nt' else expanded
+
+
+def local_script_path(filename):
+    """Map a script argument to a local path, resolving a relative one against CWD.
+
+    A `~` left after expansion came from a variable's value, which the shell
+    keeps literal."""
+    path = _expand_script_arg(filename)
+    if not os.path.isabs(path):
+        path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+    return path
+
+
+def is_script_missing(filename):
+    """True only when `filename` names one local path with nothing at it.
+
+    A glob, brace pattern, or unexpanded `$` variable leaves the path unknown.
+    So does a POSIX root such as /tmp on Windows, a Git Bash mount this process
+    can't map, and so does a path the OS refuses to stat."""
+    expanded = _expand_script_arg(filename)
+    if os.name == 'nt' and expanded.startswith('/'):
+        return False
+    if any(c in expanded for c in '$*?[{'):
+        return False
     try:
-        filename = convert_msys_path_to_windows(filename)
-        filename = os.path.expandvars(os.path.expanduser(filename))
-        if not os.path.isabs(filename):
-            cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-            filename = os.path.join(cwd, filename)
-        with open(filename, 'r', encoding='utf-8') as f:
+        os.stat(local_script_path(filename))
+    except OSError as e:
+        return isinstance(e, (FileNotFoundError, NotADirectoryError))
+    return False
+
+
+def read_script_file(filename):
+    """Return a script file's text, or None when it can't be read."""
+    path = filename
+    try:
+        path = local_script_path(filename)
+        with open(path, 'r', encoding='utf-8') as f:
             return f.read()
     except Exception as e:
-        log_debug(f"read_script_file failed for {original!r} -> {filename!r}: {type(e).__name__}: {e}")
+        log_debug(f"read_script_file failed for {filename!r} -> {path!r}: {type(e).__name__}: {e}")
         return None
 
 
