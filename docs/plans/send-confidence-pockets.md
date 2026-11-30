@@ -2,10 +2,10 @@
 
 ## Why
 
-Auto-send is the end goal, so a draft that reaches the auto-send bar stays there when the model updates.
+Auto-send is the end goal, so the ship gate [back-tests](#back-test-in-the-ship-gate) each kind of message before a model update.
 Among drafts Russell sends himself, going out totally unchanged is the biggest aim.
 Drafts below the bar may score worse under a new model that is better overall.
-A ship gate that compares only average log loss lets a model with a better average drop a draft below the auto-send bar, so the gate gets a second check.
+A ship gate that compares only average log loss lets a model with a better average take auto-sends away from a kind, so the gate gets a second check.
 A weekly research pass will find new attributes to measure.
 
 ## Design
@@ -21,7 +21,7 @@ The model's fit, the back-test, the weekly report, and the research pass all sor
   Until [step E](#build-order) lands, a changed draft is good when at most 5% of its characters changed and any emoji is intact.
 - **Misses count against the model.**
   Russell made a material change, discarded the draft for its wording, sent it back with feedback, or undid its auto-send.
-- **Kept drafts can earn back-test protection.**
+- **Kept drafts count in the back-test.**
   A draft is kept when it has a good outcome, or it is an auto-sent reaction Russell left in place.
 
 ### Material or cosmetic changes
@@ -47,23 +47,24 @@ The back-test re-scores past drafts under both the live model and the full-data 
 It covers every resolved reaction and every resolved written draft the current judge scored, auto-sent reactions included, each draft body once.
 Both models score with today's scorer and the seed stage-time scoring uses, the body's hash, so the live model's verdicts match what it would do on that draft today.
 
-**A candidate ships only when it passes every protected draft.**
-A draft of any kind is protected when the live model passes it and Russell kept it.
+**A candidate ships only when, for each kind of message, it passes at least as many [kept](#outcome-buckets) drafts as the live model.**
+Kept drafts the candidate newly passes count toward its number, so the two models may pass different drafts within a kind.
+Drafts with no kind label count together as one kind.
 
 A held-back candidate leaves the live model in place.
-The run record lists each lost draft with the old and new floors and support.
+The run record counts the kept drafts each model passes per kind, and lists each one the live model passes and the candidate fails, with the old and new floors and support.
 
 A shipped model takes the number one above the highest model version on disk, so every version file stays.
 
 ### Undoing an auto-sent reaction
 
-An undo takes the reaction off, and the draft counts as a [miss](#outcome-buckets) in the next fit and leaves the protected set.
+An undo takes the reaction off, and the draft counts as a [miss](#outcome-buckets) in the next fit and stops counting as kept.
 The live model keeps passing the same drafts until a new model ships.
 
 ### Weekly report
 
 The run record and the State of the Pod report show, for each kind and each confirmed cluster, how many resolved drafts the live model passes and how many of those Russell kept, so a kind or cluster that starts clearing the 90% auto-send bar is visible.
-The report also lists what a held-back run would have lost.
+The report also shows what the run record holds for the [back-test](#back-test-in-the-ship-gate).
 The [floor report PR](https://github.com/rrrutledge/personal-ai-pod/pull/632) adds each top-band draft's floor against the bar to the report.
 
 ### Weekly research pass for new attributes
