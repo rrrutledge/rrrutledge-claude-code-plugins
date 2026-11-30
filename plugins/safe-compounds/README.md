@@ -66,7 +66,7 @@ For each tool call the hook produces one of:
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs; see `wrappers.py`.
-  A shell (`bash -c`, `sh`, ...) and a `case` statement prompt; a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
+  A shell (`bash`, `sh`, ...), `source`, another runner such as `winpty` or `sudo`, and a `case` statement prompt (see `SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.

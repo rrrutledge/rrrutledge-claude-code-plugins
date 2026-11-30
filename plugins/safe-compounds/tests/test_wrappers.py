@@ -82,6 +82,14 @@ def test_wrapper_around_a_safe_command_is_approved(command):
     ('xargs -I cat cat', False),
     ('xargs -I{} {} x', False),
     ('xargs sort -o /etc/passwd', False),
+    ('xargs env', False),
+    ('xargs timeout 5', False),
+    ('xargs nice', False),
+    ('xargs xargs', False),
+    ('xargs -a cmds.txt env', False),
+    ('xargs -I -n env -n', False),
+    ('xargs - cat', False),
+    ('xargs winpty rm -rf ~', False),
     ('xargs gcloud projects list', False),
 ])
 def test_xargs_runs_only_read_only_commands(command, approved):
@@ -114,6 +122,7 @@ def test_find_judges_what_it_runs(command, approved):
 @pytest.mark.parametrize('command', [
     'bash -c "rm -rf ~/Documents"', 'sh -c ls', 'bash', 'bash -lc ls', 'zsh -c ls', 'bash.exe -c ls',
     'env bash -c ls', 'timeout 5 sh -c ls', 'bash.EXE -c ls', 'source ./x', '. ./x',
+    'winpty rm -rf ~', 'stdbuf -oL git push --force', 'sudo ls',
     'find.EXE . -exec cat {} ; -fprint /c/Windows/x',
     'xargs -rIca cat', 'xargs -I at nice cat x',
     'cp -r ~/.{x,{ssh,y}} .tmp/', 'cp ~/.claude/.credentials.json .tmp/', 'cp -r ~/.config/gh .tmp/',
@@ -144,6 +153,11 @@ def test_case_prompts(command):
     'ls; command cd /etc; cp a b',
     '"cd" /etc\nls',
     '\\cd /etc && ls',
+    'time -p cd /c/Windows && rm -rf build',
+    'command -p cd /c/Windows && rm -rf build',
+    'command -- cd /c/Windows && rm -rf build',
+    '\\command cd /c/Windows && rm -rf build',
+    'pushd /etc; popd; rm -rf build',
 ])
 def test_cd_anywhere_before_more_commands_is_blocked(command):
     assert 'BLOCKED: "' in (enforce_bash(command) or '')

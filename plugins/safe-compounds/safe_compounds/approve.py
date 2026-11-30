@@ -129,7 +129,7 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(cloud_tool, seg)
     # Any spelling Windows runs: case, and a .exe/.cmd/.bat suffix.
     program = _program(word)
-    if program in wrappers.SHELLS or program in ('source', '.'):
+    if program in wrappers.SHELLS:
         return False
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:

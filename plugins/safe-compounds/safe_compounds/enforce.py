@@ -24,6 +24,7 @@ from .paths import (
     PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
     path_under, read_script_file, resolve_against_cwd,
 )
+from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
@@ -288,6 +289,9 @@ def detect_cd_cwd_prefix(command):
     return os.path.normpath(os.path.expanduser(target)).lower() == os.path.normpath(cwd).lower()
 
 
+CD_WORDS = ('cd', 'pushd', 'popd')
+
+
 def detect_cd_compound(command):
     """Return the target of a cd, pushd or popd anywhere in a command with
     more commands after it, unless it names the current working directory:
@@ -298,12 +302,21 @@ def detect_cd_compound(command):
     segments = [seg for seg in split_segments(command) if seg.strip()]
     for seg in segments[:-1]:
         text = seg.strip().lstrip('({').strip()
-        # A keyword or `command`/`builtin` in front still runs the cd.
-        text = re.sub(r'^(?:(?:then|do|else|elif|if|while|until|time|!|command|builtin|exec)\s+)+', '', text)
+        # A keyword or `builtin` in front still runs the cd; wrappers are read below.
+        text = re.sub(r'^(?:(?:then|do|else|elif|if|while|until|!|builtin)\s+)+', '', text)
+        # A cd run through a wrapper (`time -p cd`, `\command -- cd`) changes
+        # folder too; its target isn't read.
+        runs = unwrap(shell_tokenize(text))
+        if runs and any(run.tokens[0] in CD_WORDS for run in runs):
+            return text
         # The command word unquoted, as bash reads it: "cd" and \cd are cd too.
         word, rest = (re.split(r'\s', text, maxsplit=1) + [''])[:2]
-        if shell_tokenize(word)[:1] not in (['cd'], ['pushd'], ['popd']):
+        word = (shell_tokenize(word) or [''])[0]
+        if word not in CD_WORDS:
             continue
+        # pushd and popd with no folder switch to one on the directory stack.
+        if word != 'cd' and not rest.strip():
+            return word
         # A target read raw, so an unquoted C:\... keeps its backslashes. Any
         # option or extra word means the target can't be read, so it counts as
         # another folder.

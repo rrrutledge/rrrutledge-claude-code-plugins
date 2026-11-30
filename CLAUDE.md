@@ -154,11 +154,11 @@ Some commands are approved based on their *arguments*, not just their name:
   These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
 - **Copy and archive sources** - a source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob that could match it.
 - **Wrappers** (`wrappers.py`) - `env`, `timeout`, `xargs`, `exec`, `command`, `nohup`, `nice`, `time`, and `find -exec` are judged by each command they run, found by stepping over the wrapper's own options, through any nesting.
-  An option a wrapper doesn't list prompts, since it can hide where the command starts or move the folder it runs in.
+  An option outside that wrapper's allowlist in `wrappers.py` prompts, since it can hide where the command starts or move the folder it runs in.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a read-only command (`READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py`) is approved.
   A command given a variable through `env` prompts, as a variable set before a plain command is blocked.
   `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
-  A shell (`bash`, `sh`, ...) or `source` prompts, even when learned, since it runs a script string or input the hook can't read; one running a script file is BLOCKed in step 1.
+  A shell (`bash`, `sh`, ...), `source`, or a runner whose options the hook doesn't read (`winpty`, `sudo`, `stdbuf`, ...; `SHELLS` in `wrappers.py`) prompts, even when learned, since what it runs can't be judged; a shell running a script file is BLOCKed in step 1.
   A `case` statement prompts, since its arms run commands on the same line.
 - **Paths with `..`** - the Write/Edit check and the redirection-target check (`is_output_redirection_safe` in `commands.py`) resolve `..` first, so `.tmp/../x` is judged where it lands.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
