@@ -6,18 +6,9 @@ Prints the first available port to stdout. Exits 1 if none in range are free.
 """
 
 import argparse
-import socket
 import sys
 
-
-def is_port_available(port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.settimeout(0.5)
-        try:
-            s.connect(("localhost", port))
-            return False
-        except (ConnectionRefusedError, socket.timeout, OSError):
-            return True
+from chauffeur import is_port_available  # same directory, on sys.path when run
 
 
 def main() -> int:

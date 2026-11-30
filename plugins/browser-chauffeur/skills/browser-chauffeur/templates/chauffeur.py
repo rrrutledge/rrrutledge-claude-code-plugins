@@ -86,13 +86,13 @@ def is_port_available(port: int) -> bool:
     reaches whichever answers first - so a check of one address misses the
     collision."""
     for family, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
-        with socket.socket(family, socket.SOCK_STREAM) as s:
-            s.settimeout(0.5)
-            try:
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.5)
                 s.connect((host, port))
                 return False
-            except (ConnectionRefusedError, socket.timeout, OSError):
-                pass
+        except OSError:  # refused, timed out, or the family is unavailable
+            pass
     return True
 
 
@@ -505,7 +505,7 @@ def save_state(pid: int, port: int, profile_dir: str) -> None:
         json.dump({"pid": pid, "port": port, "profile_dir": profile_dir}, f)
 
 
-def close_owned_tabs(only: str | None = None) -> int:
+def close_owned_tabs() -> int:
     """Close every tab owned by the current session - level-1 self-cleanup.
 
     A session's final courtesy: close its own browser tabs when it's genuinely
@@ -515,21 +515,16 @@ def close_owned_tabs(only: str | None = None) -> int:
     endpoint (never auto-attaches, can't hang, and closes a tab whose renderer is
     wedged), only ever touches this session's own tabs, and never closes the
     browser's last remaining page. Best-effort.
-
-    `only` (--close-tab) narrows it to one target id: the owner's side of a
-    hung-tab request, whose message carries this exact command so the owner
-    needs nothing else loaded. It exits 1 when that tab is not this session's
-    or stays open.
     """
     owner = _resolve_owner_pid()
     if owner is None:
         print("No CLAUDE_PID set (not running under a Claude session) - nothing owned to close.")
-        return 0 if only is None else 1
+        return 0
 
     state = load_state()
     if not state or not is_cdp_alive(state["port"]):
         print("No live browser - nothing to close.")
-        return 0 if only is None else 1
+        return 0
     port = state["port"]
 
     try:
@@ -537,18 +532,14 @@ def close_owned_tabs(only: str | None = None) -> int:
         targets = json.loads(resp.read())
     except (URLError, OSError, json.JSONDecodeError):
         print("The browser's /json endpoint did not answer.")
-        return 0 if only is None else 1
+        return 0
     live = {t["id"] for t in targets if t.get("type") == "page" and "id" in t}
     open_count = len(live)
 
     closed = 0
-    matched = False
     for rec in read_tabs():
         if rec.owner_pid != owner:
             continue  # another session's tab, or one nobody claimed
-        if only is not None and rec.target_id != only:
-            continue
-        matched = True
         if rec.target_id not in live:
             rec.remove()  # my tab, already gone
             continue
@@ -563,16 +554,6 @@ def close_owned_tabs(only: str | None = None) -> int:
         closed += 1
         open_count -= 1
 
-    if only is not None:
-        if only not in live:
-            print(f"Tab {only} is already closed.")
-            return 0
-        if not matched:
-            print(f"Tab {only} is not recorded to this session - left open.")
-            return 1
-        if not closed:
-            print(f"Tab {only} stayed open (the browser's last page, or the close failed).")
-            return 1
     print(f"Closed {closed} tab(s) owned by this session.")
     return 0
 
@@ -649,8 +630,7 @@ def hung_tab_owners(target_ids: list[str]) -> int:
         print("The browser's /json endpoint did not answer.")
         return 1
 
-    records = [r for r in read_tabs() if r.owner_pid is not None]
-    owners = {r.target_id: r.owner_pid for r in records}
+    recs = {r.target_id: r for r in read_tabs() if r.owner_pid is not None}
     open_pages = {tid for tid, t in targets.items() if t.get("type") == "page"}
     me = _resolve_owner_pid()
     asker = claude_session(me) if me is not None else None
@@ -666,29 +646,34 @@ def hung_tab_owners(target_ids: list[str]) -> int:
             continue
         reported.add(tid)
         label = f'"{t.get("title") or "(untitled)"}" ({t.get("url", "")}, target {tid})'
-        owner = owners.get(tid) if t.get("type") == "page" else None
-        session = None if owner is None or owner == me else claude_session(owner)
-        if owner != me and session is None:
+        rec = recs.get(tid) if t.get("type") == "page" else None
+        mine = rec is not None and rec.owner_pid == me
+        session = None if rec is None or mine else claude_session(rec.owner_pid)
+        if not mine and session is None:
             why = ("no running Claude session owns this tab" if t.get("type") == "page"
                    else "the tab holding this frame could not be found")
             print(f"NO OWNER {label} - {why}.")
             continue
+        not_closed = f"NOT CLOSED {label} - the close failed or it is the browser's last page."
         # Never the browser's last page: closing it would exit the browser.
-        closed = False
-        if len(open_pages) > 1:
+        if len(open_pages) < 2:
+            print(not_closed)
+            continue
+        try:
+            urlopen(f"http://localhost:{port}/json/close/{tid}", timeout=5).read()
+        except (URLError, OSError):
+            # Every stuck session runs this on the same tab, so another one
+            # may have closed it first; that session sends the owner message.
             try:
-                urlopen(f"http://localhost:{port}/json/close/{tid}", timeout=5).read()
-                closed = True
-            except (URLError, OSError):
-                pass
-        if not closed:
-            print(f"NOT CLOSED {label} - the close failed or it is the browser's last page.")
+                gone = tid not in {x.get("id") for x in json.loads(
+                    urlopen(f"http://localhost:{port}/json", timeout=5).read())}
+            except (URLError, OSError, json.JSONDecodeError):
+                gone = False
+            print(f"GONE {tid} - the tab is already gone; retry the script." if gone else not_closed)
             continue
         open_pages.discard(tid)
-        for rec in records:
-            if rec.target_id == tid:
-                rec.remove()
-        if session is None:
+        rec.remove()
+        if mine:
             print(f"CLOSED {label} - it was this session's own tab; retry the script.")
             continue
         closer = (f"the '{asker['name']}' session (started {started(asker)})" if asker
@@ -812,16 +797,12 @@ def main() -> int:
     p.add_argument("--hung-tabs", nargs="+", metavar="TARGET_ID",
                    help="Close each tab a connect timeout named that a Claude session owns, "
                         "report the message for its owner, and exit")
-    p.add_argument("--close-tab", metavar="TARGET_ID",
-                   help="Close one tab this session (its CLAUDE_PID) owns, and exit")
     args = p.parse_args()
 
     if args.close_owned:
         return close_owned_tabs()
     if args.hung_tabs:
         return hung_tab_owners(args.hung_tabs)
-    if args.close_tab:
-        return close_owned_tabs(only=args.close_tab)
 
     if args.fresh:
         if args.port is None:

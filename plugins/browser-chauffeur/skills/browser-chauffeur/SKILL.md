@@ -246,11 +246,10 @@ Two layers keep this reliable:
    The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes each one a Claude session owns.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
-It closes every named tab that a running Claude session owns, yours or another's, at once rather than waiting on the owner, and gives each tab one verdict:
+It gives each tab one verdict:
 
 - **`CLOSED`** or **`GONE`** - retry the script.
-  When the closed tab belonged to another session, also send that session the printed message with `SendMessage`, addressed to the printed session name, so it knows to reopen the page if it still needs it.
-  The message needs no reply, so retry without waiting for one.
+  When the closed tab belonged to another session, first send that session the printed message with `SendMessage`, addressed to the printed session name, then retry.
   When `ListAgents` lists more than one session under that name, address the one whose start time matches the printed one by its `[ref]`.
   It goes to a Claude session, so send it without asking the user.
 - **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
