@@ -11,7 +11,7 @@ is unlisted.
 A tool also prompts when run through `xargs` or `find -exec`, with a variable set
 for it, or as a batch file.
 
-These specs decide every call to their tools, with no AI fallback: a learned or
+These specs decide every call to their tools, with no AI fallback: a
 configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all
 lead to the same rules, so trusting `kubectl` in config still prompts on
 `kubectl delete`.

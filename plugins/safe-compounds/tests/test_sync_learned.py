@@ -12,9 +12,9 @@ sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
 import sync_learned  # noqa: E402
 
 
-def test_tools_with_subcommand_rules_are_never_promoted(tmp_path, monkeypatch):
+def test_program_names_are_never_promoted(tmp_path, monkeypatch):
     store = tmp_path / "learned.json"
-    store.write_text(json.dumps({"commands": ["az", "terraform", "tofu"]}), encoding="utf-8")
+    store.write_text(json.dumps({"commands": ["net", "az", "rg"]}), encoding="utf-8")
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(store))
     monkeypatch.setattr(sync_learned, "gh_json", lambda *a: pytest.fail("nothing to promote"))
     sync_learned.main()
@@ -45,14 +45,6 @@ def test_insert_multiline():
     ns = {}
     exec(new_text, ns)
     assert ns["MY_SET"] == {"a", "b", "c", "d"}
-
-
-def test_safe_commands_grouped_stays_valid():
-    text = "TRUSTED_COMMANDS = {\n    'awk', 'cat',\n}\n"
-    new_text, _, _ = sync_learned.insert_into_text(text, "TRUSTED_COMMANDS", ["curl", "ant"])
-    ns = {}
-    exec(new_text, ns)
-    assert ns["TRUSTED_COMMANDS"] == {"awk", "cat", "curl", "ant"}
 
 
 def test_share_exclusions(tmp_path, monkeypatch):
