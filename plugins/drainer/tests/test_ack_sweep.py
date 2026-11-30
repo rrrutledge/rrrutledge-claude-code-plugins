@@ -381,7 +381,7 @@ check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("dem
 newer = item("w2", "c-w", datetime.now(timezone.utc) - timedelta(hours=1), corr="w@example.com")
 r, demo = review_for([due_entry(waiting)], [waiting, newer])
 check("a newer message with no pending entry hasn't been judged, so the re-check drops the ack",
-      r.recheck(r.entry("demo|c-w"))[1], "a newer message hasn't been judged yet")
+      r.recheck(r.entry("demo|c-w"))[1], "a newer message isn't on the pending list (not judged yet, or held out this cycle)")
 pending.put(r.runtime_dir, newer)
 check("a message that arrived after the sweep restarts the wait, so the re-check drops the ack",
       r.recheck(r.entry("demo|c-w"))[1].startswith("a newer message restarted the wait"), True)
@@ -404,7 +404,7 @@ r, demo = review_for([], [bare("judged", "c-j", OLD), bare("unjudged", "c-u", OL
                           bare("bot", "c-b", OLD), bare("flagged", "c-f", OLD), bare("legacy", "c-l", OLD)])
 for held in (item("judged", "c-j", OLD), item("done", "c-d", OLD), item("bot", "c-b", OLD, _sender="automated"),
              item("flagged", "c-f", OLD, _screen={"flagged": True, "reason": "injection"}),
-             item("legacy", "c-l", OLD, _sender=None)):
+             {k: v for k, v in item("legacy", "c-l", OLD).items() if k != "_sender"}):
     pending.put(r.runtime_dir, held)
 with open(os.path.join(r.runtime_dir, "seen.json"), "w", encoding="utf-8") as f:
     json.dump({"demo": {"done": {"triage": "needs-you"}}}, f)

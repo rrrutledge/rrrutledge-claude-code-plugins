@@ -532,7 +532,7 @@ class Review:
                 if k in prior:
                     current[k] = prior[k]
         elif not apply_held_verdict(self.runtime_dir, current):
-            return None, "a newer message hasn't been judged yet", None
+            return None, "a newer message isn't on the pending list (not judged yet, or held out this cycle)", None
         reason = veto(p, current)
         if reason:
             return None, reason, None
