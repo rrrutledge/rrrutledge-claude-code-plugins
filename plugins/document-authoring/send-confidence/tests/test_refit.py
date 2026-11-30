@@ -189,14 +189,13 @@ def test_gather_skips_v1_routing_discards_and_unattributed_supersessions():
     assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-ok", "d-super-fb"]
 
 
-def test_gather_keeps_only_the_current_judges_written_drafts():
+def test_gather_keeps_only_the_current_judges_drafts():
     ts = NOW - datetime.timedelta(days=40)
     _seed("d-now", ts, _attrs(), SENT)
     _seed("d-old", ts, _attrs(), SENT, judge="claude-older-judge")
-    _seed("r-old", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
     sc._append_event({"event": "scored", "v": 5, "draft_id": "d-unnamed", "ts": ts.isoformat(), "attributes": _attrs()})
     sc._append_event({"event": "outcome", "draft_id": "d-unnamed", "ts": ts.isoformat(), **SENT})
-    expected = ["d-now", "r-old", "d-unnamed"] if sc.JUDGE_MODEL == sc.LEGACY_JUDGE_MODEL else ["d-now", "r-old"]
+    expected = ["d-now", "d-unnamed"] if sc.JUDGE_MODEL == sc.LEGACY_JUDGE_MODEL else ["d-now"]
     assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == expected
 
 
@@ -315,7 +314,6 @@ def test_gate_grades_the_live_model_only_on_drafts_scored_after_it(monkeypatch):
 def test_a_new_judge_waits_for_enough_drafts_before_replacing_the_live_model():
     for i in range(refit.GENERATION_MIN_DRAFTS - 1):
         _seed(f"d-{i:02d}", NOW - datetime.timedelta(days=30 - i), _attrs(), SENT if i % 3 == 0 else EDITED)
-    _seed("r-old", NOW - datetime.timedelta(days=40), _reaction_attrs(), SENT, judge="claude-older-judge")
     _write(sc.model_path(), {**StubFit(0.25)([], [], {}), "version": 1})
     stub = StubFit(0.25)
     record = refit.run(now=NOW, fit_fn=stub, dry_run=True)
@@ -434,7 +432,7 @@ def _passing_model(**overrides):
             "effects": [], "divergences": 0, **overrides}
 
 
-def test_backtest_covers_what_the_fit_gathers_plus_auto_sent_reactions():
+def test_backtest_covers_reactions_from_any_judge_and_the_current_judges_written_drafts():
     ts = NOW - datetime.timedelta(days=40)
     _seed("r-auto", ts, _reaction_attrs(), AUTO_SENT)
     _seed("r-old-judge", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
