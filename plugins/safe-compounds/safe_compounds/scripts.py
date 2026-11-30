@@ -25,10 +25,10 @@ import shlex
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_script_missing, is_untracked_in_git_repo, local_script_path,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, is_untracked_in_git_repo, local_script_path,
     read_script_file,
 )
-from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path
+from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
 from .trust import get_trusted
 
 # When a script is judged DANGEROUS, the orchestrator turns the silent prompt
@@ -91,16 +91,26 @@ def _record_mangled_path_block(filename, seg):
     )
 
 
+_PYTHON_X_OPTIONS = {
+    'utf8', 'dev', 'importtime', 'warn_default_encoding', 'tracemalloc', 'faulthandler', 'frozen_modules',
+}
+
 # What each interpreter's options do, so a call is read the way the interpreter
 # reads it. An option missing from these tables makes the call unknown, which
 # prompts: the hook can't tell whether it takes a value or loads code.
+# A 'valued' option maps to a test its value must pass, or None for any value.
+# `python -i` is left out: it reads code from stdin after the script ends.
 _INTERPRETER_OPTIONS = {
     'python': {
         'no_code': {'--version', '-V', '-VV', '--help', '-h', '-?', '--help-all'},
         'inline': {'-c'},
         'module': {'-m'},
-        'flag': {'-u', '-B', '-E', '-s', '-S', '-I', '-O', '-OO', '-q', '-b', '-bb', '-d', '-P', '-R', '-i'},
-        'valued': {'-W', '-X'},
+        'flag': {'-u', '-B', '-E', '-s', '-S', '-I', '-O', '-OO', '-q', '-b', '-bb', '-d', '-P', '-R'},
+        'valued': {
+            # A dotted warning category imports its module before the script runs.
+            '-W': lambda v: '.' not in v,
+            '-X': lambda v: v.split('=', 1)[0] in _PYTHON_X_OPTIONS,
+        },
     },
     'node': {
         'no_code': {'--version', '-v', '--help', '-h', '--v8-options'},
@@ -113,46 +123,30 @@ _INTERPRETER_OPTIONS = {
             '--experimental-vm-modules', '--experimental-strip-types', '--experimental-transform-types',
             '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
         },
-        'valued': {
+        'valued': dict.fromkeys({
             '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
             '--input-type', '--title', '--max-old-space-size', '--stack-size',
-        },
+        }),
     },
 }
 
 # pytest options that load code from outside the repo's own tests.
-_PYTEST_CODE_OPTIONS = {'-p', '-c', '--rootdir', '--confcutdir', '--pyargs', '-o', '--override-ini', '--config-file'}
-
-# Variables a call may set inline without changing which code runs.
-_HARMLESS_ENV = {
-    'PYTHONIOENCODING', 'PYTHONUTF8', 'PYTHONUNBUFFERED', 'PYTHONDONTWRITEBYTECODE',
-    'NODE_ENV', 'NO_COLOR', 'FORCE_COLOR', 'CI',
-}
-
-
-def _cwd():
-    return os.environ.get('CLAUDE_CWD', os.getcwd())
-
-
-def _is_under(path, base):
-    path, base = os.path.normcase(path), os.path.normcase(os.path.normpath(base))
-    return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
+_PYTEST_CODE_OPTIONS = {'-c', '--rootdir', '--confcutdir', '--pyargs', '-o', '--override-ini', '--config-file'}
 
 
 def command_words(segment):
-    """bash_words for a command, with leading harmless `NAME=value` words dropped.
-    None when unsure, or when a leading assignment could change which code runs."""
+    """bash_words for a command, or None when unsure or when it starts with a
+    `NAME=value` word, which can change the code an interpreter loads."""
     words = bash_words(segment)
-    while words and re.match(r'[A-Za-z_]\w*=', words[0]):
-        if words[0].split('=', 1)[0] not in _HARMLESS_ENV:
-            return None
-        words = words[1:]
+    if words and re.match(r'[A-Za-z_]\w*=', words[0]):
+        return None
     return words
 
 
 def _pytest_stays_in_repo(args):
-    """True when `python -m pytest args` runs only tests under CWD and loads no
-    plugin or config from elsewhere (`-p no:name` only disables one)."""
+    """True when `python -m pytest args` runs only committed tests under CWD and
+    loads no plugin or config from elsewhere (`-p no:name` only disables one).
+    A .tmp/ or untracked test path gets no file check here, so it doesn't pass."""
     for i, arg in enumerate(args):
         if arg.startswith('-'):
             name = arg.split('=', 1)[0]
@@ -163,8 +157,10 @@ def _pytest_stays_in_repo(args):
             continue
         if args[i - 1:i] == ['-p']:
             continue
-        path = local_script_path(arg.split('::', 1)[0])
-        if path is None or not _is_under(path, _cwd()):
+        target = arg.split('::', 1)[0]
+        path = local_script_path(target)
+        if (path is None or not is_path_within_cwd(path) or is_within_any_tmp_dir(path)
+                or is_untracked_in_git_repo(target)):
             return False
     return True
 
@@ -178,15 +174,16 @@ def classify_interpreter_call(segment, command):
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
-      ('installed-tool', None) a dependency's command in CWD's node_modules/.bin.
       ('unknown', None)       code runs that the hook can't name or read, such as
-                              code piped in on stdin, an unrecognized option, or a
-                              command bash may read differently.
+                              code piped in on stdin, an unrecognized option, a
+                              command bash may read differently, or a command
+                              where another segment can set NODE_OPTIONS,
+                              PYTHONPATH, or another variable that loads code.
     """
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
     words = command_words(segment)
-    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
+    if variables_may_change() or not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
         return 'unknown', None
     syntax_only = False
     test_runner = False
@@ -215,6 +212,10 @@ def classify_interpreter_call(segment, command):
             i += 1
             continue
         if name in options['valued']:
+            given = value if has_value else (rest[i + 1] if i + 1 < len(rest) else '')
+            check = options['valued'][name]
+            if check and not check(given):
+                return 'unknown', None
             i += 1 if has_value else 2
             continue
         return 'unknown', None
@@ -228,10 +229,6 @@ def classify_interpreter_call(segment, command):
         return 'unknown', None
     if syntax_only:
         return 'no-code', None
-    path = local_script_path(script)
-    bin_dir = os.path.join(_cwd(), 'node_modules', '.bin')
-    if path and os.path.normcase(os.path.dirname(path)) == os.path.normcase(os.path.normpath(bin_dir)):
-        return 'installed-tool', None
     return 'file', script
 
 
@@ -352,7 +349,7 @@ def _check_segment(seg, command, language):
     runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
     kind, value = classify_interpreter_call(seg, command)
-    if kind in ('no-code', 'test-runner', 'installed-tool'):
+    if kind in ('no-code', 'test-runner'):
         return True
     if kind == 'module':
         name, args = value
@@ -382,7 +379,7 @@ def check_python_segment(seg, command):
 def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
     words = command_words(seg)
-    if not words:
+    if variables_may_change() or not words:
         return False
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)
@@ -398,7 +395,9 @@ def _check_script_file(filename, seg, language):
         log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
     if content is None:
-        if is_script_missing(filename):
+        # node also tries name.js, name/index.js and more for a name with no extension.
+        node_fills_in = language == 'javascript' and not os.path.splitext(filename)[1]
+        if is_script_missing(filename) and not node_fills_in:
             _record_missing_script(filename, language)
         return False
     if is_untracked_in_git_repo(filename):

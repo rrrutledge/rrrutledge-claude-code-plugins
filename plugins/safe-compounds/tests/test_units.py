@@ -1350,6 +1350,14 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest -p evilplugin',
         'python -m pytest ../elsewhere/test_x.py',
         'python -m pytest --rootdir=/c/other',
+        'python -m pytest .tmp/test_x.py',
+        'node node_modules/.bin/payload.js',
+        'PYTHONIOENCODING=utf-8 python .tmp/x.py',
+        'python -i .tmp/x.py',
+        'python -W ignore::evilmod.W .tmp/x.py',
+        'python -X presite=evilmod .tmp/x.py',
+        'python ~-/x.py',
+        'python .tmp/*.py',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1358,8 +1366,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
         'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
-        'python -m pip list', 'node node_modules/.bin/jest --ci', 'python .tmp/x.py',
-        'PYTHONIOENCODING=utf-8 python .tmp/x.py', 'python -- .tmp/x.py',
+        'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
+        'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -1378,6 +1386,13 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setattr(shell, '_variables_may_change', True)
         assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is False
         assert is_segment_trusted('python ~/x.py', set()) is False
+        assert is_segment_trusted('node --test', set()) is False
+        assert is_segment_trusted('.tmp/x.py', set()) is False
+
+    def test_bare_node_name_prompts_without_missing_block(self, cwd):
+        (cwd / "server.js").write_text("console.log(1)", encoding="utf-8")
+        assert is_segment_trusted('node server', set()) is False
+        assert get_block_reason() is None
 
     def test_redirect_does_not_hide_subprocess_in_tmp_script(self, cwd):
         (cwd / ".tmp").mkdir()
@@ -1415,7 +1430,8 @@ class TestBashWords(object):
 
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
-        'python $1', 'python $SC_SPACED',
+        'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
+        'python "$OLDPWD/x.py"',
     ])
     def test_unsure_reading_returns_none(self, seg, monkeypatch):
         monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)

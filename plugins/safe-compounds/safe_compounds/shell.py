@@ -104,16 +104,18 @@ def shell_tokenize(text):
 
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
-_UNSURE_UNQUOTED = set(';|&<>(){}`')
+# Unquoted, these make bash run something else or expand to other words (globs).
+_UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 
-# Commands that can set or clear a shell variable for the segments after them.
+# Commands that can set or clear a shell variable (or the working directory)
+# for the segments after them.
 VARIABLE_SETTERS = frozenset({
     ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
-    'readonly', 'set', 'eval', 'mapfile', 'readarray', 'printf',
+    'readonly', 'set', 'eval', 'mapfile', 'readarray', 'printf', 'cd', 'pushd', 'popd',
 })
 
-# Set per hook run: True when an earlier segment of the command can change a
-# variable, so this process's environment may not be the one bash expands from.
+# Set per hook run: True when another segment of the command can change a
+# variable, so this process's environment may not be the one bash runs with.
 _variables_may_change = False
 
 
@@ -122,9 +124,15 @@ def set_variables_may_change(value):
     _variables_may_change = value
 
 
+def variables_may_change():
+    return _variables_may_change
+
+
 def _variable_value(name):
-    if _variables_may_change:
+    if _variables_may_change or name == 'OLDPWD':
         return None
+    if name == 'PWD':
+        return os.environ.get('CLAUDE_CWD', os.getcwd())
     value = os.environ.get(name)
     if value is None and name == 'HOME':
         value = os.path.expanduser('~')
@@ -138,10 +146,11 @@ def bash_words(segment):
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash.
-    Unsure means bash could read it otherwise: an unset variable, a variable or
-    `~` after set_variables_may_change(True), a value that
-    word splitting would break up, any other `$` form, a backtick, an unquoted
-    operator or brace, or an unclosed quote.
+    `$PWD` is CLAUDE_CWD, the folder the command runs in.
+    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
+    variable or `~` after set_variables_may_change(True), a value that word
+    splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
+    backtick, an unquoted operator, brace or glob, or an unclosed quote.
     """
     words, current, in_word, quote = [], [], False, None
     i, n = 0, len(segment)
@@ -195,8 +204,9 @@ def bash_words(segment):
                 current, in_word = [], False
         elif c in _UNSURE_UNQUOTED:
             return None
-        elif c == '~' and not in_word and (i + 1 == n or segment[i + 1] in '/ \t\n'):
-            home = _variable_value('HOME')
+        elif c == '~' and not in_word:
+            # `~+`, `~-` and `~user` name other folders; only a bare `~` is home.
+            home = _variable_value('HOME') if i + 1 == n or segment[i + 1] in '/ \t\n' else None
             if home is None:
                 return None
             current.append(home)
