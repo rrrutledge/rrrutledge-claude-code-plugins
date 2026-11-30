@@ -1,6 +1,6 @@
 ---
 name: google-calendar
-description: Schedule or create a Zoom (or other non-Meet) meeting on Google Calendar with no Google Meet link, read a Google Calendar's events over a time range, remove the Meet link from an existing event, or delete an event via the Calendar API - no browser. Use when putting a meeting, call, or invite on Google Calendar (especially one with a Zoom or Teams link), when a script needs a Google Calendar's events, when a Meet link has to come off an event, or when an event has to come off the calendar.
+description: Schedule or create a Zoom (or other non-Meet) meeting on Google Calendar with no Google Meet link, read a Google Calendar's events over a time range, remove the Meet link from an existing event, or delete an event that has no guests, via the Calendar API - no browser. Use when putting a meeting, call, or invite on Google Calendar (especially one with a Zoom or Teams link), when a script needs a Google Calendar's events, when a Meet link has to come off an event, or when an event has to come off the calendar.
 ---
 
 # Google Calendar - Creating Events Without Meet, Listing, Meet Removal, and Deletion
@@ -17,6 +17,7 @@ Reschedule or otherwise edit an event with the claude.ai connector's `update_eve
 
 Delete an event with `google-calendar.js --delete-solo` (Commands, below).
 When it reports `left in place` or cannot find the event, delete it with the claude.ai connector's `delete_event`, which asks Russell to approve it.
+Pass that call the event's `calendarId`, and `notificationLevel` `NONE`, or `ALL` once Russell says to notify guests.
 
 ## The Calendar API script
 

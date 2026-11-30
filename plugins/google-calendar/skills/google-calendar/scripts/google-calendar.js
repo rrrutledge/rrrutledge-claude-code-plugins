@@ -137,9 +137,9 @@ function soloRefusal(ev) {
   return null;
 }
 
-// Delete one solo event from the primary calendar, where `organizer.self` means the signed-in account. Deleting
-// a series also deletes the occurrences edited on their own, which share its iCalUID and can carry their own
-// guests, so each is tested too. Resolves to the deleted Event resource, or to null when it is already deleted.
+// The --delete-solo operation (see the header). On the primary calendar, `organizer.self` means the signed-in
+// account. A series' individually edited occurrences share its iCalUID and can carry their own guests.
+// Resolves to the deleted Event resource, or to null when it is already deleted.
 async function deleteSolo({ event } = {}) {
   if (typeof event !== 'string' || !event) throw new Error('deleteSolo requires { event: <id> }');
   const auth = getAuthedClient();
