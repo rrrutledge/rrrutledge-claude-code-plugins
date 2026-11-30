@@ -73,7 +73,13 @@ try:
     check("finished verdict", verdicts.get("orphan-a"), {"verdict": "finished", "needs": ""})
     check("waiting verdict carries the need", verdicts.get("orphan-b"),
           {"verdict": "waiting", "needs": "Check out the cart"})
-    check("an unknown verdict is held", held, {"orphan-c"})
+    check("an unknown verdict defaults to waiting", verdicts.get("orphan-c", {}).get("verdict"), "waiting")
+    check("a working call holds nothing", held, set())
+
+    fake, calls = replying(envelope('Here are [the] results: [{"id": "orphan-a", "verdict": "finished"}]'))
+    poller.run_subprocess_bounded = fake
+    verdicts, held = poller.judge_orphans([a], ".", CFG, poller.UsageBreaker())
+    check("a bracket in leading prose doesn't break parsing", verdicts["orphan-a"]["verdict"], "finished")
 
     fake, calls = replying("", returncode=1, stderr="network down")
     poller.run_subprocess_bounded = fake
@@ -115,12 +121,12 @@ try:
     }
     poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), owed)
     agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
-    landed = poller.deliver_announce_notes(tmp, ".", agents, now)
+    poller.deliver_announce_notes(tmp, ".", agents, now)
     check("a reachable session gets the note", sent, [("pipe-a", None)])
     check("a session whose count moved since its wake counts as delivered, with no second send",
           ("pipe-b", None) in sent, False)
-    check("two landed", landed, 2)
-    check("each landing logged with session-mgr", sorted(noted), [("guid-a", 4), ("guid-b", 5)])
+    check("each landing, and the expired one, logged with session-mgr", sorted(noted),
+          [("guid-a", 4), ("guid-b", 5), ("guid-d", 0)])
     left = poller._load_announce_owed(tmp)
     check("the unreachable one stays owed, the expired one is dropped", sorted(left), ["c"])
 finally:

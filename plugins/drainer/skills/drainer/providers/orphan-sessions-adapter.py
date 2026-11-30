@@ -133,7 +133,6 @@ class Provider(ProviderBase):
             "cwd": item.get("cwd"),
             "started_at": item.get("started_at"),
             "ended_at": item.get("ended_at"),
-            "state": item.get("state"),
             "ts": datetime.now(timezone.utc).isoformat(),
         }
         json_file = os.path.join(items_dir, f"{iid}.json")

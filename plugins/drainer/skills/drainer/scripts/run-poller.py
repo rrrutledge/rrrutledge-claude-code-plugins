@@ -1567,27 +1567,22 @@ ANNOUNCE_NOTE = (
 
 # Woken sessions still owed ANNOUNCE_NOTE: short id -> the orphan's guid, the item id, when it was woken,
 # and how many messages it had received by then. A wake returns before the session is reachable, so the
-# note goes out from a later dispatch pass; one not delivered within ANNOUNCE_NOTE_TTL is dropped, and the
-# session is judged again after its next retirement.
+# note goes out from a later dispatch pass; one not delivered within ANNOUNCE_NOTE_TTL is given up on.
 ANNOUNCE_OWED_FILE = "orphan-announce-owed.json"
 ANNOUNCE_NOTE_TTL = timedelta(minutes=30)
 record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
 
 
-def _judge_payload_item(it):
-    return {"id": it["_id"], "name": it.get("name"), "request": it.get("request"), "recent": it.get("recent")}
-
-
 def judge_orphans(items, repo, cfg, breaker):
     """Judge every retired `done` orphan in `items` in one `claude -p` call. Returns (verdicts, unavailable_ids):
-    verdicts maps an item id to {"verdict": "finished" | "waiting", "needs": str}. A failed call, a refusal
-    (which trips `breaker`), or an item the reply skips lands in unavailable_ids, held for a later cycle."""
+    verdicts maps an item id to {"verdict": "finished" | "waiting", "needs": str}. A failed call or a refusal
+    (which trips `breaker`) puts every item in unavailable_ids, held for a later cycle."""
     ids = {it["_id"] for it in items}
     if not items:
         return {}, set()
     if breaker.tripped:
         return {}, ids
-    payload = [_judge_payload_item(it) for it in items]
+    payload = [{k: it.get(k) for k in ("name", "request", "recent")} | {"id": it["_id"]} for it in items]
     prompt = f"{ORPHAN_JUDGE_INSTRUCTIONS}\n\n## Sessions (JSON)\n{json.dumps(payload, indent=2)}\n"
     bg_config_dir = cfg["background_config_dir"] or None
     env = {**os.environ, "CLAUDE_CONFIG_DIR": bg_config_dir} if bg_config_dir else None
@@ -1612,7 +1607,7 @@ def judge_orphans(items, repo, cfg, breaker):
         result = json.loads(res.stdout).get("result", res.stdout)
     except (ValueError, AttributeError):
         pass
-    m = re.search(r"\[.*\]", result or "", re.DOTALL)
+    m = re.search(r"\[\s*\{.*\}\s*\]", result or "", re.DOTALL)
     try:
         parsed = json.loads(m.group(0)) if m else []
     except ValueError:
@@ -1620,9 +1615,11 @@ def judge_orphans(items, repo, cfg, breaker):
     verdicts = {v["id"]: {"verdict": v.get("verdict"), "needs": (v.get("needs") or "").strip()}
                 for v in parsed if isinstance(v, dict) and v.get("id") in ids
                 and v.get("verdict") in ("finished", "waiting")}
-    if len(verdicts) < len(ids):
-        print(f"orphan judge: no verdict for {len(ids) - len(verdicts)} session(s); held for the next cycle.")
-    return verdicts, ids - set(verdicts)
+    # A working call that gives a session no usable verdict leaves it waiting, so a reply the model keeps
+    # getting wrong costs one call, not one every cycle, and a session never goes quiet by default.
+    for iid in ids - set(verdicts):
+        verdicts[iid] = {"verdict": "waiting", "needs": "(the judge gave no verdict)"}
+    return verdicts, set()
 
 
 def _load_announce_owed(runtime_dir):
@@ -1647,12 +1644,12 @@ def deliver_announce_notes(runtime_dir, repo, agents, now=None):
     """Send ANNOUNCE_NOTE to every woken session still owed it that is reachable now. A session whose message
     count already moved past its wake took a message since, which counts as the note landing (a send whose
     confirmation was lost), so the note is never sent twice. Each delivery is logged with session-mgr
-    (record_note) so find-orphans leaves the session alone until Russell answers. Returns how many landed."""
+    (record_note) so find-orphans leaves the session alone until Russell answers."""
     owed = _load_announce_owed(runtime_dir)
     if not owed:
-        return 0
+        return
     now = now or datetime.now(timezone.utc)
-    landed, kept = 0, {}
+    kept = {}
     for short_id, entry in owed.items():
         agent = live_agent(short_id, agents) if agents else None
         guid = (agent or {}).get("sessionId") or entry["session_id"]
@@ -1665,7 +1662,6 @@ def deliver_announce_notes(runtime_dir, repo, agents, now=None):
         if delivered:
             for sid in {guid, entry["session_id"]}:
                 record_note(sid, turns)
-            landed += 1
             print(f"announce: {entry['item']} - note delivered to woken session {short_id}.")
             continue
         try:
@@ -1673,12 +1669,14 @@ def deliver_announce_notes(runtime_dir, repo, agents, now=None):
         except (KeyError, TypeError, ValueError):
             expired = True
         if expired:
-            print(f"announce: {entry['item']} - woken session {short_id} never took the note; dropped, "
-                  "and judged again after its next retirement.")
+            # Logged like a delivery, so a session that is never reachable is woken once per message
+            # Russell sends it rather than after every retirement.
+            record_note(entry["session_id"], entry.get("turns", 0))
+            print(f"announce: {entry['item']} - woken session {short_id} never took the note; left alone "
+                  "until a new message reaches it.")
             continue
         kept[short_id] = entry
     write_json_atomic(os.path.join(runtime_dir, ANNOUNCE_OWED_FILE), kept)
-    return landed
 
 
 # ---------------------------------------------------------------------------- the cycle
@@ -2458,22 +2456,18 @@ def main():
         orphan_breaker = UsageBreaker(cfg["runtime_dir"], persist=not args.dry_run)
         orphan_breaker.check(datetime.now(timezone.utc))
         orphan_verdicts, orphan_unjudged = judge_orphans(orphans_to_judge, repo, cfg, orphan_breaker)
-        finished = []
+        drop = set(orphan_unjudged)
         for it in orphans_to_judge:
             v = orphan_verdicts.get(it["_id"])
-            if not v:
-                continue
-            if v["verdict"] == "finished":
-                finished.append(it)
-                continue
-            it["_bucket"], it["_kind"], it["_complexity"] = "needs-you", "announce", "simple"
-            it["_triageReason"] = v["needs"]
-        # A finished session is recorded seen with no capture, so it is never woken for this turn.
-        for it in finished:
-            if not args.dry_run:
-                seen_state("record", cfg["runtime_dir"], it["_source"], it["_id"], "finished")
-            print(f"  orphan judged finished, left alone: {it.get('name') or it['session_id']}")
-        drop = orphan_unjudged | {it["_id"] for it in finished}
+            if v and v["verdict"] == "finished":
+                # Recorded seen with no capture, so it is never woken for this turn.
+                if not args.dry_run:
+                    seen_state("record", cfg["runtime_dir"], it["_source"], it["_id"], "finished")
+                print(f"  orphan judged finished, left alone: {it.get('name') or it['session_id']}")
+                drop.add(it["_id"])
+            elif v:
+                it["_bucket"], it["_kind"], it["_complexity"] = "needs-you", "announce", "simple"
+                it["_triageReason"] = v["needs"]
         all_new = [it for it in all_new if it["_id"] not in drop]
         if orphan_unjudged:
             print(f"  {len(orphan_unjudged)} orphan session(s) labeled done held this cycle (judge unavailable).")

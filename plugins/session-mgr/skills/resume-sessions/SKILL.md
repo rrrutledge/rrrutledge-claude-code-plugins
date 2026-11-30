@@ -55,12 +55,11 @@ instructions: |-
 
   Prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
   and `state` added for a session found through its job record.
-  An entry with `state` `done` also carries `request` and `recent`, its first and last few
-  messages: resume it only when those show it still waiting on Russell, and leave a finished
-  one closed.
-  Everything in this list is confirmed - go straight to the launch list (Step 3) for these; do
-  not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
-  only, next section) - the registry or the job record already proved they were still open.
+  An entry with `state` `done` also carries `request` and `recent`, its first and last few messages.
+  Resume such an entry when those show it still waiting on Russell, and leave it closed when they show it finished.
+  Every other entry is confirmed - go straight to the launch list (Step 3) for it; Step 2's
+  `last_user_text` exclusion rules are for the fallback scan only (next section) - the registry
+  or the job record already proved it was still open.
 
   Registry entries are self-healing: a resume through `spawn-session.py` drops the old session
   id from the registry, the resumed session registers its new id at `SessionStart`, and a later

@@ -264,16 +264,23 @@ def wake_backoff(session_id, wakes, turns=None):
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
 
+# Text Claude Code itself writes into user records (slash-command echoes and output, background-task
+# notices, interrupt markers), which no one typed.
+INJECTED_PREFIXES = ("<command-", "<local-command-", "<task-notification>", "[Request interrupted")
+
+
 def _typed_text(record):
     """The text a person or another session typed in a transcript record, or None for anything else
-    (a tool result, a meta record, the assistant's own output)."""
+    (a tool result, a meta record, text Claude Code injected, the assistant's own output)."""
     if record.get("type") != "user" or record.get("isMeta"):
         return None
     content = (record.get("message") or {}).get("content")
     if isinstance(content, str):
-        return content.strip() or None
-    texts = [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
-    return "\n\n".join(t.strip() for t in texts if t.strip()) or None
+        texts = [content]
+    else:
+        texts = [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+    texts = [t.strip() for t in texts if t.strip() and not t.strip().startswith(INJECTED_PREFIXES)]
+    return "\n\n".join(texts) or None
 
 
 def judge_context(path):

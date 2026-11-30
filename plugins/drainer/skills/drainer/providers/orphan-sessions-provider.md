@@ -5,13 +5,13 @@ It also covers a background session the background service retired for idling (o
 That includes one retired as blocked - waiting on Russell's answer - which `claude agents` keeps listing offline with no process behind it.
 A deliberate end - `/exit`, `/clear`, an executed `claude stop` or `claude rm`, or the `session-mgr:close` self-close - deregisters or stops the session instead, so it is not resumed.
 `find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched, and the skip for a job whose transcript the retention cleanup deleted.
-Implements `../engine/provider.md`'s adapter contract; classify by `../engine/triage.md` - though in practice this source skips AI triage entirely (see below).
+Implements `../engine/provider.md`'s adapter contract; classify by `../engine/triage.md` - though in practice this source is triaged by rule, apart from one AI judgment for a retired session labeled done (see below).
 id prefix: `orphan-`.
 
 ## Not like the other sources: no worker, no CLEAR, no draft
 
 Every other provider's needs-you item opens a **fresh** worker session that reads `../engine/worker-core.md` and drafts a reply.
-This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action.
+This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action, plus the re-announce note for an `announce` item (see Triage below).
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 A retired background session is woken in place instead (see `spawn_bg` in session-mgr's `bg_session.py`).
 Orphans take needs-you worker slots like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once.
@@ -38,15 +38,15 @@ A retired session labeled `done` gets one AI judgment instead, because the servi
 - **Waiting on Russell:** `needs-you` with kind `announce`.
   Dispatch wakes it in place, and a later dispatch pass, once the session is reachable, sends it a note asking it to restate what it needs and end its message with a line `blocked: <what it needs from Russell>`.
   That line makes the service label the turn `blocked`, which sends Russell's phone notification, so the re-announced session is its own tracker and no card is opened.
-- **No verdict** (the call failed, the background account is out of usage, or the reply skipped it): held off the pending list and judged next cycle.
+- **No verdict for one session in a working call:** treated as waiting.
+- **The call failed, or the background account is out of usage:** held off the pending list and judged next cycle.
 
-A note that never lands within 30 minutes of the wake is dropped; the session is judged again after its next retirement.
-Once the note lands, `find-orphans.py` leaves the session alone until a new message reaches it, so a session Russell doesn't answer is never woken and re-noted in a loop.
+The note's delivery window and the hold until Russell answers live in `deliver_announce_notes` in `run-poller.py` and `find-orphans.py`'s docstring.
 
 ## CAPTURE (needs-you)
 
-`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume" | "announce",` `"triageReason","session_id","cwd","started_at","ended_at","state","ts":"<ISO now>"}`.
-`state` is a retired job's label; `triageReason` on an `announce` item is the judge's one line on what the session needs from Russell.
+`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume" | "announce",` `"triageReason","session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
+`triageReason` on an `announce` item is the judge's one line on what the session needs from Russell.
 `ended_at` is a retired background session's retirement time (null otherwise); the item id is built from it when present, else from `started_at`, so each later retirement of the same session is a new item.
 No body file - there's nothing to display beyond the session's own `cwd` and when it ended; the resumed session carries its own full history once reopened.
 

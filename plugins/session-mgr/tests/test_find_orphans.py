@@ -457,8 +457,10 @@ def test_done_job_carries_its_excerpt_and_skips_backoff():
           "an untouched wake holds a blocked one back")
     done, blocked = new_id(), new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(done, [said("order the bedsheets"), wrote("Cart filled.", "m1"), ran("ls"),
-                                wrote("Waiting on you to check out.", "m1")])
+        write_transcript(done, [said("<local-command-stdout>resumed</local-command-stdout>"),
+                                said("order the bedsheets"), wrote("Cart filled.", "m1"), ran("ls"),
+                                wrote("Waiting on you to check out.", "m1"),
+                                said("<task-notification>agent done</task-notification>")])
         write_transcript(blocked, [said("review the doc")])
         write_job(bg_session.DEFAULT_CONFIG_DIR, done, updated=ago(hours=1))
         write_job(bg_session.DEFAULT_CONFIG_DIR, blocked, state="blocked", updated=ago(hours=1))

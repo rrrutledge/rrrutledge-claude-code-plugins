@@ -676,6 +676,23 @@ def _load_record(path):
     return data if isinstance(data, dict) else {}
 
 
+def _update_record(path, mutate):
+    """Apply `mutate` to the JSON record at `path` and write it back. Best effort: a few retries cover
+    a concurrent writer holding the file on Windows."""
+    for _ in range(5):
+        data = _load_record(path)
+        mutate(data)
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_path = path + f".tmp.{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(tmp_path, path)
+            return
+        except OSError:
+            continue
+
+
 def load_wakes():
     return _load_record(WAKES_PATH)
 
@@ -686,44 +703,24 @@ def load_notes():
 
 def record_note(session_guid, turns):
     """Log that the drainer's re-announce note reached `session_guid`, which had then received `turns`
-    messages counting the note. Best effort: a log that can't be written only means the session may be
-    noted again after its next retirement."""
-    for _ in range(5):
-        notes = load_notes()
-        notes[session_guid] = {"noted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                               "turns": turns}
-        try:
-            os.makedirs(os.path.dirname(NOTES_PATH), exist_ok=True)
-            tmp_path = NOTES_PATH + f".tmp.{os.getpid()}"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(notes, f, indent=2)
-            os.replace(tmp_path, NOTES_PATH)
-            return
-        except OSError:
-            continue
+    messages counting the note. A log that can't be written only means the session may be noted again
+    after its next retirement."""
+    _update_record(NOTES_PATH, lambda notes: notes.update({session_guid: {
+        "noted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "turns": turns}}))
 
 
 def record_wake(session_guid):
     """Log an automated wake of `session_guid`. `untouched` counts the wakes in a row that Russell
     never answered: it resets to 0 when he has typed into the session since the previous wake, and
-    otherwise goes up by one. Best effort: a log that can't be written only means the next wake
-    is not held back."""
+    otherwise goes up by one. A log that can't be written only means the next wake is not held back."""
     turns = human_turns(session_guid)
-    for _ in range(5):
-        wakes = load_wakes()
+
+    def mutate(wakes):
         prev = wakes.get(session_guid) or {}
         untouched = prev.get("untouched", -1) + 1 if prev and turns <= prev.get("turns", 0) else 0
         wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                "turns": turns, "untouched": untouched}
-        try:
-            os.makedirs(os.path.dirname(WAKES_PATH), exist_ok=True)
-            tmp_path = WAKES_PATH + f".tmp.{os.getpid()}"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(wakes, f, indent=2)
-            os.replace(tmp_path, WAKES_PATH)
-            return
-        except OSError:
-            continue
+    _update_record(WAKES_PATH, mutate)
 
 
 # ------------------------------------------------------------------------------- paused sessions
