@@ -16,9 +16,15 @@ deterministic pre-triage bypass (this source never reaches the AI triage call).
 id scheme: `orphan-<session_id>-<slug(ended_at or started_at)>` - see stable_id() for why that
 stamp (not just session_id) is baked into the id. No body file - capture() writes only
 `<id>.json`.
+
+A session Russell left untouched since its last wake comes back with `card` set, and card() puts it on
+a Trello card instead of waking it again: the board and list are the `card_board` / `card_list` keys of
+this provider's block in `.claude/drainer.local.md`.
 """
+import importlib.util
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -26,7 +32,11 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (  # noqa: E402
-    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, run_subprocess_bounded, slug)
+    NODE_TIMEOUT_SECONDS, NO_WINDOW, ProviderBase, ProviderError, find_skill_script, run_subprocess_bounded,
+    slug)
+
+# The card fields find-orphans adds to a session it reports for a card instead of a wake.
+_CARD_FIELDS = ("card", "short_id", "name", "detail", "result", "last_message")
 
 # The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
 # so its own bounds exceed any short limit; this covers them.
@@ -65,8 +75,98 @@ def _find_orphans_script():
         "working-clone fallback).", kind="config")
 
 
+def _config_block(text, name):
+    """The lines under `  <name>:` in drainer.local.md's providers block, up to the next provider key."""
+    out, inside = [], False
+    for line in text.splitlines():
+        if re.match(rf"^  {re.escape(name)}\s*:", line):
+            inside = True
+        elif inside and re.match(r"^ {0,2}\S", line):
+            break
+        elif inside:
+            out.append(line)
+    return "\n".join(out)
+
+
+def card_text(item):
+    """(name, description) for a new card about the unfinished session `item`."""
+    folder = os.path.basename((item.get("cwd") or "").rstrip("/\\"))
+    name = item.get("name") or f"Session in {folder}"
+    lines = ["A Claude session is still waiting on you.",
+             "The drainer woke it once and it went quiet again with no reply from you, so it is here instead.", ""]
+    if item.get("detail"):
+        lines.append(f"Waiting on: {item['detail']}")
+    if item.get("result"):
+        lines.append(f"Last status: {item['result']}")
+    if item.get("last_message"):
+        lines += ["", "Its last message:", "", *("> " + ln for ln in item["last_message"].splitlines()), ""]
+    lines += [f"Session: {name} (short id {item.get('short_id')})",
+              f"Folder: {item.get('cwd')}",
+              f"To pick it up: `claude attach {item.get('short_id')}`, or `claude --resume {item['session_id']}` "
+              "from that folder.",
+              "Close the session when the work is done, so it stops coming back."]
+    return f"Unfinished session: {name}", "\n".join(lines)
+
+
 class Provider(ProviderBase):
     name = "orphan-sessions"
+
+    def __init__(self):
+        self.card_board = self.card_list = None
+        self._trello = None
+
+    def configure(self, cfg):
+        """Read card_board / card_list from this provider's block in `.claude/drainer.local.md`."""
+        try:
+            with open(os.path.join(cfg.get("repo") or "", ".claude", "drainer.local.md"), encoding="utf-8") as f:
+                block = _config_block(f.read(), self.name)
+        except OSError:
+            return
+        for key in ("card_board", "card_list"):
+            m = re.search(rf"^\s*{key}\s*:\s*(.+?)\s*$", block, re.MULTILINE)
+            if m:
+                setattr(self, key, m.group(1).split(" #")[0].strip().strip('"\''))
+
+    def _trello_utils(self):
+        if self._trello is None:
+            path = find_skill_script(__file__, "trello", os.path.join("scripts", "trello_utils.py"))
+            if not path:
+                raise ProviderError("orphan-sessions: the trello plugin's trello_utils.py was not found.",
+                                    kind="config")
+            spec = importlib.util.spec_from_file_location("trello_utils", path)
+            self._trello = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self._trello)
+        return self._trello
+
+    def card(self, item, card_id=None):
+        """Put the unfinished session `item` on Trello: a dated comment on `card_id` with its Start moved to
+        now, so the card comes up again, or else a new card on card_board / card_list. Returns
+        (card id, link). Raises ProviderError when no board is configured or Trello refuses."""
+        trello = self._trello_utils()
+        name, desc = card_text(item)
+        now = datetime.now(timezone.utc)
+        start = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
+        try:
+            session = trello.get_trello_session()
+            if card_id:
+                stamp = now.astimezone().strftime("%Y-%m-%d %H:%M %Z")
+                trello.add_comment(card_id, f"{stamp}: {desc}", session)
+                card = trello.update_card(card_id, {"start": start}, session)
+            else:
+                if not (self.card_board and self.card_list):
+                    raise ProviderError("orphan-sessions: set card_board and card_list under orphan-sessions in "
+                                        ".claude/drainer.local.md to card unfinished sessions.", kind="config")
+                lists = trello.get_board_lists(self.card_board, session)
+                target = next((lst for lst in lists if lst["name"] == self.card_list), None)
+                if not target:
+                    raise ProviderError(f"orphan-sessions: board {self.card_board} has no list named "
+                                        f"{self.card_list}.", kind="config")
+                card = trello.create_card(target["id"], {"title": name, "description": desc, "start": start}, session)
+        except ProviderError:
+            raise
+        except Exception as e:
+            raise ProviderError(f"orphan-sessions: carding {item.get('session_id')} failed: {e}", kind="auth")
+        return card["id"], card.get("shortUrl") or card.get("url")
 
     def enumerate(self, limit):
         script = _find_orphans_script()
@@ -100,6 +200,7 @@ class Provider(ProviderBase):
                 # which ones are recent enough to lead the needs-you queue - see order_needs
                 # in run-poller.py.
                 "received": o.get("ended_at") or o.get("started_at") or "",
+                **{k: o[k] for k in _CARD_FIELDS if k in o},
             })
         return items
 
@@ -121,7 +222,7 @@ class Provider(ProviderBase):
             "id": iid,
             "source": self.name,
             "triage": item.get("_bucket", "needs-you"),
-            "kind": item.get("_kind", "resume"),
+            "kind": "card" if item.get("card") else item.get("_kind", "resume"),
             "triageReason": item.get("_triageReason"),
             "session_id": item.get("session_id"),
             "cwd": item.get("cwd"),

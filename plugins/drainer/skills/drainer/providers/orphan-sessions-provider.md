@@ -4,7 +4,7 @@ A provider for sessions the live-session registry confirms need resuming and are
 It also covers a background session the background service retired for idling (or for low memory) without anyone closing it, found through the service's own job records even after the service drops it from `claude agents` and its registry entry is gone.
 That includes one retired as blocked - waiting on Russell's answer - which `claude agents` keeps listing offline with no process behind it.
 A deliberate end - `/exit`, `/clear`, an executed `claude stop` or `claude rm`, or the `session-mgr:close` self-close - deregisters or stops the session instead, so it is not resumed.
-`find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched.
+`find-orphans.py`'s docstring holds the full detection rules, including when a session goes on a card instead of a wake.
 Implements `../engine/provider.md`'s adapter contract; classify by `../engine/triage.md` - though in practice this source skips AI triage entirely (see below).
 id prefix: `orphan-`.
 
@@ -19,6 +19,17 @@ An orphan that ended within the last week goes ahead of every other source; an o
 A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
 Russell continues in his own resumed conversation from there - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
+
+## A session left untouched after its wake goes on a Trello card
+
+A wake adds no turn and keeps the session's last label, so a session that reads `done` comes back still reading `done`, and Russell has no signal it is waiting on him.
+So a session he has typed nothing into since its last wake comes back from `find-orphans.py` marked `card`, and the dispatch pass puts it on Trello instead of waking it again (`card_orphan` in `run-poller.py`, `Provider.card` in the adapter).
+Carding opens no session, so it takes no worker slot and runs on every pass whatever the buffer holds.
+The card is the one this session was carded on before, else the Trello card a drainer worker on this session was launched for, else a new card on the `card_board` / `card_list` named in this provider's block of `.claude/drainer.local.md`.
+A known card gets a dated comment and its Start set to now; a new card starts now.
+Either way the card carries the session's name, what its job record says it is waiting on, its last message, its folder, and the commands to pick it up, so it can be acted on even if the session's history is gone.
+session-mgr then logs the card, and `find-orphans.py` leaves the session alone until Russell types into it.
+A card that fails leaves the item pending for the next pass.
 Because of this, the sections below that a normal provider's worker would use are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.
 
 ## AUTH-GLANCE
@@ -33,7 +44,7 @@ Every `orphan-sessions` item is needs-you by rule, with no AI triage call (`run-
 
 ## CAPTURE (needs-you)
 
-`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume",` `"session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
+`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume"|"card",` `"session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
 `ended_at` is a retired background session's retirement time (null otherwise); the item id is built from it when present, else from `started_at`, so each later retirement of the same session is a new item.
 No body file - there's nothing to display beyond the session's own `cwd` and when it ended; the resumed session carries its own full history once reopened.
 

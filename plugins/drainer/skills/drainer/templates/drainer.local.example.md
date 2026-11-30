@@ -5,7 +5,9 @@
 # Which providers to run, plus any config each needs. Reference a provider by name (they live in the
 # plugin's providers/ dir, or in <local_dir>/providers/ for a machine-local one).
 providers:
-  orphan-sessions: {}         # crash-recovered Claude Code sessions (session-mgr) - no config; recent ones dispatch first
+  orphan-sessions:            # crash-recovered and retired Claude Code sessions (session-mgr); recent ones dispatch first
+    card_board: "<board id>"  # where a session left untouched after its wake goes on a card
+    card_list: "<list name>"
   outlook-graph: {}           # personal Outlook.com via the Microsoft Graph API (ms-graph; no browser)
   teams: {}                   # Microsoft Teams (the teams skill's REST reads; mark-read and drafts in the browser)
   trello:                     # outreach boards (via the trello skill's trello_utils.py)

@@ -72,9 +72,11 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     os.makedirs(backup_dir)
     saved = (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
              bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH)
+             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+             bg_session.CARDS_PATH)
     find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
     bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
+    bg_session.CARDS_PATH = os.path.join(tmp, "carded.json")
     find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
@@ -100,7 +102,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     finally:
         (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
          bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH) = saved
+         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+         bg_session.CARDS_PATH) = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -412,40 +415,51 @@ def test_registry_entry_judged_by_its_job():
         check("reported with ended_at", all(o.get("ended_at") for o in orphans if o["session_id"] == retired))
 
 
-def test_wake_backoff():
-    print("test: a session woken before and left untouched waits out a doubling backoff; a message "
-          "from Russell lifts it")
+def by_id(sid):
+    return next((o for o in find_orphans.find_confirmed_orphans() if o["session_id"] == sid), None)
+
+
+def wrote(text):
+    """A transcript record of the assistant replying with `text`."""
+    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+
+
+def test_untouched_after_wake_goes_on_a_card():
+    print("test: a session left untouched since its wake is reported for a card, not a wake; once "
+          "carded it is left alone until Russell types into it")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
+        write_transcript(sid, [said("one"), wrote("Cart filled - waiting on you to check out.")])
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
+        first = by_id(sid)
+        check("never woken -> plain wake", first and not first.get("card"), first)
         bg_session.record_wake(sid)
-        check("first wake counted as touched", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
-        check("untouched since the wake -> held 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=13))
-        check("past 12h -> orphan again", sid in orphan_ids())
-        bg_session.record_wake(sid)
-        check("second untouched wake counted", bg_session.load_wakes()[sid]["untouched"] == 1,
-              bg_session.load_wakes())
-        check("second round held past 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=25))
-        check("past 24h -> orphan again", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=1))
+        card = by_id(sid) or {}
+        check("untouched since the wake -> card", card.get("card") is True, card)
+        check("card carries the last message",
+              card.get("last_message") == "Cart filled - waiting on you to check out.", card)
+        check("card carries the short id", card.get("short_id") == sid.split("-")[0], card)
+        bg_session.record_card(sid, "card123", "https://trello.com/c/x", 1)
+        check("carded and still untouched -> left alone", by_id(sid) is None)
         write_transcript(sid, [said("one"), said("two")])
-        check("a new message lifts the backoff", sid in orphan_ids())
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(minutes=30))
+        again = by_id(sid)
+        check("a new message -> woken again", again and not again.get("card"), again)
         bg_session.record_wake(sid)
-        check("a touched round resets the count", bg_session.load_wakes()[sid]["untouched"] == 0,
-              bg_session.load_wakes())
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(minutes=20))
+        check("untouched after that wake -> card again", (by_id(sid) or {}).get("card") is True)
 
 
-def test_backoff_capped():
-    print("test: the backoff stops doubling at WAKE_BACKOFF_CAP")
+def test_deleted_transcript_drops_cached_orphan():
+    print("test: a job whose transcript was deleted after its verdict was cached is no longer an orphan")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one")])
-        wakes = {sid: {"woken_at": ago(days=30), "turns": 1, "untouched": 40}}
-        check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
+        write_transcript(sid, [said("hi")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid)
+        check("orphan while its transcript exists", sid in orphan_ids())
+        os.remove(bg_session.transcript_files()[sid])
+        check("gone with its transcript, cached verdict or not", sid not in orphan_ids())
 
 
 def test_human_turns_counts_only_typed_messages():
@@ -596,8 +610,8 @@ if __name__ == "__main__":
     test_retired_verdict_cached_per_turn()
     test_job_in_backup_account_is_orphan()
     test_registry_entry_judged_by_its_job()
-    test_wake_backoff()
-    test_backoff_capped()
+    test_untouched_after_wake_goes_on_a_card()
+    test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()

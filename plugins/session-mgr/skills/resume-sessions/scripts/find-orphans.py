@@ -9,9 +9,10 @@ those sessions in two places:
     hours (sooner when memory is low) and labels its last turn done or blocked; either way its
     process is gone, whether or not `claude agents` still lists it. Only a stopped job (an executed
     `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
-    whatever label the service gave it - bounded by JOBS_SINCE, and held back by the wake backoff
-    for a session Russell keeps leaving untouched (wake_backoff). A registry entry that has a job record is judged by the
-    job record alone.
+    whatever label the service gave it - bounded by JOBS_SINCE. A wake adds no turn and keeps the
+    label, so a session Russell leaves untouched after one wake is reported for a Trello card instead
+    of another wake, and is left alone once carded until he types into it (retired_job_orphans). A
+    registry entry that has a job record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
 BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. A bridge can also drop while the job record
@@ -26,7 +27,8 @@ Run directly, prints JSON to stdout:
     python find-orphans.py
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it -
-its retirement.
+its retirement. One to put on a card instead of waking also carries "card": true and what the card
+needs: "short_id", "name", "detail", "result" and "last_message".
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
@@ -75,11 +77,8 @@ JOBS_SINCE = datetime(2026, 9, 28, tzinfo=timezone.utc)
 # A job touched within this window is left for the next run: a session launched or woken just after
 # `claude agents` was read isn't listed yet, and a retirement may still be settling.
 JOB_SETTLE_GRACE = timedelta(minutes=5)
-# Re-waking a session Russell left untouched since its last wake waits this long after it is retired
-# again, doubling for every further untouched wake up to WAKE_BACKOFF_CAP. Without it, a session
-# nobody answers would be woken, retired after 8 idle hours, and woken again, forever.
-WAKE_BACKOFF_BASE = timedelta(hours=12)
-WAKE_BACKOFF_CAP = timedelta(days=4)
+# How much of a carded session's last assistant message the card carries.
+LAST_MESSAGE_CHARS = 2000
 # Per retired job, whether its transcript exists and is free of a self-close, keyed by the job's
 # updatedAt - so the transcript tails are read once per turn, not on every drainer cycle.
 RETIRED_VERDICTS_PATH = os.path.expanduser("~/.claude/session-mgr/retired-verdicts.json")
@@ -237,18 +236,26 @@ def _parse_time(value):
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
-def wake_backoff(session_id, wakes, turns=None):
-    """How long after its latest retirement `session_id` waits before it is woken again. Zero unless
-    an earlier automated wake (bg_session.record_wake) found it and Russell has typed nothing into it
-    since: then WAKE_BACKOFF_BASE, doubled for each earlier wake he also left untouched, up to
-    WAKE_BACKOFF_CAP. Any message from him resets it to zero. `turns` is the session's human_turns
-    when the caller already has it."""
-    entry = wakes.get(session_id)
-    if not isinstance(entry, dict):
-        return timedelta(0)
-    if (bg_session.human_turns(session_id) if turns is None else turns) > entry.get("turns", 0):
-        return timedelta(0)
-    return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
+def last_message(session_id):
+    """The text of the session's last assistant message, cut to LAST_MESSAGE_CHARS, or "" when its
+    transcript has none in its final records."""
+    path = transcript_path(session_id)
+    try:
+        lines = _tail_lines(path, 200) if path else []
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        try:
+            message = json.loads(line).get("message") or {}
+        except (ValueError, TypeError, AttributeError):
+            continue
+        if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
+            continue
+        text = "\n".join(b.get("text", "") for b in message["content"]
+                         if isinstance(b, dict) and b.get("type") == "text").strip()
+        if text:
+            return text[:LAST_MESSAGE_CHARS]
+    return ""
 
 
 def retired_job_orphans(jobs, active, now=None):
@@ -256,33 +263,46 @@ def retired_job_orphans(jobs, active, now=None):
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
-    (nothing to resume from), and any still inside its wake backoff."""
+    (nothing to resume from).
+    One Russell has typed nothing into since its last automated wake (bg_session.record_wake) is
+    reported with "card" set, for a Trello card instead of another wake, and once carded
+    (bg_session.record_card) it is left out until he types into it again."""
     now = now or datetime.now(timezone.utc)
-    wakes = bg_session.load_wakes()
+    wakes, cards = bg_session.load_wakes(), bg_session.load_cards()
+    # A transcript can be deleted by the retention cleanup after its verdict was cached, so presence is
+    # checked every run, from one listing.
+    transcripts = bg_session.transcript_files()
     cached = _load_json(RETIRED_VERDICTS_PATH)
     job_ids = {job["sessionId"] for _, job in jobs}
     verdicts = {sid: v for sid, v in cached.items() if sid in job_ids}
     orphans, seen = [], set()
     for _, job in jobs:
         sid = job["sessionId"]
-        if sid in active or sid in seen or job.get("state") in JOB_STATES_LEFT_ALONE:
+        if (sid in active or sid in seen or sid not in transcripts
+                or job.get("state") in JOB_STATES_LEFT_ALONE):
             continue
         ended = _parse_time(job.get("updatedAt") or job.get("lastTerminalAt") or job.get("createdAt"))
         if ended is None or ended < JOBS_SINCE or now - ended < JOB_SETTLE_GRACE:
             continue
-        # Whether a transcript exists and whether it closed itself can only change when the session runs
-        # again, and every run bumps the job's updatedAt - so decide once per updatedAt.
+        # Whether it closed itself can only change when the session runs again, and every run bumps the
+        # job's updatedAt - so decide once per updatedAt.
         stamp = job.get("updatedAt")
         verdict = verdicts.get(sid)
         if stamp and isinstance(verdict, dict) and verdict.get("updatedAt") == stamp:
             resumable = bool(verdict.get("resumable"))
         else:
-            resumable = bool(transcript_path(sid)) and not closed_itself_on_purpose(sid)
+            resumable = not closed_itself_on_purpose(sid)
             if stamp:
                 verdicts[sid] = {"updatedAt": stamp, "resumable": resumable}
         if not resumable:
             continue
-        if sid in wakes:
+        orphan = {
+            "session_id": sid,
+            "cwd": job.get("cwd"),
+            "started_at": job.get("createdAt"),
+            "ended_at": job.get("updatedAt") or ended.isoformat(),
+        }
+        if sid in wakes or sid in cards:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
             if stamp and "turns" in verdicts[sid]:
                 turns = verdicts[sid]["turns"]
@@ -290,18 +310,14 @@ def retired_job_orphans(jobs, active, now=None):
                 turns = bg_session.human_turns(sid)
                 if stamp:
                     verdicts[sid]["turns"] = turns
-            backoff = wake_backoff(sid, wakes, turns)
-        else:
-            backoff = timedelta(0)
-        if now - ended < backoff:
-            continue
+            if sid in cards and turns <= cards[sid].get("turns", 0):
+                continue
+            if sid in wakes and turns <= wakes[sid].get("turns", 0):
+                orphan.update(card=True, short_id=job.get("daemonShort") or sid.split("-", 1)[0],
+                              name=job.get("name"), detail=job.get("detail"),
+                              result=(job.get("output") or {}).get("result"), last_message=last_message(sid))
         seen.add(sid)
-        orphans.append({
-            "session_id": sid,
-            "cwd": job.get("cwd"),
-            "started_at": job.get("createdAt"),
-            "ended_at": job.get("updatedAt") or ended.isoformat(),
-        })
+        orphans.append(orphan)
     if verdicts != cached:
         _save_json(RETIRED_VERDICTS_PATH, verdicts)
     return orphans

@@ -225,6 +225,41 @@ check("no worker opens", launched, [])
 check("both stay pending", ids(pending.load_all(rt)), ["a", "b"])
 check("the scan failure is counted",
       poller.load_health(rt).get(poller.POLLER_KEY, {}).get("tab_scan_consecutive_failures"), 1)
+
+print("\ndispatch_pass: an orphan marked card goes on a card, slot or not; a failed card stays pending")
+
+
+class OrphanProvider(Provider):
+    def __init__(self):
+        super().__init__("orphan-sessions")
+        self.carded, self.fail = [], False
+
+    def card(self, it, card_id=None):
+        if self.fail:
+            raise poller.ProviderError("trello down")
+        self.carded.append((it["session_id"], card_id))
+        return "C1", "https://trello.com/c/c1"
+
+
+poller.bg_session.CARDS_PATH = os.path.join(tempfile.mkdtemp(prefix="cards-"), "carded.json")
+orphans = OrphanProvider()
+prov["orphan-sessions"] = orphans
+rt, cfg = setup([item("o1", source="orphan-sessions", session_id="guid-1", card=True), item("a")])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("carded although the scan failed", orphans.carded, [("guid-1", None)])
+check("no worker opens", launched, [])
+check("the card is recorded seen", seen.get("orphan-sessions"), {"o1": "needs-you"})
+check("the card is logged with session-mgr", poller.bg_session.load_cards().get("guid-1", {}).get("card_id"), "C1")
+check("only the gmail item stays pending", ids(pending.load_all(rt)), ["a"])
+orphans.fail = True
+rt, cfg = setup([item("o2", source="orphan-sessions", session_id="guid-2", card=True)])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("a failed card stays pending", ids(pending.load_all(rt)), ["o2"])
+orphans.fail = False
+rt, cfg = setup([item("o3", source="orphan-sessions", session_id="guid-1", card=True)])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("a session carded before updates its card", orphans.carded[-1], ("guid-1", "C1"))
+del prov["orphan-sessions"]
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_lock: one pass at a time")

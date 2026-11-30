@@ -1532,6 +1532,28 @@ def spawn_resume(session_id, cwd, repo):
     return True
 
 
+def card_orphan(it, provider, runtime_dir):
+    """Put an orphan-sessions item marked `card` on Trello and log it with session-mgr, so the session is
+    left alone until Russell types into it. The card is the one this session was put on before, else the
+    Trello card a drainer worker on this session was launched for, else a new one. True once carded; a
+    failure is printed and the item stays pending for the next pass."""
+    sid = it["session_id"]
+    if not hasattr(bg_session, "record_card"):  # a keeper started before session-mgr was updated
+        print(f"card_orphan {sid}: the loaded session-mgr predates carding; left pending until the keeper restarts.")
+        return False
+    card_id = (bg_session.load_cards().get(sid) or {}).get("card_id") or next(
+        (rec["cardId"] for _, rec in _worker_items(runtime_dir, {sid, sid.split("-", 1)[0]})
+         if rec.get("cardId")), None)
+    try:
+        card_id, url = provider.card(it, card_id)
+    except ProviderError as e:
+        print(f"card_orphan {sid}: {e} Left pending for the next pass.")
+        return False
+    bg_session.record_card(sid, card_id, url, bg_session.human_turns(sid))
+    print(f"card_orphan {sid}: on card {url}")
+    return True
+
+
 # ---------------------------------------------------------------------------- the cycle
 
 def _claude_agents():
@@ -2653,6 +2675,15 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # without a referral is worked before an IC role even with one); within a level a 🤝 Referral card
     # lifts above and leads.
     needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
+    # A session left untouched since its last wake goes on a Trello card instead of another wake. Plain
+    # code with no session to open, so it takes no slot and runs whatever the buffer holds.
+    carded = [it for it in needs if it["_source"] == "orphan-sessions" and it.get("card")]
+    needs = [it for it in needs if it not in carded]
+    for it in carded:
+        if card_orphan(it, prov["orphan-sessions"], runtime_dir):
+            _seen_record(runtime_dir, it["_source"], it["_id"], "needs-you")
+            pending.remove(runtime_dir, it["_source"], it["_id"])
+            on_demand.append(f"carded {it['_id']}")
     # auto-handle items get a worker too (they need a browser to act), but the worker acts and CLEARs the
     # source without ever waiting on Russell - so they resolve fast and are dispatched unconditionally,
     # never held behind the worker-buffer throttle that gates needs-you below, letting a standing-rule

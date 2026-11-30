@@ -137,7 +137,90 @@ def test_timeout_is_its_own_transient_kind():
     check("bounded call got the scan limit", seen.get("timeout") == adapter_mod.SCAN_TIMEOUT_SECONDS, seen)
 
 
+CARD_ITEM = {"session_id": "8aa435c4-59cc-4b69-a911-76a2925cf1f5", "cwd": "C:/fake/pod", "card": True,
+             "short_id": "8aa435c4", "name": "Outlook: New dresser drawers", "detail": "Cart not checked out",
+             "result": "Session left open", "last_message": "Cart filled.\nWaiting on you to check out."}
+
+
+class FakeTrello:
+    def __init__(self):
+        self.calls = []
+
+    def get_trello_session(self):
+        return "session"
+
+    def get_board_lists(self, board, session):
+        return [{"id": "L1", "name": "In Progress"}, {"id": "L2", "name": "To Do"}]
+
+    def create_card(self, list_id, data, session):
+        self.calls.append(("create", list_id, data))
+        return {"id": "NEW", "shortUrl": "https://trello.com/c/new"}
+
+    def add_comment(self, card_id, text, session):
+        self.calls.append(("comment", card_id, text))
+
+    def update_card(self, card_id, updates, session):
+        self.calls.append(("update", card_id, updates))
+        return {"id": card_id, "shortUrl": "https://trello.com/c/old"}
+
+
+def test_card_fields_pass_through():
+    print("test: enumerate carries find-orphans' card fields onto the item, and capture marks it a card")
+    saved = adapter_mod.run_subprocess_bounded
+    adapter_mod.run_subprocess_bounded = lambda *a, **kw: subprocess.CompletedProcess(
+        [], 0, json.dumps([{**CARD_ITEM, "ended_at": "2026-11-30T12:25:51.155Z"}]), "")
+    try:
+        items = adapter_mod.Provider().enumerate(5)
+    finally:
+        adapter_mod.run_subprocess_bounded = saved
+    check("card fields carried", all(items[0].get(k) == CARD_ITEM[k] for k in adapter_mod._CARD_FIELDS), items)
+    provider = adapter_mod.Provider()
+    with tempfile.TemporaryDirectory() as runtime_dir:
+        with open(provider.capture(items[0], provider.stable_id(items[0]), runtime_dir), encoding="utf-8") as f:
+            check("captured kind is card", json.load(f).get("kind") == "card")
+
+
+def test_configure_reads_card_target():
+    print("test: configure reads card_board / card_list from the orphan-sessions block only")
+    with tempfile.TemporaryDirectory() as repo:
+        os.makedirs(os.path.join(repo, ".claude"))
+        with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+            f.write("---\nproviders:\n  orphan-sessions:\n    card_board: \"B123\"\n    card_list: To Do  # where\n"
+                    "  trello:\n    card_list: Wrong\n---\n")
+        provider = adapter_mod.Provider()
+        provider.configure({"repo": repo})
+        check("board read", provider.card_board == "B123", provider.card_board)
+        check("list read, comment dropped", provider.card_list == "To Do", provider.card_list)
+
+
+def test_card_creates_or_updates():
+    print("test: card() makes a new card on the configured list, or comments on and restarts a known one")
+    provider = adapter_mod.Provider()
+    provider._trello = fake = FakeTrello()
+    try:
+        provider.card(CARD_ITEM)
+        check("unconfigured -> config error", False)
+    except adapter_mod.ProviderError as e:
+        check("unconfigured -> config error", e.kind == "config", e.kind)
+    provider.card_board, provider.card_list = "B123", "To Do"
+    check("new card returned", provider.card(CARD_ITEM) == ("NEW", "https://trello.com/c/new"))
+    kind, list_id, data = fake.calls[-1]
+    check("created on the named list", (kind, list_id) == ("create", "L2"), fake.calls[-1])
+    check("card named for the session", data["title"] == "Unfinished session: Outlook: New dresser drawers", data)
+    for part in ("Waiting on: Cart not checked out", "> Waiting on you to check out.", "claude attach 8aa435c4",
+                 f"claude --resume {CARD_ITEM['session_id']}", "C:/fake/pod"):
+        check(f"description has {part!r}", part in data["description"], data["description"])
+    check("start set", bool(data.get("start")))
+    fake.calls.clear()
+    check("known card returned", provider.card(CARD_ITEM, "OLD") == ("OLD", "https://trello.com/c/old"))
+    check("comment then start", [c[0] for c in fake.calls] == ["comment", "update"], fake.calls)
+    check("no new card", not any(c[0] == "create" for c in fake.calls))
+
+
 if __name__ == "__main__":
+    test_card_fields_pass_through()
+    test_configure_reads_card_target()
+    test_card_creates_or_updates()
     test_timeout_is_its_own_transient_kind()
     test_resolver_finds_find_orphans()
     test_enumerate_returns_seeded_orphan()

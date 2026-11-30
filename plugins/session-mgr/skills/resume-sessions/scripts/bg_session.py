@@ -607,10 +607,14 @@ def _wake(session_guid, config_dir, cwd):
 
 
 REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
-# Every automated wake of a background job: guid -> when it was woken, how many messages Russell had
-# sent it by then, and how many wakes in a row he has left untouched. find-orphans reads it to back
-# off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
+# Every automated wake of a background job: guid -> when it was woken and how many messages Russell had
+# sent it by then. find-orphans reads it to tell a session he has left untouched since its wake, which
+# goes on a Trello card instead of being woken again.
 WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
+# Every session put on a Trello card for sitting untouched after a wake: guid -> the card's id and link,
+# and how many messages Russell had sent the session by then. find-orphans leaves a carded session alone
+# until he types into it again, and a later card for the same session updates this card.
+CARDS_PATH = os.path.expanduser("~/.claude/session-mgr/carded.json")
 
 
 def transcript_file(session_guid):
@@ -651,36 +655,65 @@ def human_turns(session_guid):
     return count
 
 
-def load_wakes():
+def transcript_files():
+    """guid -> transcript path for every session with a transcript in any account, from one listing
+    of the projects folders - cheaper than a transcript_file lookup per session when many are checked
+    at once."""
+    paths = {}
+    for d in reversed(account_config_dirs()):  # so the first account's copy wins, as in transcript_file
+        root = os.path.expanduser(d or DEFAULT_CONFIG_DIR)
+        for p in glob.glob(os.path.join(root, "projects", "*", "*.jsonl")):
+            paths[os.path.basename(p)[:-len(".jsonl")]] = p
+    return paths
+
+
+def _load_record(path):
     try:
-        with open(WAKES_PATH, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
 
 
-def record_wake(session_guid):
-    """Log an automated wake of `session_guid`. `untouched` counts the wakes in a row that Russell
-    never answered: it resets to 0 when he has typed into the session since the previous wake, and
-    otherwise goes up by one. Best effort: a log that can't be written only means the next wake
-    is not held back."""
-    turns = human_turns(session_guid)
+def _set_record(path, session_guid, entry):
+    """Set one session's entry in the JSON record at `path`. Best effort: a few retries cover a
+    concurrent writer holding the file on Windows."""
     for _ in range(5):
-        wakes = load_wakes()
-        prev = wakes.get(session_guid) or {}
-        untouched = prev.get("untouched", -1) + 1 if prev and turns <= prev.get("turns", 0) else 0
-        wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                               "turns": turns, "untouched": untouched}
+        data = _load_record(path)
+        data[session_guid] = entry
         try:
-            os.makedirs(os.path.dirname(WAKES_PATH), exist_ok=True)
-            tmp_path = WAKES_PATH + f".tmp.{os.getpid()}"
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            tmp_path = path + f".tmp.{os.getpid()}"
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(wakes, f, indent=2)
-            os.replace(tmp_path, WAKES_PATH)
+                json.dump(data, f, indent=2)
+            os.replace(tmp_path, path)
             return
         except OSError:
             continue
+
+
+def load_wakes():
+    return _load_record(WAKES_PATH)
+
+
+def record_wake(session_guid):
+    """Log an automated wake of `session_guid` with how many messages Russell has sent it so far. A log
+    that can't be written only means the session is woken again rather than carded."""
+    _set_record(WAKES_PATH, session_guid, {
+        "woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "turns": human_turns(session_guid)})
+
+
+def load_cards():
+    return _load_record(CARDS_PATH)
+
+
+def record_card(session_guid, card_id, url, turns):
+    """Log that `session_guid` is on Trello card `card_id`, as of `turns` messages from Russell."""
+    _set_record(CARDS_PATH, session_guid, {
+        "card_id": card_id, "url": url, "turns": turns,
+        "carded_at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
 
 
 # ------------------------------------------------------------------------------- paused sessions
