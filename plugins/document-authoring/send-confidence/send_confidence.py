@@ -174,7 +174,7 @@ def _anthropic_api_key():
 
 # --- the Haiku calls ---
 
-def _call_model(system, user, api_key, max_tokens, temperature=None):
+def _call_model(system, user, api_key, max_tokens, temperature=None, timeout=30):
     """One JSON-answering Haiku call. Returns (parsed_dict, error). With no `temperature` the
     request leaves it to the model's default, since Haiku 5.5 rejects any other value."""
     if os.environ.get("SEND_CONFIDENCE_JUDGE") == "off":
@@ -192,7 +192,7 @@ def _call_model(system, user, api_key, max_tokens, temperature=None):
                  "x-api-key": api_key},
     )
     try:
-        with urlopen(req, timeout=30) as resp:
+        with urlopen(req, timeout=timeout) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except (HTTPError, URLError, TimeoutError, OSError) as e:
         return None, f"model call failed: {e}"
@@ -283,17 +283,22 @@ Respond with ONLY this JSON, no other text:
 def label_edits(draft_text, sent_text, api_key):
     """One Haiku call labelling each draft-to-sent change. Returns (labels, changes, material,
     error): labels are the distinct labels in first-seen order, and material is True when any
-    change alters what the message says or asks, False when every change is cosmetic or the reply
-    lists none (a measured distance can come from text the two copies only render differently),
-    and None, with the error set, when the call failed, the reply had no change list, or a change
-    came back unmarked. A reply lists every change, so its cap leaves room for a long rewrite."""
+    change alters what the message says or asks, False when every change is cosmetic, and None,
+    with the error set, when the call failed, a change came back malformed or unmarked, or the
+    reply lists no changes for copies more than NEAR_AS_IS_MAX_DISTANCE apart.
+    A reply listing no changes for copies closer than that is cosmetic: an outcome's recorded
+    distance can come from text the two copies only render differently.
+    A reply lists every change, so its token cap and timeout leave room for a long rewrite."""
+    import send_confidence_model as scm
     user = json.dumps({"draft": draft_text, "sent": sent_text})
-    parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 4096)
+    parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 4096, timeout=90)
     if error:
         return [], [], None, error
-    if not isinstance(parsed.get("changes"), list):
-        return [], [], None, "labeller returned no change list"
-    raw = [c for c in parsed["changes"] if isinstance(c, dict)]
+    raw = parsed.get("changes")
+    if not isinstance(raw, list) or not all(isinstance(c, dict) for c in raw):
+        return [], [], None, "labeller returned no well-formed change list"
+    if not raw and _edit_distance(draft_text, sent_text) > scm.NEAR_AS_IS_MAX_DISTANCE:
+        return [], [], None, "labeller listed no changes for copies that differ"
     changes = [c for c in raw if c.get("label") in EDIT_LABELS]
     labels = []
     for c in changes:
