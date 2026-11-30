@@ -18,7 +18,7 @@
 // Recent:        node mail.js --recent [--minutes=15]
 //                (every message that arrived in the last N minutes, in any folder but Sent Items, newest first, each
 //                 with its folder and a [CODE?] tag when the subject reads like a sign-in
-//                 code; the lookup for an emailed sign-in code.)
+//                 code; the arrivals lookup for an emailed sign-in code.)
 // Sent since:    node mail.js --sent-since=<YYYY-MM-DD> [--json]
 //                (every Sent Items message sent on or after that day, oldest first: id, conversationId,
 //                 To and Cc addresses, send time, and the plain-text body; read-only - the
