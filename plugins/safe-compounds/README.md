@@ -102,11 +102,16 @@ blanket-approved, etc.).
   "curl_domains": ["atlassian.net", "mycorp.sharepoint.com"],
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
-  "trusted_script_dirs": ["my-plugins/"],
+  "trusted_script_dirs": ["~/Dev/my-tools", "my-plugins/"],
   "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
 }
 ```
 
+A script in a trusted folder runs without the AI check of its contents.
+Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
+A script path that still holds a shell variable the hook can't resolve goes to the AI check.
+
+A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
 ### Environment variables
 
 - `SAFE_COMPOUNDS_CONFIG_JSON=<path>` - override the config file location.

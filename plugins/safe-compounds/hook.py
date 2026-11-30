@@ -92,6 +92,7 @@ def handle_bash(command):
 
     trusted = get_trusted()
     paths.extract_pending_worktree_paths(non_empty)
+    paths.record_assigned_vars(non_empty)
 
     if not all(is_segment_trusted(seg, trusted) for seg in non_empty):
         block = scripts.get_block_reason()
