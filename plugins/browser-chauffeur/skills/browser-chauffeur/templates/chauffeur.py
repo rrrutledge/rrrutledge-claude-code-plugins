@@ -595,6 +595,15 @@ def started(session: dict) -> str:
         return "unknown"
 
 
+def page_ids(port: int) -> set[str] | None:
+    """The browser's open page ids, or None when /json doesn't answer."""
+    try:
+        targets = json.loads(urlopen(f"http://localhost:{port}/json", timeout=5).read())
+    except (URLError, OSError, json.JSONDecodeError):
+        return None
+    return {t["id"] for t in targets if t.get("type") == "page" and "id" in t}
+
+
 def hung_tab_owners(target_ids: list[str]) -> int:
     """Close each hung tab a connect timeout named that a Claude session owns.
 
@@ -631,7 +640,6 @@ def hung_tab_owners(target_ids: list[str]) -> int:
         return 1
 
     recs = {r.target_id: r for r in read_tabs() if r.owner_pid is not None}
-    open_pages = {tid for tid, t in targets.items() if t.get("type") == "page"}
     me = _resolve_owner_pid()
     asker = claude_session(me) if me is not None else None
     reported = set()
@@ -655,8 +663,20 @@ def hung_tab_owners(target_ids: list[str]) -> int:
             print(f"NO OWNER {label} - {why}.")
             continue
         not_closed = f"NOT CLOSED {label} - the close failed or it is the browser's last page."
-        # Leave the browser's last page open: closing it would exit the browser.
-        if len(open_pages) < 2:
+        # Every stuck session runs this on the same tab. Claiming the tab's
+        # record by rename picks exactly one of them to close it and tell the
+        # owner; the rename fails for the rest.
+        claim = rec.path.with_name(f"{rec.path.name}.claim-{os.getpid()}")
+        try:
+            os.rename(rec.path, claim)
+        except OSError:
+            print(f"GONE {tid} - another session is closing it; retry the script.")
+            continue
+        # Leave the browser's last page open, counted just now since other
+        # sessions close tabs too: closing it would exit the browser.
+        pages = page_ids(port)
+        if pages is None or len(pages) < 2:
+            claim.rename(rec.path)
             print(not_closed)
             continue
         try:
@@ -664,32 +684,17 @@ def hung_tab_owners(target_ids: list[str]) -> int:
         except (URLError, OSError):
             pass  # a wedged renderer can outlast the request; the tab's absence decides
         deadline = time.time() + 5
-        while True:
-            try:
-                gone = tid not in {x.get("id") for x in json.loads(
-                    urlopen(f"http://localhost:{port}/json", timeout=5).read())}
-            except (URLError, OSError, json.JSONDecodeError):
-                gone = False
-            if gone or time.time() >= deadline:
+        while (pages := page_ids(port)) is None or tid in pages:
+            if time.time() >= deadline:
                 break
             time.sleep(0.5)
-        if not gone:
+        if pages is None or tid in pages:
+            claim.rename(rec.path)
             print(not_closed)
             continue
-        open_pages.discard(tid)
-        # Every stuck session runs this on the same tab. The one whose unlink
-        # removes the tab's record tells the owner, so the owner hears once.
-        try:
-            rec.path.unlink()
-            first = True
-        except OSError:
-            first = False
+        claim.unlink()
         if mine:
             print(f"CLOSED {label} - it was this session's own tab; retry the script.")
-            continue
-        if not first:
-            print(f"CLOSED {label} - another session closed it too and is telling its owner; "
-                  f"retry the script.")
             continue
         closer = (f"the '{asker['name']}' session (started {started(asker)})" if asker
                   else "another Claude session")

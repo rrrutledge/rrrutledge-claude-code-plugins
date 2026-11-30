@@ -248,8 +248,8 @@ Two layers keep this reliable:
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
 
-- **`CLOSED`** or **`GONE`** - retry the script.
-  When it prints a message for another session, first send that session the message with `SendMessage`, addressed to the printed session name, then retry.
+- **`CLOSED`** or **`GONE`** - follow the step printed with it.
+  A printed message goes to the named session through `SendMessage`.
   When `ListAgents` lists more than one session under that name, address the one whose start time matches the printed one by its `[ref]`.
   It goes to a Claude session, so send it without asking the user.
 - **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
