@@ -1,6 +1,6 @@
 """Per-command safety checkers for commands that need more than name-trust:
 git/gh write-protection, curl destination rules, sed -i, package managers,
-start/cmd launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
 """
 import os
 import re
@@ -10,11 +10,11 @@ from . import ai, config, curl_judge
 from .learned import add_learned_command, add_learned_subcommand, learned_subcommands
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir, read_script_file,
+    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
 )
-from .shell import ASSIGNMENT_ONLY, get_subcommands, shell_tokenize
+from .shell import get_subcommands, shell_tokenize
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -103,7 +103,7 @@ def is_sed_command_safe(seg):
 # find the subcommand, check it against an allowlist, and (for most) fall back
 # to an AI judgment that is then remembered. They are expressed declaratively in
 # SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
-# doesn't fit (curl, sed, start, .cmd files, cp/mv/...) stay bespoke below.
+# doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
 # A spec is a dict with:
 #   trusted       - set of always-allowed subcommand names
@@ -705,50 +705,6 @@ def is_taskkill_safe(seg):
         pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid)
         for pid in pids
     )
-
-
-# ----------------------------------------------------------- cmd files --------
-CMD_BATCH_SAFE_PATTERNS = [
-    re.compile(r'^@?echo\s+(off|on)\s*$', re.IGNORECASE),
-    re.compile(r'^setlocal\b', re.IGNORECASE),
-    re.compile(r'^endlocal\b', re.IGNORECASE),
-    re.compile(r'^exit\s*/b', re.IGNORECASE),
-    re.compile(r'^goto\s+:eof\s*$', re.IGNORECASE),
-    re.compile(r'^:[a-zA-Z_]'),
-    re.compile(r'^set\s+', re.IGNORECASE),
-    re.compile(r'^for\s+%%', re.IGNORECASE),
-    re.compile(r'^if\s+', re.IGNORECASE),
-    re.compile(r'^echo\b', re.IGNORECASE),
-]
-
-
-def is_cmd_file_safe(filepath, trusted):
-    from .approve import is_segment_trusted
-    filepath = filepath.strip('"\'')
-    if is_in_trusted_script_dir(filepath):
-        return True
-    content = read_script_file(filepath)
-    if content is None:
-        return False
-    batch_trusted = trusted | {ASSIGNMENT_ONLY}
-    for raw in content.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith('::') or re.match(r'^rem\b', line, re.IGNORECASE):
-            continue
-        if line.startswith('@'):
-            line = line[1:].strip()
-        if any(p.match(line) for p in CMD_BATCH_SAFE_PATTERNS):
-            continue
-        if re.match(r'^call\s+', line, re.IGNORECASE):
-            line = line[5:].strip()
-        if '%' in line:
-            from .scripts import ask_ai_about_script
-            return ask_ai_about_script(content, 'batch', filepath) is True
-        if not is_segment_trusted(line, batch_trusted):
-            return False
-    return True
 
 
 # -------------------------------------------------- CWD-scoped file ops -------
