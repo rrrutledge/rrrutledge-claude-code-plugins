@@ -63,9 +63,10 @@ _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messagi
 # ---------------------------------------------------------------------------- the clock
 
 def us_holidays(year):
-    """The observed dates of `year`'s regular holidays, the ones most US offices close for. A fixed-date
-    holiday on a Saturday is observed the Friday before and one on a Sunday the Monday after, so for a
-    Saturday New Year's Day this returns Dec 31 of `year - 1`."""
+    """The days nobody is expected to answer email for `year`'s US holidays: the holidays most US offices
+    close for, plus the whole week of Christmas and the whole week after it, which holds New Year's Day and
+    can run into January of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is
+    observed the Friday before and one on a Sunday the Monday after."""
     def nth(month, weekday, n):
         first = date(year, month, 1)
         return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
@@ -76,6 +77,8 @@ def us_holidays(year):
 
     may_31 = date(year, 5, 31)
     thanksgiving = nth(11, 3, 4)
+    christmas = date(year, 12, 25)
+    christmas_monday = christmas - timedelta(days=christmas.weekday())
     return {
         observed(1, 1),                            # New Year's Day
         may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
@@ -83,7 +86,7 @@ def us_holidays(year):
         nth(9, 0, 1),                              # Labor Day
         thanksgiving,
         thanksgiving + timedelta(days=1),
-        observed(12, 25),                          # Christmas
+        *(christmas_monday + timedelta(days=n) for n in range(14)),  # the weeks of Christmas and New Year's
     }
 
 
@@ -97,7 +100,7 @@ def business_hours_between(start, end):
     total = 0.0
     while cur < stop:
         seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year) | us_holidays(cur.year + 1):
+        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year - 1) | us_holidays(cur.year):
             total += (seg_end - cur).total_seconds() / 3600
         cur = seg_end
     return total
