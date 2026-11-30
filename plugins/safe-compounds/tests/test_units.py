@@ -828,6 +828,14 @@ class TestMcp:
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
 
+    def test_known_readonly_tool_allowed(self):
+        set_config()
+        assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
+
+    def test_same_operation_on_another_server_prompts(self):
+        set_config()
+        assert classify_mcp_tool("mcp__s__suggest_time") is False
+
     def test_blanket_tool_configured(self):
         set_config(mcp_blanket_tools=["mcp__s__frobnicate_thing"])
         assert classify_mcp_tool("mcp__s__frobnicate_thing") is True
