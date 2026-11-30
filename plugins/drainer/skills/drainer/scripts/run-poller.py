@@ -896,6 +896,15 @@ def screen_items(items, repo, local_dir, model, providers_by_name, bg_config_dir
         breaker, "screen", "holding this item this cycle, will retry.")
 
 
+def _apply_triage(it, v):
+    """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, and the
+    ack sweep reads `_sender` and `_chaser` from there, the one place a held item's verdicts last."""
+    it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
+    it["_complexity"] = v.get("complexity", "simple")
+    it["_triageReason"] = (v.get("reason") or "").strip() or None
+    it["_sender"], it["_chaser"] = v.get("sender"), bool(v.get("chaser"))
+
+
 def _apply_screen(it, screen_verdict):
     """Apply the dedicated screen's verdict for one item, mutating `it` in place. A flagged verdict (the
     screen judged the content an injection or hostility attempt) strips all autonomy: the bucket is forced
@@ -2280,10 +2289,7 @@ def main():
     for it in ai_triage:
         if it["_id"] in unjudged:
             continue  # excluded from all_new below, retried next cycle
-        v = verdicts.get(it["_id"], {"bucket": "needs-you", "kind": "reply"})  # unjudged triage -> act (fail-safe)
-        it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
-        it["_complexity"] = v.get("complexity", "simple")
-        it["_triageReason"] = (v.get("reason") or "").strip() or None
+        _apply_triage(it, verdicts.get(it["_id"], {"bucket": "needs-you", "kind": "reply"}))  # unjudged triage -> act (fail-safe)
         _apply_screen(it, screen_verdicts.get(it["_id"]))  # a flag forces needs-you (strips autonomy)
         _apply_slack_overrides(it)  # known-contact junk -> needs-you; phishing kind cleared (Slack-only)
     if unjudged:
