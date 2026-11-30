@@ -39,12 +39,14 @@ CLI:
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
         --discarded [--reason "<text>"] [--moot]
     python send_confidence.py sweep [--dry-run] [--json]
+    python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
     python send_confidence.py weights-suggest
     python send_confidence.py show <draft_id>
     python send_confidence.py auto-score <job.json>   (launched by the stage gate, not by hand)
 
 `outcome` is the whole of the drafting session's part in learning from a send: it labels the
-edits (one Haiku call, unless `--edit-nature` overrides), records the outcome, and prints a
+edits and judges them material or cosmetic (one Haiku call; `--edit-nature` overrides the labels),
+records the outcome, and prints a
 spawn command for a learning session whenever the send has something to teach - see
 `learn-from-send.md` for what that session does.
 """
