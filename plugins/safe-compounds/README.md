@@ -53,7 +53,7 @@ For each tool call the hook produces one of:
 
 ## What it does
 
-- **Bash** - splits a compound command (`a && b | c`) into segments and approves
+- **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,

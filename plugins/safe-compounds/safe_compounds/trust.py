@@ -19,7 +19,7 @@ TRUSTED_COMMANDS = {
     'awk',
     'base32', 'base64', 'basename', 'bc',
     'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'command', 'credential', 'cut', 'cygpath',
-    'date', 'decktape', 'df', 'diff', 'dirname', 'du',
+    'date', 'decktape', 'df', 'diff', 'dirname', 'disown', 'du',
     'echo', 'env', 'exec', 'expand', 'explorer', 'export', 'expr',
     'factor', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
     'getconf', 'gh', 'git', 'grep', 'groups', 'grype',
