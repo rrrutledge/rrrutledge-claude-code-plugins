@@ -69,14 +69,6 @@ def share_exclusions():
 
 
 # --------------------------------------------------------------- formatting ---
-def _format_grouped(items):
-    groups = {}
-    for c in sorted(items):
-        groups.setdefault(c[0].lower(), []).append(c)
-    lines = ["    " + ", ".join(f"'{c}'" for c in groups[k]) + "," for k in sorted(groups)]
-    return "\n" + "\n".join(lines) + "\n"
-
-
 def _format_wrapped(items, width=92):
     lines, cur, length = [], [], 4
     for item in (f"'{c}'" for c in sorted(items)):
@@ -105,8 +97,7 @@ def insert_into_text(text, set_name, items):
     already = [i for i in items if i in existing]
     if not added:
         return text, added, already
-    formatter = _format_grouped if set_name == "TRUSTED_COMMANDS" else _format_wrapped
-    block = m.group(1) + formatter(existing | set(added)) + m.group(3)
+    block = m.group(1) + _format_wrapped(existing | set(added)) + m.group(3)
     return text[:m.start()] + block + text[m.end():], added, already
 
 
@@ -173,7 +164,7 @@ def main():
         if changed:
             new_b64 = base64.b64encode(text.encode("utf-8")).decode("ascii")
             gh_json("-X", "PUT", f"repos/{REPO}/contents/{path}",
-                    "-f", "message=safe-compounds: promote learned commands",
+                    "-f", "message=safe-compounds: promote learned subcommands",
                     "-f", f"content={new_b64}", "-f", f"branch={BRANCH}", "-f", f"sha={file_sha}")
 
     if added_summary:
@@ -182,7 +173,7 @@ def main():
             body = "Auto-generated from learned safe commands.\n\n" + "\n".join(
                 f"- {name}: {', '.join(vals)}" for name, vals in added_summary.items())
             gh_ok("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
-                  "--title", "safe-compounds: promote learned commands", "--body", body)
+                  "--title", "safe-compounds: promote learned subcommands", "--body", body)
         summary = "; ".join(f"{n}: {', '.join(v)}" for n, v in added_summary.items())
         print(f"safe-compounds: opened/updated PR with -> {summary}")
 

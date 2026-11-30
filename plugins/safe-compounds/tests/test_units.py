@@ -16,6 +16,7 @@ from safe_compounds.shell import (  # noqa: E402
 )
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
@@ -2191,6 +2192,7 @@ class TestUnknownCommandJudge:
         self.store = tmp_path / "learned.json"
         monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(self.store))
         monkeypatch.delenv("SAFE_COMPOUNDS_TRUSTED_JSON", raising=False)
+        monkeypatch.setattr(trust, "load_trusted_from_settings", set)
         self.prompts = []
         self.verdict = (True, None)
 

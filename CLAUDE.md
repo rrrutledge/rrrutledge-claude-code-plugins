@@ -112,7 +112,7 @@ A spec in `commands.py` has:
 add it to the `conditional` dict with the blocking flags.
 
 **Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
-The specs decide every call to these tools, with no AI fallback: a learned or configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
+The specs decide every call to these tools, with no AI fallback: a configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
 The `cloud.py` docstring states what these specs approve, which forms always prompt, and what the spec keys mean.
 
 #### 3. Argument/path-based allows (`commands.py`)
@@ -151,9 +151,8 @@ prompt never appears again for that command on this machine.
 
 An unknown program (outside `TRUSTED_COMMANDS` and the `cloud.py` specs) is judged one command at a time, with nothing remembered (`is_unknown_command_safe`).
 Haiku is asked whether that exact command only reads or has effects that are easily undone, and every later command from the same program is asked about again.
-A remembered program name would approve every form of the program: one harmless `net user` would approve `net user someone /delete`.
+A remembered program name would approve every form of the program.
 A program safe in every form goes into `TRUSTED_COMMANDS`, and one safe only in some forms gets its own rules; either is added by hand in a reviewed PR.
-The store's `commands` list is ignored.
 
 A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
 
@@ -199,9 +198,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 - Inserts newly learned subcommand names into the correct set literals in `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
   (private/company-specific commands).
-- Promotes only the subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
-- Promotes no program names into `TRUSTED_COMMANDS`, since a trusted name approves every form of the program (§4).
-- Is idempotent and best-effort (failures never disrupt session end).
+- Promotes only the subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.- Is idempotent and best-effort (failures never disrupt session end).
 
 ### Config file
 

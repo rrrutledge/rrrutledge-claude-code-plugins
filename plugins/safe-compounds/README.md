@@ -133,10 +133,8 @@ The store is machine-local; the running hook only ever reads its own source, nev
 A command from a program the hook doesn't recognize is judged on its own and never remembered; the repo's `CLAUDE.md` (§4) says why.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a `SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling `safe-compounds-learned` PR via the GitHub API.
-It needs no local checkout
-(works from the installed plugin), never touches your working tree, and is
-best-effort - if `gh` isn't authed it just leaves the learnings local for next
-time. Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.
+It needs no local checkout (works from the installed plugin), never touches your working tree, and is best-effort - if `gh` isn't authed it just leaves the learnings local for next time.
+Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.
 
 The per-command hook itself never does any of this - it only appends to the
 local store, so it stays fast.
