@@ -33,7 +33,7 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
-  Fed by `TRUSTED_COMMANDS` + config + your settings.json + learned.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json, plus learned subcommands.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -131,7 +131,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
-| `learned_sync_exclude` | Learned commands kept out of the shared PR |
+| `learned_sync_exclude` | Learned subcommands kept out of the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 
 ### Environment variables
@@ -149,21 +149,14 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Learned commands
 
-When the AI fallback approves a command or subcommand the hook didn't already
-recognize, it records it in `~/.claude/safe-compounds-learned.json` so future
-runs approve it instantly without re-asking. The store is machine-local; the
-running hook only ever reads its own source, never rewrites it.
+When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...) that the hook didn't already recognize, it records it in `~/.claude/safe-compounds-learned.json` so future runs approve it instantly without re-asking.
+The store is machine-local; the running hook only ever reads its own source, never rewrites it.
 
-Those learnings are promoted to a shared PR **automatically at session end**: a
-`SessionEnd` hook runs `tools/sync_learned.py`, which folds each promotable entry
-(the cloud and database tool names above, and names with their own checker in
-`archives.py`, stay local) into
-the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
-`*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
-`safe-compounds-learned` PR via the GitHub API. It needs no local checkout
-(works from the installed plugin), never touches your working tree, and is
-best-effort - if `gh` isn't authed it just leaves the learnings local for next
-time. Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.
+A command from a program the hook doesn't recognize is judged on its own and never remembered; the docstring of `is_unknown_command_safe` in `commands.py` says why.
+
+Those learnings are promoted to a shared PR **automatically at session end**: a `SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling `safe-compounds-learned` PR via the GitHub API.
+It needs no local checkout (works from the installed plugin), never touches your working tree, and is best-effort - if `gh` isn't authed it just leaves the learnings local for next time.
+Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.
 
 The per-command hook itself never does any of this - it only appends to the
 local store, so it stays fast.
@@ -199,10 +192,10 @@ hook.py                  entrypoint / orchestrator (decision order)
 safe_compounds/
   shell.py               tokenizing, segment splitting, command-name extraction
   paths.py               cross-platform "is this path inside an allowed area?"
-  trust.py               the trusted command set (base + config + settings + learned)
+  trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
-  learned.py             machine-local store of AI-approved commands
+  learned.py             machine-local store of AI-approved subcommands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
