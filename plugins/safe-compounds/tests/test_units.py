@@ -14,7 +14,7 @@ from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
     has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
-from safe_compounds.approve import is_segment_trusted  # noqa: E402
+from safe_compounds.approve import is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
@@ -214,6 +214,43 @@ class TestFirstWord:
 
     def test_leading_redirection(self):
         assert first_word("2>/dev/null grep x") == "grep"
+
+
+class TestProgramByPath:
+    """A trusted name earns approval only when its spelled-out path sits where
+    only an administrator can place a program."""
+
+    @pytest.mark.parametrize('seg', [
+        'ls -la',
+        '/usr/bin/ls -la',
+        '"/c/Program Files/Git/usr/bin/ls.exe" -la',
+        '"C:/Program Files (x86)/Git/bin/git.exe" status',
+        'C:/Python314/python.exe --version',
+        'C:/Windows/System32/whoami.exe',
+        'then /usr/bin/ls',
+    ])
+    def test_admin_only_or_bare_name_still_approved(self, seg):
+        assert is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', [
+        '/c/Users/someone/Downloads/payload/ls -la',
+        '"/c/Users/someone/Downloads/any folder/git.exe" status',
+        'C:/Users/someone/AppData/Local/Temp/x/ls.exe',
+        '~/bin/ls',
+        './ls',
+        '../../.tmp/tofu/tofu version',
+        '/usr/local/bin/ls',
+        '"/c/Program Files/../Users/someone/Downloads/ls.exe"',
+        'C:/Windows/Temp/ls.exe',
+        '$HOME/bin/ls',
+        'then ./ls',
+    ])
+    def test_user_writable_path_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
+    def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
+        assert not runs_unvetted_copy('.tmp/probe.py --flag')
+        assert not runs_unvetted_copy('./build.cmd')
 
 
 class TestStripVarAssignment:

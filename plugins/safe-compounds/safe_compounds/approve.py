@@ -2,11 +2,29 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
+from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+from .shell import command_token, first_word, shell_tokenize
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
+
+# Scripts and batch files whose own checkers read the file's contents, so
+# where the file sits doesn't decide whether it's safe.
+CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts', '.cmd')
+
+
+def runs_unvetted_copy(seg):
+    """True when a segment runs a program by a path outside the admin-only
+    folders. The rest of the checks judge a program by its file name, and a
+    file anywhere the user can write could carry any name - a downloaded
+    binary called `git` is not git."""
+    token = command_token(seg)
+    if '/' not in token and '\\' not in token:
+        return False
+    if token.lower().endswith(CONTENT_CHECKED_SUFFIXES):
+        return False
+    return not is_admin_only_program(token)
 
 
 def check_shell_keyword(word, seg, trusted):
@@ -22,7 +40,7 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        return first_word(rest) in trusted
+        return first_word(rest) in trusted and not runs_unvetted_copy(rest)
     return False
 
 
@@ -43,6 +61,9 @@ def is_segment_trusted(seg, trusted):
     # target instead of "file.html"). Doing this once here, rather than in
     # each checker, fixes every current and future positional checker at once.
     seg = commands.strip_safe_redirections(seg)
+
+    if runs_unvetted_copy(seg):
+        return False
 
     word = first_word(seg)
 

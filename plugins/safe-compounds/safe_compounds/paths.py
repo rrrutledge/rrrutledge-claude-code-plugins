@@ -400,3 +400,28 @@ def is_in_trusted_script_dir(filename):
         if any(path_segs[i:i + n] == d_segs for i in range(len(path_segs) - n + 1)):
             return True
     return False
+
+
+# Folders where only an administrator can add or replace a program, so a file
+# found there by its full path is the tool its name says it is. Every other
+# folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
+# anything running as the user, so a file there could be named anything.
+# Program Files and the all-users Python folders are admin-only all the way
+# down. C:/Windows counts only for programs directly in it, System32, or
+# SysWOW64, because some of its deeper folders (Temp, Tasks, spool) let
+# ordinary users write. /usr/local and /opt are left out because Homebrew
+# makes them user-owned.
+ADMIN_ONLY_PROGRAM_TREES = re.compile(
+    r'^(c:/program files( \(x86\))?|c:/python\d+|/usr/(bin|sbin|lib|libexec)|/bin|/sbin|/mingw64)/')
+ADMIN_ONLY_PROGRAM_FOLDERS = {'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64'}
+
+
+def is_admin_only_program(path):
+    """True if a program path spelled out in a command sits where only an
+    administrator can put it. A path built from a variable or a glob can't be
+    placed until it runs, so it never qualifies."""
+    if re.search(r'[$*?\[`]', path) or not re.match(r'^(/|[a-zA-Z]:)', path):
+        return False
+    canonical = _canonical(path)
+    return bool(ADMIN_ONLY_PROGRAM_TREES.match(canonical)
+                or os.path.dirname(canonical) in ADMIN_ONLY_PROGRAM_FOLDERS)

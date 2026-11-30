@@ -353,9 +353,9 @@ def strip_var_assignment(segment):
     return segment[i:].strip()
 
 
-def first_word(segment):
-    """Return the executable name from a segment, ignoring leading env-var
-    assignments and redirections, and reducing paths to their basename."""
+def command_token(segment):
+    """Return the executable as written in a segment - a bare name or the
+    path spelled out - ignoring leading env-var assignments and redirections."""
     segment = segment.strip()
     while re.match(r'^\w+=', segment):
         rest = strip_var_assignment(segment)
@@ -373,12 +373,17 @@ def first_word(segment):
     else:
         words = segment.split()
         cmd = words[0] if words else ''
-    cmd = cmd.strip('"\'')
+    return cmd.strip('"\'').lstrip('(')
+
+
+def first_word(segment):
+    """Return the executable name from a segment, ignoring leading env-var
+    assignments and redirections, and reducing paths to their basename."""
+    cmd = command_token(segment)
     if '/' in cmd or '\\' in cmd:
         cmd = os.path.basename(cmd.replace('\\', '/'))
     if cmd.endswith('.exe'):
         cmd = cmd[:-4]
-    cmd = cmd.lstrip('(')
     return cmd
 
 
