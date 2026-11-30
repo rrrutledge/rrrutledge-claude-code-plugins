@@ -46,7 +46,8 @@ APPROVED = [
     'kubectl get pods -A',
     'kubectl -n prod get pods -o yaml',
     'kubectl get secrets',
-    'kubectl describe secret api',
+    'kubectl describe pod web',
+    'kubectl get pods -Ao yaml',
     'kubectl config view',
     'kubectl rollout status deployment/web',
     'kubectl cluster-info',
@@ -61,6 +62,11 @@ APPROVED = [
     'tofu workspace list',
     'timeout 60 tofu plan',
     'env -u FOO docker ps',
+    'timeout .5 kubectl get pods',
+    'terraform -chdir=infra plan -out=tfplan',
+    'tofu fmt -write=false',
+    'gcloud auth list',
+    'env timeout 5 docker ps',
     'command -v gcloud',
     'command -v docker',
     'xargs grep -l kubectl',
@@ -128,6 +134,34 @@ PROMPTED = [
     'command gcloud projects delete example',
     'find . -exec docker rm {} +',
     'time kubectl delete pod web',
+    'xargs -rn 1 docker rm',
+    'xargs --max-args 1 docker rm',
+    'timeout -vs KILL 60 tofu destroy',
+    'timeout .5 kubectl delete pod web',
+    'env -S "docker rm x"',
+    'env --split-string="docker rm x"',
+    'find . -exec env docker rm -f web {} +',
+    'find . -exec timeout 60 tofu destroy -auto-approve {} +',
+    'xargs env kubectl get',
+    'xargs nice tofu plan',
+    'kubectl get secrets -Ao yaml',
+    'kubectl get secrets -Aojson',
+    'kubectl get secrets --v=8',
+    'kubectl get pods -v 9',
+    'kubectl describe secret api',
+    'gcloud auth describe user@example.com',
+    'aws appsync list-api-keys --api-id x',
+    'aws s3 ls --endpoint-url https://other.example',
+    'aws s3 ls --endpoint-url=https://other.example',
+    'kubectl get pods --server=https://other.example',
+    'kubectl get pods -shttps://other.example',
+    'kubectl get pods --kubeconfig other.yaml',
+    'docker -H tcp://other.example ps',
+    'tofu fmt check',
+    'tofu fmt -write=false -write=true',
+    'terraform -chdir=/c/Users/me/other plan -out=main.tf',
+    'tofu plan -json-into=/etc/x',
+    'tofu plan -out=.tmp/../../../somewhere/file',
 ]
 
 
@@ -144,6 +178,13 @@ def test_looking_is_approved(command):
 @pytest.mark.parametrize('command', PROMPTED)
 def test_changes_and_secret_reads_prompt(command):
     assert is_segment_trusted(command, TRUSTED) is False
+
+
+@pytest.mark.parametrize('body, expected', [('echo hi\n', True), ('docker rm web\n', False)])
+def test_a_local_batch_file_with_a_tool_name_is_read(tmp_path, monkeypatch, body, expected):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'docker.cmd').write_text(body, encoding='utf-8')
+    assert is_segment_trusted('./docker.cmd ps', TRUSTED) is expected
 
 
 def test_a_shell_keyword_does_not_trust_the_tool_behind_it():

@@ -48,6 +48,8 @@ Everything else falls through to a normal permission prompt. The hook is
 **deny-by-default**: it approves from an allowlist of known-safe forms, not by trying to
 enumerate everything dangerous.
 
+For cloud, container, infrastructure, and database CLIs, which reach live systems, safe means looking: changes and secret or token reads prompt.
+
 ### Three outcomes
 
 | Decision | Meaning |
@@ -105,10 +107,8 @@ evaluated by a **declarative spec engine**. Each spec has:
 add it to the `conditional` dict with the blocking flags.
 
 **Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
-These tools reach live systems, so their specs approve looking and prompt for everything else, secret and token reads included.
-Their subcommands run several words deep, so `trusted` holds full paths such as `compute instances list`.
 The specs decide every call to these tools: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules, with no AI fallback.
-The `cloud.py` docstring describes the spec keys.
+The `cloud.py` docstring states what these specs approve and describes the spec keys.
 
 #### 3. Argument/path-based allows (`commands.py`)
 
@@ -137,7 +137,7 @@ Some commands are approved based on their *arguments*, not just their name:
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
 
-When a subcommand isn't in any static allowlist, the hook asks Haiku:
+When a subcommand of a tool with a `category` (§2) isn't in any static allowlist, the hook asks Haiku:
 > "Is `{tool} {subcommand}` a safe, legitimate software development operation?"
 
 If Haiku says SAFE, the approval is **persisted** to
@@ -189,6 +189,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 - Inserts newly learned names into the correct set literals in `trust.py` / `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
   (private/company-specific commands).
+- Excludes the names of tools with `cloud.py` specs, which those specs decide.
 - Promotes only the command and subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
 - Is idempotent and best-effort (failures never disrupt session end).
 
@@ -219,10 +220,10 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 
    | Case | Where to add |
    |------|-------------|
-   | New bare tool (e.g. `terraform`) | `TRUSTED_COMMANDS` in `trust.py` |
+   | New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
    | New subcommand of git/gh/npm/etc. | Appropriate `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
    | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
-   | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py` |
+   | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py`; for a `cloud.py` tool, its `guard` |
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
@@ -232,8 +233,8 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    belongs in the allowlist. If it's irreversible or unknowable, it should remain a
    manual prompt.
 
-4. **Run tests** and **open a PR** - changes to `trust.py` and `commands.py` are
-   promoted via the normal git workflow.
+4. **Run tests** and **open a PR** - allowlist changes are promoted via the normal git
+   workflow.
 
 ---
 

@@ -25,12 +25,16 @@ isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
 
+Cloud and database tools are held to a narrower standard, described under
+[What it does](#what-it-does).
+
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
-  `*_TRUSTED_SUBCOMMANDS` sets and `GH_AI_TRUSTED_PAIRS`. Fed by
-  `TRUSTED_COMMANDS` + config + your settings.json + learned.
+  `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
+  `cloud.py`.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json + learned.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -64,8 +68,9 @@ For each tool call the hook produces one of:
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking
   (list, describe, logs, version, help, viewing settings, Terraform preview and
-  validation). Changes and secret or token reads prompt, and so does every
-  `psql` call.
+  validation).
+  Changes, secret or token reads, and server or endpoint overrides prompt, and
+  so does every `psql` call.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
@@ -123,7 +128,8 @@ runs approve it instantly without re-asking. The store is machine-local; the
 running hook only ever reads its own source, never rewrites it.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a
-`SessionEnd` hook runs `tools/sync_learned.py`, which folds each new entry into
+`SessionEnd` hook runs `tools/sync_learned.py`, which folds each promotable entry
+(the cloud and database tool names above stay local) into
 the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
 `*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
 `safe-compounds-learned` PR via the GitHub API. It needs no local checkout
@@ -167,7 +173,8 @@ tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> P
 
 Subcommand-shaped tools (git, gh, the package managers, the cloud and database
 CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
-`commands.py` - adding a new such tool is a table entry, not new code. Tools whose safety isn't
+`commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
+`cloud.py` for a cloud or database CLI), not new code. Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
 `.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.

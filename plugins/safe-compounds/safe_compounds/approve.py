@@ -54,7 +54,12 @@ def is_segment_trusted(seg, trusted):
     # `.cmd` launcher are both judged by the tool's subcommand rules.
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
-        return commands.check_subcommand_tool(cloud_tool, seg)
+        if not commands.check_subcommand_tool(cloud_tool, seg):
+            return False
+        # A batch file in the repo or .tmp/ that borrows a tool's name is also
+        # judged by its contents.
+        local = commands.local_batch_file(seg)
+        return commands.is_cmd_file_safe(local, trusted) if local else True
     wrapped = check_wrapped_cloud_tool(word, seg)
     if wrapped is not None:
         return wrapped

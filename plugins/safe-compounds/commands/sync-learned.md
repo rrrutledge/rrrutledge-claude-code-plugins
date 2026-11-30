@@ -12,7 +12,7 @@ This normally happens automatically at session end. Run this to do it on demand:
 
 2. Run the sync: `python "${CLAUDE_PLUGIN_ROOT}/tools/sync_learned.py"`
 
-   It folds each learned entry into the matching allowlist in the source via the
+   It folds each promotable entry into the matching allowlist in the source via the
    GitHub API, opens/updates the rolling `safe-compounds-learned` PR, and prunes
    entries that have already landed in `main` from the local store.
 

@@ -106,7 +106,8 @@ def is_sed_command_safe(seg):
 # SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
 # doesn't fit (curl, sed, start, .cmd files, cp/mv/...) stay bespoke below.
 #
-# A spec is a dict with:
+# A spec is a dict with the keys below, except a `nested` spec, whose keys the
+# cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
 #   category      - learned-store key (None disables AI fallback + learning)
 #   conditional   - {subcommand: {destructive flags}} -> allow unless a flag is present
@@ -724,6 +725,16 @@ CMD_BATCH_SAFE_PATTERNS = [
     re.compile(r'^if\s+', re.IGNORECASE),
     re.compile(r'^echo\b', re.IGNORECASE),
 ]
+
+
+def local_batch_file(seg):
+    """The segment's command when it is a .cmd/.bat file inside the working
+    directory or .tmp/, else None."""
+    tokens = shell_tokenize(seg)
+    path = tokens[0] if tokens else ''
+    if not path.lower().endswith(('.cmd', '.bat')) or not os.path.isfile(path):
+        return None
+    return path if is_path_within_cwd(path) or is_within_any_tmp_dir(path) else None
 
 
 def is_cmd_file_safe(filepath, trusted):
