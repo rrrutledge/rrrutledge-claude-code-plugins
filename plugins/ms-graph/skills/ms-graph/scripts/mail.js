@@ -15,11 +15,10 @@
 //                 --folder, searches the whole mailbox; --folder=sent scopes to Sent Items -
 //                 the send-confidence familiarity count reads a recipient's prior-sent count
 //                 this way, e.g. --search="to:name@example.com" --folder=sent.)
-// Recent:        node mail.js --recent [--minutes=15] [--top=50] [--json]
+// Recent:        node mail.js --recent [--minutes=15]
 //                (every message that arrived in the last N minutes, in ANY folder, newest first, each
 //                 with its folder and a [CODE?] tag when the subject reads like a sign-in
-//                 code. The emailed-MFA-code lookup: rules archive code mail on arrival, and the sender
-//                 is often an identity vendor rather than the site, so --search on the site misses it.)
+//                 code; the lookup for an emailed sign-in code.)
 // Sent since:    node mail.js --sent-since=<YYYY-MM-DD> [--json]
 //                (every Sent Items message sent on or after that day, oldest first: id, conversationId,
 //                 To and Cc addresses, send time, and the plain-text body; read-only - the
@@ -416,33 +415,22 @@ async function recent(client) {
   const data = await client.api('/me/messages')
     .filter(`receivedDateTime ge ${since}`)
     .orderby('receivedDateTime desc')
-    .top(parseInt(args.top || '50', 10))
+    .top(50)
     .select('id,subject,from,receivedDateTime,parentFolderId,isDraft')
     .get();
   const msgs = (data.value || []).filter(m => !m.isDraft);
+  if (!msgs.length) { console.log(`Nothing arrived in the last ${minutes} minutes, in any folder.`); return; }
+  console.log(`${msgs.length} message(s) from the last ${minutes} minutes, any folder, newest first:`);
   const folders = new Map();
-  const folderName = async (id) => {
-    if (!folders.has(id)) {
-      folders.set(id, await client.api(`/me/mailFolders/${id}`).select('displayName').get()
+  for (const m of msgs) {
+    if (!folders.has(m.parentFolderId)) {
+      folders.set(m.parentFolderId, await client.api(`/me/mailFolders/${m.parentFolderId}`).select('displayName').get()
         .then(f => f.displayName, () => '?'));
     }
-    return folders.get(id);
-  };
-  const out = [];
-  for (const m of msgs) {
-    out.push({
-      id: m.id, subject: m.subject, from: addr(m.from), received: m.receivedDateTime,
-      folder: await folderName(m.parentFolderId),
-      code: CODE_WORDS.test(m.subject || ''),
-    });
-  }
-  if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
-  if (!out.length) { console.log(`Nothing arrived in the last ${minutes} minutes, in any folder.`); return; }
-  console.log(`${out.length} message(s) from the last ${minutes} minutes, any folder, newest first:`);
-  for (const m of out) {
-    const at = new Date(m.received).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-    console.log(`\n--- ${at} local  |  ${m.code ? '[CODE?] ' : ''}${m.subject}  [${m.folder}]`);
-    console.log(`    from: ${m.from}`);
+    const at = new Date(m.receivedDateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const tag = CODE_WORDS.test(m.subject || '') ? '[CODE?] ' : '';
+    console.log(`\n--- ${at} local  |  ${tag}${m.subject}  [${folders.get(m.parentFolderId)}]`);
+    console.log(`    from: ${addr(m.from)}`);
     console.log(`    id:   ${m.id}`);
   }
 }

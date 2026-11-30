@@ -50,7 +50,7 @@ All under `scripts/`:
   - List unread: `node mail.js --list-unread [--top=30]` (inbox unread, newest-first; one block per message with id + webLink)
   - List inbox (read+unread): `node mail.js --list-inbox [--top=50] [--json]` (inbox items regardless of read state, newest-first, count-capped by `--top`; `--json` emits a structured array for scripts)
   - Search: `node mail.js --search="Okafor" [--top=10]` (flags any hit still sitting in Drafts with `[DRAFT - NOT SENT]`)
-  - Recent arrivals, every folder: `node mail.js --recent [--minutes=15] [--json]` (newest first, each with its folder and a `[CODE?]` tag on a subject that reads like a sign-in code).
+  - Recent arrivals, every folder: `node mail.js --recent [--minutes=15]` (newest first, each with its folder and a `[CODE?]` tag on a subject that reads like a sign-in code).
     Fetch an emailed sign-in code with this, then `--show` the newest tagged message from after the site sent the code.
   - Show one: `node mail.js --show=<messageId>` (prints a `*** DRAFT - NOT SENT ***` banner up top if the message is still a draft).
     The body prints as plain text with paragraph, line, list, and quoted-reply boundaries kept as line breaks.
