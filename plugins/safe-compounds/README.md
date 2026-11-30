@@ -27,9 +27,6 @@ known-safe forms rather than trying to enumerate everything dangerous.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
-Cloud and database tools are held to a narrower standard, described under
-[What it does](#what-it-does).
-
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
@@ -87,7 +84,7 @@ For each tool call the hook produces one of:
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
   into `.tmp/`.
-  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the `writes.py` docstring gives both reasons).
+  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (`writes.py` gives both reasons beside the checks).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
   Known read-only tools whose names carry no verb from the lists in `mcp.py` are

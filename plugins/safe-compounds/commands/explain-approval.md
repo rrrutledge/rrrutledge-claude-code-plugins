@@ -58,14 +58,14 @@ code change is warranted.
 ## 3. Judge safety independently
 
 Don't just report what the hook decided - form your own judgment against the two-part test under
-"Philosophy" in the [safe-compounds README](../README.md#philosophy): **read-only** (can't change anything) or **surely reversible** (the
+"Philosophy" in `plugins/safe-compounds/README.md`: **read-only** (can't change anything) or **surely reversible** (the
 effect can be cheaply undone), with the narrower standard the README sets for cloud and database tools.
 State plainly whether the command met that bar, regardless of what the hook did.
 
 ## 4. Recommend
 
 - **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the
-  "Adding a safe command" table in the [safe-compounds README](../README.md#adding-a-safe-command), and propose the
+  "Adding a safe command" table in `plugins/safe-compounds/README.md`, and propose the
   specific diff.
 - **If it was a timing/ordering artifact**, say so and explain there's nothing to fix in the
   allowlists - the manual prompt was the hook correctly failing to prove safety at that moment,

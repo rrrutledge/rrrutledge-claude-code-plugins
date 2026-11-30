@@ -9,12 +9,10 @@ a .claude config dir is approved *before* the temp-name check, so e.g.
 ".tmp/commit_tmp.txt" is allowed rather than redirected. A new file in system
 temp is redirected only when no allow rule approves it.
 
-A trusted destination dir (~/Downloads plus `trusted_destination_dirs`) is
-approved only for a file that doesn't exist yet, because an overwrite outside
-git can't be undone, so editing an existing file there prompts. Creating a
-non-dotfile directly in the home folder or a drive root is BLOCKed with a
-redirect to .tmp/ or a git repo, because a scratch file written there almost
-always lost its intended directory; editing a file already there prompts.
+Creating a non-dotfile directly in the home folder or a drive root is BLOCKed
+with a redirect to .tmp/ or a git repo. That rule and the new-files-only rule
+for trusted destination dirs give their reasons beside their checks in
+decide_write_edit.
 """
 import os
 import re
