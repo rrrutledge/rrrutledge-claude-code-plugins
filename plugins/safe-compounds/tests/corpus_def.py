@@ -63,6 +63,15 @@ CASES = [
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
     {"id": "git_clean_dry", "tool": "Bash", "command": "git clean -n", "expect": "ALLOW"},
+    {"id": "git_apply_check_piped", "tool": "Bash", "command": "git diff main feat -- a.py | git apply -3 --check -v 2>&1 | tail -5", "expect": "ALLOW"},
+    {"id": "git_apply_stat", "tool": "Bash", "command": "git apply --stat p.diff", "expect": "ALLOW"},
+    {"id": "git_apply_writes", "tool": "Bash", "command": "git apply p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_modifier_only", "tool": "Bash", "command": "git apply -3 p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_apply", "tool": "Bash", "command": "git apply --check --apply p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_no_check", "tool": "Bash", "command": "git apply --check --no-check p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_fake_ancestor", "tool": "Bash", "command": "git apply --check --build-fake-ancestor=x p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_unsafe_abbrev", "tool": "Bash", "command": "git apply --check --unsafe p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_brace", "tool": "Bash", "command": "git apply --check {p.diff,--apply}", "expect": "PROMPT"},
 
     # --- gh -----------------------------------------------------------------
     {"id": "gh_pr_list", "tool": "Bash", "command": "gh pr list", "expect": "ALLOW"},

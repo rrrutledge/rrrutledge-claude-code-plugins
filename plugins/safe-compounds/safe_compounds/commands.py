@@ -331,12 +331,29 @@ def _git_read_tree_ok(args):
                    for a in args)
 
 
+_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
+_GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
+
+
+def _git_apply_ok(args):
+    # A report flag makes git apply describe a patch and leave the files and the
+    # index as they are. Every flag must be listed here, because --apply and
+    # --no-check turn applying back on, --build-fake-ancestor writes a file to
+    # any path, and git accepts abbreviations of long flags. A shell expansion
+    # prompts because it can turn into any of those.
+    if any(char in arg for arg in args for char in '${*?['):
+        return False
+    flags = {arg for arg in args if arg.startswith('-')}
+    return (bool(flags & _GIT_APPLY_REPORT_FLAGS)
+            and flags <= _GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS)
+
+
 GIT_SPEC = {
     'command': 'git',
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
-                 'push': _git_push_ok, 'read-tree': _git_read_tree_ok},
+                 'push': _git_push_ok, 'read-tree': _git_read_tree_ok, 'apply': _git_apply_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
     'category': None,  # no AI fallback: unknown git subcommands prompt
