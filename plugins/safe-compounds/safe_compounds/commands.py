@@ -340,12 +340,12 @@ _GIT_APPLY_PLAIN_PATH = re.compile(r'[\w./:~][\w./:~-]*')
 
 def _git_apply_ok(args):
     # A report flag makes git apply describe a patch and leave the files and the
-    # index as they are. Every argument must be a listed flag, `2>&1`, or a
-    # plain path, because --apply and --no-check turn applying back on,
-    # --build-fake-ancestor writes a file to any path, git accepts abbreviations
-    # of long flags, and a redirect, expansion, or line continuation can make
-    # bash hand git other words than the ones read here.
-    listed = _GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS | {'2>&1'}
+    # index as they are. Every argument must be a listed flag or a plain path,
+    # because --apply and --no-check turn applying back on, --build-fake-ancestor
+    # writes a file to any path, git accepts abbreviations of long flags, and a
+    # redirect, expansion, or line continuation can make bash hand git other
+    # words than the ones read here.
+    listed = _GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS
     return (any(arg in _GIT_APPLY_REPORT_FLAGS for arg in args)
             and all(arg in listed or _GIT_APPLY_PLAIN_PATH.fullmatch(arg) for arg in args))
 
@@ -861,7 +861,9 @@ def is_output_redirection_safe(segment):
 # redirect except stream merges/discards (2>&1, >&2, 2>/dev/null, >/dev/null,
 # ...). So a stream-merge/discard clause is the only kind of redirect that can
 # still be present on a segment by the time per-command checkers run.
-_SAFE_REDIRECT_CLAUSE = re.compile(r'(?:^|\s)\d*>>?\s*(?:/dev/null|&\d+)')
+# The target must end the word: bash reads `>&2name` as one redirect to a file,
+# so `name` is no argument of the command.
+_SAFE_REDIRECT_CLAUSE = re.compile(r'(?:^|\s)\d*>>?\s*(?:/dev/null|&\d+)(?=[ \t\n;|&<>()]|$)')
 
 
 def strip_safe_redirections(segment):

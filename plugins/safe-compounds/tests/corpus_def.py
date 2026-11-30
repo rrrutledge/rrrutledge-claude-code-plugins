@@ -77,6 +77,10 @@ CASES = [
     {"id": "git_apply_continued_flag", "tool": "Bash", "command": "git apply --check p.diff \\\n--apply", "expect": "PROMPT"},
     {"id": "git_apply_continued_quoted_flag", "tool": "Bash", "command": "git apply --check \"\\\n--apply\" p.diff", "expect": "PROMPT"},
     {"id": "git_apply_unsplittable_quoted_flag", "tool": "Bash", "command": "git -C $'a\\'b' apply --check \"--apply\" p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2--check", "expect": "PROMPT"},
+    {"id": "git_apply_quoted_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2\"--check\"", "expect": "PROMPT"},
+    {"id": "git_clean_flag_in_redirect_target", "tool": "Bash", "command": "git clean -fd >&2-n", "expect": "PROMPT"},
+    {"id": "git_apply_carriage_return_flag", "tool": "Bash", "command": "git apply p.diff x\r--check", "expect": "PROMPT"},
 
     # --- gh -----------------------------------------------------------------
     {"id": "gh_pr_list", "tool": "Bash", "command": "gh pr list", "expect": "ALLOW"},
