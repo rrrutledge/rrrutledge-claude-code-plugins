@@ -903,6 +903,31 @@ class TestWrappers:
             assert is_segment_trusted(cmd, trusted) is ok, cmd
 
 
+class TestNameTrustNeedsTheRealProgram:
+    def test_path_or_path_variable_pointing_at_claude_files_prompts(self):
+        trusted = get_trusted()
+        for cmd in ('./.tmp/ls', '.tmp/git status', './ls -la', 'PATH=.tmp git status',
+                    'FOO=1 PATH=.tmp:$PATH ls', 'env PATH=.tmp git status'):
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+
+    def test_bare_and_system_paths_still_approved(self):
+        trusted = get_trusted()
+        for cmd in ('ls -la', 'git status', '/usr/bin/ls', 'FOO=1 ls'):
+            assert is_segment_trusted(cmd, trusted) is True, cmd
+
+
+class TestCodeTakingTools:
+    def test_awk_and_claude_judged_by_arguments(self):
+        trusted = get_trusted()
+        for cmd, ok in (("awk '{print $1}' f.txt", True), ("awk 'BEGIN{system(\"rm x\")}'", False),
+                        ("awk '{print | \"sh\"}' f", False), ("awk '{print > \"out\"}' f", False),
+                        ('awk -f prog.awk f', False), ('claude --version', True), ('claude agents', True),
+                        ('claude --dangerously-skip-permissions -p hi', False),
+                        ('claude --permission-mode bypassPermissions', False),
+                        ('xargs awk', False), ('xargs claude', False)):
+            assert is_segment_trusted(cmd, trusted) is ok, cmd
+
+
 class TestMcp:
     def test_read(self):
         assert classify_mcp_tool("mcp__s__get_thing") is True

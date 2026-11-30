@@ -685,6 +685,22 @@ def is_powershell_safe(seg):
     return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
 
 
+# ------------------------------------------------------------ awk, claude -----
+def is_awk_safe(seg):
+    """awk's program is code. It reads and prints unless it runs a command
+    (system, a | pipe) or writes a file (>), or loads a program file (-f)."""
+    args = shell_tokenize(seg)[1:]
+    return not any(a.startswith(('-f', '--file')) or re.search(r'system|[|>]', a) for a in args)
+
+
+def is_claude_safe(seg):
+    """claude runs with its own permission prompts, so it is safe unless a flag
+    widens what it may do without asking."""
+    args = shell_tokenize(seg)[1:]
+    return not any(a.startswith(('--dangerously', '--permission-mode', '--allowedTools', '--allowed-tools'))
+                   for a in args)
+
+
 # ------------------------------------------------------------ taskkill --------
 # Two shapes get auto-approved, both proven via a live OS process-ancestry
 # walk rather than trusting the argument:

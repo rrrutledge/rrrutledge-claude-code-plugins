@@ -142,6 +142,8 @@ Some commands are approved based on their *arguments*, not just their name:
   `start` skips its own switches and an empty `""` title; a second positional is an argument to what it launches, so it prompts.
 - **Wrapper commands** (commands that run another command named in their own arguments; `WRAPPERS` in `approve.py`) - judged by the command they launch, found by stepping over their own options.
   Under `xargs`, which appends arguments the hook can't see, the hook approves an inner command only when no argument rule (`command_rule_verdict` in `approve.py`) covers it and its name alone is trusted.
+- **`awk`, `claude`** - `awk` is approved when its program reads and prints (no `system`, pipe, file write, or `-f` program file); `claude` when no flag widens what it may do without asking.
+- **A name the shell may not resolve to the real program** - a `PATH=` assignment, or a command path inside `.tmp` or the repo, prompts, since it can point a trusted name at a file Claude wrote; a `.py`/`.js` script there keeps its own rule.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)

@@ -5,8 +5,9 @@ import re
 
 from . import commands
 from .cloud import check_wrapped_cloud_tool, cloud_tool_name
+from .paths import is_path_within_cwd, is_within_any_tmp_dir
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word
+from .shell import first_word, shell_tokenize
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -89,6 +90,8 @@ def is_wrapped_command_trusted(word, seg, trusted):
                 return False
             continue
         if word == 'env' and re.match(r'^\w+=', w):
+            if w.startswith('PATH='):
+                return False
             i += 1
             continue
         break
@@ -132,6 +135,8 @@ def is_segment_trusted(seg, trusted):
     seg = commands.strip_safe_redirections(seg)
 
     word = first_word(seg)
+    if runs_file_claude_could_write(seg, word):
+        return False
     verdict = command_rule_verdict(word, seg, trusted)
     if verdict is not None:
         return verdict
@@ -140,6 +145,21 @@ def is_segment_trusted(seg, trusted):
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)
+
+
+def runs_file_claude_could_write(seg, word):
+    """A command is trusted by its name, which only holds when the name finds
+    the real program. A PATH= assignment, or a command path inside `.tmp` or
+    the repo, can point that name at a file Claude wrote; a script there is the
+    exception, since its own rule reads what it runs."""
+    if re.match(r'^(\w+=\S*\s+)*PATH=', seg.strip()):
+        return True
+    path = next((t for t in shell_tokenize(seg) if not re.match(r'^(\w+=|\d*[<>])', t)), '')
+    if '/' not in path and '\\' not in path:
+        return False
+    if word.endswith(('.py', '.js', '.mjs', '.ts', '.cmd', '.bat')):
+        return False
+    return is_within_any_tmp_dir(path) or is_path_within_cwd(path)
 
 
 def command_rule_verdict(word, seg, trusted):
@@ -176,6 +196,10 @@ def command_rule_verdict(word, seg, trusted):
         return check_direct_script_segment(seg, 'javascript')
     if word == 'sed':
         return commands.is_sed_command_safe(seg)
+    if word == 'awk':
+        return commands.is_awk_safe(seg)
+    if word == 'claude':
+        return commands.is_claude_safe(seg)
     if word in commands.SUBCOMMAND_TOOLS:
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
