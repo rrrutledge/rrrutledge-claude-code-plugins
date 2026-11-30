@@ -2,7 +2,7 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
-from .cloud import check_wrapped_cloud_tool, cloud_tool_name
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name, is_pathed_batch_file
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import first_word, shell_tokenize
 
@@ -24,7 +24,7 @@ def check_shell_keyword(word, seg, trusted):
         if not rest:
             return True
         inner = first_word(rest)
-        if cloud_tool_name(inner) or check_wrapped_cloud_tool(inner, rest) is not None:
+        if cloud_tool_name(inner) or check_wrapped_cloud_tool(rest) is not None:
             return is_segment_trusted(rest, trusted)
         return inner in trusted
     return False
@@ -59,10 +59,10 @@ def is_segment_trusted(seg, trusted):
         # A batch file named by path must also pass the batch file check, since
         # any file can borrow a tool's name.
         path = shell_tokenize(seg)[0]
-        if path.lower().endswith(('.cmd', '.bat')) and ('/' in path or '\\' in path):
+        if is_pathed_batch_file(path):
             return commands.is_cmd_file_safe(path, trusted)
         return True
-    wrapped = check_wrapped_cloud_tool(word, seg)
+    wrapped = check_wrapped_cloud_tool(seg)
     if wrapped is not None:
         return wrapped
 

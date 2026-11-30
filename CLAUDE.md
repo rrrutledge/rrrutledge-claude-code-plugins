@@ -110,8 +110,8 @@ add it to the `conditional` dict with the blocking flags.
 
 **Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
 The specs decide every call to these tools, with no AI fallback: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
-Some forms are stricter: a tool run through `xargs` or `find -exec`, or with a variable set for it, always prompts, and a `.cmd` or `.bat` file named by path must also pass the batch file check.
-The `cloud.py` docstring states what these specs approve and describes the spec keys.
+The `cloud.py` docstring states what these specs approve, which forms always prompt, and what the spec keys mean.
+A `.cmd` or `.bat` file named by path must also pass the batch file check.
 
 #### 3. Argument/path-based allows (`commands.py`)
 
@@ -227,6 +227,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    | New subcommand of git/gh/npm/etc. | Appropriate `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
    | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
    | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py`; for a `cloud.py` tool, its `guard` |
+   | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
