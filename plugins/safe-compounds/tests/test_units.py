@@ -947,7 +947,7 @@ class TestWrappers:
                 return enforce_bash(cmd) is None and is_segment_trusted(cmd, trusted)
             bare = verdict(inner)
             for wrapper in ('env', 'timeout 60', 'exec', 'nohup', 'command', 'env -i', 'timeout --signal=KILL 5',
-                            'env timeout 5', 'ENV'):
+                            'env timeout 5', 'ENV', 'ENV.EXE', 'env -u -u', 'exec -a -a'):
                 cmd = f'{wrapper} {inner}'
                 assert verdict(cmd) is bare, cmd
 
@@ -965,7 +965,8 @@ class TestWrappers:
         for cmd in ('xargs grep foo', 'xargs -n1 wc -l','find . -exec grep -l x {} +',
                     'find . -execdir rm {} ;', 'source .tmp/x', '. ./x.sh',
                     "env -iS'git push --force origin main'", "env --split='git push --force'",
-                    'env -C /c/Users/x mv junk .bashrc', 'env -u {X,./evil.cmd} ls', 'timeout /t 5'):
+                    'env -C /c/Users/x mv junk .bashrc', 'env -u {X,./evil.cmd} ls', 'timeout /t 5',
+                    'XARGS.EXE rm', 'time xargs rm', '! source x'):
             reason = enforce_bash(cmd) or ''
             assert 'BLOCKED' in reason and ('.tmp/' in reason or 'on its own' in reason), cmd
             assert is_segment_trusted(cmd, get_trusted()) is False, cmd

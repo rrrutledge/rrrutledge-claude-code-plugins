@@ -8,7 +8,7 @@ from .cloud import cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
-from .wrappers import WRAPPERS, block_reason, unwrap
+from .wrappers import WRAPPERS, block_reason, program_name, unwrap
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -98,7 +98,7 @@ def is_segment_trusted(seg, trusted):
     # judged by the tool's subcommand rules, behind a shell keyword too.
     if word in SHELL_BODY_KEYWORDS:
         body = seg[len(word):].strip()
-        if cloud_tool_name(first_word(body)) or first_word(body).lower() in WRAPPERS:
+        if cloud_tool_name(first_word(body)):
             return is_segment_trusted(body, trusted)
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
@@ -107,7 +107,7 @@ def is_segment_trusted(seg, trusted):
     # hook can't unwrap is BLOCKed by enforce_bash and never approved here.
     if block_reason(seg):
         return False
-    if word.lower() in WRAPPERS:
+    if program_name(seg) in WRAPPERS:
         return is_segment_trusted(unwrap(seg), trusted)
 
     if word == 'curl':

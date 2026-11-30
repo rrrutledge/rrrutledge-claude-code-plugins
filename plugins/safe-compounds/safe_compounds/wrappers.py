@@ -32,7 +32,8 @@ UNSEEN_ARGUMENTS = (
 CANT_UNWRAP = (
     'BLOCKED: the hook can\'t tell which command "{seg}" runs: it uses a {word} option the '
     'hook doesn\'t know, or a word the shell would quote or expand. Run the command on its '
-    'own, or with only plain options of {word}.')
+    'own, or give {word} only the options listed for it in WRAPPERS in wrappers.py, written '
+    'without quotes, $, or wildcards.')
 
 
 def unwrap(seg):
@@ -46,13 +47,15 @@ def unwrap(seg):
     while i < len(words) and re.match(r'^(\w+=|\d*[<>])', words[i]):
         i += 1
     prefix = ' '.join(words[:i] + [''])
-    name = first_word(seg).lower()
+    name = program_name(seg)
     value_flags, bare_flags = WRAPPERS[name]
     i += 1
     if name == 'command' and words[i:i + 1] in (['-v'], ['-V']):
         return prefix.strip()
     while i < len(words) and words[i].startswith('-'):
-        span = _flag_span(words[i], ''.join(words[i + 1:i + 2]), value_flags, bare_flags)
+        # A value flag takes the next word as its value whatever it looks like
+        # (`env -u -u prog`), so the look-ahead is given a plain word.
+        span = _flag_span(words[i], 'value', value_flags, bare_flags)
         if span is None:
             return None
         i += span
@@ -67,11 +70,21 @@ def unwrap(seg):
     return prefix + re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg) if i < len(words) else prefix.strip()
 
 
+def program_name(seg):
+    """The program a segment starts with, in the spelling Windows runs it by
+    (any case, with or without `.exe`)."""
+    return first_word(seg).lower().removesuffix('.exe')
+
+
 def block_reason(seg):
     """The BLOCK message for a segment whose command can't be read off the
-    line, or None. A wrapper's command is checked the same way in turn."""
+    line, or None. A wrapper's command is checked the same way in turn, and so
+    is a command after a shell keyword (`time`, `!`, `then`)."""
+    from .approve import SHELL_BODY_KEYWORDS
     from .enforce import enforce_bash
-    name = first_word(seg).lower()
+    while first_word(seg) in SHELL_BODY_KEYWORDS:
+        seg = re.sub(rf'^\s*{re.escape(first_word(seg))}\s*', '', seg, count=1)
+    name = program_name(seg)
     if name == 'xargs':
         return UNSEEN_ARGUMENTS.format(what='xargs', instead='Run the command on the files directly')
     if name == 'find' and any(t in FIND_RUNS for t in shell_tokenize(seg)):

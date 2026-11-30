@@ -37,11 +37,11 @@ TRUSTED_COMMANDS = {
     'od',
     'pandoc', 'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
     'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
-    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'source', 'stat', 'strings', 'systeminfo',
+    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'tee', 'test', 'timeout', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
     'uname', 'unexpand', 'uniq', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
-    'xargs', 'xxd',
+    'xxd',
     'yarn', 'yes', 'yt-dlp',
 }
 

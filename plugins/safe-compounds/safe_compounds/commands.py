@@ -603,6 +603,9 @@ def is_explorer_safe(seg):
 
 def is_launch_target_safe(target):
     target = target.strip('"\'')
+    # Git Bash's start hands its argument to cmd, which reads these as its own syntax.
+    if re.search(r'[|<>^]', target):
+        return False
     # A "#fragment" (e.g. deck.html#/keynotes) never changes which file opens,
     # but its "/" would hide the real extension from splitext.
     target = target.split('#', 1)[0]
@@ -689,9 +692,8 @@ def is_powershell_safe(seg):
     The hook can't check what any other PowerShell command does, so enforce.py
     BLOCKs every other segment that starts with `pwsh`/`powershell` (any
     letter case, with or without `.exe`), and a PowerShell name is never
-    taken from a settings.json allow entry. A PowerShell run
-    behind a trusted wrapper (`env pwsh ...`) slips past the block, the same
-    wrapper gap `approve.runs_unvetted_copy` describes."""
+    taken from a settings.json allow entry. A PowerShell run behind a wrapper
+    (`env pwsh ...`) is unwrapped and BLOCKed the same way (see wrappers.py)."""
     return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
 
 
