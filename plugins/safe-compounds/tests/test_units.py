@@ -1454,9 +1454,17 @@ class TestArchiveTools:
         "if tar -xf a.tar -C /etc",
         "export TAR_OPTIONS=--to-command=sh",
         "export ZIPOPT=-m",
+        "export TAR_OPTIONS+=--to-command=sh",
+        "then export TAR_OPTIONS=--to-command=sh",
+        "zip .tmp/o.zip a.txt -x skip @ ~/.ssh/id_rsa",
+        "tar -cf host:/x.tar --exclude --force-local src",
     ])
     def test_prompts(self, command):
         assert is_segment_trusted(command, get_trusted()) is False
+
+    def test_tar_member_ahead_of_directory_resolves_from_project(self, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', os.path.expanduser('~/project'))
+        assert is_segment_trusted("tar -czf .tmp/k.tgz ../.ssh -C a/b", get_trusted()) is False
 
     def test_checker_outranks_a_learned_name(self):
         assert is_segment_trusted("tar -xf a.tar -C /etc", {"tar"}) is False

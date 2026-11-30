@@ -22,9 +22,10 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        if archives.tool_name(first_word(rest)):
+        inner = first_word(rest)
+        if inner == 'export' or archives.tool_name(inner):
             return is_segment_trusted(rest, trusted)
-        return first_word(rest) in trusted
+        return inner in trusted
     return False
 
 
@@ -65,7 +66,7 @@ def is_segment_trusted(seg, trusted):
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
     if archives.tool_name(word):
-        return archives.is_archive_command_safe(archives.tool_name(word), seg)
+        return archives.is_archive_command_safe(seg)
     if word == 'export' and archives.sets_option_variable(seg):
         return False
     if word == 'start':

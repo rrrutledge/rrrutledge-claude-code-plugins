@@ -118,9 +118,10 @@ Some commands are approved based on their *arguments*, not just their name:
   A SAFE verdict is remembered per exact URL plus the body with its numbers masked, in the learned store on this machine only (see "Learned → source promotion").
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),
-  `~/.claude/plugins/`, a `trusted_destination_dirs` entry, or any `.tmp` directory
+  `~/.claude/plugins/`, or any `.tmp` directory
   anywhere on disk (not just the current repo's) - `.tmp/` is always scratch space,
   regardless of which repo it's under.
+  `cp`, `mv`, and `ln` may also write to a trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`).
 - **Write/Edit tools** - approved inside the current git repo, any `.tmp/`, or a `settings.json` allowed-edit path.
   A trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`) is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
   Creating a non-dotfile directly in the home folder or a drive root is BLOCKed, with an instruction to use `.tmp/` or a git repo, because a scratch file written there is almost always one whose intended directory was lost.
@@ -242,7 +243,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 |------|------|
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
-| `plugins/safe-compounds/safe_compounds/commands.py` | All per-tool safety checkers + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (archive tools are in `archives.py`) + `SUBCOMMAND_SPECS` |
 | `plugins/safe-compounds/safe_compounds/archives.py` | `unzip`/`tar`/`zip` checkers (see §3) |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |

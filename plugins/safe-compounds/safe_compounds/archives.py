@@ -18,7 +18,7 @@ _OPTION_VARIABLES = {'TAR_OPTIONS', 'UNZIP', 'UNZIPOPT', 'ZIP', 'ZIPOPT'}
 
 def sets_option_variable(seg):
     """True if an `export` segment names a variable that injects archive options."""
-    return any(t.split('=', 1)[0] in _OPTION_VARIABLES for t in shell_tokenize(seg)[1:])
+    return any(t.split('=', 1)[0].rstrip('+') in _OPTION_VARIABLES for t in shell_tokenize(seg)[1:])
 
 
 def tool_name(word):
@@ -28,11 +28,13 @@ def tool_name(word):
     return name if name in CHECKERS else None
 
 
-def is_archive_command_safe(tool, seg):
-    """Judge a segment that runs `tool`. Anything ahead of the command name, such
-    as a TAR_OPTIONS= assignment that injects options unseen, goes to a prompt."""
+def is_archive_command_safe(seg):
+    """Judge a segment that runs an archive tool. Anything ahead of the command
+    name, such as a TAR_OPTIONS= assignment that injects options unseen, goes to
+    a prompt."""
     tokens = shell_tokenize(seg)
-    if not tokens or tool_name(first_word(tokens[0])) != tool:
+    tool = tool_name(first_word(tokens[0])) if tokens else None
+    if not tool:
         return False
     args = tokens[1:]
     return args in (['--version'], ['--help']) or CHECKERS[tool](args)
@@ -89,7 +91,8 @@ _TAR_LONG_VALUES = {'--file', '--directory', '--exclude', '--strip-components'}
 
 def _parse_tar(args):
     """Return (modes, {long option: [values]}, member paths), or None for an
-    unknown option."""
+    unknown option. A long flag appears in the dict with no values. Each member
+    is joined to the -C directory in effect where it appears."""
     modes, values, members = set(), {}, []
     tokens = iter(args)
 
@@ -116,7 +119,9 @@ def _parse_tar(args):
                 add_value(name, value if equals else next(tokens, ''))
             elif token in _TAR_LONG_MODES:
                 modes.add(_TAR_LONG_MODES[token])
-            elif token not in _TAR_LONG_FLAGS:
+            elif token in _TAR_LONG_FLAGS:
+                values[token] = []
+            else:
                 return None
         elif token.startswith('-') and token != '-':
             for i, char in enumerate(token[1:], start=1):
@@ -126,7 +131,8 @@ def _parse_tar(args):
                 if not add_short(char):
                     return None
         else:
-            members.append(token)
+            base = values.get('--directory', [''])[-1]
+            members.append(os.path.join(base, os.path.expanduser(token)))
     return modes, values, members
 
 
@@ -143,17 +149,15 @@ def _tar_ok(args):
     if len(modes) != 1 or len(archives) > 1 or len(dirs) > 1:
         return False
     # GNU tar reads `host:path`, a drive letter included, as an archive on another machine.
-    if '--force-local' not in args and any(':' in a for a in archives):
+    if '--force-local' not in values and any(':' in a for a in archives):
         return False
     mode = modes.pop()
     if mode == 'list':
         return True
-    base = dirs[0] if dirs else ''
     if mode == 'extract':
-        return _dest_allowed(base or '.')
+        return _dest_allowed(dirs[0] if dirs else '.')
     return (all(a == '-' or _dest_allowed(a) for a in archives)
-            and all(_source_allowed(os.path.join(os.path.expanduser(base), os.path.expanduser(m)))
-                    for m in members))
+            and all(_source_allowed(m) for m in members))
 
 
 # ----------------------------------------------------------------- zip --------
@@ -166,6 +170,8 @@ def _zip_ok(args):
     outside the allowed flags."""
     paths, in_patterns = [], False
     for token in args:
+        if token == '@':
+            return False  # ends a pattern list, so what follows reads as input again
         if token in ('-x', '-i') and paths:
             in_patterns = True
         elif token.startswith('-') and token != '-':
