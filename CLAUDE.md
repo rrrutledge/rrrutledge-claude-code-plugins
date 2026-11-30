@@ -61,7 +61,7 @@ enumerate everything dangerous.
 For every Bash call:
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
-   It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), an unbounded `find` from `/`, a drive root, or home, which walks the whole
+   It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), a batch file (`.cmd`/`.bat`) Claude wrote itself - one under a `.tmp` folder or untracked in a git repo - with the same Python rewrite message, an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
@@ -125,6 +125,8 @@ Some commands are approved based on their *arguments*, not just their name:
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
+- **Batch files (`.cmd`, `.bat`)** - always prompt, whatever folder they're in and whatever they contain, because `&` chains, `%`-expansion and `call` hide what a batch file runs.
+  A scratch one Claude wrote is BLOCKed earlier instead (see the decision pipeline).
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)

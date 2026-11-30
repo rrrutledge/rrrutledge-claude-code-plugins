@@ -162,7 +162,7 @@ Subcommand-shaped tools (git, gh, the package managers) share one
 `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py` -
 adding a new such tool is a table entry, not new code. Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-`.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-

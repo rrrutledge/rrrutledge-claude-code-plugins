@@ -1085,6 +1085,45 @@ class TestShellScriptBlocked:
             assert enforce_bash(cmd) is None, cmd
 
 
+class TestBatchFiles:
+    BODIES = ('echo ok & format c: /q', 'git status & del /q important.txt',
+              'if 1==1 del /s /q important', '@echo off')
+
+    def test_scratch_batch_file_blocks_with_python_instruction(self):
+        for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd'):
+            reason = enforce_bash(cmd) or ''
+            assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
+
+    def test_untracked_batch_file_in_repo_blocks(self, tmp_path, monkeypatch):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+        (tmp_path / 'build.cmd').write_text('echo ok & format c: /q\n')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        assert 'batch file' in (enforce_bash('./build.cmd') or '')
+
+    def test_tracked_or_path_batch_file_prompts(self, tmp_path, monkeypatch):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+        (tmp_path / 'gradlew.bat').write_text('@echo off\n')
+        subprocess.run(['git', '-C', str(tmp_path), 'add', 'gradlew.bat'], check=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.chdir(tmp_path)
+        trusted = get_trusted()
+        for cmd in ('./gradlew.bat build', 'npm.cmd --version', 'C:/tools/x.bat'):
+            assert enforce_bash(cmd) is None, cmd
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+
+    def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        trusted = get_trusted()
+        for i, body in enumerate(self.BODIES):
+            for ext in ('.cmd', '.bat'):
+                name = f'b{i}{ext}'
+                (tmp_path / name).write_text(body + '\n')
+                assert is_segment_trusted(str(tmp_path / name), trusted) is False, body
+
+
 class TestScratchpadTrustedScriptDir:
     def test_session_scratchpad_path_is_trusted(self):
         # Mirrors the harness's actual per-session scratch layout:
