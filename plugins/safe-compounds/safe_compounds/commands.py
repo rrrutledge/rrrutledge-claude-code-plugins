@@ -335,17 +335,19 @@ _GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
 _GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
 
 
+_GIT_APPLY_PLAIN_PATH = re.compile(r'[\w./:~][\w./:~-]*')
+
+
 def _git_apply_ok(args):
     # A report flag makes git apply describe a patch and leave the files and the
-    # index as they are. Every flag must be listed here, because --apply and
-    # --no-check turn applying back on, --build-fake-ancestor writes a file to
-    # any path, and git accepts abbreviations of long flags. A shell expansion
-    # prompts because it can turn into any of those.
-    if any(char in arg for arg in args for char in '${*?['):
-        return False
-    flags = {arg for arg in args if arg.startswith('-')}
-    return (bool(flags & _GIT_APPLY_REPORT_FLAGS)
-            and flags <= _GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS)
+    # index as they are. Every argument must be a listed flag, `2>&1`, or a
+    # plain path, because --apply and --no-check turn applying back on,
+    # --build-fake-ancestor writes a file to any path, git accepts abbreviations
+    # of long flags, and a redirect, expansion, or line continuation can make
+    # bash hand git other words than the ones read here.
+    listed = _GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS | {'2>&1'}
+    return (any(arg in _GIT_APPLY_REPORT_FLAGS for arg in args)
+            and all(arg in listed or _GIT_APPLY_PLAIN_PATH.fullmatch(arg) for arg in args))
 
 
 GIT_SPEC = {

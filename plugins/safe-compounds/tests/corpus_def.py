@@ -72,6 +72,11 @@ CASES = [
     {"id": "git_apply_check_fake_ancestor", "tool": "Bash", "command": "git apply --check --build-fake-ancestor=x p.diff", "expect": "PROMPT"},
     {"id": "git_apply_check_unsafe_abbrev", "tool": "Bash", "command": "git apply --check --unsafe p.diff", "expect": "PROMPT"},
     {"id": "git_apply_check_brace", "tool": "Bash", "command": "git apply --check {p.diff,--apply}", "expect": "PROMPT"},
+    {"id": "git_apply_check_absolute_path", "tool": "Bash", "command": "git apply --check C:/work/my-fix.patch", "expect": "ALLOW"},
+    {"id": "git_apply_here_string_flag", "tool": "Bash", "command": "git apply p.diff <<< --check", "expect": "PROMPT"},
+    {"id": "git_apply_continued_flag", "tool": "Bash", "command": "git apply --check p.diff \\\n--apply", "expect": "PROMPT"},
+    {"id": "git_apply_continued_quoted_flag", "tool": "Bash", "command": "git apply --check \"\\\n--apply\" p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_unsplittable_quoted_flag", "tool": "Bash", "command": "git -C $'a\\'b' apply --check \"--apply\" p.diff", "expect": "PROMPT"},
 
     # --- gh -----------------------------------------------------------------
     {"id": "gh_pr_list", "tool": "Bash", "command": "gh pr list", "expect": "ALLOW"},
