@@ -907,7 +907,8 @@ class TestNameTrustNeedsTheRealProgram:
     def test_path_or_path_variable_pointing_at_claude_files_prompts(self):
         trusted = get_trusted()
         for cmd in ('./.tmp/ls', '.tmp/git status', './ls -la', 'PATH=.tmp git status',
-                    'FOO=1 PATH=.tmp:$PATH ls', 'env PATH=.tmp git status'):
+                    'FOO=1 PATH=.tmp:$PATH ls', 'env PATH=.tmp git status', 'export PATH=.tmp:/usr/bin',
+                    '~/Downloads/git status', 'source .tmp/x', '. ./x.sh'):
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
     def test_bare_and_system_paths_still_approved(self):
@@ -924,7 +925,12 @@ class TestCodeTakingTools:
                         ('awk -f prog.awk f', False), ('claude --version', True), ('claude agents', True),
                         ('claude --dangerously-skip-permissions -p hi', False),
                         ('claude --permission-mode bypassPermissions', False),
-                        ('xargs awk', False), ('xargs claude', False)):
+                        ('claude --settings .tmp/s.json -p hi', False), ('claude mcp add x -- node x.js', False),
+                        ("awk '@include \"x.awk\"' f", False), ('awk -E x.awk f', False),
+                        ("awk -F, -v n=1 '{print $n}' f", True), ("AWK 'BEGIN{system(\"x\")}'", False),
+                        ('find . -name x', True), ('find . -exec git push {} ;', False), ('find . -exec grep -l x {} +', True),
+                        ('find . -exec ./.tmp/ls {} ;', False), ('find . -delete', False),
+                        ('xargs awk', False), ('xargs claude', False), ('xargs find', False)):
             assert is_segment_trusted(cmd, trusted) is ok, cmd
 
 

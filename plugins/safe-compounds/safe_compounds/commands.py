@@ -687,18 +687,24 @@ def is_powershell_safe(seg):
 
 # ------------------------------------------------------------ awk, claude -----
 def is_awk_safe(seg):
-    """awk's program is code. It reads and prints unless it runs a command
-    (system, a | pipe) or writes a file (>), or loads a program file (-f)."""
+    """awk's program is code. Approved when the only options are -F and -v and
+    the program reads and prints: no system, | pipe, > write, or @ directive."""
     args = shell_tokenize(seg)[1:]
-    return not any(a.startswith(('-f', '--file')) or re.search(r'system|[|>]', a) for a in args)
+    for a in args:
+        if a.startswith('-') and not a.startswith(('-F', '-v')):
+            return False
+        if re.search(r'system|[|>@]', a):
+            return False
+    return True
+
+
+# claude's other flags and subcommands can load settings, hooks, MCP servers
+# or plugins that act without asking, so only these read-only forms approve.
+CLAUDE_SAFE_FORMS = {('--version',), ('-v',), ('--help',), ('-h',), ('agents',)}
 
 
 def is_claude_safe(seg):
-    """claude runs with its own permission prompts, so it is safe unless a flag
-    widens what it may do without asking."""
-    args = shell_tokenize(seg)[1:]
-    return not any(a.startswith(('--dangerously', '--permission-mode', '--allowedTools', '--allowed-tools'))
-                   for a in args)
+    return tuple(shell_tokenize(seg)[1:]) in CLAUDE_SAFE_FORMS
 
 
 # ------------------------------------------------------------ taskkill --------

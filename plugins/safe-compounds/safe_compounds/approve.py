@@ -2,10 +2,10 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
+import shlex
 
 from . import commands
 from .cloud import check_wrapped_cloud_tool, cloud_tool_name
-from .paths import is_path_within_cwd, is_within_any_tmp_dir
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import first_word, shell_tokenize
 
@@ -111,9 +111,34 @@ def is_wrapped_command_trusted(word, seg, trusted):
     inner_seg = re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg)
     if enforce_bash(inner_seg) or not is_segment_trusted(inner_seg, trusted):
         return False
-    # xargs appends arguments the hook can't see, so a command judged by its
-    # arguments could be judged on the wrong ones; only a name-trusted one runs.
-    return word != 'xargs' or command_rule_verdict(first_word(inner_seg), inner_seg, trusted) is None
+    return word != 'xargs' or is_name_trusted(inner_seg)
+
+
+def is_name_trusted(seg):
+    """True when no argument rule covers this command, so its name alone
+    decides. xargs and find -exec add arguments the hook can't see, and a
+    command judged by its arguments could be judged on the wrong ones, so only
+    a name-trusted one is approved under them."""
+    return command_rule_verdict(first_word(seg), seg, set()) is None
+
+
+def is_find_trusted(seg, trusted):
+    """find reads, unless an action deletes, writes a file, or runs a command.
+    The command an -exec runs is judged like one under xargs; find passes its
+    words straight to it, with no shell in between."""
+    tokens = shell_tokenize(seg)[1:]
+    i = 0
+    while i < len(tokens):
+        if re.fullmatch(r'-(delete|fprint0?|fprintf|fls)', tokens[i]):
+            return False
+        if tokens[i] in ('-exec', '-execdir', '-ok', '-okdir'):
+            end = next((j for j in range(i + 1, len(tokens)) if tokens[j] in (';', '+')), len(tokens))
+            inner = ' '.join(shlex.quote(t) for t in tokens[i + 1:end])
+            if not (is_segment_trusted(inner, trusted) and is_name_trusted(inner)):
+                return False
+            i = end
+        i += 1
+    return True
 
 
 def is_segment_trusted(seg, trusted):
@@ -147,25 +172,33 @@ def is_segment_trusted(seg, trusted):
     return commands.is_unknown_command_safe(word, seg)
 
 
+def claude_could_write(path):
+    """True for a place the hook lets Claude create files: the same places
+    cp/mv and the Write tool may write to."""
+    return commands._dest_allowed(path) or commands.is_path_within_trusted_destination(path)
+
+
 def runs_file_claude_could_write(seg, word):
     """A command is trusted by its name, which only holds when the name finds
-    the real program. A PATH= assignment, or a command path inside `.tmp` or
-    the repo, can point that name at a file Claude wrote; a script there is the
-    exception, since its own rule reads what it runs."""
-    if re.match(r'^(\w+=\S*\s+)*PATH=', seg.strip()):
+    the real program. Setting PATH (as a prefix, or with export), or a command
+    path somewhere Claude can write, can point that name at a file Claude
+    wrote; a script there is the exception, since its own rule reads it."""
+    if re.search(r'(^|\s)PATH=', seg):
         return True
     path = next((t for t in shell_tokenize(seg) if not re.match(r'^(\w+=|\d*[<>])', t)), '')
     if '/' not in path and '\\' not in path:
         return False
-    if word.endswith(('.py', '.js', '.mjs', '.ts', '.cmd', '.bat')):
+    if word.endswith(('.py', '.js', '.mjs', '.ts')):
         return False
-    return is_within_any_tmp_dir(path) or is_path_within_cwd(path)
+    return claude_could_write(path)
 
 
 def command_rule_verdict(word, seg, trusted):
     """The verdict of the rule that judges this command by its arguments, or
-    None when no such rule covers it and its name alone decides."""
-    if word.lower().endswith(('.cmd', '.bat')):
+    None when no such rule covers it and its name alone decides. Windows finds
+    a program whatever its case, so the name is matched in any case."""
+    word = word.lower()
+    if word.endswith(('.cmd', '.bat')):
         # A batch file can hide what it runs behind & chains, %-expansion and
         # call, so it always goes to a manual prompt. A scratch one Claude
         # wrote is blocked earlier with a rewrite-in-Python message.
@@ -200,6 +233,12 @@ def command_rule_verdict(word, seg, trusted):
         return commands.is_awk_safe(seg)
     if word == 'claude':
         return commands.is_claude_safe(seg)
+    if word == 'find':
+        return is_find_trusted(seg, trusted)
+    if word in ('source', '.'):
+        # Running a file's lines in this shell: one Claude could have written prompts.
+        args = shell_tokenize(seg)[1:]
+        return bool(args) and not claude_could_write(args[0])
     if word in commands.SUBCOMMAND_TOOLS:
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
