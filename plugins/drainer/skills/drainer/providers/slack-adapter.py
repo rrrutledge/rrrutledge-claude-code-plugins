@@ -236,8 +236,10 @@ class Provider(ProviderBase):
         # call); fall back to the single shown message when it's absent (older slack.js or a lone message).
         unread = item.get("unread") or []
         if len(unread) > 1:
+            # Continuation lines are indented so message text can't pass for another message's header.
             parts = [f"**{m.get('from') or item.get('from') or '?'}**{_author_id(m.get('fromId'))} "
-                     f"({(m.get('received') or '')[:16].replace('T', ' ')}):\n{m.get('text', '')}"
+                     f"({(m.get('received') or '')[:16].replace('T', ' ')}):\n"
+                     + m.get('text', '').replace('\n', '\n  ') +
                      f"{_attachment_lines(m.get('files'))}"
                      for m in unread]
             body = (f"{len(unread)} unread messages since your last read, oldest first. Group them into "

@@ -331,7 +331,8 @@ async function messageText(m) {
   const base = await renderText(m.text);
   const extra = attachmentLines(m);
   if (!base) extra.push(...blockLines(m));
-  const joined = [base, ...extra.filter(l => l !== base)].filter(Boolean).join('\n');
+  const flat = clean(base);
+  const joined = [base, ...extra.filter(l => l !== flat)].filter(Boolean).join('\n');
   return joined.replace(/<([^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1');
 }
 
@@ -555,7 +556,8 @@ async function history() {
   for (const m of out) {
     console.log(`\n--- ${m.received.slice(0, 16)} | ${m.from}${m.isMe ? ' (you)' : m.fromId ? ` <@${m.fromId}>` : ''} (ts=${m.ts}` +
       `${m.threadTs ? `, thread=${m.threadTs}` : ''}${m.replyCount ? `, replies=${m.replyCount}` : ''})`);
-    console.log(m.text || '(no text)');
+    // Continuation lines are indented so message text can't pass for another message's header.
+    console.log((m.text || '(no text)').replace(/\n/g, '\n  '));
     for (const f of m.files || []) console.log(`[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
   }
 }
