@@ -87,6 +87,7 @@ Don't present a menu of options or stack a numbered list of questions.
   This specifies the change's real-world effect — keep it separate from pitching why your cause deserves it.
 - **When handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable.**
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
+  **Exception - a question that only settles when to meet** gives its purpose as one short phrase naming the main topic and leaves the rest of the agenda to the meeting.
 - **When asking an external party you're courting for something, lead with the want, not your own org's shortfall.**
   Naming an internal gap (a thin lineup, an unfilled slot) as the reason reads as recruiting a fallback rather than someone wanted.
 - **Asking an institution or company for your own records: state what you need, not why.** A former employer, bank, or similar org doesn't need the personal reason behind a document request (a loan application, a life event) to act on it — naming it only shares more than necessary. State the document and stop.
