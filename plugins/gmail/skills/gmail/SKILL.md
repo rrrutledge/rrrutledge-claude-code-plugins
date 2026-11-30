@@ -99,12 +99,13 @@ Under `scripts/` (run with `node`):
     Gmail's own search syntax - matches headers + body; `--folder` defaults to `all` (All Mail, covering
     both inbox and sent); results newest-first. Use this to check whether a reply was sent to a contact
     before concluding a thread is unresponded.)
+    Both sign-in-code lookups (browser-chauffeur **Email-delivered MFA codes**) start from `in:anywhere -in:sent -in:drafts newer_than:1h`, which reaches Spam as well as All Mail: alone for the arrivals list, or with the site's name as words appended for the name search.
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
     angle brackets, e.g. `<abc@mail.gmail.com>`)
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]`
     (writes each attachment to `<dir>`, default cwd, under its sanitized original filename and prints one
-    `Saved <path>` line per file; `--name` keeps only filenames containing the substring; works in All Mail
-    like `--show`, and with `--account=<name>`)
+    `Saved <path>` line per file; `--name` keeps only filenames containing the substring; works in All Mail,
+    and with `--account=<name>`)
   - Envelope-auth headers: `node gmail.js --auth=<message-id>` (JSON with the message's
     `Authentication-Results` and `Received-SPF` values - the SPF/DKIM/DMARC provenance Gmail stamped on
     arrival, which the `From:` line can't give; read by the drainer's security screen; also any

@@ -1,9 +1,10 @@
 """Classify MCP tool calls (mcp__<server>__<operation>) as auto-allowable.
 
-Whole servers can be blanket-allowed; otherwise the operation's verb (leading,
-trailing, or anywhere in the name) decides: read-only and reversible-write
-verbs allow, while a destructive or irreversible word anywhere, or no
-recognized verb, falls through to a manual prompt.
+Whole servers and single tools can be allowed by name; otherwise the
+operation's verb (leading, trailing, or anywhere in the name) decides:
+read-only and reversible-write verbs allow, while a destructive or
+irreversible word anywhere, or no recognized verb, falls through to a manual
+prompt.
 """
 import re
 
@@ -29,6 +30,8 @@ MCP_IRREVERSIBLE_VERBS = (
     'send', 'publish', 'submit', 'pay', 'book', 'transfer', 'execute', 'run',
     'trigger', 'deploy', 'merge',
 )
+# Read-only tools whose names carry no listed verb.
+MCP_READONLY_TOOLS = ('mcp__claude_ai_Google_Calendar__suggest_time',)
 
 
 def classify_mcp_tool(tool_name):
@@ -43,6 +46,10 @@ def classify_mcp_tool(tool_name):
 
     if server in config.get_config().get('mcp_blanket_servers', []):
         log_debug(f"MCP {tool_name}: server blanket-approved (configured)")
+        return True
+
+    if tool_name in MCP_READONLY_TOOLS:
+        log_debug(f"MCP {tool_name}: known read-only tool, approving")
         return True
 
     name = operation.lower()

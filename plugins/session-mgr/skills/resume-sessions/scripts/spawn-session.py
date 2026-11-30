@@ -79,7 +79,10 @@ RESUME_ME = """
 """ + RESUME_ME_HEADING + """
 
 The session that launched you closed paused; its own next step waits on this work.
-Once this work is genuinely done (Russell has submitted, merged, or confirmed whatever "done" means here), first write a report to `{report}` in your own working directory (your worktree, when you entered one): a line or two on what is different in the world because you ran, with where to find it (path, link, card) and anything that differs from what the brief asked.
+This work is genuinely done once Russell has submitted, merged, or confirmed whatever "done" means here, along with every step only he can take (print, sign, mail, send) other than those you hand back.
+So after he approves a deliverable, present each such step and stay open for it.
+Hand back a step that waits on the launcher's own work, or that he puts off to later: it gets its own report line starting `Russell still to do:`, so the launcher holds it open.
+Once the work is done, first write a report to `{report}` in your own working directory (your worktree, when you entered one): a line or two on what is different in the world because you ran, with where to find it (path, link, card) and anything that differs from what the brief asked.
 Leave out the steps you took and your internal details.
 The command adds that report to the launcher's wake note, which the launcher reads when it wakes, with its own history but not yours, so the report is how it learns what happened.
 Then run this via the Bash tool without waiting to be asked, and tell Russell in one line which session you resumed:
@@ -144,7 +147,9 @@ WORKER_CONTRACT = """
 
 You are a worker for the coordinator of job `{job}`; you report to it, not to Russell.
 Ask Russell only for what only he can give; anything else goes in your result file.
-At a browser gate only Russell can clear, leave the tab open on it, ask Russell to clear it, and once he has, re-read the page before carrying on.
+While phone mode is on, take a step that /session-mgr:phone-mode parks through that skill's park steps.
+When they close the session, finish by writing your result as failed, with the card link under Open items.
+At any other browser gate only Russell can clear, leave the tab open on it, ask Russell to clear it, and once he has, re-read the page before carrying on.
 Stage nothing that reaches another person - write drafts as files and list them under Artifacts.
 
 Write your result to `{result}`, in this shape:

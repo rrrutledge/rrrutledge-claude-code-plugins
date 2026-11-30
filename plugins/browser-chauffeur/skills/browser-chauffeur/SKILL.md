@@ -77,9 +77,21 @@ A page still unreachable for everyone after Phase 4's recovery loop, such as an 
 
 A code emailed to a mailbox under **Readable mailboxes** is fetched, not returned as `HELP_NEEDED` (see **Email-delivered MFA codes**).
 
-**The irreversible final act is always the user's.**
-The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there, the orchestrator surfaces the staged state, and the user presses the button.
-The same holds when the run is inline rather than in a subagent.
+**The irreversible final act waits for the user.**
+The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there, and the orchestrator surfaces the staged state.
+The user then presses the button, or says to press it.
+An inline run stages and waits the same way.
+
+**A go-ahead the orchestrator relays is the user's go-ahead, and the subagent presses on it.**
+It arrives in the orchestrator's brief or `SendMessage`, to the subagent that staged the flow or to a continuation subagent, and carries both:
+
+- **The user's words, quoted verbatim**, saying to commit this action.
+- **The exact staged target**: the `findTab` predicate, the button, and the values that identify what is being committed.
+
+The script that clicks first re-reads that target from the live page and clicks only when it matches, in a run relaying a go-ahead and an inline run alike.
+A target that differs ends as a `DONE` with a fail outcome naming the difference.
+Each go-ahead covers one press.
+A skill whose own contract is stage-only keeps its run at the staged state.
 
 ### The help-channel
 
@@ -102,7 +114,7 @@ Human gates are already natural seams, since the run pauses there anyway.
 Invoke the browser-chauffeur skill and run this one browser task inside your own context: <task>.
 Run the full Phase 0-5 loop yourself - launch/reuse the browser, orient, execute, verify, recover.
 End by returning DONE or HELP_NEEDED, carrying what the skill's "The return contract" section lists for each.
-Handle emailed sign-in codes per the skill's "Email-delivered MFA codes" section, stop at the final irreversible button, and hand every gate only the user can clear back to me as HELP_NEEDED, whatever the rest of this brief says about asking - returning HELP_NEEDED is how you ask.
+Handle emailed sign-in codes per the skill's "Email-delivered MFA codes" section, stop at the final irreversible button until I relay the user's go-ahead for it as "The return contract" describes, and hand every gate only the user can clear back to me as HELP_NEEDED, whatever the rest of this brief says about asking - returning HELP_NEEDED is how you ask.
 ```
 
 ### When to run inline instead
@@ -489,19 +501,25 @@ Sometimes the browser hits a blocker that only a human can resolve. These all fa
 When a site's MFA step sends a one-time code to a mailbox you can read (see **Readable mailboxes** below), this is **not** a user-intervention case - complete it yourself:
 
 1. Note the destination the page names ("We just sent a code to `user@example.com`") and the field waiting for it.
-2. Search that mailbox for the just-sent code - sender/subject naming the site or "verification"/"authorization code"/"one-time passcode" is usually enough; sort by most recent, since the same sender may have older codes from prior attempts.
-   Codes expire in minutes, so search right after the site sends it.
+2. Find the code mail two ways, each across every folder, and read the newest match from after the site sent the code:
+
+   - **Search the site's name as words.** Write the name the way the page displays it, split into its separate words, since mail search matches whole words.
+   - **List arrivals since the code was sent**, newest first, and look for a subject that reads like a code.
+
+   Mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it from its own domain, so the inbox and the sender address both miss it while the subject still names the site.
+   The mailbox's skill names the command for each lookup.
+   Codes expire in minutes, so look right after the site sends it.
 3. Enter the code and submit immediately, the same way you'd fill any other field.
-4. If the mailbox search comes up empty after a reasonable wait, or the code is rejected, retry the search once (delivery lag), then escalate per **User Intervention**.
+4. If neither lookup shows the code after a reasonable wait, or the code is rejected, run both once more (delivery lag), then escalate per **User Intervention**.
 
 A sign-in with several steps (emailed code, then password) is cleared one step at a time.
 Finish every step you can, then escalate only the step that is truly the user's, naming it precisely (for example, the password prompt after the emailed code).
 
 #### Readable mailboxes
 
-A mailbox is readable when a skill or tool available in this session can search and show its messages (a mail-reading skill, an email MCP connector, an IMAP/Graph/Gmail API client).
+A mailbox is readable when a skill or tool available in this session can search it, list its recent arrivals across folders, and show a message (a mail-reading skill, an email MCP connector, an IMAP/Graph/Gmail API client).
 The user's own instructions (their global or project `CLAUDE.md`, or the project's context files) name which mailboxes exist and how to read each; check them before deciding a code is unreachable.
-Search the destination mailbox the page names and read the newest matching message.
+Look in the destination mailbox the page names, per step 2 of **Email-delivered MFA codes**.
 
 A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox with no way to read it from this session) is the unreachable case and escalates.
 
@@ -650,7 +668,7 @@ Take one image per problem, and Read each before handing it over to confirm the 
 ## Key Rules
 
 These are the rules the session applies while it drives.
-The rules for a script's code live in `script-quality-standards.md`, which also points to the three this file holds: getting a tab (Phase 1), closing it (Phase 3), and resolving packages (Prerequisite Check).
+The rules for a script's code live in `script-quality-standards.md`, which also points to the four this file holds: getting a tab (Phase 1), closing it (Phase 3), resolving packages (Prerequisite Check), and the final irreversible click (**The return contract**).
 
 **Verifying a change:** Re-read page state after every save or submit; a form can silently fail to save.
 A create, update, or delete counts as verified on either of two pieces of evidence:
