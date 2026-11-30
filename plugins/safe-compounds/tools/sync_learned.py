@@ -128,11 +128,11 @@ def gh_ok(*args):
 # ---------------------------------------------------------------------- main --
 def main():
     learned = load_learned()
-    # A command with its own checker is judged per call, so its bare name stays out of the source.
-    exclude = share_exclusions() | set(CHECKERS)
+    exclude = share_exclusions()
     plan = {}  # learned-key -> [values]
     if learned.get("commands"):
-        vals = [v for v in learned["commands"] if v not in exclude]
+        # A command with its own checker is judged per call, so its bare name stays out of the source.
+        vals = [v for v in learned["commands"] if v not in exclude and v not in CHECKERS]
         if vals:
             plan["commands"] = vals
     for key, vals in (learned.get("subcommands") or {}).items():

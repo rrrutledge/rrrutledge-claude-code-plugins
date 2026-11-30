@@ -104,7 +104,7 @@ evaluated by a **declarative spec engine**. Each spec has:
 `*_TRUSTED_SUBCOMMANDS` set in `commands.py`. If it's safe only without certain flags,
 add it to the `conditional` dict with the blocking flags.
 
-#### 3. Argument/path-based allows (`commands.py`)
+#### 3. Argument/path-based allows (`commands.py`, `archives.py`)
 
 Some commands are approved based on their *arguments*, not just their name:
 
@@ -123,16 +123,16 @@ Some commands are approved based on their *arguments*, not just their name:
   regardless of which repo it's under.
   `cp`, `mv`, and `ln` may also write to a trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`).
 - **Write/Edit tools** - approved inside the current git repo, any `.tmp/`, or a `settings.json` allowed-edit path.
-  A trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`) is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
+  A trusted destination dir is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
   Creating a non-dotfile directly in the home folder or a drive root is BLOCKed, with an instruction to use `.tmp/` or a git repo, because a scratch file written there is almost always one whose intended directory was lost.
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
 - **`unzip`, `tar`, `zip`** (`archives.py`) - listing and testing an archive is approved anywhere.
   Unpacking and creating are approved in the destinations listed for `cp` above, and overwriting there is allowed, as it is for `cp`.
-  Creating reads its inputs from where `cp` may copy.
+  Creating takes inputs from the locations `cp` may read its sources from (`_source_allowed` in `commands.py`).
   A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
-  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as does an `export` of a variable these tools read options from.
+  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as do a `$` expansion and an `export` of a variable these tools read options from.
   These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
@@ -226,13 +226,13 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
-   | `cp`/`mv`/`ln`/`unzip -n` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
+   | Writing to a specific dir outside the repo (see §3 for which commands may) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
 
 3. **Consider reversibility** - if the operation is reversible (can be undone), it
    belongs in the allowlist. If it's irreversible or unknowable, it should remain a
    manual prompt.
 
-4. **Run tests** and **open a PR** - changes to `trust.py` and `commands.py` are
+4. **Run tests** and **open a PR** - changes to the plugin source are
    promoted via the normal git workflow.
 
 ---

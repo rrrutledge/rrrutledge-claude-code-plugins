@@ -1,6 +1,5 @@
 """Unit tests for the pure parsing/classification helpers - the pieces most
 prone to subtle regression during refactoring."""
-import json
 import os
 import sys
 import tempfile
@@ -16,7 +15,7 @@ from safe_compounds.shell import (  # noqa: E402
     has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
-from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS, get_trusted  # noqa: E402
+from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
@@ -1374,13 +1373,11 @@ class TestSensitiveReadDirsExcluded:
 
 class TestArchiveTools:
     @pytest.fixture(autouse=True)
-    def project(self, tmp_path, monkeypatch):
+    def project(self, tmp_path, monkeypatch, trusted_json):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / "cwd"))
         # Pin the trusted set and keep the AI fallback off, so no case reads or
         # writes this machine's learned store.
-        pinned = tmp_path / "trusted.json"
-        pinned.write_text(json.dumps(sorted(SHELL_BUILTINS | TRUSTED_COMMANDS)), encoding="utf-8")
-        monkeypatch.setenv('SAFE_COMPOUNDS_TRUSTED_JSON', str(pinned))
+        monkeypatch.setenv('SAFE_COMPOUNDS_TRUSTED_JSON', trusted_json)
         monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
         set_config()
 
@@ -1411,6 +1408,7 @@ class TestArchiveTools:
         "zip -rq out.zip src -x '*.pyc'",
         "zip --version",
         "UNZIP.EXE -l a.zip",
+        '"/c/Program Files/Git/usr/bin/unzip.exe" -l a.zip',
     ])
     def test_approved(self, command):
         assert is_segment_trusted(command, get_trusted()) is True
@@ -1465,6 +1463,10 @@ class TestArchiveTools:
         "then export TAR_OPTIONS=--to-command=sh",
         "zip .tmp/o.zip a.txt -x skip @ ~/.ssh/id_rsa",
         "tar -cf host:/x.tar --exclude --force-local src",
+        "tar -xf a.tar -C $HOME",
+        "unzip -o a.zip -d ${HOME}",
+        "zip -r creds.zip $HOME/.ssh",
+        "if git reset --hard",
     ])
     def test_prompts(self, command):
         assert is_segment_trusted(command, get_trusted()) is False

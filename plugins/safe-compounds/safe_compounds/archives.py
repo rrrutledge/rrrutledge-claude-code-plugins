@@ -10,7 +10,7 @@ import os
 
 from .commands import _dest_allowed, _source_allowed
 from .paths import is_path_within_trusted_destination
-from .shell import first_word, shell_tokenize
+from .shell import shell_tokenize
 
 # Environment variables these tools read extra options from.
 _OPTION_VARIABLES = {'TAR_OPTIONS', 'UNZIP', 'UNZIPOPT', 'ZIP', 'ZIPOPT'}
@@ -31,9 +31,11 @@ def tool_name(word):
 def is_archive_command_safe(seg):
     """Judge a segment that runs an archive tool. Anything ahead of the command
     name, such as a TAR_OPTIONS= assignment that injects options unseen, goes to
-    a prompt."""
+    a prompt, as does a `$` expansion, whose value the checkers can't see."""
     tokens = shell_tokenize(seg)
-    tool = tool_name(first_word(tokens[0])) if tokens else None
+    if not tokens or '=' in tokens[0] or '$' in seg:
+        return False
+    tool = tool_name(os.path.basename(tokens[0].replace('\\', '/')))
     if not tool:
         return False
     args = tokens[1:]

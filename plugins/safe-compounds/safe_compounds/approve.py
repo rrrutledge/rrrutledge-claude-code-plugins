@@ -10,23 +10,12 @@ SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
 
 def check_shell_keyword(word, seg, trusted):
-    """Handle shell structure keywords (if/then/for/...). Returns True when the
-    keyword is structural or introduces a trusted command; False otherwise."""
+    """Judge a segment led by a shell keyword (if/then/for/...). Structure alone
+    passes, and a body keyword passes when the command after it would pass on its
+    own."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
-    if word in SHELL_BODY_KEYWORDS:
-        rest = seg.lstrip()
-        if rest.startswith(word):
-            rest = rest[len(word):]
-            if not rest or rest[0] in (' ', '\t'):
-                rest = rest.strip()
-        if not rest:
-            return True
-        inner = first_word(rest)
-        if inner == 'export' or archives.tool_name(inner):
-            return is_segment_trusted(rest, trusted)
-        return inner in trusted
-    return False
+    return is_segment_trusted(seg.lstrip().removeprefix(word).strip(), trusted)
 
 
 def is_segment_trusted(seg, trusted):
@@ -88,8 +77,8 @@ def is_segment_trusted(seg, trusted):
         filepath = tokens[0] if tokens else seg.strip()
         return commands.is_cmd_file_safe(filepath, trusted)
 
-    # A keyword is judged by its body alone, so a rejected body never reaches the
-    # name checks below, where the keyword itself could be approved as a command.
+    # A keyword's verdict is final, so a rejected body never reaches the name
+    # checks below, where the keyword itself could be approved as a command.
     if word in SHELL_STRUCTURE_ONLY | SHELL_BODY_KEYWORDS:
         return check_shell_keyword(word, seg, trusted)
     if word in trusted:

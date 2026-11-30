@@ -57,7 +57,7 @@ For each tool call the hook produces one of:
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
+  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
@@ -165,7 +165,8 @@ Subcommand-shaped tools (git, gh, the package managers) share one
 `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py` -
 adding a new such tool is a table entry, not new code. Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-`.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+`.cmd` parsing, CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
+`taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-
