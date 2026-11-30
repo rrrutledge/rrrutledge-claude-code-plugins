@@ -173,13 +173,12 @@ def is_within_claude_jobs_dir(path):
     """True if `.claude/jobs` appears as consecutive path segments, anywhere --
     ~/.claude/jobs/<job-id>/tmp/... is the harness's own disposable scratch
     directory for background-agent jobs, the same Claude-owned role as the
-    session `scratchpad` dir already in TRUSTED_SCRIPT_DIRS, just for
+    session `scratchpad` dir is_in_trusted_script_dir trusts, just for
     background jobs rather than the interactive session. Segment-matched
     rather than anchored to expanduser('~') so it still matches regardless of
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
-    resolved = _abs_against_cwd(path)
-    segs = normalize_path_cross_platform(resolved).split('/')
+    segs = _canonical(_abs_against_cwd(path)).split('/')
     return any(segs[i] == '.claude' and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
@@ -190,9 +189,7 @@ def is_within_any_tmp_dir(path):
     a `.tmp` destination is disposable regardless of which repo it falls
     under. Mirrors the same "anywhere" scope is_output_redirection_safe()
     already gives `.tmp/` for `>`/`>>` targets."""
-    resolved = _abs_against_cwd(path)
-    normalized = normalize_path_cross_platform(resolved)
-    return '.tmp' in normalized.split('/')
+    return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
 # Built into the plugin: dirs cp/mv/ln may write to even though they're
@@ -390,47 +387,167 @@ def read_script_file(filename):
         return None
 
 
-# Generic, organization-agnostic directories whose scripts are trusted: the
-# temp dir and Claude's own authored content. Consumers add their own plugin
-# directories via the "trusted_script_dirs" config key.
-#
-# 'scratchpad' covers the per-session harness scratch directory Claude Code
-# itself assigns (e.g. .../Temp/claude/<project-hash>/<session-id>/scratchpad)
-# -- the same disposable, non-shared role as .tmp/, just outside the repo and
-# under a name this plugin predates.
-TRUSTED_SCRIPT_DIRS = [
-    '.tmp',
-    '.claude',
-    'plugins',
-    'scripts',
-    'scratchpad',
-]
+def claude_temp_dirs():
+    """Claude Code's own area under system temp, which holds the session scratchpad.
+
+    It is claude/ on every platform, and also claude-<uid>/ on macOS and Linux,
+    under the OS temp dir, /tmp, or CLAUDE_CODE_TMPDIR. Each entry pairs the dir
+    with whether to resolve it against the cwd: /tmp is compared unresolved,
+    because Windows Python would otherwise read it as a folder on the current drive.
+    """
+    roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
+    if os.environ.get('CLAUDE_CODE_TMPDIR'):
+        roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
+    names = ['claude']
+    if hasattr(os, 'getuid'):
+        names.append(f'claude-{os.getuid()}')
+    return [(f'{root}/{name}', resolve_cwd) for root, resolve_cwd in roots for name in names]
 
 
-def _path_segments(path):
-    return [seg for seg in path.replace('\\', '/').split('/') if seg]
+def _session_repo_roots():
+    """The repo the session works in: the git root above CLAUDE_CWD and, for a
+    linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
+    any repo."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if os.name == 'nt':
+        cwd = convert_msys_path_to_windows(cwd)
+    cwd = os.path.abspath(cwd)
+    path = cwd
+    while True:
+        dot_git = os.path.join(path, '.git')
+        if os.path.isdir(dot_git):
+            return [path]
+        if os.path.isfile(dot_git):
+            roots = [path]
+            try:
+                with open(dot_git, encoding='utf-8') as f:
+                    gitdir = f.read().strip().removeprefix('gitdir:').strip()
+                gitdir = os.path.normpath(os.path.join(path, convert_msys_path_to_windows(gitdir)))
+                main, sep, _ = gitdir.replace('\\', '/').partition('/.git/worktrees/')
+                if sep:
+                    roots.append(main)
+            except OSError:
+                pass
+            return roots
+        parent = os.path.dirname(path)
+        if parent == path:
+            return []
+        path = parent
+
+
+# Folders whose scripts run without being read, each tied to a fixed place, so
+# a folder that merely shares one of these names (say a scripts/ folder in an
+# unzipped download) gets no trust from its name.
+# Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
+# config, and its plugins/ and scripts/ code. The worktrees under .claude/ are
+# left out, since each holds a whole checkout plus whatever lands in it.
+REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
+
+
+# Variables whose value in the hook's own process differs from the session
+# shell's: Claude Code sets them per plugin, so here they name safe-compounds.
+HOOK_ONLY_VARS = {'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'}
+
+# Variables the current command assigns, so the hook can't know their value.
+_assigned_vars = set()
+
+
+def record_assigned_vars(segments):
+    """Note every NAME= assignment in this command's segments."""
+    _assigned_vars.clear()
+    for seg in segments:
+        _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+
+
+def _expand_vars(path):
+    """Expand environment variables, reading an unset HOME as the home folder
+    (Windows often leaves HOME unset in the hook's own environment). A path
+    naming a variable the command assigns or one only the hook holds is left
+    unexpanded, and so is a leading ~ when the command assigns HOME."""
+    names = {a or b for a, b in re.findall(r'\$\{?([A-Za-z_]\w*)|%([^%]+)%', path)}
+    if names & (_assigned_vars | HOOK_ONLY_VARS) or (path.startswith('~') and 'HOME' in _assigned_vars):
+        return '$' + path
+    if 'HOME' not in os.environ:
+        path = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _: os.path.expanduser('~').replace('\\', '/'), path)
+    return os.path.expandvars(path)
 
 
 def is_in_trusted_script_dir(filename):
-    """True if the script lives in a known-safe directory (.tmp, .claude, or a
-    consumer-configured directory). Matches whole path segments, not a raw
-    substring -- a repo whose own name merely ends in e.g. "plugins" (like
-    this plugin's own repo) must not false-match just because that text
-    happens to appear inside the longer directory name.
+    """True if the script lives in a trusted folder: one of
+    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
+    ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
+    scratch), the harness session scratchpad, or a "trusted_script_dirs"
+    config entry. An absolute config entry is that folder; a relative one is
+    that folder inside the session's repo, and one that names the repo itself
+    or a folder outside it is ignored.
 
-    `filename` is the path bash passes to the program, so the check runs on the
-    real path it names: `..` is resolved first, and a `$` or `~` in it is literal."""
+    A path still holding a variable after expansion is never trusted: the
+    session's shell may hold a value the hook can't see, so the hook can't
+    know which file it names."""
     from . import config
-    resolved = local_script_path(filename)
-    if resolved is None:
+    expanded = _expand_vars(filename)
+    if '$' in expanded or re.search(r'%[^%]+%', expanded):
         return False
-    path_segs = _path_segments(resolved)
-    dirs = TRUSTED_SCRIPT_DIRS + list(config.get_config().get('trusted_script_dirs', []))
-    for d in dirs:
-        d_segs = _path_segments(d)
-        if not d_segs:
-            continue
-        n = len(d_segs)
-        if any(path_segs[i:i + n] == d_segs for i in range(len(path_segs) - n + 1)):
-            return True
-    return False
+    path = _abs_against_cwd(expanded)
+    config_dirs = [os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR')]
+    if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
+        return True
+    if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
+        return True
+    if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
+        path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)
+        for base, resolve_cwd in claude_temp_dirs()
+    ):
+        return True
+    repo_dirs = list(REPO_TRUSTED_SCRIPT_DIRS)
+    for entry in config.get_config().get('trusted_script_dirs', []):
+        entry = _expand_vars(os.path.expanduser(entry))
+        if os.path.isabs(entry) or entry.startswith(('/', '\\')):
+            if path_under(path, entry, resolve_cwd=False):
+                return True
+        else:
+            entry = os.path.normpath(entry)
+            if entry != '.' and entry.split(os.sep)[0] != '..':
+                repo_dirs.append(entry)
+    return any(
+        path_under(path, os.path.join(root, d), resolve_cwd=False)
+        and not (d == '.claude' and path_under(path, os.path.join(root, '.claude', 'worktrees'), resolve_cwd=False))
+        for root in _session_repo_roots() for d in repo_dirs
+    )
+
+
+# Folders where only an administrator can add or replace a program, so a file
+# found there by its full path is the tool its name says it is. Every other
+# folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
+# anything running as the user, so a file there could be named anything.
+# Program Files is admin-only all the way down, apart from the rare installer
+# that opens its own folder to users, which is an accepted gap. A folder at
+# the drive root is left off even when its installer locked it, because any
+# user can create a new folder there under a look-alike name. Git Bash's /usr
+# and /mingw64 are admin-only for a system-wide Git install under Program
+# Files; a per-user Git install is an accepted gap. C:/Windows counts only for programs directly in
+# it, System32, SysWOW64, or Windows PowerShell's own folder, because some of
+# its deeper folders (Temp, Tasks, spool) let ordinary users write. /usr/local
+# and /opt are left out because Homebrew makes them user-owned.
+ADMIN_ONLY_PROGRAM_TREES = re.compile(
+    r'^(c:/program files( \(x86\))?|/usr/(bin|sbin|lib|libexec)|/bin|/sbin|/mingw64)/')
+ADMIN_ONLY_PROGRAM_FOLDERS = {
+    'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64',
+    'c:/windows/system32/windowspowershell/v1.0',
+}
+
+
+def is_admin_only_program(path):
+    """True if a program path spelled out in a command sits where only an
+    administrator can put it. A path built from a variable, a glob, or a
+    brace names no folder until it runs, a quote left in the token means bash
+    would read the path differently, and a `..` can climb back out through a
+    symlink or junction, so none of these ever qualifies. A path starting
+    with two slashes or two backslashes names a network share on Windows and
+    in Git Bash, so it never qualifies either."""
+    if (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:)', path)
+            or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path)):
+        return False
+    canonical = _canonical(path)
+    return bool(ADMIN_ONLY_PROGRAM_TREES.match(canonical)
+                or os.path.dirname(canonical) in ADMIN_ONLY_PROGRAM_FOLDERS)

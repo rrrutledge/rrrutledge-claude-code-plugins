@@ -14,7 +14,7 @@ from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
     has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
-from safe_compounds.approve import is_segment_trusted  # noqa: E402
+from safe_compounds.approve import is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
@@ -119,6 +119,17 @@ class TestSplitSegments:
             bad = split_segments(cmd, process_substitution=True)
             assert not all(is_segment_trusted(s, trusted) for s in bad)
 
+    def test_learned_powershell_name_never_approves_a_powershell_command(self):
+        trusted = get_trusted() | {'pwsh', 'PowerShell'}
+        for cmd in ('if true; then pwsh -c "Remove-Item x"; fi',
+                    'cat <(pwsh -c "Remove-Item x")',
+                    'ls; else PowerShell -c "Remove-Item x"'):
+            segs = split_segments(cmd, process_substitution=True)
+            assert not all(is_segment_trusted(s, trusted) for s in segs), cmd
+        env_read = ('powershell -NoProfile -Command '
+                    '"[System.Environment]::GetEnvironmentVariable(\'X\', \'User\')" 2>/dev/null')
+        assert is_segment_trusted(env_read, trusted)
+
     def test_process_substitution_in_quotes_is_literal(self):
         assert split_segments("echo '<(a | b)'", process_substitution=True) == ["echo '<(a | b)'"]
 
@@ -215,6 +226,69 @@ class TestFirstWord:
 
     def test_leading_redirection(self):
         assert first_word("2>/dev/null grep x") == "grep"
+
+
+class TestProgramByPath:
+    """A trusted name earns approval only when its spelled-out path sits where
+    only an administrator can place a program."""
+
+    @pytest.mark.parametrize('seg', [
+        'ls -la',
+        '/usr/bin/ls -la',
+        '"/c/Program Files/Git/usr/bin/ls.exe" -la',
+        '"C:/Program Files (x86)/Git/bin/git.exe" status',
+        '/c/Program\\ Files/Git/usr/bin/ls',
+        'C:/Windows/System32/whoami.exe',
+        'then /usr/bin/ls',
+        'if git status',
+        'export FOO=1',
+        '"git" status it\'s',
+        '"/c/Program Files/Git/usr/bin/ls.exe" it\'s',
+        'time git status',
+    ])
+    def test_admin_only_or_bare_name_still_approved(self, seg):
+        assert is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', [
+        '/c/Users/someone/Downloads/payload/ls -la',
+        '"/c/Users/someone/Downloads/any folder/git.exe" status',
+        'C:/Users/someone/AppData/Local/Temp/x/ls.exe',
+        '~/bin/ls',
+        './ls',
+        '../../.tmp/tofu/tofu version',
+        '/usr/local/bin/ls',
+        '"/c/Program Files/../Users/someone/Downloads/ls.exe"',
+        'C:/Windows/Temp/ls.exe',
+        '$HOME/bin/ls',
+        'C:/Python314/Scripts/git.exe status',
+        '/usr/bin/"../../c/Users/someone/ls"',
+        '/usr/bin/{../../home/someone/x,.}/ls -la',
+        '/home/someone/link/../../../usr/bin/ls',
+        '//usr/bin/ls',
+        'then ./ls',
+        'if /c/Users/someone/ls',
+        'then git push --force',
+        'PATH=/c/Users/someone/Downloads git status',
+        'FOO="a b" PATH=. git status',
+        'export PATH=.:$PATH',
+        'PATH+=:/c/Users/someone/Downloads',
+        'declare -x PATH=/c/Users/someone/Downloads',
+        'export FOO PATH=/c/Users/someone/Downloads',
+        "export 'PATH=/c/Users/someone/Downloads'",
+        'export \\PATH=/c/Users/someone/Downloads',
+        'env PATH=/c/Users/someone/Downloads git status',
+        'time /c/Users/someone/Downloads/evil',
+        '! /c/Users/someone/Downloads/evil',
+    ])
+    def test_user_writable_path_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
+    def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
+        assert not runs_unvetted_copy('.tmp/probe.py --flag')
+        assert runs_unvetted_copy('.tmp/evil.PY')
+
+    def test_windows_powershell_folder_is_admin_only(self):
+        assert not runs_unvetted_copy('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile')
 
 
 class TestStripVarAssignment:
@@ -1153,6 +1227,34 @@ class TestShellScriptBlocked:
             assert enforce_bash(cmd) is None, cmd
 
 
+class TestBatchFiles:
+    BODIES = ('echo ok & format c: /q', 'git status & del /q important.txt',
+              'if 1==1 del /s /q important', '@echo off')
+
+    def test_scratch_batch_file_blocks_with_python_instruction(self):
+        for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd',
+                    '2>/dev/null .tmp/x.cmd', '2> /dev/null .tmp/x.cmd','C:/Users/x/Dev/repo/.tmp/x.bat'):
+            reason = enforce_bash(cmd) or ''
+            assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
+
+    def test_other_batch_files_prompt(self):
+        trusted = get_trusted()
+        for cmd in ('./gradlew.bat build', './build.cmd', 'npm.cmd --version', 'C:/tools/x.bat',
+                    '.tmp/venv/Scripts/activate.bat', '.tmp/clone/gradlew.bat',
+                    'tools/.tmp/../build.bat'):
+            assert enforce_bash(cmd) is None, cmd
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+
+    def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
+        monkeypatch.chdir(tmp_path)
+        trusted = get_trusted()
+        for i, body in enumerate(self.BODIES):
+            for ext in ('.cmd', '.bat'):
+                name = f'b{i}{ext}'
+                (tmp_path / name).write_text(body + '\n')
+                assert is_segment_trusted(str(tmp_path / name), trusted) is False, body
+
+
 class TestScratchpadTrustedScriptDir:
     def test_session_scratchpad_path_is_trusted(self):
         # Mirrors the harness's actual per-session scratch layout:
@@ -1177,6 +1279,140 @@ class TestScratchpadTrustedScriptDir:
             assert check_node_segment(f'node "{script_path}"') is True
         finally:
             os.remove(script_path)
+
+
+class TestTrustedScriptDirsAreAnchored:
+    """A trusted folder name earns trust only at its fixed place, so a look-alike
+    folder elsewhere (a scripts/ folder in an unzipped download) gets none."""
+
+    def _repo(self, tmp_path):
+        repo = tmp_path / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        os.environ['CLAUDE_CWD'] = str(repo)
+        return repo
+
+    def test_named_folders_inside_session_repo_are_trusted(self, tmp_path):
+        set_config()
+        repo = self._repo(tmp_path)
+        for d in ('.tmp', '.claude', 'plugins', 'scripts'):
+            assert paths.is_in_trusted_script_dir(str(repo / d / 'x.py')) is True, d
+
+    def test_same_names_outside_session_repo_are_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        archive = tmp_path / 'unzipped-archive'
+        for d in ('.tmp', '.claude', 'plugins', 'scripts', 'scratchpad'):
+            assert paths.is_in_trusted_script_dir(str(archive / d / 'setup.py')) is False, d
+
+    def test_linked_worktree_trusts_its_main_checkout(self, tmp_path):
+        set_config()
+        main = tmp_path / 'main'
+        (main / '.git' / 'worktrees' / 'wt').mkdir(parents=True)
+        wt = main / '.claude' / 'worktrees' / 'wt'
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/wt\n', encoding='utf-8')
+        os.environ['CLAUDE_CWD'] = str(wt)
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'setup.py')) is False
+        (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+
+    def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
+        set_config()
+        repo = self._repo(tmp_path)
+        monkeypatch.setenv('SC_TEST_REPO', str(repo))
+        assert paths.is_in_trusted_script_dir('$SC_TEST_REPO/.tmp/x.py') is True
+
+    def test_unexpanded_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('SC_UNSET_VAR', raising=False)
+        assert paths.is_in_trusted_script_dir('$SC_UNSET_VAR/../scripts/setup.py') is False
+
+    def test_variable_the_command_assigns_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        paths.record_assigned_vars(['HOME=/c/Users/x/Downloads/evil', ' python $HOME/.claude/run.py'])
+        try:
+            assert paths.is_in_trusted_script_dir('$HOME/.claude/run.py') is False
+            assert paths.is_in_trusted_script_dir('~/.claude/run.py') is False
+        finally:
+            paths.record_assigned_vars([])
+        assert paths.is_in_trusted_script_dir('~/.claude/run.py') is True
+
+    def test_hook_only_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_PLUGIN_ROOT', os.path.expanduser('~/.claude/plugins/cache/sc'))
+        assert paths.is_in_trusted_script_dir('${CLAUDE_PLUGIN_ROOT}/run.py') is False
+
+    def test_unresolved_tmp_scratchpad_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        assert paths.is_in_trusted_script_dir('/tmp/claude/proj/sess/scratchpad/a.py') is True
+
+    def test_rooted_config_entry_is_absolute(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['/opt/tools'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'opt' / 'tools' / 'a.py')) is False
+
+    def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
+        set_config()
+        archive = tmp_path / 'archive'
+        archive.mkdir()
+        os.environ['CLAUDE_CWD'] = str(archive)
+        assert paths.is_in_trusted_script_dir(str(archive / 'scripts' / 'setup.py')) is False
+        assert paths.is_in_trusted_script_dir(str(archive / '.tmp' / 'x.py')) is True
+
+    def test_claude_config_dir_is_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'cfg'))
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'cfg' / 'plugins' / 'cache' / 'x.py')) is True
+
+    def test_unset_home_reads_as_home_folder(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('HOME', raising=False)
+        assert paths.is_in_trusted_script_dir('$HOME/.claude/plugins/cache/p/run.py') is True
+
+    def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'src' / 'evil.py')) is False
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'evil.py')) is False
+
+    def test_home_claude_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        path = os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'cache', 'p', 'run.py')
+        assert paths.is_in_trusted_script_dir(path) is True
+
+    def test_config_entries_absolute_and_repo_relative(self, tmp_path):
+        repo = self._repo(tmp_path)
+        outside = tmp_path / 'my-tools'
+        set_config(trusted_script_dirs=[str(outside), 'tools/bin'])
+        assert paths.is_in_trusted_script_dir(str(outside / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(repo / 'tools' / 'bin' / 'a.py')) is True
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'tools' / 'bin' / 'a.py')) is False
+
+    def test_untracked_script_in_another_repos_tmp_is_not_told_to_move(self, tmp_path):
+        import subprocess
+        set_config()
+        reset_block_reason()
+        self._repo(tmp_path)
+        other = tmp_path / 'other'
+        subprocess.run(['git', 'init', '-q', str(other)], check=True)
+        (other / '.tmp').mkdir()
+        script = other / '.tmp' / 'x.py'
+        script.write_text("print('hi')", encoding='utf-8')
+        os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
+        try:
+            assert check_python_segment(f'python "{script}"', 'python') is False
+        finally:
+            del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
+        assert get_block_reason() is None
 
 
 class TestHasUnquotedWindowsDrivePath:
@@ -1401,12 +1637,6 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
 
-    def test_cmd_file_set_line_makes_later_python_prompt(self, cwd, monkeypatch):
-        from safe_compounds import commands, shell
-        monkeypatch.setattr(shell, '_variables_may_change', False)
-        (cwd / "run.cmd").write_text("set PYTHONPATH=.tmp\npython .tmp/x.py\n", encoding="utf-8")
-        assert commands.is_cmd_file_safe(str(cwd / "run.cmd"), {'python'}) is False
-
     def test_bare_node_name_prompts_without_missing_block(self, cwd):
         (cwd / "server.js").write_text("console.log(1)", encoding="utf-8")
         assert is_segment_trusted('node server', set()) is False
@@ -1577,6 +1807,117 @@ class TestSensitiveReadDirsExcluded:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         src = "C:/Windows/System32/drivers/etc/hosts"
         assert check_cwd_file_command(f'cp "{src}" /dev/null', "cp") is True
+
+
+class TestArchiveTools:
+    @pytest.fixture(autouse=True)
+    def project(self, tmp_path, monkeypatch, trusted_json):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / "cwd"))
+        # Pin the trusted set and keep the AI fallback off, so no case reads or
+        # writes this machine's learned store.
+        monkeypatch.setenv('SAFE_COMPOUNDS_TRUSTED_JSON', trusted_json)
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        set_config()
+
+    @pytest.mark.parametrize("command", [
+        "unzip -l /etc/a.zip",
+        "unzip -t /etc/a.zip",
+        "unzip -p /etc/a.zip notes.txt",
+        "unzip -Z1 /etc/a.zip",
+        "unzip -v",
+        "unzip a.zip",
+        "unzip -oq a.zip -d .tmp/out",
+        "unzip -o -d out a.zip -x skip.txt",
+        "unzip -n a.zip -d ~/Downloads/out",
+        "tar -tzf /etc/a.tar.gz",
+        "tar tf /etc/a.tar",
+        "tar --version",
+        "tar -xzf /etc/a.tar.gz",
+        "tar xzf a.tar.gz -C out --strip-components=1",
+        "tar xfC a.tar out",
+        "tar --extract --file a.tar --directory .tmp/out",
+        "tar -czf out.tar.gz -C ~ notes",
+        "tar -cf - src",
+        "tar --force-local -tf C:/a.tar",
+        "unzip a.zip -d .tmp/x/../out",
+        "unzip --version",
+        "if tar -tf a.tar",
+        "export FOO=1",
+        "zip -rq out.zip src -x '*.pyc'",
+        "zip --version",
+        "UNZIP.EXE -l a.zip",
+        '"/c/Program Files/Git/usr/bin/unzip.exe" -l a.zip',
+    ])
+    def test_approved(self, command):
+        assert is_segment_trusted(command, get_trusted()) is True
+
+    @pytest.mark.parametrize("command", [
+        "unzip -o a.zip -d /etc",
+        "unzip a.zip -d/etc",
+        "unzip -od /etc a.zip",
+        "unzip -o a.zip -d out -d /etc",
+        "unzip -o a.zip -d ~/Downloads/out",
+        "unzip a.zip -d ~/Downloads/out",
+        "unzip -nf a.zip -d ~/Downloads/out",
+        "unzip a.zip -n -d ~/Downloads/out",
+        "unzip -: a.zip",
+        "unzip -T a.zip",
+        "unzip -Pl a.zip -d /etc",
+        "UNZIP=-: unzip a.zip",
+        "UNZIP.EXE -o a.zip -d /etc",
+        "tar -xf a.tar -C /etc",
+        "tar xfC a.tar /etc",
+        "tar -xf a.tar --directory=/etc",
+        "tar -xf a.tar -C out -C ../..",
+        "tar -xPf a.tar",
+        "tar -xf a.tar --to-command=sh",
+        "tar -tf a.tar --checkpoint-action=exec=sh",
+        "tar -I sh -xf a.tar",
+        "tar -xf a.tar --to-com=sh",
+        "tar -cf /etc/a.tar src",
+        "tar -cf ~/Downloads/a.tar src",
+        "tar -cf a.tar --remove-files src",
+        "tar -rf a.tar src",
+        "tar --delete -f a.tar member",
+        "tar -tf host:/a.tar",
+        "TAR_OPTIONS=-P tar -xf a.tar",
+        "zip -r /etc/a.zip src",
+        "zip -m out.zip notes.txt",
+        "zip -d out.zip member",
+        "zip -T -TT sh out.zip",
+        "zip -x skip /etc/a.zip src",
+        "Tar -xf a.tar -C /etc",
+        "tar -cf C:/a.tar src",
+        "tar -xf a.tar -C .tmp/../../..",
+        "unzip -o a.zip -d .tmp/../../../etc",
+        "zip -r .tmp/../../x.zip src",
+        "cp a.txt .tmp/../../a.txt",
+        "zip -r creds.zip ~/.ssh",
+        "tar -czf k.tgz -C ~ .ssh",
+        "if tar -xf a.tar -C /etc",
+        "export TAR_OPTIONS=--to-command=sh",
+        "export ZIPOPT=-m",
+        "export TAR_OPTIONS+=--to-command=sh",
+        "then export TAR_OPTIONS=--to-command=sh",
+        "zip .tmp/o.zip a.txt -x skip @ ~/.ssh/id_rsa",
+        "tar -cf host:/x.tar --exclude --force-local src",
+        "tar -xf a.tar -C $HOME",
+        "unzip -o a.zip -d ${HOME}",
+        "zip -r creds.zip $HOME/.ssh",
+        "if git reset --hard",
+    ])
+    def test_prompts(self, command):
+        assert is_segment_trusted(command, get_trusted()) is False
+
+    def test_tar_member_ahead_of_directory_resolves_from_project(self, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', os.path.expanduser('~/project'))
+        assert is_segment_trusted("tar -czf .tmp/k.tgz ../.ssh -C a/b", get_trusted()) is False
+
+    def test_checker_outranks_a_learned_name(self):
+        assert is_segment_trusted("tar -xf a.tar -C /etc", {"tar"}) is False
+
+    def test_learned_keyword_does_not_approve_a_rejected_body(self):
+        assert is_segment_trusted("if tar -xf a.tar -C /etc", {"if", "tar"}) is False
 
 
 class TestSafeReadLocation:

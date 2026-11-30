@@ -48,6 +48,8 @@ Everything else falls through to a normal permission prompt. The hook is
 **deny-by-default**: it approves from an allowlist of known-safe forms, not by trying to
 enumerate everything dangerous.
 
+For cloud, container, infrastructure, and database CLIs, which reach live systems, safe means looking, as the `cloud.py` docstring defines it.
+
 ### Three outcomes
 
 | Decision | Meaning |
@@ -63,13 +65,16 @@ For every Bash call, the steps judge the text `rewrite_for_judging` returns: the
 
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
-   It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), an unbounded `find` from `/`, a drive root, or home, which walks the whole
+   It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder, where Claude writes its own scripts, with the same Python rewrite message, an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
+   Running PowerShell from Bash (`pwsh` or `powershell`, any letter case, with or without `.exe`) is BLOCKed with a redirect to bash commands or a `.tmp/` Python script, because the hook can't check what a PowerShell command does.
+   The one form approved is `powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"`, optionally with a `'User'`, `'Machine'`, or `'Process'` scope.
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
    The trust check opts in with `split_segments(judged, process_substitution=True)` on the rewritten text; the text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
 3. For each segment: `is_segment_trusted()`. If any segment fails → **PROMPT**.
+   A batch file (`.cmd`/`.bat`) always fails this check, because `&` chains, `%`-expansion and `call` hide what it runs, even in a `trusted_script_dirs` folder; step 1 has already BLOCKed a scratch one Claude wrote.
 4. All segments trusted → **ALLOW**.
 
 ### Allow mechanisms - from simplest to most complex
@@ -80,14 +85,23 @@ A Python set of ~60 command names (`git`, `gh`, `npm`, `ls`, `rm`, `touch`, etc.
 Being in this set means the *name* is recognized; it does NOT auto-approve all
 subcommands - each tool with subcommands has its own checker (see below).
 
+A name is trusted as written bare (`git`) or as a full path into a folder only an administrator can write; `is_admin_only_program` in `paths.py` holds that folder list and why each one qualifies.
+A path anywhere else prompts, because anything running as the user can drop a file there under any name, so a downloaded binary called `git` would otherwise pass as git.
+Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) skip this folder rule and go to their own checkers instead.
+A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
+A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
+The folder rule judges the program a segment starts with, so a trusted command that runs another program named in its arguments (`env`, `exec`, `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that program unchecked.
+
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
-Use this only for commands where the command itself (with no subcommand logic) is safe,
-or where a dedicated checker will handle subcommand validation.
+Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
+checker in `commands.py` validates its subcommands; cloud and database CLIs get a spec in
+`cloud.py` (§2).
 
 #### 2. Subcommand-based allows (`commands.py` - `SUBCOMMAND_SPECS`)
 
 Tools like `git`, `gh`, `npm`, `yarn`, `pip`, `pnpm`, `bun`, `schtasks`, `wmic` are
-evaluated by a **declarative spec engine**. Each spec has:
+evaluated by a **declarative spec engine**.
+A spec in `commands.py` has:
 
 - **`trusted`** - set of always-approved subcommands (read-only or reversible writes).
 - **`conditional`** - subcommands approved *unless* a destructive flag is present.
@@ -104,7 +118,11 @@ evaluated by a **declarative spec engine**. Each spec has:
 `*_TRUSTED_SUBCOMMANDS` set in `commands.py`. If it's safe only without certain flags,
 add it to the `conditional` dict with the blocking flags.
 
-#### 3. Argument/path-based allows (`commands.py`)
+**Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
+The specs decide every call to these tools, with no AI fallback: a learned or configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
+The `cloud.py` docstring states what these specs approve, which forms always prompt, and what the spec keys mean.
+
+#### 3. Argument/path-based allows (`commands.py`, `archives.py`)
 
 Some commands are approved based on their *arguments*, not just their name:
 
@@ -123,33 +141,42 @@ Some commands are approved based on their *arguments*, not just their name:
   The full case list is `classify_interpreter_call` and `_check_segment` in `scripts.py`.
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),
-  `~/.claude/plugins/`, a `trusted_destination_dirs` entry, or any `.tmp` directory
+  `~/.claude/plugins/`, or any `.tmp` directory
   anywhere on disk (not just the current repo's) - `.tmp/` is always scratch space,
   regardless of which repo it's under.
+  `cp`, `mv`, and `ln` may also write to a trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`).
 - **Write/Edit tools** - approved inside the current git repo, any `.tmp/`, or a `settings.json` allowed-edit path.
-  A trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`) is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
+  A trusted destination dir is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
   Creating a non-dotfile directly in the home folder or a drive root is BLOCKed, with an instruction to use `.tmp/` or a git repo, because a scratch file written there is almost always one whose intended directory was lost.
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
-  Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
+  Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`claude_temp_dirs` in `paths.py` defines it).
+- **`unzip`, `tar`, `zip`** (`archives.py`) - listing and testing an archive is approved anywhere.
+  Unpacking and creating are approved in the destinations listed for `cp` above, and overwriting there is allowed, as it is for `cp`.
+  Creating takes inputs from the locations `cp` may read its sources from (`_source_allowed` in `commands.py`).
+  A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
+  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as do a `$` expansion and an `export` of a variable these tools read options from.
+  These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
 
-When a subcommand isn't in any static allowlist, the hook asks Haiku:
+When a subcommand of a tool with a `category` (§2) isn't in any static allowlist, the hook asks Haiku:
 > "Is `{tool} {subcommand}` a safe, legitimate software development operation?"
 
 If Haiku says SAFE, the approval is **persisted** to
 `~/.claude/safe-compounds-learned.json` under the appropriate category key - so the
 prompt never appears again for that command on this machine.
 
-Same process for unknown top-level command names (not in `TRUSTED_COMMANDS`): Haiku
-is asked whether the CLI tool name is a safe dev/productivity tool.
+Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
+`cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
+
+A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
 
 #### 5. User settings.json allows (`trust.py`)
 
 Commands matching `Bash(command-name)` in `permissions.allow` in your `settings.json`
-are automatically pulled into the trusted set.
+are automatically pulled into the trusted set, except a PowerShell name (see §4).
 
 #### 6. Workflow tool scripts (`workflow.py`)
 
@@ -187,7 +214,8 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 `safe-compounds-learned`. The sync:
 - Inserts newly learned names into the correct set literals in `trust.py` / `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
-  (private/company-specific commands).
+  (private/company-specific commands), and every command name `archives.py` has a checker for.
+- Excludes the names of tools with `cloud.py` specs, which those specs decide.
 - Promotes only the command and subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
 - Is idempotent and best-effort (failures never disrupt session end).
 
@@ -200,10 +228,10 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `trusted_commands` | Private commands - trusted locally but never synced to the PR |
 | `curl_domains` | Trusted domains for curl (e.g. `atlassian.net`) |
 | `mcp_blanket_servers` | MCP server names to blanket-allow |
-| `trusted_script_dirs` | Directories containing safe scripts |
+| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents (the built-in folders and how an entry's path resolves: the safe-compounds README's Configuration section) |
 | `learned_sync_exclude` | Learned commands to exclude from PR sync |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to blanket-allow - never matches an inline/dynamic script, which is instead judged fresh each run by the AI content check in `workflow.py` |
-| `trusted_destination_dirs` | Extra dirs `cp`/`mv`/`ln` and the Write/Edit tools may write to outside the repo, beyond the built-in default (`~/Downloads`) |
+| `trusted_destination_dirs` | Extra trusted destination dirs outside the repo, beyond the built-in default (`~/Downloads`); §3 says which commands may write there |
 
 ---
 
@@ -218,20 +246,22 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 
    | Case | Where to add |
    |------|-------------|
-   | New bare tool (e.g. `terraform`) | `TRUSTED_COMMANDS` in `trust.py` |
+   | New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
    | New subcommand of git/gh/npm/etc. | Appropriate `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
-   | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py` |
+   | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
+   | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py`; for a `cloud.py` tool, its `guard` |
+   | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
-   | `cp`/`mv`/`ln` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
+   | Writing to a specific dir outside the repo (see §3 for which commands may) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
 
-3. **Consider reversibility** - if the operation is reversible (can be undone), it
-   belongs in the allowlist. If it's irreversible or unknowable, it should remain a
-   manual prompt.
+3. **Apply the safety test** in "Core philosophy" - an operation that passes it belongs
+   in the allowlist.
+   An operation that fails it, or is unknowable, remains a manual prompt.
 
-4. **Run tests** and **open a PR** - changes to `trust.py` and `commands.py` are
-   promoted via the normal git workflow.
+4. **Run tests** and **open a PR** - allowlist changes are promoted via the normal git
+   workflow.
 
 ---
 
@@ -241,7 +271,9 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 |------|------|
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
-| `plugins/safe-compounds/safe_compounds/commands.py` | All per-tool safety checkers + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`, archive tools in `archives.py`) + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/archives.py` | `unzip`/`tar`/`zip` checkers (see §3) |
+| `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |
 | `plugins/safe-compounds/safe_compounds/workflow.py` | Classifies Workflow tool calls: `workflow_blanket_names` for saved workflows, AI content check for inline scripts |

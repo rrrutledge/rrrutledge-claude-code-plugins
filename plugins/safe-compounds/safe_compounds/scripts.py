@@ -25,8 +25,8 @@ import shlex
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, is_untracked_in_git_repo, local_script_path,
-    read_script_file,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
+    local_script_path, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
 from .trust import get_trusted
@@ -67,6 +67,13 @@ def _record_untracked_script_block(filename):
         '(e.g. .tmp/<name>.py) and run it from there. If it is real project code, commit it '
         'first and rerun.'
     )
+
+
+def _is_misplaced_helper(filename):
+    """An untracked script in a repo, outside any .tmp/ folder. A script in
+    another repo's .tmp/ is already where helpers belong, so it is read by the
+    AI check instead of being told to move to .tmp/."""
+    return is_untracked_in_git_repo(filename) and not is_within_any_tmp_dir(os.path.normpath(filename))
 
 
 def _record_missing_script(filename, language):
@@ -410,7 +417,10 @@ def _check_script_file(filename, seg, language):
     if content is None and has_unquoted_windows_drive_path(seg):
         _record_mangled_path_block(filename, seg)
         return False
-    if is_in_trusted_script_dir(filename):
+    # bash has already expanded `filename`, so a `$`, `%` or leading `~` left in
+    # it is literal; is_in_trusted_script_dir would expand it again and judge a
+    # different path, so such a name gets no trust from its folder.
+    if not re.search(r'[$%]|^~', filename) and is_in_trusted_script_dir(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
     if content is None:
@@ -419,7 +429,7 @@ def _check_script_file(filename, seg, language):
         if is_script_missing(filename) and not node_fills_in:
             _record_missing_script(filename, language)
         return False
-    if is_untracked_in_git_repo(filename):
+    if _is_misplaced_helper(filename):
         _record_untracked_script_block(filename)
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)

@@ -199,6 +199,29 @@ def detect_shell_script(command):
     return None
 
 
+def detect_own_batch_file(command):
+    """Return the scratch batch file a segment runs, else None.
+
+    Scratch means a file directly in a `.tmp` folder, where Claude writes its
+    own scripts, so it can be a Python script instead. A batch file deeper
+    under `.tmp` belongs to something unpacked or cloned there (a venv, a
+    downloaded tool, a repo) and prompts like any other. A bare name is looked
+    up on PATH, so it is never scratch."""
+    for seg in split_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        while tokens and re.match(r'^(\w+=|\d*[<>])', tokens[0]):
+            tokens = tokens[2:] if re.fullmatch(r'\d*[<>]+&?', tokens[0]) else tokens[1:]
+        if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
+            continue
+        path = tokens[0]
+        if '/' not in path and '\\' not in path:
+            continue
+        folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
+        if os.path.basename(folder).lower() == '.tmp':
+            return path
+    return None
+
+
 def detect_output_redirection(command):
     for seg in split_segments(command):
         # Replace quoted spans with a placeholder (not erase them) so a quoted
@@ -758,11 +781,12 @@ def enforce_bash(command):
 
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word == 'powershell':
+        if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
             from .commands import is_powershell_safe
             if not is_powershell_safe(seg):
-                return ('BLOCKED: powershell command in Bash. Rewrite using bash commands or a Python '
-                        'script in .tmp/. See ~/.claude/CLAUDE.md for guidelines.')
+                return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
+                        'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
+                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
         if word == 'cmd':
             tokens = shell_tokenize(seg.strip())
             if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
@@ -799,6 +823,14 @@ def enforce_bash(command):
         return (f'BLOCKED: "{shell_script}" is a shell script, and shell scripts cannot be '
                 'safety-checked (quoting, globbing and eval hide what they run). Rewrite it as a '
                 f'Python script at .tmp/<name>.py (for {shell_script}, port what it does), using '
+                'client libraries (urllib/requests) rather than subprocess where possible, then '
+                'run: python .tmp/<name>.py')
+
+    batch_file = detect_own_batch_file(command)
+    if batch_file:
+        return (f'BLOCKED: "{batch_file}" is a batch file, and batch files cannot be '
+                'safety-checked (& chains, %-expansion and call hide what they run). Rewrite it as a '
+                f'Python script at .tmp/<name>.py (for {batch_file}, port what it does), using '
                 'client libraries (urllib/requests) rather than subprocess where possible, then '
                 'run: python .tmp/<name>.py')
 

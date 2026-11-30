@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.22.0] - 2026-11-30
+
+### Changed
+- **Hung tabs close at once.**
+  The owner hears about it afterward.
+  `--hung-tabs` closes each named tab that a running Claude session owns, through the browser's `/json/close`, which works on a wedged renderer.
+  For another session's tab it prints a no-reply message telling that session to reopen the page if it still needs it, so the stuck session retries without waiting on the owner.
+  A tab no session owns still goes to the user.
+
+### Fixed
+- **Port check covers both loopback addresses.**
+  A port counts as free only when nothing answers on 127.0.0.1 or ::1, and `--fresh` refuses a port in use instead of launching a second browser behind the first.
+
 ## [1.21.0] - 2026-11-26
 
 ### Changed

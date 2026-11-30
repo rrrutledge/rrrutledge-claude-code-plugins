@@ -32,7 +32,8 @@ import random
 import re
 import statistics
 
-# The target: near as-is is at most 5% of characters changed.
+# The target's fallback for a changed draft with no material-or-cosmetic judgment: near as-is is at
+# most 5% of characters changed.
 NEAR_AS_IS_MAX_DISTANCE = 0.05
 
 # A discard where Russell answered some other way - another channel, a reaction, a call, in person -
@@ -91,15 +92,24 @@ def is_routing_discard(outcome):
 
 
 def target(outcome):
-    """1 when the draft went out near as-is, 0 when it was edited past that, discarded for its
-    wording, or restaged after Russell's feedback, None when the outcome leaves the target
-    (routing discards, a draft the worker restaged on its own or whose restage the log can't
+    """1 for a good outcome, 0 for a miss, None when the outcome leaves the target.
+
+    A sent draft is good when it went out unchanged or with cosmetic changes only, and a miss when
+    any change was material: it altered what the message says or asks. An outcome carries that
+    judgment as `material`; one without it (logged before the judgment, or whose judging call
+    failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
+    A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
+    Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a reaction the model sent on its own,
-    which Russell never ruled on)."""
+    which Russell never ruled on, leave the target."""
     disposition = (outcome or {}).get("disposition")
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
-        return None if distance is None else int(distance <= NEAR_AS_IS_MAX_DISTANCE)
+        if distance is None:
+            return None
+        if distance > 0 and isinstance(outcome.get("material"), bool):
+            return int(not outcome["material"])
+        return int(distance <= NEAR_AS_IS_MAX_DISTANCE)
     if disposition == "discarded":
         return None if is_routing_discard(outcome) else 0
     if disposition == "superseded":
@@ -163,8 +173,9 @@ def outcome_class(outcome):
     """The bucket a draft's newest outcome falls in, by the target and routing rules above, so a
     report names outcomes without re-deriving them: pending (no outcome yet), auto-sent,
     discard-route, discard-wording, superseded (replaced with no reading of Russell's feedback),
-    unmeasured (any other outcome with no target, such as a send with no measured distance), edited (edited past near-as-is, or
-    restaged after his feedback), near, as-is."""
+    unmeasured (any other outcome with no target, such as a send with no measured distance), edited (sent with a
+    material change, or restaged after his feedback), near (sent with cosmetic changes only, or, unjudged,
+    within the distance fallback), as-is."""
     if not outcome:
         return "pending"
     disposition = outcome.get("disposition")
@@ -282,7 +293,7 @@ def quantile(values, q):
 
 
 def set_probabilities(attrs, model, seed=0):
-    """The draft's probability of going out near as-is under each coefficient set.
+    """The draft's probability of a good outcome under each coefficient set.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center, as does a judged value that doesn't apply to the draft. A judged value with a noise
