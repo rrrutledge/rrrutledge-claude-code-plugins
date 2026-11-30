@@ -16,7 +16,7 @@
 //                 the send-confidence familiarity count reads a recipient's prior-sent count
 //                 this way, e.g. --search="to:name@example.com" --folder=sent.)
 // Recent:        node mail.js --recent [--minutes=15]
-//                (every message that arrived in the last N minutes, in ANY folder, newest first, each
+//                (every message that arrived in the last N minutes, in any folder but Sent Items, newest first, each
 //                 with its folder and a [CODE?] tag when the subject reads like a sign-in
 //                 code; the lookup for an emailed sign-in code.)
 // Sent since:    node mail.js --sent-since=<YYYY-MM-DD> [--json]
@@ -405,31 +405,32 @@ async function getAttachments(client) {
 // Subject words that mark a message as carrying a sign-in code. The match only tags a line; every arrival
 // in the window is printed, since a site can phrase its code mail any way. The preview is left out because
 // ordinary mail (a failed CI pipeline, an ad) mentions "code" in its body often enough to drown the tag.
-const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|sign[- ]in|log ?in|\botp\b/i;
+// Sign-in alerts ("New sign-in to your account") carry no code, so the words are the code's own names.
+const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|\botp\b/i;
 
-// Every message that arrived in the last --minutes (default 15), in any folder, newest first. Graph
-// $search ranks by relevance and can't be ordered, so this uses $filter, which can.
+// Every message that arrived in the last --minutes (default 15), in any folder but Sent Items, newest
+// first. Graph $search ranks by relevance and can't be ordered, so this uses $filter, which can; the
+// ordered property leads the filter, as Graph requires.
 async function recent(client) {
-  const minutes = parseInt(args.minutes || '15', 10);
+  const minutes = parseInt(args.minutes, 10) || 15;
   const since = new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const sent = (await client.api('/me/mailFolders/sentitems').select('id').get()).id;
   const data = await client.api('/me/messages')
-    .filter(`receivedDateTime ge ${since}`)
+    .filter(`receivedDateTime ge ${since} and isDraft eq false and parentFolderId ne '${sent}'`)
     .orderby('receivedDateTime desc')
     .top(50)
-    .select('id,subject,from,receivedDateTime,parentFolderId,isDraft')
+    .select('id,subject,from,receivedDateTime,parentFolderId')
     .get();
-  const msgs = (data.value || []).filter(m => !m.isDraft);
+  const msgs = data.value || [];
   if (!msgs.length) { console.log(`Nothing arrived in the last ${minutes} minutes, in any folder.`); return; }
   console.log(`${msgs.length} message(s) from the last ${minutes} minutes, any folder, newest first:`);
-  const folders = new Map();
+  const folderIds = [...new Set(msgs.map(m => m.parentFolderId))];
+  const folders = new Map(await Promise.all(folderIds.map(id => client.api(`/me/mailFolders/${id}`)
+    .select('displayName').get().then(f => [id, f.displayName], () => [id, '?']))));
   for (const m of msgs) {
-    if (!folders.has(m.parentFolderId)) {
-      folders.set(m.parentFolderId, await client.api(`/me/mailFolders/${m.parentFolderId}`).select('displayName').get()
-        .then(f => f.displayName, () => '?'));
-    }
-    const at = new Date(m.receivedDateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const at = new Date(m.receivedDateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     const tag = CODE_WORDS.test(m.subject || '') ? '[CODE?] ' : '';
-    console.log(`\n--- ${at} local  |  ${tag}${m.subject}  [${folders.get(m.parentFolderId)}]`);
+    console.log(`\n--- ${at}  |  ${tag}${m.subject}  [${folders.get(m.parentFolderId)}]`);
     console.log(`    from: ${addr(m.from)}`);
     console.log(`    id:   ${m.id}`);
   }
