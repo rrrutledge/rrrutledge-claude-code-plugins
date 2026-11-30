@@ -429,7 +429,7 @@ def test_run_fits_a_corpus_holding_reactions():
 
 # --- the back-test ---
 
-HELD_BACK = ("the back-test passes fewer kept drafts under the new fit than under the live model: "
+HELD_BACK = ("in the back-test the new fit passes fewer kept drafts than the live model for "
              "thanks-ack 0 against 8")
 AUTO_SENT = {"disposition": "auto-sent"}
 UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent reaction", "moot": False}
@@ -478,7 +478,6 @@ def test_backtest_counts_the_kept_drafts_each_model_passes_per_kind():
     assert [d["draft_id"] for d in result["lost"]] == ["sent", "auto"]
     assert result["lost"][1]["kind"] == "reaction"
     assert result["lost"][0]["old"]["floor"] > 0.9 and result["lost"][0]["new"] == {"floor": 0.5, "support": 25}
-    assert refit.short_kinds(result) == ["reaction", "thanks-ack"]
     assert refit.backtest(None, candidate, rows) == {"n": 4, "kinds": {}, "protected": 0, "lost": []}
 
 
@@ -489,29 +488,11 @@ def _channel_model(passes):
                           support_rows=[[0]] * 25, support_flags=[scm.flags(_attrs(channel="email"))] * 25)
 
 
-def test_a_kind_may_trade_one_kept_draft_for_another():
-    rows = _tested(("by-slack", _attrs(), 1), ("by-email", _attrs(channel="email"), 1))
-    result = refit.backtest(_channel_model("slack"), _channel_model("email"), rows)
-    assert result["kinds"] == {"thanks-ack": {"live": 1, "new": 1}}
-    assert [d["draft_id"] for d in result["lost"]] == ["by-slack"]
-    assert refit.short_kinds(result) == []
-
-
-def test_one_kinds_gain_never_covers_anothers_loss():
-    rows = _tested(("thanks", _attrs(), 1),
-                   ("nudge-1", _attrs(channel="email", kind={"label": "nudge"}), 1),
-                   ("nudge-2", _attrs(channel="email", kind={"label": "nudge"}), 1))
-    result = refit.backtest(_channel_model("slack"), _channel_model("email"), rows)
-    assert result["kinds"] == {"thanks-ack": {"live": 1, "new": 0}, "nudge": {"live": 0, "new": 2}}
-    assert refit.short_kinds(result) == ["thanks-ack"]
-
-
 def test_drafts_with_no_kind_count_together():
-    rows = _tested(("legacy", _attrs(kind=None), 1), ("unlabeled", _attrs(kind={"label": None}), 1))
+    rows = _tested(("bare", _attrs(kind=None), 1), ("unlabeled", _attrs(kind={"label": None}), 1))
     result = refit.backtest(_passing_model(), _passing_model(intercept=[0.0]), rows)
     assert result["kinds"] == {"no kind": {"live": 2, "new": 0}}
     assert [d["kind"] for d in result["lost"]] == ["no kind", "no kind"]
-    assert refit.short_kinds(result) == ["no kind"]
 
 
 def test_pass_counts_split_by_kind_and_cluster():
@@ -556,6 +537,22 @@ def test_run_ships_a_fit_that_trades_one_kept_draft_for_another():
     assert record["shipped"] is True and record["version"] == 4 and "held_back" not in record
     assert record["backtest"]["kinds"] == {"thanks-ack": {"live": 4, "new": 4}}
     assert [d["draft_id"] for d in record["backtest"]["lost"]] == ["d-00", "d-08", "d-16", "d-24"]
+
+
+def test_run_never_covers_one_kinds_loss_with_anothers_gain():
+    for i in range(30):
+        # The live model passes the Slack drafts, all thanks-acks; the new fit passes the email nudges.
+        attrs = _attrs() if i % 8 < 4 else _attrs(channel="email", kind={"label": "nudge"})
+        _seed(f"d-{i:02d}", NOW - datetime.timedelta(days=60 - i * 2), attrs, SENT if i % 4 == 0 else EDITED)
+    _write(sc.model_path(), {**_channel_model("slack"), "version": 3})
+
+    def fit_fn(rows, terms, noise, sampler=None):
+        return _channel_model("email") if len(rows) == 30 else StubFit(0.25)(rows, terms, noise)
+
+    record = refit.run(now=NOW, fit_fn=fit_fn)
+    assert record["shipped"] is False
+    assert record["backtest"]["kinds"] == {"thanks-ack": {"live": 4, "new": 0}, "nudge": {"live": 0, "new": 4}}
+    assert record["held_back"] == HELD_BACK.replace("0 against 8", "0 against 4")
 
 
 def test_run_ships_a_fit_that_passes_every_kept_draft():

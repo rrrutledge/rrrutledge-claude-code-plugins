@@ -85,9 +85,6 @@ TREE_DEPTH = 3
 TREE_MIN_LEAF = 5
 MAX_PROPOSALS = 5
 MAX_SETS = 2000
-# The back-test's group for drafts with no kind label: events from before the attributes block,
-# and drafts the judge left unlabeled.
-NO_KIND = "no kind"
 # Horseshoe settings after Piironen and Vehtari (2017): the prior guess at how many terms carry
 # real signal sets the global scale, and a slab caps how large any one effect can grow.
 EXPECTED_NONZERO = 3
@@ -461,26 +458,20 @@ def backtest(live, candidate, rows):
     a kept draft of (module docstring, step 5), how many each passes; how many kept drafts the
     live model passes in all; and each of those the candidate fails. All but `n` are empty with
     no live model."""
-    kinds, protected, lost = {}, 0, []
+    kinds, lost = {}, []
     if live:
         for r, old, new in zip(rows, verdicts(live, rows), verdicts(candidate, rows)):
             if r["y"] == 0 or not (old["auto_send"] or new["auto_send"]):
                 continue
-            kind = scm._kind_label(r["attrs"]) or NO_KIND
+            kind = scm._kind_label(r["attrs"]) or "no kind"
             counts = kinds.setdefault(kind, {"live": 0, "new": 0})
             counts["live"] += old["auto_send"]
             counts["new"] += new["auto_send"]
-            protected += old["auto_send"]
             if old["auto_send"] and not new["auto_send"]:
                 lost.append({"draft_id": r["draft_id"], "kind": kind,
                              "old": {"floor": old["floor"], "support": old["support"]},
                              "new": {"floor": new["floor"], "support": new["support"]}})
-    return {"n": len(rows), "kinds": kinds, "protected": protected, "lost": lost}
-
-
-def short_kinds(result):
-    """The kinds a back-test's candidate passes fewer kept drafts of than the live model does."""
-    return sorted(kind for kind, c in result["kinds"].items() if c["new"] < c["live"])
+    return {"n": len(rows), "kinds": kinds, "protected": sum(c["live"] for c in kinds.values()), "lost": lost}
 
 
 def pass_counts(model, rows):
@@ -589,13 +580,12 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         else:
             model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
             record["backtest"] = backtest(live, model, tested)
-            short = short_kinds(record["backtest"])
+            short = [f"{kind} {c['new']} against {c['live']}"
+                     for kind, c in sorted(record["backtest"]["kinds"].items()) if c["new"] < c["live"]]
             if short:
-                counts = record["backtest"]["kinds"]
                 record["shipped"] = False
-                record["held_back"] = ("the back-test passes fewer kept drafts under the new fit than under the "
-                                       "live model: " + ", ".join(
-                                           f"{k} {counts[k]['new']} against {counts[k]['live']}" for k in short))
+                record["held_back"] = ("in the back-test the new fit passes fewer kept drafts than the live model "
+                                       "for " + ", ".join(short))
         # A cluster that passed stays proposed until a fit carrying it ships.
         proposed = [] if record["shipped"] else passed
 
@@ -650,7 +640,7 @@ def main():
     else:
         print(f"held-out log loss: new {record['candidate_loss']}, live {record['live_loss']} -> "
               f"{'shipped as v' + str(record['version']) if record['shipped'] else 'kept the live model'}")
-        if "backtest" in record:
+        if "backtest" in record and record["live_version"] is not None:
             bt = record["backtest"]
             print(f"back-test: {bt['n']} drafts; the live model passes {bt['protected']} kept drafts, and the new "
                   f"fit fails {len(bt['lost'])} of those")
