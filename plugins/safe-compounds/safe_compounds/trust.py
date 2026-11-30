@@ -1,14 +1,18 @@
 """The set of trusted command names.
 
 Built from a hardcoded base (TRUSTED_COMMANDS + SHELL_BUILTINS), the user's
-settings.json allow list, and the machine-local learned store. Tests pin the
-set exactly via SAFE_COMPOUNDS_TRUSTED_JSON.
+config, and the settings.json allow list. Tests pin the set exactly via
+SAFE_COMPOUNDS_TRUSTED_JSON.
+
+A name here approves the command whatever its arguments, unless a checker in
+approve.py runs first, so a program belongs in TRUSTED_COMMANDS only when every
+form of it is read-only or surely reversible. The AI never adds names: its
+verdict on an unknown program covers one command (commands.is_unknown_command_safe).
 """
 import json
 import os
 import re
 
-from .learned import learned_commands
 from .shell import ASSIGNMENT_ONLY
 
 SHELL_BUILTINS = {
@@ -19,9 +23,9 @@ TRUSTED_COMMANDS = {
     'awk',
     'base32', 'base64', 'basename', 'bc',
     'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'command', 'credential', 'cut', 'cygpath',
-    'date', 'decktape', 'df', 'diff', 'dirname', 'disown', 'du',
-    'echo', 'env', 'exec', 'expand', 'explorer', 'export', 'expr',
-    'factor', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
+    'date', 'decktape', 'df', 'diff', 'dir', 'dirname', 'disown', 'du',
+    'echo', 'env', 'exec', 'exit', 'expand', 'explorer', 'export', 'expr',
+    'factor', 'fg', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
     'getconf', 'gh', 'git', 'grep', 'groups', 'grype',
     'head', 'hexdump', 'hostname',
     'iconv', 'id', 'identify',
@@ -29,9 +33,9 @@ TRUSTED_COMMANDS = {
     'kill',
     'less', 'locale', 'logname', 'look', 'ls', 'lsof',
     'md5sum', 'mkdir', 'more',
-    'nc', 'netstat', 'nl', 'npm', 'nproc', 'numfmt', 'nvm',
+    'nc', 'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
     'od',
-    'pandoc', 'paste', 'pg_isready', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
+    'pandoc', 'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
     'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
     'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'source', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'tee', 'test', 'timeout', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
@@ -76,4 +80,4 @@ def get_trusted():
     from . import config
     configured = set(config.get_config().get('trusted_commands', []))
     return (SHELL_BUILTINS | TRUSTED_COMMANDS | configured
-            | load_trusted_from_settings() | learned_commands() | {ASSIGNMENT_ONLY})
+            | load_trusted_from_settings() | {ASSIGNMENT_ONLY})

@@ -11,6 +11,11 @@ is unlisted.
 A tool also prompts when run through `xargs` or `find -exec`, with a variable set
 for it, or as a batch file. wrappers.py finds the command a wrapper runs.
 
+These specs decide every call to their tools, with no AI fallback: a
+configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all
+lead to the same rules, so trusting `kubectl` in config still prompts on
+`kubectl delete`.
+
 Each tool is a spec for the subcommand engine in commands.py, marked `nested`
 because its subcommands run several words deep (`gcloud compute instances list`):
 

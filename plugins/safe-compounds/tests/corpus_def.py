@@ -239,7 +239,7 @@ CASES = [
     {"id": "inline_node", "tool": "Bash", "command": "node -e \"console.log(1)\"", "expect": "BLOCK"},
     {"id": "powershell_cmdlet", "tool": "Bash", "command": "Get-ChildItem", "expect": "BLOCK"},
     # Every spelling of the PowerShell executables is sent back to bash, so a
-    # learned or settings-trusted name can't approve whatever command it runs.
+    # configured or settings-trusted name can't approve whatever command it runs.
     {"id": "pwsh_in_bash", "tool": "Bash",
      "command": 'pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:/Users/x/Documents"', "expect": "BLOCK"},
     {"id": "pwsh_exe_path_in_bash", "tool": "Bash",

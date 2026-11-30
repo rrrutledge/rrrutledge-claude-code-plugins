@@ -5,7 +5,7 @@ from safe_compounds.approve import is_segment_trusted
 from safe_compounds.cloud import CLOUD_SPECS
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 
-# The learned store on a real machine can hold these names; the rules must win.
+# Config or settings.json on a real machine can trust these names; the rules must win.
 TRUSTED = SHELL_BUILTINS | TRUSTED_COMMANDS | set(CLOUD_SPECS) | {'time'}
 
 APPROVED = [

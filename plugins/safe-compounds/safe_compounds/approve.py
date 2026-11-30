@@ -34,7 +34,12 @@ def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders. The rest of the checks judge a program by its file name, and a
     file anywhere the user can write could carry any name - a downloaded
-    binary called `git` is not git."""
+    binary called `git` is not git.
+
+    This judges only the program a segment starts with, so a trusted command
+    that runs another program named in its arguments (`env`, `exec`,
+    `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that
+    program unchecked, so `exec ~/Downloads/git` is approved."""
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
         return False
@@ -50,7 +55,9 @@ def sets_path(seg):
     """True when a segment sets PATH, inline before a command or as any
     argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
     finds first, so a PATH the command chooses for itself would turn a
-    trusted name into any file the command points at."""
+    trusted name into any file the command points at. A writable folder
+    already on PATH is an accepted risk: anything that can plant a file there
+    can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True
@@ -63,8 +70,8 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. The keyword itself is never judged as a command name, so it can't
-    be learned. None when `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name. None when
+    `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -117,9 +124,9 @@ def is_segment_trusted(seg, trusted):
         # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
-    # Ahead of every name-trust path below, so a learned or configured name is
-    # judged by the tool's subcommand rules, and a wrapper by what it runs,
-    # behind a shell keyword too.
+    # Ahead of every name-trust path below, so a configured name is judged by
+    # the tool's subcommand rules, and a wrapper by what it runs, behind a
+    # shell keyword too.
     if word in SHELL_BODY_KEYWORDS:
         body = seg[len(word):].strip()
         if cloud_tool_name(first_word(body)) or wrappers.unwrap(shell_tokenize(body)) is not None:
@@ -183,7 +190,7 @@ def is_segment_trusted(seg, trusted):
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
         return keyword_verdict
-    # A reserved word learned before it was barred would approve whatever follows it.
+    # A reserved word trusted by name would approve whatever follows it.
     if word in commands.SHELL_RESERVED_WORDS:
         return False
     if word in trusted:

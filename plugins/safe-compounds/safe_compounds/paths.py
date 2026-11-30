@@ -352,37 +352,34 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
-def _expand_script_arg(filename):
-    """Expand ~ and variables, then on Windows convert a /c/ path, which either
-    may produce."""
-    expanded = os.path.expandvars(os.path.expanduser(filename))
-    return convert_msys_path_to_windows(expanded) if os.name == 'nt' else expanded
-
-
 def local_script_path(filename):
-    """Map a script argument to a local path, resolving a relative one against CWD.
+    """Map a script path, as bash passes it to the program, to a normalized local
+    path, resolving a relative one against CWD.
 
-    A `~` left after expansion came from a variable's value, which the shell
-    keeps literal."""
-    path = _expand_script_arg(filename)
+    The caller expands variables and `~` with bash's rules first, so nothing is
+    expanded here: a `$`, `%` or `~` left in the path is literal, as in bash.
+    Returns None for a POSIX root such as /tmp on Windows, a Git Bash mount this
+    process can't map to the folder bash would use."""
+    path = filename
+    if os.name == 'nt':
+        path = convert_msys_path_to_windows(path)
+        if path.startswith(('/', '\\')):
+            return None
     if not os.path.isabs(path):
         path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
-    return path
+    return os.path.normpath(path)
 
 
 def is_script_missing(filename):
     """True only when `filename` names one local path with nothing at it.
 
-    A glob, brace pattern, or unexpanded `$` variable leaves the path unknown.
-    So does a POSIX root such as /tmp on Windows, a Git Bash mount this process
-    can't map, and so does a path the OS refuses to stat."""
-    expanded = _expand_script_arg(filename)
-    if os.name == 'nt' and expanded.startswith('/'):
-        return False
-    if any(c in expanded for c in '$*?[{'):
+    A glob or brace pattern leaves the path unknown.
+    So does a path local_script_path can't map, and one the OS refuses to stat."""
+    path = local_script_path(filename)
+    if path is None or any(c in filename for c in '*?[{'):
         return False
     try:
-        os.stat(local_script_path(filename))
+        os.stat(path)
     except OSError as e:
         return isinstance(e, (FileNotFoundError, NotADirectoryError))
     return False
@@ -393,6 +390,8 @@ def read_script_file(filename):
     path = filename
     try:
         path = local_script_path(filename)
+        if path is None:
+            return None
         with open(path, 'r', encoding='utf-8') as f:
             return f.read()
     except Exception as e:

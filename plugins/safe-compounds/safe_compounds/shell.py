@@ -102,6 +102,151 @@ def shell_tokenize(text):
         return text.split()
 
 
+_BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
+_DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
+# Unquoted, these make bash run something else or expand to other words (globs).
+_UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
+
+# Commands that can set or clear a shell variable (or the working directory)
+# for the segments after them.
+VARIABLE_SETTERS = frozenset({
+    ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
+    'readonly', 'eval', 'mapfile', 'readarray', 'cd', 'pushd', 'popd',
+})
+
+# Words that can come before a command in a segment without being the command.
+_COMMAND_PREFIXES = frozenset({
+    'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!', 'command', 'builtin', 'time',
+})
+
+
+def sets_variables(segment):
+    """True when `segment` can set or clear a variable, or change the folder,
+    for the segments after it."""
+    words = segment.split()
+    while words and words[0] in _COMMAND_PREFIXES:
+        words = words[1:]
+    if not words:
+        return False
+    word = first_word(' '.join(words))
+    if word == 'printf':
+        return '-v' in words
+    if word == 'set':
+        return '-a' in words or 'allexport' in words
+    return word in VARIABLE_SETTERS
+
+# Set per hook run: True when another segment of the command can change a
+# variable, so this process's environment may not be the one bash runs with.
+_variables_may_change = False
+
+
+def set_variables_may_change(value):
+    global _variables_may_change
+    _variables_may_change = value
+
+
+def variables_may_change():
+    return _variables_may_change
+
+
+def _variable_value(name):
+    from .paths import HOOK_ONLY_VARS
+    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS:
+        return None
+    if name == 'PWD':
+        return os.environ.get('CLAUDE_CWD', os.getcwd())
+    value = os.environ.get(name)
+    if value is None and name == 'HOME':
+        value = os.path.expanduser('~')
+    return value
+
+
+def bash_words(segment):
+    """Return the words bash hands the program for `segment`, or None when unsure.
+
+    Applies what bash does before the program sees its arguments: quote removal,
+    backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
+    environment.
+    Text in single quotes and `%NAME%` stay literal, as they do in bash.
+    `$PWD` is CLAUDE_CWD, the folder the command runs in.
+    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
+    variable or `~` after set_variables_may_change(True), a value that word
+    splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
+    backtick, an unquoted operator, brace or glob, or an unclosed quote.
+    """
+    words, current, in_word, quote = [], [], False, None
+    i, n = 0, len(segment)
+    while i < n:
+        c = segment[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                current.append(c)
+            i += 1
+            continue
+        if c == '\\':
+            if i + 1 >= n:
+                return None
+            following = segment[i + 1]
+            if following == '\n':
+                i += 2  # a line continuation: bash drops both characters
+                continue
+            if quote == '"' and following not in _DOUBLE_QUOTE_ESCAPES:
+                current.append(c)
+                i += 1
+                continue
+            current.append(following)
+            in_word = True
+            i += 2
+            continue
+        if c == '$':
+            match = _BASH_VARIABLE.match(segment, i)
+            if not match:
+                return None
+            value = _variable_value(match.group(1) or match.group(2))
+            if value is None or (quote is None and (not value or re.search(r'\s', value))):
+                return None
+            current.append(value)
+            in_word = True
+            i = match.end()
+            continue
+        if quote == '"':
+            if c == '"':
+                quote = None
+            elif c == '`':
+                return None
+            else:
+                current.append(c)
+            i += 1
+            continue
+        if c in '\'"':
+            quote = c
+            in_word = True
+        elif c in ' \t\n':
+            if in_word:
+                words.append(''.join(current))
+                current, in_word = [], False
+        elif c in _UNSURE_UNQUOTED:
+            return None
+        elif c == '~' and not in_word:
+            # `~+`, `~-` and `~user` name other folders; only a bare `~` is home.
+            home = _variable_value('HOME') if i + 1 == n or segment[i + 1] in '/ \t\n' else None
+            if home is None:
+                return None
+            current.append(home)
+            in_word = True
+        else:
+            current.append(c)
+            in_word = True
+        i += 1
+    if quote:
+        return None
+    if in_word:
+        words.append(''.join(current))
+    return words
+
+
 # A bare (unquoted) Windows drive-letter path, e.g. C:\Users\...
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
 
@@ -229,7 +374,8 @@ def split_segments(cmd, process_substitution=False):
     data-reading command is split out as its own segments; anything else with
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
     call prompts.  The text detectors in enforce.py keep the default, which
-    leaves `<(...)` text in place."""
+    leaves `<(...)` text in place, so a new caller that decides trust must pass
+    the flag."""
     segments = []
     inner_segments = []
     current = []
