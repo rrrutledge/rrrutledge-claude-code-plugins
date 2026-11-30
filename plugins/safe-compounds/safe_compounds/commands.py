@@ -7,6 +7,7 @@ import re
 import subprocess
 
 from . import ai, config, curl_judge
+from .cloud import CLOUD_SPECS, check_nested_segment
 from .learned import add_learned_command, add_learned_subcommand, learned_subcommands
 from .log import log_debug
 from .paths import (
@@ -105,7 +106,8 @@ def is_sed_command_safe(seg):
 # SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
 # doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
-# A spec is a dict with:
+# A spec is a dict with the keys below, except a `nested` spec, whose keys the
+# cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
 #   category      - learned-store key (None disables AI fallback + learning)
 #   conditional   - {subcommand: {destructive flags}} -> allow unless a flag is present
@@ -166,6 +168,8 @@ def _extract_subcommand(tokens, global_opts, flag_style):
 
 def _check_subcommand_tool(seg, spec):
     """Generic evaluator for a subcommand-shaped tool (see SUBCOMMAND_SPECS)."""
+    if spec.get('nested'):
+        return check_nested_segment(seg, spec)
     tokens = shell_tokenize(seg)
     sub, args = _extract_subcommand(tokens, spec.get('global_opts', set()), spec.get('flag_style', 'simple'))
     if sub is None:
@@ -507,6 +511,7 @@ SUBCOMMAND_SPECS = {
     'wevtutil': {'command': 'wevtutil', 'trusted': WEVTUTIL_TRUSTED_SUBCOMMANDS,   'category': None, 'case_insensitive': True},
     'gh':   is_gh_command_safe,
     'wmic': is_wmic_safe,
+    **CLOUD_SPECS,
 }
 
 SUBCOMMAND_TOOLS = set(SUBCOMMAND_SPECS)
