@@ -1160,6 +1160,33 @@ class TestTrustedScriptDirsAreAnchored:
         monkeypatch.delenv('SC_UNSET_VAR', raising=False)
         assert paths.is_in_trusted_script_dir('$SC_UNSET_VAR/../scripts/setup.py') is False
 
+    def test_variable_the_command_assigns_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        paths.record_assigned_vars(['HOME=/c/Users/x/Downloads/evil', ' python $HOME/.claude/run.py'])
+        try:
+            assert paths.is_in_trusted_script_dir('$HOME/.claude/run.py') is False
+            assert paths.is_in_trusted_script_dir('~/.claude/run.py') is False
+        finally:
+            paths.record_assigned_vars([])
+        assert paths.is_in_trusted_script_dir('~/.claude/run.py') is True
+
+    def test_hook_only_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_PLUGIN_ROOT', os.path.expanduser('~/.claude/plugins/cache/sc'))
+        assert paths.is_in_trusted_script_dir('${CLAUDE_PLUGIN_ROOT}/run.py') is False
+
+    def test_unresolved_tmp_scratchpad_is_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        assert paths.is_in_trusted_script_dir('/tmp/claude/proj/sess/scratchpad/a.py') is True
+
+    def test_rooted_config_entry_is_absolute(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['/opt/tools'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'opt' / 'tools' / 'a.py')) is False
+
     def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
         set_config()
         archive = tmp_path / 'archive'

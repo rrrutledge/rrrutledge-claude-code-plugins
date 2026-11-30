@@ -382,7 +382,10 @@ def _session_repo_roots():
     """The repo the session works in: the git root above CLAUDE_CWD and, for a
     linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
     any repo."""
-    cwd = os.path.abspath(convert_msys_path_to_windows(os.environ.get('CLAUDE_CWD', os.getcwd())))
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if os.name == 'nt':
+        cwd = convert_msys_path_to_windows(cwd)
+    cwd = os.path.abspath(cwd)
     path = cwd
     while True:
         dot_git = os.path.join(path, '.git')
@@ -415,9 +418,29 @@ def _session_repo_roots():
 REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
 
 
+# Variables whose value in the hook's own process differs from the session
+# shell's: Claude Code sets them per plugin, so here they name safe-compounds.
+HOOK_ONLY_VARS = {'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'}
+
+# Variables the current command assigns, so the hook can't know their value.
+_assigned_vars = set()
+
+
+def record_assigned_vars(segments):
+    """Note every NAME= assignment in this command's segments."""
+    _assigned_vars.clear()
+    for seg in segments:
+        _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+
+
 def _expand_vars(path):
     """Expand environment variables, reading an unset HOME as the home folder
-    (Windows often leaves HOME unset in the hook's own environment)."""
+    (Windows often leaves HOME unset in the hook's own environment). A path
+    naming a variable the command assigns or one only the hook holds is left
+    unexpanded, and so is a leading ~ when the command assigns HOME."""
+    names = {a or b for a, b in re.findall(r'\$\{?([A-Za-z_]\w*)|%([^%]+)%', path)}
+    if names & (_assigned_vars | HOOK_ONLY_VARS) or (path.startswith('~') and 'HOME' in _assigned_vars):
+        return '$' + path
     if 'HOME' not in os.environ:
         path = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _: os.path.expanduser('~').replace('\\', '/'), path)
     return os.path.expandvars(path)
@@ -446,13 +469,14 @@ def is_in_trusted_script_dir(filename):
     if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
-        path_under(path, base, resolve_cwd=resolve_cwd) for base, resolve_cwd in claude_temp_dirs()
+        path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)
+        for base, resolve_cwd in claude_temp_dirs()
     ):
         return True
     repo_dirs = list(REPO_TRUSTED_SCRIPT_DIRS)
     for entry in config.get_config().get('trusted_script_dirs', []):
         entry = _expand_vars(os.path.expanduser(entry))
-        if os.path.isabs(entry) or re.match(r'^/[a-zA-Z]/', entry):
+        if os.path.isabs(entry) or entry.startswith(('/', '\\')):
             if path_under(path, entry, resolve_cwd=False):
                 return True
         else:

@@ -67,7 +67,7 @@ def _is_misplaced_helper(filename):
     """An untracked script in a repo, outside any .tmp/ folder. A script in
     another repo's .tmp/ is already where helpers belong, so it is read by the
     AI check instead of being told to move to .tmp/."""
-    return is_untracked_in_git_repo(filename) and not is_within_any_tmp_dir(os.path.normpath(resolve_against_cwd(filename)))
+    return is_untracked_in_git_repo(filename) and not is_within_any_tmp_dir(os.path.normpath(filename))
 
 
 def _record_missing_script(filename, language):
