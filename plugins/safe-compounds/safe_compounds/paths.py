@@ -330,9 +330,7 @@ def is_untracked_in_git_repo(filename):
     is False: only an uncommitted file inside a repo reads as scratch.
     """
     try:
-        path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
-        if not os.path.isabs(path):
-            path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+        path = _local_script_path(filename)
         if not os.path.isfile(path):
             return False
         result = subprocess.run(

@@ -720,15 +720,16 @@ CMD_BATCH_SAFE_PATTERNS = [
     re.compile(r'^for\s+%%', re.IGNORECASE),
     re.compile(r'^if\s+', re.IGNORECASE),
     re.compile(r'^echo\b', re.IGNORECASE),
+    re.compile(r'^\)$'),
 ]
 
 
 def is_cmd_file_safe(filepath, trusted, command_line):
-    """Approve a batch file when every line passes on its own. A file containing
-    `%` with a line the line checker can't pass is judged whole by the AI, since
-    block syntax like a lone `)` means nothing one line at a time."""
+    """Approve a batch file when every line passes on its own. The first line
+    containing `%` that no safe batch pattern covers hands the whole file to the
+    AI, since the line checker can't expand variables."""
     from .approve import is_segment_trusted
-    from .scripts import ask_ai_about_script, get_block_reason, record_missing_script, reset_block_reason
+    from .scripts import ask_ai_about_script, record_missing_script, reset_block_reason
     filepath = filepath.strip('"\'')
     if is_in_trusted_script_dir(filepath):
         return True
@@ -736,8 +737,9 @@ def is_cmd_file_safe(filepath, trusted, command_line):
     if content is None:
         # A bare name (npm.cmd) resolves on PATH, and a token that is an
         # assignment or opens a subshell isn't a path at all.
-        spelled_out = (('/' in filepath or '\\' in filepath) and not filepath.startswith('(')
-                       and filepath.lower().endswith('.cmd'))
+        spelled_out = (('/' in filepath or '\\' in filepath)
+                       and filepath.lower().endswith('.cmd')
+                       and not re.match(r'\(|\w+=', filepath))
         if spelled_out and is_script_missing(filepath):
             record_missing_script(filepath, 'batch')
         return False
@@ -753,20 +755,15 @@ def is_cmd_file_safe(filepath, trusted, command_line):
         if re.match(r'^call\s+', line, re.IGNORECASE):
             line = line[5:].strip()
         if '%' in line:
-            break
-        if not is_segment_trusted(line, batch_trusted):
-            # A rejected nested script stays rejected: the whole-file AI reads
-            # only this wrapper. Its block reason is about an inner line, so
-            # it is dropped in favor of a plain prompt.
-            if get_block_reason():
-                reset_block_reason()
+            if is_untracked_in_git_repo(filepath):
                 return False
-            break
-    else:
-        return True
-    if '%' not in content or is_untracked_in_git_repo(filepath):
-        return False
-    return ask_ai_about_script(content, 'batch', command_line)[0] is True
+            return ask_ai_about_script(content, 'batch', command_line)[0] is True
+        if not is_segment_trusted(line, batch_trusted):
+            # A block reason about an inner line would ask for a rewrite of a
+            # file the caller may not own, so a rejected line is a plain prompt.
+            reset_block_reason()
+            return False
+    return True
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

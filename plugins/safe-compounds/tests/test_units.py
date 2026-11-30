@@ -1228,8 +1228,8 @@ class TestCmdFiles(object):
         assert len(prompts) == 1
         assert '--version' in prompts[0]
 
-    def test_untrusted_line_without_variables_prompts_without_ai(self, tmp_path, monkeypatch):
-        approved, prompts = self._run(tmp_path, monkeypatch, 'format c:\n')
+    def test_rejected_line_ahead_of_variables_prompts_without_ai(self, tmp_path, monkeypatch):
+        approved, prompts = self._run(tmp_path, monkeypatch, 'format c:\n"%A%" run\n')
         assert approved is False
         assert prompts == []
 
@@ -1250,7 +1250,7 @@ class TestCmdFiles(object):
 
     def test_prefixed_invocations_do_not_block_as_missing(self, tmp_path):
         os.environ['CLAUDE_CWD'] = str(tmp_path)
-        for seg in ('JAVA_HOME="C:/Program Files/Java" ./gradlew.cmd build', '(./tool.cmd'):
+        for seg in ('SHIM=C:/tools/npm.cmd ./gradlew.cmd build', '(./tool.cmd'):
             assert is_segment_trusted(seg, set()) is False, seg
             assert get_block_reason() is None, seg
 

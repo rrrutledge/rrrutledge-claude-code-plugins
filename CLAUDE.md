@@ -127,8 +127,9 @@ Some commands are approved based on their *arguments*, not just their name:
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 - **`.cmd` files** - approved from a trusted script dir, or when every line passes on its own.
-  A file containing `%` with a line the line checker can't pass is judged whole by the AI, along with the command line that runs it.
-  It prompts instead when git leaves the file untracked inside a repo, or when a script one of its lines runs is rejected.
+  Lines are checked in order, and a rejected line makes the call prompt.
+  The first line containing `%` that no safe batch pattern covers hands the whole file, with the command line that runs it, to the AI.
+  The hook prompts at that point, with no whole-file AI call, when the file sits untracked inside a git repo.
   A script path that points at nothing (`.cmd`, python, or node) is BLOCKed outside a trusted script dir, with an instruction to run any step that creates it as its own call first.
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
