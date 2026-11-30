@@ -720,7 +720,6 @@ CMD_BATCH_SAFE_PATTERNS = [
     re.compile(r'^for\s+%%', re.IGNORECASE),
     re.compile(r'^if\s+', re.IGNORECASE),
     re.compile(r'^echo\b', re.IGNORECASE),
-    re.compile(r'^\)$'),
 ]
 
 
@@ -744,11 +743,17 @@ def is_cmd_file_safe(filepath, trusted, command_line):
             record_missing_script(filepath, 'batch')
         return False
     batch_trusted = trusted | {ASSIGNMENT_ONLY}
+    closes_block = False
     for raw in content.splitlines():
         line = raw.strip()
         if line.startswith('@'):
             line = line[1:].strip()
         if not line or line.startswith('::') or re.match(r'^rem\b', line, re.IGNORECASE):
+            continue
+        if line == ')':
+            # An `if (...` opener goes unread, so a file with a block is never
+            # cleared line by line. It can still reach the AI.
+            closes_block = True
             continue
         if any(p.match(line) for p in CMD_BATCH_SAFE_PATTERNS):
             continue
@@ -763,7 +768,7 @@ def is_cmd_file_safe(filepath, trusted, command_line):
             # file the caller may not own, so a rejected line is a plain prompt.
             reset_block_reason()
             return False
-    return True
+    return not closes_block
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

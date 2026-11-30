@@ -129,7 +129,7 @@ Some commands are approved based on their *arguments*, not just their name:
 - **`.cmd` files** - approved from a trusted script dir, or when every line passes on its own.
   Lines are checked in order, and a rejected line makes the call prompt.
   The first line containing `%` that no safe batch pattern covers hands the whole file, with the command line that runs it, to the AI.
-  The hook prompts at that point, with no whole-file AI call, when the file sits untracked inside a git repo.
+  When the file sits untracked inside a git repo, the hook prompts at that point.
   A script path that points at nothing (`.cmd`, python, or node) is BLOCKed outside a trusted script dir, with an instruction to run any step that creates it as its own call first.
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)

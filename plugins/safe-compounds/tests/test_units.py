@@ -1233,6 +1233,16 @@ class TestCmdFiles(object):
         assert approved is False
         assert prompts == []
 
+    def test_block_without_variables_prompts_without_ai(self, tmp_path, monkeypatch):
+        body = 'if exist data (format c:\n)\n'
+        approved, prompts = self._run(tmp_path, monkeypatch, body)
+        assert approved is False
+        assert prompts == []
+
+    def test_unexpanded_variable_path_does_not_block_as_missing(self):
+        assert is_segment_trusted('"${no_such_dir}/tool.cmd"', set()) is False
+        assert get_block_reason() is None
+
     def test_rejected_nested_script_prompts_without_ai_or_block(self, tmp_path, monkeypatch):
         nested = (tmp_path / "gone.py").as_posix()
         body = f'python "{nested}"\necho %X%\n'

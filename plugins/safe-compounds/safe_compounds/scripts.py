@@ -168,6 +168,7 @@ Deny (respond "DANGEROUS") if the script:
 - Makes network write requests (POST, PUT, DELETE, etc.) to domains NOT in the configured trusted list
 - Uses eval, exec, or other code execution functions to run dynamically-generated code (note: Playwright waitForFunction is safe)
 - Modifies system state (chmod/chown on system paths, etc.) outside the project directory
+- Forwards command-line arguments to another program, even a trusted one, and those arguments publish, delete, or otherwise do something that cannot be undone
 
 Script:
 ```{language}

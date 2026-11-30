@@ -351,12 +351,13 @@ def _local_script_path(filename):
 
 
 def is_script_missing(filename):
-    """True only when `filename` maps to a local path with nothing at it. On
-    Windows a POSIX root such as /tmp is a Git Bash mount this process can't
-    map, so a file under it is never reported missing."""
+    """True only when `filename` maps to a local path with nothing at it. A path
+    still holding a `$` shell variable is unknown, and so is one under a POSIX
+    root such as /tmp on Windows, a Git Bash mount this process can't map."""
     if os.name == 'nt' and convert_msys_path_to_windows(filename).startswith('/'):
         return False
-    return not os.path.exists(_local_script_path(filename))
+    path = _local_script_path(filename)
+    return '$' not in path and not os.path.exists(path)
 
 
 def read_script_file(filename):
