@@ -284,14 +284,14 @@ def label_edits(draft_text, sent_text, api_key):
     """One Haiku call labelling each draft-to-sent change. Returns (labels, changes, material,
     error): labels are the distinct labels in first-seen order, and material is True when any
     change alters what the message says or asks, False when every change is cosmetic, and None,
-    with the error set, when the call failed, the reply had no change list, or a change came back
-    unmarked."""
+    with the error set, when the call failed, the reply listed no changes (it is only called on a
+    send that changed), or a change came back unmarked."""
     user = json.dumps({"draft": draft_text, "sent": sent_text})
     parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 1024)
     if error:
         return [], [], None, error
-    if not isinstance(parsed.get("changes"), list):
-        return [], [], None, "labeller returned no change list"
+    if not isinstance(parsed.get("changes"), list) or not parsed["changes"]:
+        return [], [], None, "labeller returned no changes"
     raw = [c for c in parsed["changes"] if isinstance(c, dict)]
     changes = [c for c in raw if c.get("label") in EDIT_LABELS]
     labels = []
@@ -1708,8 +1708,6 @@ def judge_past(*, dry_run=False):
             out["failed"].append(draft_id)
             continue
         ts = (_parse_ts(outcome["ts"]) + datetime.timedelta(microseconds=1)).isoformat()
-        if outcome["ts"].endswith("Z"):
-            ts = ts.replace("+00:00", "Z")
         _append_event({**outcome, "ts": ts, "material": material, "changes": changes, "judged_later": True})
         out["judged"].append(draft_id)
         out["material" if material else "cosmetic"].append(draft_id)
