@@ -247,23 +247,24 @@ def detect_background_ampersand(command):
     redirects (`2>&1`, `<&0`, `&>file`)."""
     tok = ShellTokenizer(command)
     prev = ' '
+    open_expansions = 0  # depth of `${...}`, where `#` is ordinary text
     while not tok.at_end():
         escaped = tok.consume_escape()
         if escaped:
-            # A backslash-newline joins two lines, so what preceded it still does.
+            # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
             continue
         if not tok.update_quote_state() and not tok.in_quotes():
-            if tok.peek() == '#' and prev in (' ', '\t', '\n', ';', '&', '|', '(', ')'):
+            if tok.peek() == '{' and prev == '$':
+                open_expansions += 1
+            elif tok.peek() == '}' and open_expansions:
+                open_expansions -= 1
+            if tok.peek() == '#' and not open_expansions and prev in (' ', '\t', '\n', ';', '&', '|', '('):
                 while not tok.at_end() and tok.peek() != '\n':
                     tok.advance()
                 continue
-            if tok.peek() == '&' and tok.peek(1) == '&':
-                prev = '&'
-                tok.advance(2)
-                continue
-            if tok.peek() == '&' and tok.peek(1) != '>' and prev not in ('<', '>', '|', ';'):
+            if tok.peek() == '&' and tok.peek(1) not in ('&', '>') and prev not in ('<', '>', '|', ';', '&'):
                 return True
         prev = tok.peek()
         tok.advance()
@@ -881,7 +882,7 @@ def enforce_bash(command):
         return ('BLOCKED: A single "&" runs the command before it in the background. This hook cannot '
                 'check the commands joined that way one at a time, and Claude Code can hold such a call '
                 'for manual approval. Run each command as its own Bash call, and set run_in_background '
-                'on the Bash tool for one that has to keep running while others run. Quote a literal '
-                '"&", such as the one in a URL.')
+                'on the Bash tool for one that has to keep running while others run. Put quotes around '
+                'any "&" that is part of an argument.')
 
     return None

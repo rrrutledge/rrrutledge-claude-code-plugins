@@ -1659,6 +1659,8 @@ class TestBackgroundAmpersandBlocking:
         'ls \\\n& shutdown /s',
         'ls # it\'s fine\nls & shutdown /s',
         'ls a\\ #b & shutdown /s',
+        'echo ${x:- #} & shutdown /s',
+        'cat <(ls)# & shutdown /s',
         'curl https://example.com/?a=1&b=2',
     ])
     def test_blocks_background_operator(self, cmd):
@@ -1676,6 +1678,7 @@ class TestBackgroundAmpersandBlocking:
         'grep a\\&b file.txt',
         'ls # this & that',
         'ls\n# this & that\nls',
+        'ls ${x} # this & that',
     ])
     def test_passes_other_ampersands(self, cmd):
         assert detect_background_ampersand(cmd) is False
