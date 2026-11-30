@@ -102,6 +102,151 @@ def shell_tokenize(text):
         return text.split()
 
 
+_BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
+_DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
+# Unquoted, these make bash run something else or expand to other words (globs).
+_UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
+
+# Commands that can set or clear a shell variable (or the working directory)
+# for the segments after them.
+VARIABLE_SETTERS = frozenset({
+    ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
+    'readonly', 'eval', 'mapfile', 'readarray', 'cd', 'pushd', 'popd',
+})
+
+# Words that can come before a command in a segment without being the command.
+_COMMAND_PREFIXES = frozenset({
+    'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!', 'command', 'builtin', 'time',
+})
+
+
+def sets_variables(segment):
+    """True when `segment` can set or clear a variable, or change the folder,
+    for the segments after it."""
+    words = segment.split()
+    while words and words[0] in _COMMAND_PREFIXES:
+        words = words[1:]
+    if not words:
+        return False
+    word = first_word(' '.join(words))
+    if word == 'printf':
+        return '-v' in words
+    if word == 'set':
+        return '-a' in words or 'allexport' in words
+    return word in VARIABLE_SETTERS
+
+# Set per hook run: True when another segment of the command can change a
+# variable, so this process's environment may not be the one bash runs with.
+_variables_may_change = False
+
+
+def set_variables_may_change(value):
+    global _variables_may_change
+    _variables_may_change = value
+
+
+def variables_may_change():
+    return _variables_may_change
+
+
+def _variable_value(name):
+    from .paths import HOOK_ONLY_VARS
+    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS:
+        return None
+    if name == 'PWD':
+        return os.environ.get('CLAUDE_CWD', os.getcwd())
+    value = os.environ.get(name)
+    if value is None and name == 'HOME':
+        value = os.path.expanduser('~')
+    return value
+
+
+def bash_words(segment):
+    """Return the words bash hands the program for `segment`, or None when unsure.
+
+    Applies what bash does before the program sees its arguments: quote removal,
+    backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
+    environment.
+    Text in single quotes and `%NAME%` stay literal, as they do in bash.
+    `$PWD` is CLAUDE_CWD, the folder the command runs in.
+    Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
+    variable or `~` after set_variables_may_change(True), a value that word
+    splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
+    backtick, an unquoted operator, brace or glob, or an unclosed quote.
+    """
+    words, current, in_word, quote = [], [], False, None
+    i, n = 0, len(segment)
+    while i < n:
+        c = segment[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            else:
+                current.append(c)
+            i += 1
+            continue
+        if c == '\\':
+            if i + 1 >= n:
+                return None
+            following = segment[i + 1]
+            if following == '\n':
+                i += 2  # a line continuation: bash drops both characters
+                continue
+            if quote == '"' and following not in _DOUBLE_QUOTE_ESCAPES:
+                current.append(c)
+                i += 1
+                continue
+            current.append(following)
+            in_word = True
+            i += 2
+            continue
+        if c == '$':
+            match = _BASH_VARIABLE.match(segment, i)
+            if not match:
+                return None
+            value = _variable_value(match.group(1) or match.group(2))
+            if value is None or (quote is None and (not value or re.search(r'\s', value))):
+                return None
+            current.append(value)
+            in_word = True
+            i = match.end()
+            continue
+        if quote == '"':
+            if c == '"':
+                quote = None
+            elif c == '`':
+                return None
+            else:
+                current.append(c)
+            i += 1
+            continue
+        if c in '\'"':
+            quote = c
+            in_word = True
+        elif c in ' \t\n':
+            if in_word:
+                words.append(''.join(current))
+                current, in_word = [], False
+        elif c in _UNSURE_UNQUOTED:
+            return None
+        elif c == '~' and not in_word:
+            # `~+`, `~-` and `~user` name other folders; only a bare `~` is home.
+            home = _variable_value('HOME') if i + 1 == n or segment[i + 1] in '/ \t\n' else None
+            if home is None:
+                return None
+            current.append(home)
+            in_word = True
+        else:
+            current.append(c)
+            in_word = True
+        i += 1
+    if quote:
+        return None
+    if in_word:
+        words.append(''.join(current))
+    return words
+
+
 # A bare (unquoted) Windows drive-letter path, e.g. C:\Users\...
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
 
@@ -326,7 +471,7 @@ def extract_substitutions(cmd):
 def strip_var_assignment(segment):
     """Strip a leading VAR=value assignment (handling $(), quotes, escapes) and
     return the remainder, or the original segment if there is no assignment."""
-    m = re.match(r'^(\w+)=', segment)
+    m = re.match(r'^(\w+)\+?=', segment)
     if not m:
         return segment
     i = m.end()
@@ -353,32 +498,49 @@ def strip_var_assignment(segment):
     return segment[i:].strip()
 
 
-def first_word(segment):
-    """Return the executable name from a segment, ignoring leading env-var
-    assignments and redirections, and reducing paths to their basename."""
+def split_leading_assignments(segment):
+    """Return (names, rest): the variables a segment's leading VAR=value or
+    VAR+=value assignments set, and the text after them."""
+    names = []
     segment = segment.strip()
-    while re.match(r'^\w+=', segment):
+    while (m := re.match(r'^(\w+)\+?=', segment)):
         rest = strip_var_assignment(segment)
         if rest == segment:
             break
+        names.append(m.group(1))
         segment = rest
+    return names, segment
+
+
+def command_token(segment):
+    """Return the executable as written in a segment - a bare name or the
+    path spelled out - ignoring leading env-var assignments and redirections."""
+    _, segment = split_leading_assignments(segment)
     if not segment:
         return ASSIGNMENT_ONLY
     segment = re.sub(r'^\d*[<>]+\S*\s*', '', segment).strip()
-    # A quoted executable path may contain spaces ("/c/Program Files/.../x.exe"),
-    # so take the whole quoted string rather than the text up to the first space.
-    quoted = re.match(r'^"([^"]*)"|^\'([^\']*)\'', segment)
-    if quoted:
-        cmd = quoted.group(1) if quoted.group(1) is not None else quoted.group(2)
-    else:
-        words = segment.split()
-        cmd = words[0] if words else ''
-    cmd = cmd.strip('"\'')
+    # Unquote the word the way bash does, so a quoted path with spaces
+    # ("/c/Program Files/.../x.exe") stays whole and quotes or escapes inside
+    # a path can't make it read as a different folder than bash runs. Only
+    # the first word is read, so a stray quote later in the line can't spoil it.
+    lexer = shlex.shlex(segment, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    try:
+        word = lexer.get_token() or ''
+    except ValueError:
+        word = ''
+    return word.lstrip('(')
+
+
+def first_word(segment):
+    """Return the executable name from a segment, ignoring leading env-var
+    assignments and redirections, and reducing paths to their basename."""
+    cmd = command_token(segment)
     if '/' in cmd or '\\' in cmd:
         cmd = os.path.basename(cmd.replace('\\', '/'))
     if cmd.endswith('.exe'):
         cmd = cmd[:-4]
-    cmd = cmd.lstrip('(')
     return cmd
 
 

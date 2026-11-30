@@ -25,12 +25,16 @@ isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
 
+Cloud and database tools are held to a narrower standard, described under
+[What it does](#what-it-does).
+
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
-  `*_TRUSTED_SUBCOMMANDS` sets and `GH_AI_TRUSTED_PAIRS`. Fed by
-  `TRUSTED_COMMANDS` + config + your settings.json + learned.
+  `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
+  `cloud.py`.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json + learned.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -57,12 +61,16 @@ For each tool call the hook produces one of:
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
+  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
+  `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
+- **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
+  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
+  The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
@@ -95,11 +103,16 @@ blanket-approved, etc.).
   "curl_domains": ["atlassian.net", "mycorp.sharepoint.com"],
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
-  "trusted_script_dirs": ["my-plugins/"],
+  "trusted_script_dirs": ["~/Dev/my-tools", "my-plugins/"],
   "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
 }
 ```
 
+A script in a trusted folder runs without the AI check of its contents.
+Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
+A script path that still holds a shell variable the hook can't resolve goes to the AI check.
+
+A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
 ### Environment variables
 
 - `SAFE_COMPOUNDS_CONFIG_JSON=<path>` - override the config file location.
@@ -121,7 +134,9 @@ runs approve it instantly without re-asking. The store is machine-local; the
 running hook only ever reads its own source, never rewrites it.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a
-`SessionEnd` hook runs `tools/sync_learned.py`, which folds each new entry into
+`SessionEnd` hook runs `tools/sync_learned.py`, which folds each promotable entry
+(the cloud and database tool names above, and names with their own checker in
+`archives.py`, stay local) into
 the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
 `*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
 `safe-compounds-learned` PR via the GitHub API. It needs no local checkout
@@ -150,9 +165,12 @@ safe_compounds/
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
+  cloud.py               specs for cloud/container/infrastructure/database CLIs,
+                         whose subcommands run several words deep
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
+  archives.py            unzip/tar/zip checkers: which options and destinations pass
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -161,11 +179,14 @@ commands/sync-learned.md slash command to promote learnings into a PR
 tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> PR
 ```
 
-Subcommand-shaped tools (git, gh, the package managers) share one
-`check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py` -
-adding a new such tool is a table entry, not new code. Tools whose safety isn't
+Subcommand-shaped tools (git, gh, the package managers, the cloud and database
+CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
+`commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
+`cloud.py` for a cloud or database CLI), not new code.
+Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
+`taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-

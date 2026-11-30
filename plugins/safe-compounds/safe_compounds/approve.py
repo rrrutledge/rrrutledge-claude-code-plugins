@@ -1,29 +1,64 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
-from . import commands
-from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+import re
 
-SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
+from . import archives, commands
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
+from .paths import is_admin_only_program
+from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
+from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
+
+SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
+
+# Script suffixes whose own checkers read the file's contents, so where the
+# file sits doesn't decide whether it's safe. Matched case-sensitively, as the
+# script dispatch in is_segment_trusted does.
+CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
+
+
+def runs_unvetted_copy(seg):
+    """True when a segment runs a program by a path outside the admin-only
+    folders. The rest of the checks judge a program by its file name, and a
+    file anywhere the user can write could carry any name - a downloaded
+    binary called `git` is not git."""
+    token = command_token(seg)
+    if '/' not in token and '\\' not in token:
+        return False
+    if token.endswith(CONTENT_CHECKED_SUFFIXES):
+        return False
+    return not is_admin_only_program(token)
+
+
+PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
+
+
+def sets_path(seg):
+    """True when a segment sets PATH, inline before a command or as any
+    argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
+    finds first, so a PATH the command chooses for itself would turn a
+    trusted name into any file the command points at."""
+    names, rest = split_leading_assignments(seg)
+    if 'PATH' in names:
+        return True
+    words = shell_tokenize(rest)
+    return bool(words) and words[0] in PATH_SETTERS and any(
+        re.match(r'^PATH\+?=', w) for w in words[1:])
 
 
 def check_shell_keyword(word, seg, trusted):
-    """Handle shell structure keywords (if/then/for/...). Returns True when the
-    keyword is structural or introduces a trusted command; False otherwise."""
+    """Judge a segment led by a shell keyword (if/then/for/...): True for a
+    purely structural keyword, otherwise the full verdict on the command the
+    keyword introduces, or False when the keyword isn't the segment's leading
+    word. The keyword itself is never judged as a command name, so it can't
+    be learned. None when `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
-        rest = seg.lstrip()
-        if rest.startswith(word):
-            rest = rest[len(word):]
-            if not rest or rest[0] in (' ', '\t'):
-                rest = rest.strip()
-        if not rest:
-            return True
-        return first_word(rest) in trusted
-    return False
+        rest = re.sub(rf'^\s*{re.escape(word)}(?=\s|$)', '', seg, count=1)
+        return rest != seg and is_segment_trusted(rest, trusted)
+    return None
 
 
 def is_segment_trusted(seg, trusted):
@@ -44,7 +79,29 @@ def is_segment_trusted(seg, trusted):
     # each checker, fixes every current and future positional checker at once.
     seg = commands.strip_safe_redirections(seg)
 
+    if runs_unvetted_copy(seg) or sets_path(seg):
+        return False
+
     word = first_word(seg)
+
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
+
+    # Ahead of every name-trust path below, so a learned or configured name is
+    # judged by the tool's subcommand rules, behind a shell keyword too.
+    if word in SHELL_BODY_KEYWORDS:
+        body = seg[len(word):].strip()
+        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+            return is_segment_trusted(body, trusted)
+    cloud_tool = cloud_tool_name(word)
+    if cloud_tool:
+        return commands.check_subcommand_tool(cloud_tool, seg)
+    wrapped = check_wrapped_cloud_tool(seg)
+    if wrapped is not None:
+        return wrapped
 
     if word == 'curl':
         return commands.is_curl_safe(seg)
@@ -62,9 +119,13 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
+    if archives.tool_name(word):
+        return archives.is_archive_command_safe(seg)
+    if word == 'export' and archives.sets_option_variable(seg):
+        return False
     if word == 'start':
         return commands.is_start_safe(seg)
-    if word == 'powershell':
+    if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)
@@ -76,14 +137,10 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-    if word.lower().endswith(('.cmd', '.bat')):
-        # A batch file can hide what it runs behind & chains, %-expansion and
-        # call, so it always goes to a manual prompt. A scratch one Claude
-        # wrote is blocked earlier with a rewrite-in-Python message.
-        return False
 
-    if check_shell_keyword(word, seg, trusted):
-        return True
+    keyword_verdict = check_shell_keyword(word, seg, trusted)
+    if keyword_verdict is not None:
+        return keyword_verdict
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)

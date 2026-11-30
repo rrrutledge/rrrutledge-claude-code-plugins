@@ -17,6 +17,8 @@ Two independent paths can auto-allow a call:
    full tool access. So the check reads those prompts and applies the same
    read-only-or-reversible standard used everywhere else in this hook.
 """
+import os
+
 from . import config
 from .log import log_debug
 from .paths import read_script_file, resolve_against_cwd
@@ -63,7 +65,7 @@ def classify_workflow_tool(tool_input):
     script = tool_input.get('script')
     script_path = tool_input.get('scriptPath')
     if not script and script_path:
-        script = read_script_file(script_path)
+        script = read_script_file(os.path.expandvars(os.path.expanduser(script_path)))
         if script is None:
             log_debug(f"Workflow: scriptPath not readable ({resolve_against_cwd(script_path)}), prompting")
             return False

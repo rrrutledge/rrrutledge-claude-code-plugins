@@ -18,7 +18,9 @@ proceed to approval. Individual detectors are exposed for unit testing.
 import os
 import re
 
-from .commands import GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag
+from .commands import (
+    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag, strip_safe_redirections,
+)
 from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
@@ -399,7 +401,7 @@ def detect_complex_bash(command):
 
 def _subprocess_in_tmp_python(seg, word):
     """Block .tmp/ python scripts that shell out via subprocess."""
-    filename = extract_script_filename(seg, word)
+    filename = extract_script_filename(strip_safe_redirections(seg), word)
     if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
         content = read_script_file(filename)
         if content and re.search(r'(?<!\w)subprocess[.\s]', content):
@@ -779,11 +781,12 @@ def enforce_bash(command):
 
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word == 'powershell':
+        if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
             from .commands import is_powershell_safe
             if not is_powershell_safe(seg):
-                return ('BLOCKED: powershell command in Bash. Rewrite using bash commands or a Python '
-                        'script in .tmp/. See ~/.claude/CLAUDE.md for guidelines.')
+                return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
+                        'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
+                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
         if word == 'cmd':
             tokens = shell_tokenize(seg.strip())
             if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
