@@ -1542,7 +1542,7 @@ def card_orphan(it, provider, runtime_dir):
         print(f"card_orphan {sid}: the loaded session-mgr predates carding; left pending until the keeper restarts.")
         return False
     card_id = (bg_session.load_cards().get(sid) or {}).get("card_id") or next(
-        (rec["cardId"] for _, rec in _worker_items(runtime_dir, {sid, sid.split("-", 1)[0], it.get("short_id")} - {None})
+        (rec["cardId"] for _, rec in _worker_items(runtime_dir, {sid, sid.split("-", 1)[0], it.get("short_id")})
          if rec.get("cardId")), None)
     try:
         card_id, url = provider.card(it, card_id)
@@ -2680,7 +2680,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # code with no session to open, so it takes no slot and runs whatever the buffer holds. With no card
     # target configured it is woken like any other orphan.
     carded = [it for it in needs if it["_source"] == "orphan-sessions" and it.get("card")
-              and prov["orphan-sessions"].can_card()]
+              and getattr(prov["orphan-sessions"], "can_card", lambda: False)()]
     needs = [it for it in needs if it not in carded]
     for it in carded:
         if card_orphan(it, prov["orphan-sessions"], runtime_dir):

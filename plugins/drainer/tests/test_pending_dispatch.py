@@ -265,7 +265,7 @@ rt, cfg = setup([item("o3", source="orphan-sessions", session_id="guid-1", card=
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("a session carded before updates its card", orphans.carded[-1], ("guid-1", "C1"))
 orphans.target = False
-resumed = []
+resumed, saved_spawn_resume = [], poller.spawn_resume
 poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or True
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 rt, cfg = setup([item("o4", source="orphan-sessions", session_id="guid-4", card=True, cwd="C:/x")])
@@ -273,6 +273,7 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("no card target -> woken instead", (resumed, orphans.carded[-1][0]), (["guid-4"], "guid-1"))
 del prov["orphan-sessions"]
 poller.bg_session.CARDS_PATH = saved_cards_path
+poller.spawn_resume = saved_spawn_resume
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_lock: one pass at a time")

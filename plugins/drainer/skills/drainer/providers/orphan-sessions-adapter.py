@@ -147,12 +147,12 @@ class Provider(ProviderBase):
 
     def _open_card(self, trello, card_id, session):
         """True when `card_id` is an open card on an open, non-terminal list, so the queue can still
-        surface it; False when Trello says it is gone or it is finished. Any other failure raises."""
+        surface it; False when Trello says it is gone or out of reach, or it is finished. Any other failure raises."""
         try:
             card = trello.trello_request("GET", f"/cards/{card_id}", session, params={
                 "fields": "closed", "list": "true", "list_fields": "name,closed"})
         except Exception as e:
-            if getattr(e, "code", None) in (400, 404):
+            if getattr(e, "code", None) in (400, 401, 403, 404):
                 return False
             raise
         lst = card.get("list") or {}
@@ -175,7 +175,7 @@ class Provider(ProviderBase):
                 stamp = now.astimezone().strftime("%Y-%m-%d %H:%M %Z")
                 trello.add_comment(card_id, f"{stamp}: {desc}", session)
             else:
-                lists =trello.get_board_lists(self.card_board, session)
+                lists = trello.get_board_lists(self.card_board, session)
                 target = next((lst for lst in lists if lst["name"] == self.card_list), None)
                 if not target:
                     raise ProviderError(f"orphan-sessions: board {self.card_board} has no list named "
