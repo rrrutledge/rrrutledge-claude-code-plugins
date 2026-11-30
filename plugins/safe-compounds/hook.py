@@ -49,9 +49,7 @@ POWERSHELL_TOOL_REASON = (
     'BLOCKED: PowerShell tool is disabled per global CLAUDE.md rule '
     '("Always use Bash tool, never PowerShell tool"). Re-issue this command using the Bash tool. '
     'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. '
-    'Running pwsh or powershell from Bash is blocked too, except one form for reading a User- or '
-    'Machine-scope environment variable: `powershell -NoProfile -Command '
-    '"[System.Environment]::GetEnvironmentVariable(\'NAME\', \'User\')"`.'
+    'Running pwsh or powershell from Bash is blocked too.'
 )
 
 

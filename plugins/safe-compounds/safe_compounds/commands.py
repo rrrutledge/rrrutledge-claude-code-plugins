@@ -638,7 +638,7 @@ POWERSHELL_ENV_PATTERN = re.compile(
 
 
 def is_powershell_safe(seg):
-    return bool(POWERSHELL_ENV_PATTERN.match(seg.strip()))
+    return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
 
 
 # ------------------------------------------------------------ taskkill --------

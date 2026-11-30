@@ -118,6 +118,17 @@ class TestSplitSegments:
             bad = split_segments(cmd, process_substitution=True)
             assert not all(is_segment_trusted(s, trusted) for s in bad)
 
+    def test_learned_powershell_name_never_approves_a_powershell_command(self):
+        trusted = get_trusted() | {'pwsh', 'PowerShell'}
+        for cmd in ('if true; then pwsh -c "Remove-Item x"; fi',
+                    'cat <(pwsh -c "Remove-Item x")',
+                    'ls; else PowerShell -c "Remove-Item x"'):
+            segs = split_segments(cmd, process_substitution=True)
+            assert not all(is_segment_trusted(s, trusted) for s in segs), cmd
+        env_read = ('powershell -NoProfile -Command '
+                    '"[System.Environment]::GetEnvironmentVariable(\'X\', \'User\')" 2>/dev/null')
+        assert is_segment_trusted(env_read, trusted)
+
     def test_process_substitution_in_quotes_is_literal(self):
         assert split_segments("echo '<(a | b)'", process_substitution=True) == ["echo '<(a | b)'"]
 

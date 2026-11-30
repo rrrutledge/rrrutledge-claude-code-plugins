@@ -22,7 +22,7 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        return first_word(rest) in trusted
+        return is_segment_trusted(rest, trusted)
     return False
 
 
@@ -64,7 +64,7 @@ def is_segment_trusted(seg, trusted):
         return commands.check_cwd_file_command(seg, word)
     if word == 'start':
         return commands.is_start_safe(seg)
-    if word == 'powershell':
+    if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)

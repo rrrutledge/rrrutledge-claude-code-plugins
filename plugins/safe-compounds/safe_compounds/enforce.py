@@ -784,10 +784,7 @@ def enforce_bash(command):
             if not is_powershell_safe(seg):
                 return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
                         'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
-                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific. To read '
-                        'a User- or Machine-scope environment variable, the one PowerShell form allowed is '
-                        '`powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('
-                        '\'NAME\', \'User\')"`.')
+                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
         if word == 'cmd':
             tokens = shell_tokenize(seg.strip())
             if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
