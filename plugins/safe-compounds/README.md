@@ -97,10 +97,10 @@ blanket-approved, etc.).
 }
 ```
 
-A script in a trusted folder runs without being read.
+A script in a trusted folder runs without the AI check of its contents.
 Built in, those folders are `.tmp/`, `.claude/`, `plugins/` and `scripts/` inside the session's repo (and a worktree's main checkout), `~/.claude/` (installed plugins and job scratch), and Claude Code's session scratchpad.
 A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
-A folder elsewhere that merely shares one of these names earns no trust, so its scripts go to the AI check.
+A same-named folder anywhere else sends its scripts to the AI check.
 
 ### Environment variables
 
