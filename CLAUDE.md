@@ -91,7 +91,7 @@ Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) skip this folder rule 
 A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
 A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
 A wrapper, a command that runs another program named in its arguments, is judged by that program instead of its own name (§3).
-`source` still runs its file unchecked.
+`source` runs its file unchecked.
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
@@ -157,6 +157,8 @@ Some commands are approved based on their *arguments*, not just their name:
 - **Wrappers** (`wrappers.py`) - `env`, `timeout`, `xargs`, `exec`, `command`, `nohup`, `nice`, `time`, and `find -exec` are judged by each command they run, found by stepping over the wrapper's own options, through any nesting.
   An option a wrapper doesn't list prompts, since it can hide where the command starts or move the folder it runs in.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a read-only command (`READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py`) is approved.
+  A command given a variable through `env` prompts, as a variable set before a plain command is blocked.
+  `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
   A shell (`bash`, `sh`, ...) always prompts, even when learned, since it runs a script string or input the hook can't read.
   A `case` statement prompts, since its arms run commands on the same line.
 - **Paths with `..`** - the Write/Edit check and the redirect check resolve `..` first, so `.tmp/../x` is judged where it lands.
@@ -173,7 +175,7 @@ prompt never appears again for that command on this machine.
 
 Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
 `cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
-A bash reserved word (`if`, `then`, `case`, ...; `SHELL_RESERVED_WORDS` in `commands.py`) is never asked about or learned, because a learned one would approve whatever command follows it.
+A bash reserved word (`if`, `then`, `case`, ...; `SHELL_RESERVED_WORDS` in `commands.py`) is never asked about or learned, because a learned one would approve whatever command follows it, and one already learned or configured prompts.
 The tests run with the AI off and the learned store in a temp file (the autouse fixture in `tests/conftest.py`), so no test reads or writes this machine's store.
 
 A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.

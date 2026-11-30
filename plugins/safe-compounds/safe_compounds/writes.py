@@ -18,7 +18,7 @@ from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, claude_temp_dirs, convert_msys_path_to_windows, is_in_git_repo, is_path_within_allowed_edits,
     is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
-    is_within_claude_jobs_dir, path_under, resolve_against_cwd,
+    is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under, resolve_against_cwd,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -155,12 +155,11 @@ def decide_write_edit(file_path):
 
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
-    # Judged on the path with `..` resolved, so `.tmp/../x` is read as the x it
-    # lands on.
-    resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
-    if '.tmp' in os.path.dirname(resolved).split('/'):
+    # Both checks resolve `..` first, so `.tmp/../x` is read as the x it lands on.
+    if is_within_any_tmp_dir(file_path):
         return 'allow', None
 
+    resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
     if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
         return 'allow', None
 

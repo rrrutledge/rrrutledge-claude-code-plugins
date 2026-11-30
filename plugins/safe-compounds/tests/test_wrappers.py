@@ -47,13 +47,17 @@ def cwd(tmp_path, monkeypatch):
     'env /usr/bin/timeout 5 git reset --hard',
     'then timeout 5 git reset --hard',
     'env a.b=1 gcloud projects list',
+    'env FOO=1 ls -la',
+    'env GIT_SSH_COMMAND=evil git fetch',
+    'timeout 5 env PATH=.tmp git status',
+    'nice env PATH=.tmp git status',
 ])
 def test_wrapper_judges_what_it_runs(command):
     assert is_segment_trusted(command, TRUSTED) is False
 
 
 @pytest.mark.parametrize('command', [
-    'env', 'env -i ls', 'env FOO=1 ls -la', 'timeout 60 git status', 'timeout .5 git status',
+    'env', 'env -i ls', 'timeout 60 git status', 'timeout .5 git status',
     'timeout --signal=KILL 5 ls', 'timeout -vs KILL 60 git status', 'command -v git',
     'exec ls', 'time git log -1', 'nice -n 5 git status', 'then timeout 5 git status',
 ])
@@ -88,6 +92,11 @@ def test_xargs_runs_only_read_only_commands(command, approved):
     ('find . -name x', True),
     ('find . -name "*.py" -exec grep -l foo {} +', True),
     ('find . -exec grep foo {} ;', True),
+    ('find . -exec grep foo {}', False),
+    ('find . -maxdepth 0 -exec env -u + rm -rf ~ ;', False),
+    ('find . -exec xargs -I + rm -rf + ;', False),
+    ('find . -exec grep x {} ; -fprint /etc/x', False),
+    ('find . -fprintf /etc/x %p', False),
     ('find . -name x -exec cp {} /etc/', False),
     ('find . -exec rm {} ;', False),
     ('find . -execdir rm {} ;', False),
@@ -125,6 +134,11 @@ def test_case_prompts(command):
     'cd ~ || true; cp a b',
     'ls; pushd /etc; cp a b',
     'ls; (cd /etc && cp a b)',
+    'ls; cd -P ~; cp a b',
+    'ls; cd -; cp a b',
+    'ls; popd; cp a b',
+    'if true; then cd /etc; fi; cp a b',
+    'ls; command cd /etc; cp a b',
 ])
 def test_cd_anywhere_before_more_commands_is_blocked(command):
     assert 'BLOCKED: "' in (enforce_bash(command) or '')
@@ -137,6 +151,9 @@ def test_trailing_cd_is_not_blocked(command):
 
 def test_cd_to_the_working_directory_is_not_blocked(cwd):
     assert enforce_bash(f'ls; cd {cwd.as_posix()}; ls') is None
+    assert enforce_bash('ls; cd .; ls') is None
+    drive, rest = cwd.as_posix().split(':', 1)
+    assert enforce_bash(f'ls; cd /{drive.lower()}{rest}; ls') is None
 
 
 @pytest.mark.parametrize('command', [
@@ -149,6 +166,9 @@ def test_cd_to_the_working_directory_is_not_blocked(cwd):
     'cp ~/.ssh/id_rsa .tmp/',
     'cp -r ~/Documents .tmp/docs',
     'cp ~/D*/PowerShell/profile.ps1 .tmp/',
+    'cp -r ~/.{ssh,aws} .tmp/',
+    'cp ~/.ss{h,}/id_rsa .tmp/',
+    'zip -r .tmp/k.zip {~/.ssh,x}',
 ])
 def test_source_that_takes_in_a_credential_folder_prompts(command):
     assert is_segment_trusted(command, TRUSTED) is False
@@ -183,6 +203,15 @@ def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():
 def test_shell_keyword_is_never_asked_about_or_learned(word, monkeypatch):
     monkeypatch.setattr(ai, 'call_ai', lambda prompt: pytest.fail('AI asked about a keyword'))
     assert is_unknown_command_safe(word, f'{word} rm -rf ~') is False
+
+
+@pytest.mark.parametrize('command', ['coproc rm -rf ~', 'function rm -rf ~', 'case x in x) rm -rf ~'])
+def test_reserved_word_already_learned_still_prompts(command):
+    assert is_segment_trusted(command, TRUSTED | {'coproc', 'function', 'case'}) is False
+
+
+def test_xargs_file_prompts():
+    assert is_segment_trusted('xargs file', TRUSTED) is False
 
 
 @pytest.mark.parametrize('command, approved', [

@@ -75,7 +75,7 @@ For each tool call the hook produces one of:
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
-  expansion, `VAR=...` assignment, a `cd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
+  expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
@@ -166,7 +166,7 @@ safe_compounds/
   learned.py             machine-local store of AI-approved commands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
-                         spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
+                         spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
@@ -187,7 +187,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
-subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
+subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
 `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.

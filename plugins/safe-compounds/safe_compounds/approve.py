@@ -18,7 +18,7 @@ SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'select', 'in'}
 # (xargs input, find's file names). Each only reads its file arguments and
 # takes no option that writes, so no unseen argument can make it change a file.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
-    'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'file', 'findstr',
+    'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
     'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
     'tail', 'test', 'true', 'wc',
@@ -75,17 +75,15 @@ def check_shell_keyword(word, seg, trusted):
 
 def is_run_trusted(run, trusted):
     """Judge one command a wrapper launches as its own segment, after the
-    whole-command block checks. A cloud tool given arguments or variables the
-    hook can't see prompts, and so does any command outside
-    READ_ONLY_FOR_UNSEEN_ARGS given unseen arguments."""
+    whole-command block checks. A command given a variable prompts, as a
+    variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
+    LD_PRELOAD can each run another program), and so does any command outside
+    READ_ONLY_FOR_UNSEEN_ARGS given arguments the hook can't see."""
     from .enforce import enforce_bash
-    text = run.text
-    if enforce_bash(text):
+    text = wrappers.join(run.tokens)
+    if run.env_set or enforce_bash(text):
         return False
-    word = first_word(text)
-    if run.appended and word not in READ_ONLY_FOR_UNSEEN_ARGS:
-        return False
-    if run.env_set and cloud_tool_name(word):
+    if run.appended and first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS:
         return False
     return is_segment_trusted(text, trusted)
 
@@ -135,9 +133,12 @@ def is_segment_trusted(seg, trusted):
     if runs is not None:
         if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
             return False
-        # A find is judged itself too, once what it runs has passed.
         if word.lower() != 'find':
             return True
+    # find's own output actions write a file anywhere.
+    if word.lower() == 'find' and any(
+            t in ('-fprint', '-fprint0', '-fprintf', '-fls') for t in shell_tokenize(seg)):
+        return False
 
     if word == 'curl':
         return commands.is_curl_safe(seg)
@@ -180,6 +181,9 @@ def is_segment_trusted(seg, trusted):
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
         return keyword_verdict
+    # A reserved word learned before it was barred would approve whatever follows it.
+    if word in commands.SHELL_RESERVED_WORDS:
+        return False
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)

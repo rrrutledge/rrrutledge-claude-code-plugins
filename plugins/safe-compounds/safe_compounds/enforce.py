@@ -22,7 +22,7 @@ from .commands import GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_pu
 from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
-    read_script_file, resolve_against_cwd,
+    path_under, read_script_file, resolve_against_cwd,
 )
 from .scripts import extract_script_filename
 from .shell import (
@@ -289,48 +289,28 @@ def detect_cd_cwd_prefix(command):
 
 
 def detect_cd_compound(command):
-    """Return the cd target if the command starts with `cd <dir>` followed by more
-    commands (via &&, ;, or newline) and the target differs from the current working directory.
-
-    This function receives the FULL command string before split_segments() splits it.
-    Newlines are preserved in the string, so we need to detect both inline compound forms
-    (cd && cmd, cd ; cmd) and newline-separated forms (cd\\ncmd).
-    """
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-
-    # Match: cd <dir> followed by &&, ;, or newline, then more content
-    # Using re.MULTILINE so we can match newlines properly
-    m = re.match(
-        r'^cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))(?:\s*(?:&&|;)|\s*$)',
-        command.strip(),
-        re.MULTILINE
-    )
-    if m:
-        target = m.group(2) or m.group(3) or m.group(4)
-        # Check if there's actual content after the cd line
-        rest = command.strip()[m.end():].strip()
-        if rest:  # More commands follow
-            if os.path.normpath(os.path.expanduser(target)).lower() != os.path.normpath(cwd).lower():
-                return target
-
-    return None
-
-
-def detect_later_cd(command):
     """Return the target of a cd, pushd or popd anywhere in a command with
-    more segments after it, unless it names the current working directory.
-    Catches the forms detect_cd_compound's leading match misses: a cd after
-    the first command, inside a group, or joined by `||` or a pipe. Every path
-    check judges relative paths against the working directory, so a cd would
-    make them judge the wrong folder."""
+    more commands after it, unless it names the current working directory:
+    first, after another command, inside a group, or joined by `||` or a pipe.
+    Every path check judges relative paths against the working directory, so a
+    cd would make them judge the wrong folder."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    segments = split_segments(command)
+    segments = [seg for seg in split_segments(command) if seg.strip()]
     for seg in segments[:-1]:
-        tokens = shell_tokenize(seg.strip().lstrip('({').strip())
-        if not tokens or tokens[0] not in ('cd', 'pushd', 'popd'):
+        text = seg.strip().lstrip('({').strip()
+        # A keyword or `command`/`builtin` in front still runs the cd.
+        text = re.sub(r'^(?:(?:then|do|else|elif|if|while|until|time|!|command|builtin|exec)\s+)+', '', text)
+        if not re.match(r'(cd|pushd|popd)(\s|$)', text):
             continue
-        target = tokens[1] if len(tokens) > 1 else '~'
-        if os.path.normpath(os.path.expanduser(target)).lower() != os.path.normpath(cwd).lower():
+        # A target read raw, so an unquoted C:\... keeps its backslashes. Any
+        # option or extra word means the target can't be read, so it counts as
+        # another folder.
+        m = re.fullmatch(r'\w+(?:\s+("([^"]+)"|\'([^\']+)\'|([^\s-]\S*)))?\s*', text)
+        if not m:
+            return text.split(None, 1)[-1]
+        target = m.group(2) or m.group(3) or m.group(4) or '~'
+        # Equal both ways, so any spelling of the working directory (`.`, /c/...) passes.
+        if not (path_under(target, cwd) and path_under(cwd, resolve_against_cwd(target), resolve_cwd=False)):
             return target
     return None
 
@@ -863,7 +843,7 @@ def enforce_bash(command):
         return ('BLOCKED: Redundant "cd <cwd> &&" prefix detected. The Bash tool already sets the working '
                 'directory to the project root. Remove the cd prefix and run the command directly.')
 
-    cd_target = detect_cd_compound(command) or detect_later_cd(command)
+    cd_target = detect_cd_compound(command)
     if cd_target:
         return (f'BLOCKED: "cd {cd_target}" followed by more commands. The hook cannot validate scripts or '
                 'file operations in another directory - it needs to inspect files relative to the current '

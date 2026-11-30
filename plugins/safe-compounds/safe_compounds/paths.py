@@ -124,21 +124,16 @@ SENSITIVE_READ_DIRS = [
 ]
 
 
-def _is_sensitive_read_path(path):
-    home = os.path.expanduser('~')
-    for rel in SENSITIVE_READ_DIRS:
-        base = os.path.join(home, *rel.split('/'))
-        if path_under(path, base, resolve_cwd=False) or path_under(_abs_against_cwd(path), base, resolve_cwd=False):
-            return True
-    return False
-
-
 def overlaps_sensitive_read_path(path):
     """True if `path` could take in a SENSITIVE_READ_DIRS entry when read as a
     copy or archive source: it is one, sits inside one, or is a folder above
     one (`~`, `cp -r ~/Documents`), with a glob matching any name it could
-    (`~/.ss*`). Compared folder by folder, so a glob that might match counts."""
-    parts = _canonical(_abs_against_cwd(path)).split('/')
+    (`~/.ss*`, `~/.{ssh,aws}`). Compared folder by folder, so a glob that might
+    match counts; a brace group is read as `*`, and one holding a `~` or `/`
+    could name any folder."""
+    if re.search(r'\{[^}]*[~/]', path):
+        return True
+    parts = _canonical(_abs_against_cwd(re.sub(r'\{[^}]*\}', '*', path))).split('/')
     home = os.path.expanduser('~')
     for rel in SENSITIVE_READ_DIRS:
         target = _canonical(os.path.join(home, *rel.split('/'))).split('/')
@@ -157,7 +152,7 @@ def is_safe_read_location(path):
     credential/token stores (SENSITIVE_READ_DIRS) even when they fall under
     one of those otherwise-trusted bases."""
     try:
-        if _is_sensitive_read_path(path):
+        if overlaps_sensitive_read_path(path):
             return False
         home = os.path.expanduser('~')
         bases = [os.path.join(home, sub) if sub else home for sub in ('downloads', 'desktop', 'documents', '')]

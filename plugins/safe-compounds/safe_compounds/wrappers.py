@@ -15,29 +15,26 @@ A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`), and
 `env_set` when a variable is set for it (`env FOO=1 x`).
 """
+import collections
 import itertools
 import re
 import shlex
 
-from .cloud import _flag_span, _program
-
-
-def _flags(text):
-    return frozenset(text.split())
-
+from .cloud import _flag_span, _flags, _program
 
 # Each wrapper maps to (its options that take a value, its options that take none).
+# `--` and env's `-` are read before these lists.
 WRAPPERS = {
-    'env': (_flags('-u --unset'), _flags('- -- -i --ignore-environment -0 --null')),
+    'env': (_flags('-u --unset'), _flags('-i --ignore-environment -0 --null')),
     'timeout': (_flags('-s --signal -k --kill-after'),
-                _flags('-- --preserve-status --foreground -v --verbose')),
+                _flags('--preserve-status --foreground -v --verbose')),
     'xargs': (_flags('-I -d --delimiter -a --arg-file -E -L -n -P -s --max-args --max-procs --max-chars'),
-              _flags('-- -0 --null -r --no-run-if-empty -t --verbose -x --exit')),
-    'command': (frozenset(), _flags('-- -p')),
-    'exec': (_flags('-a'), _flags('-- -c -l')),
-    'nohup': (frozenset(), _flags('--')),
-    'nice': (_flags('-n --adjustment'), _flags('--')),
-    'time': (frozenset(), _flags('-- -p')),
+              _flags('-0 --null -r --no-run-if-empty -t --verbose -x --exit')),
+    'command': (frozenset(), _flags('-p')),
+    'exec': (_flags('-a'), _flags('-c -l')),
+    'nohup': (frozenset(), frozenset()),
+    'nice': (_flags('-n --adjustment'), frozenset()),
+    'time': (frozenset(), _flags('-p')),
 }
 FIND_RUNNERS = ('-exec', '-execdir', '-ok', '-okdir')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
@@ -46,17 +43,7 @@ _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'})
 
 
-class Run:
-    """One command a wrapper launches."""
-
-    def __init__(self, tokens, appended, env_set):
-        self.tokens = tokens
-        self.appended = appended
-        self.env_set = env_set
-
-    @property
-    def text(self):
-        return join(self.tokens)
+Run = collections.namedtuple('Run', 'tokens appended env_set')
 
 
 def join(tokens):
@@ -127,9 +114,12 @@ def _unwrap_find(tokens, env_set):
             i += 1
             continue
         found = True
-        end = next((j for j in range(i + 1, len(tokens)) if tokens[j] in (';', '+')), len(tokens))
+        # find ends the command at `;`, or at `+` only right after `{}`; a `+`
+        # anywhere else is an argument of the command.
+        end = next((j for j in range(i + 1, len(tokens))
+                    if tokens[j] == ';' or (tokens[j] == '+' and tokens[j - 1] == '{}')), None)
         inner = tokens[i + 1:end]
-        if not inner:
+        if end is None or not inner:
             return False
         resolved = _resolve(inner, appended=True, env_set=env_set)
         if resolved is False:
