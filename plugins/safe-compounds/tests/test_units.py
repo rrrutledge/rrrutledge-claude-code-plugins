@@ -139,7 +139,6 @@ class TestRewriteForJudging:
         ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
         ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
         ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
-        ("echo $$ & shutdown /s", "echo $$ ; shutdown /s"),
         ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
         ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
     ])
@@ -178,6 +177,9 @@ class TestRewriteForJudging:
         "true || [\\\n[ y == #z ]] ; shutdown /s",
         "echo $\\\n'\\'' & shutdown /s",
         "echo \"${x:-'\"'}\" & shutdown /s",
+        "BASH_CMDS=([ #]=1); shutdown /s",
+        "a[ #]=1; shutdown /s",
+        "echo $$ & shutdown /s",
     ])
     def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True

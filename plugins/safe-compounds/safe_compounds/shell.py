@@ -69,16 +69,12 @@ class ShellTokenizer:
 
     def _follows_ansi_dollar(self):
         """True if an unescaped `$` that isn't half of `$$` precedes `pos`."""
-        # Walks back from `pos`, so the cost doesn't grow with the text before it.
-        start = self.pos
-        while start and self.text[start - 1] == '$':
-            start -= 1
-        dollars = self.pos - start
-        slashes_end = start
-        while start and self.text[start - 1] == '\\':
-            start -= 1
-        # An odd run of backslashes escapes the first `$`.
-        return (dollars - (slashes_end - start) % 2) % 2 == 1
+        before = self.text[:self.pos]
+        head = before.rstrip('$')
+        dollars = len(before) - len(head)
+        if (len(head) - len(head.rstrip('\\'))) % 2:
+            dollars -= 1  # the first `$` is escaped
+        return dollars % 2 == 1
 
 
 def shell_tokenize(text):
@@ -165,13 +161,12 @@ def rewrite_for_judging(cmd):
     `<&0`, `&>file`).
 
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
-    right after a parenthesis, pipe, or redirect; any later `#` or `&` once
-    `[[`, `((`, `${`, `$[`, or a backtick has appeared; a line continuation
-    right after `$`, `(`, or `[`; or a quote left open. A `#` or `&` in doubt
-    stays as written."""
+    right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
+    backtick, `(`, `[`, or `{`, which open syntax with its own rules; or a quote
+    left open. A `#` or `&` in doubt stays as written."""
     rewritten = list(cmd)
     unsure = False
-    nested = False  # past a `[[`, `((`, `${`, `$[`, or backtick
+    nested = False  # past an opener that the `unsure` cases above list
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
@@ -180,19 +175,16 @@ def rewrite_for_judging(cmd):
             # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
-            elif prev in ('$', '(', '['):
-                unsure = True  # the join can split `${`, `((`, or `[[` out of sight
             continue
         ch = tok.peek()
         if not tok.update_quote_state() and not tok.in_single:
-            pair = cmd[tok.pos:tok.pos + 2]
-            if ch == '`' or pair in ('${', '$[') or (not tok.in_double and pair in ('[[', '((')):
+            if ch in ('$', '`') or (not tok.in_double and ch in ('(', '[', '{')):
                 nested = True
             if not tok.in_double:
                 comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
                 background = (ch == '&' and tok.peek(1) not in ('&', '>')
                               and prev not in ('<', '>', '|', ';', '&'))
-                if (comment or background) and nested or comment and prev in ('(', ')', '|', '<', '>'):
+                if (comment or background) and nested or comment and prev in (')', '|', '<', '>'):
                     unsure = True
                 elif comment:
                     while not tok.at_end() and tok.peek() != '\n':
