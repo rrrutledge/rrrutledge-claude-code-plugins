@@ -38,7 +38,9 @@ from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
-from safe_compounds.shell import rewrite_for_judging, split_segments  # noqa: E402
+from safe_compounds.shell import (  # noqa: E402
+    rewrite_for_judging, set_variables_may_change, sets_variables, split_segments,
+)
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
@@ -92,6 +94,7 @@ def handle_bash(command):
 
     trusted = get_trusted()
     paths.extract_pending_worktree_paths(non_empty)
+    set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     paths.record_assigned_vars(non_empty)
 
     if not all(is_segment_trusted(seg, trusted) for seg in non_empty):

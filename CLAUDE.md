@@ -134,6 +134,11 @@ Some commands are approved based on their *arguments*, not just their name:
   Only a narrow shape reaches the judge: one URL, POST, literal `-d` bodies, harmless flags and headers.
   File bodies, uploads, redirects, proxies, credentials, shell expansion, extra targets, other methods, a non-public host, an overlong command, or AI off or without credentials fall through to the prompt without a network or AI call.
   A SAFE verdict is remembered per exact URL plus the body with its numbers masked, in the learned store on this machine only (see "Learned → source promotion").
+- **`python`, `node`** (`scripts.py`) - approved only when the hook has checked the code that runs, or the call runs none.
+  The call is read as bash reads it (`bash_words` in `shell.py`), so the trusted-folder check and the AI read the file that actually runs.
+  The call prompts when it starts with a `NAME=value` word, or when another segment of the same command can change a variable or the folder (`sets_variables` in `shell.py`), since either could change which code loads, through `NODE_OPTIONS`, `PYTHONPATH`, or the folder a relative path resolves against.
+  Calls that run no code, a checked script file, AI-checked inline code, the tests under the current folder, and `python -m pip` (via the `pip` check) are approved; everything else prompts, including code piped in on stdin.
+  The full case list is `classify_interpreter_call` and `_check_segment` in `scripts.py`.
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),
   `~/.claude/plugins/`, or any `.tmp` directory
