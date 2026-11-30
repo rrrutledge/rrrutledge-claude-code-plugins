@@ -60,14 +60,15 @@ def _record_untracked_script_block(filename):
     )
 
 
-def _record_missing_script(filename, language):
+def record_missing_script(filename, language):
     global _last_block_reason
     resolved = resolve_against_cwd(filename)
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
-        'which doesn\'t exist. A relative filename resolves against the current working directory, not '
-        'wherever the script actually lives, so it could not be read and safety-checked. Rerun the command '
-        'using the script\'s full absolute path instead of a bare or relative filename.'
+        'which doesn\'t exist, so it could not be read and safety-checked. If an earlier step in this '
+        'command creates it (unzip, download, build, generate), run that step as its own call first, '
+        'then run the script in a second call so it can be read. Otherwise rerun using the script\'s '
+        'full absolute path: a bare or relative filename resolves against the current working directory.'
     )
 
 
@@ -247,7 +248,7 @@ def _check_segment(seg, command, language, inline_flag):
             log_debug(f"Script in trusted directory, allowing: {filename}")
             return True
         if content is None:
-            _record_missing_script(filename, language)
+            record_missing_script(filename, language)
             return False
         if is_untracked_in_git_repo(filename):
             _record_untracked_script_block(filename)
@@ -285,7 +286,7 @@ def check_direct_script_segment(seg, language):
         log_debug(f"Direct script in trusted directory, allowing: {filename}")
         return True
     if content is None:
-        _record_missing_script(filename, language)
+        record_missing_script(filename, language)
         return False
     if is_untracked_in_git_repo(filename):
         _record_untracked_script_block(filename)

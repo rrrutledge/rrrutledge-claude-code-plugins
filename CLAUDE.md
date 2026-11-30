@@ -126,6 +126,9 @@ Some commands are approved based on their *arguments*, not just their name:
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
+- **`.cmd` files** - approved from a trusted script dir, or when every line passes on its own.
+  A file that uses variables and has a line the line checker can't pass is judged whole by the AI, along with the command line that runs it.
+  A script path that points at nothing (`.cmd`, python, or node) is BLOCKed outside a trusted script dir, with an instruction to run any step that creates it as its own call first.
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
 

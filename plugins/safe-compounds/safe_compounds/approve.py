@@ -79,7 +79,7 @@ def is_segment_trusted(seg, trusted):
     if word.lower().endswith('.cmd'):
         tokens = shell_tokenize(seg)
         filepath = tokens[0] if tokens else seg.strip()
-        return commands.is_cmd_file_safe(filepath, trusted)
+        return commands.is_cmd_file_safe(filepath, trusted, seg)
 
     if check_shell_keyword(word, seg, trusted):
         return True

@@ -13,6 +13,7 @@ from .paths import (
     is_in_trusted_script_dir, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir, read_script_file,
+    resolve_against_cwd,
 )
 from .shell import ASSIGNMENT_ONLY, get_subcommands, shell_tokenize
 
@@ -722,33 +723,42 @@ CMD_BATCH_SAFE_PATTERNS = [
 ]
 
 
-def is_cmd_file_safe(filepath, trusted):
+def is_cmd_file_safe(filepath, trusted, command_line):
+    """Approve a batch file when every line passes on its own. A file that uses
+    variables and has a line the line checker can't pass is judged whole by the
+    AI, since block syntax like a lone `)` means nothing one line at a time."""
     from .approve import is_segment_trusted
+    from .scripts import ask_ai_about_script, record_missing_script
     filepath = filepath.strip('"\'')
     if is_in_trusted_script_dir(filepath):
         return True
     content = read_script_file(filepath)
     if content is None:
+        # A bare name (npm.cmd) resolves on PATH, so only a spelled-out path
+        # that points at nothing is known to be missing.
+        has_path = '/' in filepath or '\\' in filepath
+        if has_path and not os.path.exists(resolve_against_cwd(filepath)):
+            record_missing_script(filepath, 'batch')
         return False
     batch_trusted = trusted | {ASSIGNMENT_ONLY}
     for raw in content.splitlines():
         line = raw.strip()
-        if not line:
-            continue
-        if line.startswith('::') or re.match(r'^rem\b', line, re.IGNORECASE):
-            continue
         if line.startswith('@'):
             line = line[1:].strip()
+        if not line or line.startswith('::') or re.match(r'^rem\b', line, re.IGNORECASE):
+            continue
         if any(p.match(line) for p in CMD_BATCH_SAFE_PATTERNS):
             continue
         if re.match(r'^call\s+', line, re.IGNORECASE):
             line = line[5:].strip()
-        if '%' in line:
-            from .scripts import ask_ai_about_script
-            return ask_ai_about_script(content, 'batch', filepath) is True
-        if not is_segment_trusted(line, batch_trusted):
-            return False
-    return True
+        if '%' in line or not is_segment_trusted(line, batch_trusted):
+            break
+    else:
+        return True
+    if '%' not in content:
+        return False
+    verdict, _reason = ask_ai_about_script(content, 'batch', command_line)
+    return verdict is True
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

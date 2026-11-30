@@ -17,6 +17,7 @@ from safe_compounds.shell import (  # noqa: E402
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import config  # noqa: E402
+from safe_compounds import commands  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, strip_safe_redirections, check_cwd_file_command, _curl_has_write_flag,
@@ -1184,6 +1185,53 @@ class TestMissingScriptBlocks(object):
         # AI is disabled so the verdict is undecided (falls through to a plain
         # prompt), but the missing-script block must not have fired.
         assert get_block_reason() is None
+
+
+class TestCmdFiles(object):
+    def setup_method(self):
+        reset_block_reason()
+        set_config()
+
+    def _run(self, tmp_path, monkeypatch, body, args=''):
+        prompts = []
+
+        def fake_ai(prompt):
+            prompts.append(prompt)
+            return True, None
+
+        monkeypatch.setattr(ai, "call_ai", fake_ai)
+        monkeypatch.setattr(commands, "is_unknown_command_safe", lambda word, seg: False)
+        launcher = tmp_path / "tool.cmd"
+        launcher.write_text(body, encoding="utf-8")
+        seg = f'"{launcher.as_posix()}" {args}'
+        return is_segment_trusted(seg, {'git'}), prompts
+
+    def test_missing_launcher_denies_with_split_instruction(self, tmp_path):
+        seg = f'"{(tmp_path / "bin" / "tool.cmd").as_posix()}" --version'
+        assert is_segment_trusted(seg, set()) is False
+        assert "second call" in get_block_reason()
+
+    def test_missing_bare_name_does_not_block(self, tmp_path):
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        assert is_segment_trusted('npm.cmd --version', set()) is False
+        assert get_block_reason() is None
+
+    def test_at_rem_comments_are_skipped(self, tmp_path, monkeypatch):
+        approved, prompts = self._run(tmp_path, monkeypatch, '@rem note\n@echo off\ngit status\n')
+        assert approved is True
+        assert prompts == []
+
+    def test_block_syntax_with_variables_goes_to_ai_with_arguments(self, tmp_path, monkeypatch):
+        body = 'IF "x"=="" (\n  SET A=1\n)\n"%A%" run\n'
+        approved, prompts = self._run(tmp_path, monkeypatch, body, '--version')
+        assert approved is True
+        assert len(prompts) == 1
+        assert '--version' in prompts[0]
+
+    def test_untrusted_line_without_variables_prompts_without_ai(self, tmp_path, monkeypatch):
+        approved, prompts = self._run(tmp_path, monkeypatch, 'format c:\n')
+        assert approved is False
+        assert prompts == []
 
 
 class TestUntrackedScriptBlocks(object):
