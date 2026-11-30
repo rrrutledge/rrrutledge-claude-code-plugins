@@ -550,14 +550,49 @@ START_SAFE_EXTENSIONS = {
 CLAUDE_PREFILL_URL = re.compile(r'claude://code/new\?q=[A-Za-z0-9%._~-]*')
 
 
+# start's own switches. Any other token, "/c/x/evil.bat" included, is a
+# positional: the first one is what start launches, and the rest are its
+# arguments.
+START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', 'normal',
+                  'high', 'realtime', 'abovenormal', 'belownormal'}
+START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
+
+
 def is_start_safe(seg):
-    tokens = shell_tokenize(seg)
-    if len(tokens) < 2:
-        return False
-    args = [t for t in tokens[1:] if not t.startswith('/')]
+    """Judge the one thing start opens. An empty "" first positional is the
+    window title, so the target follows it; anything more is the target's own
+    arguments, which a viewable file never takes, so it prompts."""
+    tokens = shell_tokenize(seg)[1:]
+    positionals = []
+    while tokens:
+        tok = tokens.pop(0)
+        switch = re.fullmatch(r'//?(\w+)', tok)
+        name = switch.group(1).lower() if switch else None
+        if name in START_SWITCHES:
+            continue
+        if name in START_SWITCHES_WITH_ARG:
+            tokens = tokens[1:]
+            continue
+        positionals.append(tok)
+    if positionals[:1] == ['']:
+        positionals = positionals[1:]
+    return len(positionals) == 1 and is_launch_target_safe(positionals[0])
+
+
+def is_explorer_safe(seg):
+    """explorer opens its one argument with the default handler, as start does;
+    with no argument it opens a window, and /select,<path> highlights a file in
+    its folder without opening it."""
+    args = shell_tokenize(seg)[1:]
     if not args:
+        return True
+    if len(args) != 1:
         return False
-    target = args[-1].strip('"\'')
+    return args[0].lower().startswith('/select,') or is_launch_target_safe(args[0])
+
+
+def is_launch_target_safe(target):
+    target = target.strip('"\'')
     # A "#fragment" (e.g. deck.html#/keynotes) never changes which file opens,
     # but its "/" would hide the real extension from splitext.
     target = target.split('#', 1)[0]

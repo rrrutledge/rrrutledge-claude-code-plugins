@@ -839,6 +839,47 @@ class TestStartSafe:
     def test_other_custom_scheme_rejected(self):
         assert is_start_safe('start "ms-msdt:/id?q=hello"') is False
 
+    def test_judges_the_launched_target_not_the_last_argument(self):
+        for cmd in ('start ./build.bat a.txt', 'start evil.exe report.docx',
+                    'start /c/x/evil.bat report.docx', 'start //b evil.exe report.pdf'):
+            assert is_start_safe(cmd) is False, cmd
+
+    def test_switches_and_title_are_skipped(self):
+        for cmd in ('start //min report.docx', 'start /d C:/x report.docx', 'start "" report.docx'):
+            assert is_start_safe(cmd) is True, cmd
+
+
+class TestExplorer:
+    def test_explorer_judges_its_target(self):
+        trusted = get_trusted()
+        for cmd, ok in (('explorer', True), ('explorer .', True), ('explorer report.pdf', True),
+                        ('explorer /select,C:\\x\\evil.bat', True), ('explorer .tmp\\x.bat', False),
+                        ('explorer evil.exe', False), ('explorer a.txt b.txt', False)):
+            assert is_segment_trusted(cmd, trusted) is ok, cmd
+
+
+class TestWrappers:
+    def test_wrapper_hides_nothing(self):
+        trusted = get_trusted()
+        for cmd in ('timeout 60 git push --force origin main', 'env C:/tools/x.cmd', 'exec ./build.bat',
+                    'command ./build.cmd', 'time ./build.bat', 'nohup ./build.bat',
+                    'env FOO=1 -u BAR ./x.cmd', 'timeout -k 5 60 ./x.cmd', 'env -S "./x.cmd"',
+                    'env timeout 5 ./x.cmd', 'timeout 5 cmd //c del x', 'env wt'):
+            assert is_segment_trusted(cmd, trusted) is False, cmd
+
+    def test_wrapped_trusted_command_still_approved(self):
+        trusted = get_trusted()
+        for cmd in ('env', 'env FOO=1 ls -la', 'timeout 60 git status', 'command -v git', 'exec ls',
+                    'time git log -1', 'timeout --signal KILL 5 ls'):
+            assert is_segment_trusted(cmd, trusted) is True, cmd
+
+    def test_xargs_trusts_only_name_trusted_inner_commands(self):
+        trusted = get_trusted()
+        for cmd, ok in (('xargs', True), ('xargs grep foo', True), ('xargs -n 1 wc -l', True),
+                        ('xargs git push', False), ('xargs git status', False), ('xargs ./x.cmd', False),
+                        ('xargs curl', False), ('xargs -I {} cp {} /etc', False), ('xargs env rm', False)):
+            assert is_segment_trusted(cmd, trusted) is ok, cmd
+
 
 class TestMcp:
     def test_read(self):

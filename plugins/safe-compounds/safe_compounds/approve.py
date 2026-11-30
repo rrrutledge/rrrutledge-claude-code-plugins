@@ -1,6 +1,8 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
+import shlex
+
 from . import commands
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import first_word, shell_tokenize
@@ -24,6 +26,65 @@ def check_shell_keyword(word, seg, trusted):
             return True
         return first_word(rest) in trusted
     return False
+
+
+# Commands that run another command named in their own arguments. Each maps to
+# its options that take a value, so the parser can step over them to reach the
+# command it launches; that inner command is then judged as its own segment.
+WRAPPERS = {
+    'env': {'-u', '--unset', '-C', '--chdir'},
+    'exec': {'-a'},
+    'command': set(),
+    'time': set(),
+    'nohup': set(),
+    'timeout': {'-s', '--signal', '-k', '--kill-after'},
+    'xargs': {'-a', '--arg-file', '-d', '--delimiter', '-E', '-I', '-L', '-n', '--max-args',
+              '-P', '--max-procs', '-s', '--max-chars', '--process-slot-var'},
+}
+
+# Commands whose safety depends on their arguments. xargs appends arguments the
+# hook never sees, so it trusts only an inner command trusted by name alone.
+ARGUMENT_JUDGED = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell',
+                   'taskkill', 'wt'}
+
+
+def is_wrapped_command_trusted(word, seg, trusted):
+    """Judge the command a wrapper launches instead of the wrapper. A wrapper
+    with no command left to run (`env` printing the environment, `command -v`
+    looking a name up) is trusted as before."""
+    tokens = shell_tokenize(seg)
+    i = 1
+    while i < len(tokens):
+        tok = tokens[i]
+        if word == 'env' and (tok in ('-S', '--split-string') or tok.startswith(('-S', '--split-string='))):
+            return False
+        if word == 'command' and tok in ('-v', '-V'):
+            return True
+        if tok == '--':
+            i += 1
+            break
+        if tok.startswith('-') and tok != '-':
+            i += 2 if tok in WRAPPERS[word] else 1
+            continue
+        if word == 'env' and '=' in tok:
+            i += 1
+            continue
+        break
+    if word == 'timeout':
+        i += 1
+    inner = tokens[i:]
+    if not inner:
+        return True
+    inner_seg = ' '.join(shlex.quote(t) for t in inner)
+    if not is_segment_trusted(inner_seg, trusted):
+        return False
+    if word != 'xargs':
+        return True
+    inner_word = first_word(inner_seg)
+    return (inner_word in trusted and inner_word not in ARGUMENT_JUDGED
+            and inner_word not in WRAPPERS and inner_word not in commands.SUBCOMMAND_TOOLS
+            and inner_word not in commands.CWD_FILE_COMMAND_CONFIG
+            and inner_word.lower() not in commands.HEADLESS_BROWSER_NAMES)
 
 
 def is_segment_trusted(seg, trusted):
@@ -62,8 +123,12 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
+    if word in WRAPPERS:
+        return is_wrapped_command_trusted(word, seg, trusted)
     if word == 'start':
         return commands.is_start_safe(seg)
+    if word == 'explorer':
+        return commands.is_explorer_safe(seg)
     if word == 'powershell':
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':

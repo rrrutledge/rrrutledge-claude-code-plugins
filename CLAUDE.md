@@ -128,6 +128,10 @@ Some commands are approved based on their *arguments*, not just their name:
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
+- **`start`, `explorer`** - approved when the one thing they open is a viewable file type, a folder, or a web URL.
+  `start` skips its own switches and an empty `""` title; a second positional is an argument to what it launches, so it prompts.
+- **Wrappers (`env`, `exec`, `command`, `time`, `nohup`, `timeout`, `xargs`)** - judged by the command they launch, found by stepping over their own options, so `timeout 60 git push --force` prompts like the bare push.
+  `xargs` appends arguments the hook never sees, so it approves only an inner command trusted by name alone, never one judged by its arguments (`git`, `cp`, `curl`, ...).
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
