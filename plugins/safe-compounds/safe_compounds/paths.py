@@ -178,8 +178,7 @@ def is_within_claude_jobs_dir(path):
     rather than anchored to expanduser('~') so it still matches regardless of
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
-    resolved = _abs_against_cwd(path)
-    segs = normalize_path_cross_platform(resolved).split('/')
+    segs = _canonical(_abs_against_cwd(path)).split('/')
     return any(segs[i] == '.claude' and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
@@ -190,9 +189,7 @@ def is_within_any_tmp_dir(path):
     a `.tmp` destination is disposable regardless of which repo it falls
     under. Mirrors the same "anywhere" scope is_output_redirection_safe()
     already gives `.tmp/` for `>`/`>>` targets."""
-    resolved = _abs_against_cwd(path)
-    normalized = normalize_path_cross_platform(resolved)
-    return '.tmp' in normalized.split('/')
+    return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
 # Built into the plugin: dirs cp/mv/ln may write to even though they're
@@ -343,37 +340,34 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
-def _expand_script_arg(filename):
-    """Expand ~ and variables, then on Windows convert a /c/ path, which either
-    may produce."""
-    expanded = os.path.expandvars(os.path.expanduser(filename))
-    return convert_msys_path_to_windows(expanded) if os.name == 'nt' else expanded
-
-
 def local_script_path(filename):
-    """Map a script argument to a local path, resolving a relative one against CWD.
+    """Map a script path, as bash passes it to the program, to a normalized local
+    path, resolving a relative one against CWD.
 
-    A `~` left after expansion came from a variable's value, which the shell
-    keeps literal."""
-    path = _expand_script_arg(filename)
+    The caller expands variables and `~` with bash's rules first, so nothing is
+    expanded here: a `$`, `%` or `~` left in the path is literal, as in bash.
+    Returns None for a POSIX root such as /tmp on Windows, a Git Bash mount this
+    process can't map to the folder bash would use."""
+    path = filename
+    if os.name == 'nt':
+        path = convert_msys_path_to_windows(path)
+        if path.startswith(('/', '\\')):
+            return None
     if not os.path.isabs(path):
         path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
-    return path
+    return os.path.normpath(path)
 
 
 def is_script_missing(filename):
     """True only when `filename` names one local path with nothing at it.
 
-    A glob, brace pattern, or unexpanded `$` variable leaves the path unknown.
-    So does a POSIX root such as /tmp on Windows, a Git Bash mount this process
-    can't map, and so does a path the OS refuses to stat."""
-    expanded = _expand_script_arg(filename)
-    if os.name == 'nt' and expanded.startswith('/'):
-        return False
-    if any(c in expanded for c in '$*?[{'):
+    A glob or brace pattern leaves the path unknown.
+    So does a path local_script_path can't map, and one the OS refuses to stat."""
+    path = local_script_path(filename)
+    if path is None or any(c in filename for c in '*?[{'):
         return False
     try:
-        os.stat(local_script_path(filename))
+        os.stat(path)
     except OSError as e:
         return isinstance(e, (FileNotFoundError, NotADirectoryError))
     return False
@@ -384,6 +378,8 @@ def read_script_file(filename):
     path = filename
     try:
         path = local_script_path(filename)
+        if path is None:
+            return None
         with open(path, 'r', encoding='utf-8') as f:
             return f.read()
     except Exception as e:

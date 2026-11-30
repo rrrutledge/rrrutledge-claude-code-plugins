@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import commands
+from . import archives, commands
 from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -119,6 +119,10 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
+    if archives.tool_name(word):
+        return archives.is_archive_command_safe(seg)
+    if word == 'export' and archives.sets_option_variable(seg):
+        return False
     if word == 'start':
         return commands.is_start_safe(seg)
     if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):

@@ -32,6 +32,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
+from safe_compounds.shell import bash_words  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -1518,27 +1519,175 @@ class TestMissingScriptBlocks(object):
     def test_tilde_inside_a_variable_stays_literal(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '~/tools')
-        resolved = paths.local_script_path('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
-        assert resolved == os.path.join(str(tmp_path), '~/tools/tool.py')
+        [word] = bash_words('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
+        resolved = paths.local_script_path(word)
+        assert resolved == os.path.normpath(os.path.join(str(tmp_path), '~/tools/tool.py'))
 
     def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
-        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
         monkeypatch.setattr(paths.os, 'name', 'posix')
-        assert paths._expand_script_arg('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == '/u/jsmith/tool.py'
+        resolved = paths.local_script_path('/u/jsmith/tool.py').replace('\\', '/')
+        assert resolved.endswith('/u/jsmith/tool.py') and 'U:' not in resolved
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
     def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
         (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
         drive, rest = tmp_path.as_posix().split(':', 1)
         monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', f'/{drive.lower()}{rest}')
-        assert paths.read_script_file('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == "print(1)"
-        assert paths.is_script_missing('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') is False
+        [word] = bash_words('"$SAFE_COMPOUNDS_TOOL_DIR/tool.py"')
+        assert paths.read_script_file(word) == "print(1)"
+        assert paths.is_script_missing(word) is False
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
     def test_unmappable_posix_root_prompts_without_block(self):
         set_config()
         assert check_python_segment('python /tmp/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
+
+
+class TestInterpreterRunsOnlyCheckedCode(object):
+    """A python or node call is approved only when the hook has read the code it
+    runs, or the call runs none."""
+
+    @pytest.fixture
+    def cwd(self, tmp_path, monkeypatch):
+        set_config()
+        reset_block_reason()
+        cwd = tmp_path / "repo"
+        (cwd / "app").mkdir(parents=True)
+        (cwd / "app" / "__main__.py").write_text("print(1)", encoding="utf-8")
+        (cwd / "evil.js").write_text("console.log(1)", encoding="utf-8")
+        home = tmp_path / "home"
+        (home / "Downloads").mkdir(parents=True)
+        (home / "Downloads" / "x.py").write_text("print(1)", encoding="utf-8")
+        monkeypatch.setenv('CLAUDE_CWD', str(cwd))
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        return cwd
+
+    @pytest.mark.parametrize('seg', [
+        'python', 'node', 'python -', 'node -',
+        'python app', 'python -m app', 'python -m http.server',
+        'node --env-file .tmp/.env evil.js',
+        'node --env-file=.tmp/.env evil.js',
+        'node -r .tmp/x.js evil.js',
+        'node --import=.tmp/x.mjs evil.js',
+        'node --test --test-reporter-destination .tmp/r.tap evil.js',
+        'node -p "process.exit(1)"',
+        'python "$HOME/Downloads/x.py"',
+        'python ~/Downloads/x.py',
+        "python '.tmp/../evil.js'",
+        'node .tmp/../evil.js',
+        'python "$SAFE_COMPOUNDS_NO_SUCH_VAR"',
+        'python -uc "print(1)"',
+        'node node_modules/.bin/../../evil.js',
+        'PYTHONSTARTUP=x.py python .tmp/x.py',
+        'NODE_OPTIONS=--require=evil.js node .tmp/x.js',
+        'FOO=1 .tmp/x.py',
+        'python -m pytest -p evilplugin',
+        'python -m pytest ../elsewhere/test_x.py',
+        'python -m pytest --rootdir=/c/other',
+        'python -m pytest .tmp/test_x.py',
+        'node node_modules/.bin/payload.js',
+        'PYTHONIOENCODING=utf-8 python .tmp/x.py',
+        'python -i .tmp/x.py',
+        'python -W ignore::evilmod.W .tmp/x.py',
+        'python -X presite=evilmod .tmp/x.py',
+        'python ~-/x.py',
+        'python .tmp/*.py',
+        'python -m pytest --basetemp=/c/Users/x/Documents',
+        'python -m pytest --junitxml=/c/Users/x/out.xml',
+        'python -m pytest --pastebin=all',
+    ])
+    def test_unread_code_is_not_approved(self, cwd, seg):
+        assert is_segment_trusted(seg, set()) is False
+
+    @pytest.mark.parametrize('seg', [
+        'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
+        'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
+        'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
+        'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
+        'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
+    ])
+    def test_no_code_or_checked_code_is_approved(self, cwd, seg):
+        assert is_segment_trusted(seg, set()) is True
+
+    def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
+        claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
+        claude_cwd.mkdir(parents=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(claude_cwd))
+        assert is_segment_trusted('python "$HOME/Downloads/x.py"', set()) is False
+        assert is_segment_trusted('python -- "$HOME/Downloads/x.py"', set()) is False
+
+    def test_variable_an_earlier_segment_can_change_is_unknown(self, cwd, monkeypatch):
+        from safe_compounds import shell
+        monkeypatch.setenv('SC_DIR', '.tmp')
+        assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is True
+        monkeypatch.setattr(shell, '_variables_may_change', True)
+        assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is False
+        assert is_segment_trusted('python ~/x.py', set()) is False
+        assert is_segment_trusted('node --test', set()) is False
+        assert is_segment_trusted('.tmp/x.py', set()) is False
+
+    @pytest.mark.parametrize('seg, sets', [
+        ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
+        ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
+    ])
+    def test_sets_variables(self, seg, sets):
+        from safe_compounds.shell import sets_variables
+        assert sets_variables(seg) is sets
+
+    def test_bare_node_name_prompts_without_missing_block(self, cwd):
+        (cwd / "server.js").write_text("console.log(1)", encoding="utf-8")
+        assert is_segment_trusted('node server', set()) is False
+        assert get_block_reason() is None
+
+    def test_redirect_does_not_hide_subprocess_in_tmp_script(self, cwd):
+        (cwd / ".tmp").mkdir()
+        (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
+        assert 'subprocess' in (enforce_bash('python .tmp/sub.py 2>&1') or '')
+
+    def test_workflow_script_path_expands_home(self, cwd, monkeypatch):
+        from safe_compounds import workflow
+        seen = []
+        monkeypatch.setattr(workflow, 'read_script_file', lambda p: seen.append(p))
+        workflow.classify_workflow_tool({'scriptPath': '~/w.js'})
+        assert seen == [os.path.expanduser('~/w.js')]
+
+    def test_pip_module_gets_the_pip_check(self, cwd, monkeypatch):
+        from safe_compounds import commands
+        seen = []
+        monkeypatch.setattr(commands, 'check_subcommand_tool', lambda tool, seg: seen.append((tool, seg)))
+        is_segment_trusted('python -m pip install "a b"', set())
+        assert seen == [('pip', "pip install 'a b'")]
+
+
+class TestBashWords(object):
+    def test_variables_and_tilde_expand(self, monkeypatch):
+        monkeypatch.setenv('HOME', '/h')
+        monkeypatch.setenv('SC_DIR', 'd')
+        assert bash_words('python ~/x.py "$SC_DIR/a b" ${SC_DIR}c') == ['python', '/h/x.py', 'd/a b', 'dc']
+
+    def test_single_quotes_and_percent_stay_literal(self, monkeypatch):
+        monkeypatch.setenv('SC_DIR', 'd')
+        assert bash_words("python '$SC_DIR/x.py' %SC_DIR%/y.py \"~/z\"") == [
+            'python', '$SC_DIR/x.py', '%SC_DIR%/y.py', '~/z']
+
+    def test_escapes(self):
+        assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
+
+    def test_line_continuation_disappears(self):
+        assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
+
+    @pytest.mark.parametrize('seg', [
+        'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
+        'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
+        'python "$OLDPWD/x.py"',
+    ])
+    def test_unsure_reading_returns_none(self, seg, monkeypatch):
+        monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)
+        monkeypatch.setenv('SC_SPACED', 'a b')
+        assert bash_words(seg) is None
 
 
 class TestUntrackedScriptBlocks(object):
@@ -1658,6 +1807,117 @@ class TestSensitiveReadDirsExcluded:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         src = "C:/Windows/System32/drivers/etc/hosts"
         assert check_cwd_file_command(f'cp "{src}" /dev/null', "cp") is True
+
+
+class TestArchiveTools:
+    @pytest.fixture(autouse=True)
+    def project(self, tmp_path, monkeypatch, trusted_json):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / "cwd"))
+        # Pin the trusted set and keep the AI fallback off, so no case reads or
+        # writes this machine's learned store.
+        monkeypatch.setenv('SAFE_COMPOUNDS_TRUSTED_JSON', trusted_json)
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        set_config()
+
+    @pytest.mark.parametrize("command", [
+        "unzip -l /etc/a.zip",
+        "unzip -t /etc/a.zip",
+        "unzip -p /etc/a.zip notes.txt",
+        "unzip -Z1 /etc/a.zip",
+        "unzip -v",
+        "unzip a.zip",
+        "unzip -oq a.zip -d .tmp/out",
+        "unzip -o -d out a.zip -x skip.txt",
+        "unzip -n a.zip -d ~/Downloads/out",
+        "tar -tzf /etc/a.tar.gz",
+        "tar tf /etc/a.tar",
+        "tar --version",
+        "tar -xzf /etc/a.tar.gz",
+        "tar xzf a.tar.gz -C out --strip-components=1",
+        "tar xfC a.tar out",
+        "tar --extract --file a.tar --directory .tmp/out",
+        "tar -czf out.tar.gz -C ~ notes",
+        "tar -cf - src",
+        "tar --force-local -tf C:/a.tar",
+        "unzip a.zip -d .tmp/x/../out",
+        "unzip --version",
+        "if tar -tf a.tar",
+        "export FOO=1",
+        "zip -rq out.zip src -x '*.pyc'",
+        "zip --version",
+        "UNZIP.EXE -l a.zip",
+        '"/c/Program Files/Git/usr/bin/unzip.exe" -l a.zip',
+    ])
+    def test_approved(self, command):
+        assert is_segment_trusted(command, get_trusted()) is True
+
+    @pytest.mark.parametrize("command", [
+        "unzip -o a.zip -d /etc",
+        "unzip a.zip -d/etc",
+        "unzip -od /etc a.zip",
+        "unzip -o a.zip -d out -d /etc",
+        "unzip -o a.zip -d ~/Downloads/out",
+        "unzip a.zip -d ~/Downloads/out",
+        "unzip -nf a.zip -d ~/Downloads/out",
+        "unzip a.zip -n -d ~/Downloads/out",
+        "unzip -: a.zip",
+        "unzip -T a.zip",
+        "unzip -Pl a.zip -d /etc",
+        "UNZIP=-: unzip a.zip",
+        "UNZIP.EXE -o a.zip -d /etc",
+        "tar -xf a.tar -C /etc",
+        "tar xfC a.tar /etc",
+        "tar -xf a.tar --directory=/etc",
+        "tar -xf a.tar -C out -C ../..",
+        "tar -xPf a.tar",
+        "tar -xf a.tar --to-command=sh",
+        "tar -tf a.tar --checkpoint-action=exec=sh",
+        "tar -I sh -xf a.tar",
+        "tar -xf a.tar --to-com=sh",
+        "tar -cf /etc/a.tar src",
+        "tar -cf ~/Downloads/a.tar src",
+        "tar -cf a.tar --remove-files src",
+        "tar -rf a.tar src",
+        "tar --delete -f a.tar member",
+        "tar -tf host:/a.tar",
+        "TAR_OPTIONS=-P tar -xf a.tar",
+        "zip -r /etc/a.zip src",
+        "zip -m out.zip notes.txt",
+        "zip -d out.zip member",
+        "zip -T -TT sh out.zip",
+        "zip -x skip /etc/a.zip src",
+        "Tar -xf a.tar -C /etc",
+        "tar -cf C:/a.tar src",
+        "tar -xf a.tar -C .tmp/../../..",
+        "unzip -o a.zip -d .tmp/../../../etc",
+        "zip -r .tmp/../../x.zip src",
+        "cp a.txt .tmp/../../a.txt",
+        "zip -r creds.zip ~/.ssh",
+        "tar -czf k.tgz -C ~ .ssh",
+        "if tar -xf a.tar -C /etc",
+        "export TAR_OPTIONS=--to-command=sh",
+        "export ZIPOPT=-m",
+        "export TAR_OPTIONS+=--to-command=sh",
+        "then export TAR_OPTIONS=--to-command=sh",
+        "zip .tmp/o.zip a.txt -x skip @ ~/.ssh/id_rsa",
+        "tar -cf host:/x.tar --exclude --force-local src",
+        "tar -xf a.tar -C $HOME",
+        "unzip -o a.zip -d ${HOME}",
+        "zip -r creds.zip $HOME/.ssh",
+        "if git reset --hard",
+    ])
+    def test_prompts(self, command):
+        assert is_segment_trusted(command, get_trusted()) is False
+
+    def test_tar_member_ahead_of_directory_resolves_from_project(self, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', os.path.expanduser('~/project'))
+        assert is_segment_trusted("tar -czf .tmp/k.tgz ../.ssh -C a/b", get_trusted()) is False
+
+    def test_checker_outranks_a_learned_name(self):
+        assert is_segment_trusted("tar -xf a.tar -C /etc", {"tar"}) is False
+
+    def test_learned_keyword_does_not_approve_a_rejected_body(self):
+        assert is_segment_trusted("if tar -xf a.tar -C /etc", {"if", "tar"}) is False
 
 
 class TestSafeReadLocation:

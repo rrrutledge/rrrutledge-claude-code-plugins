@@ -122,7 +122,7 @@ add it to the `conditional` dict with the blocking flags.
 The specs decide every call to these tools, with no AI fallback: a learned or configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
 The `cloud.py` docstring states what these specs approve, which forms always prompt, and what the spec keys mean.
 
-#### 3. Argument/path-based allows (`commands.py`)
+#### 3. Argument/path-based allows (`commands.py`, `archives.py`)
 
 Some commands are approved based on their *arguments*, not just their name:
 
@@ -134,17 +134,29 @@ Some commands are approved based on their *arguments*, not just their name:
   Only a narrow shape reaches the judge: one URL, POST, literal `-d` bodies, harmless flags and headers.
   File bodies, uploads, redirects, proxies, credentials, shell expansion, extra targets, other methods, a non-public host, an overlong command, or AI off or without credentials fall through to the prompt without a network or AI call.
   A SAFE verdict is remembered per exact URL plus the body with its numbers masked, in the learned store on this machine only (see "Learned → source promotion").
+- **`python`, `node`** (`scripts.py`) - approved only when the hook has checked the code that runs, or the call runs none.
+  The call is read as bash reads it (`bash_words` in `shell.py`), so the trusted-folder check and the AI read the file that actually runs.
+  The call prompts when it starts with a `NAME=value` word, or when another segment of the same command can change a variable or the folder (`sets_variables` in `shell.py`), since either could change which code loads, through `NODE_OPTIONS`, `PYTHONPATH`, or the folder a relative path resolves against.
+  Calls that run no code, a checked script file, AI-checked inline code, the tests under the current folder, and `python -m pip` (via the `pip` check) are approved; everything else prompts, including code piped in on stdin.
+  The full case list is `classify_interpreter_call` and `_check_segment` in `scripts.py`.
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),
-  `~/.claude/plugins/`, a `trusted_destination_dirs` entry, or any `.tmp` directory
+  `~/.claude/plugins/`, or any `.tmp` directory
   anywhere on disk (not just the current repo's) - `.tmp/` is always scratch space,
   regardless of which repo it's under.
+  `cp`, `mv`, and `ln` may also write to a trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`).
 - **Write/Edit tools** - approved inside the current git repo, any `.tmp/`, or a `settings.json` allowed-edit path.
-  A trusted destination dir (`~/Downloads` plus `trusted_destination_dirs`) is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
+  A trusted destination dir is approved only for a file that doesn't exist yet, because an overwrite outside git can't be undone, so an existing file there prompts.
   Creating a non-dotfile directly in the home folder or a drive root is BLOCKed, with an instruction to use `.tmp/` or a git repo, because a scratch file written there is almost always one whose intended directory was lost.
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`claude_temp_dirs` in `paths.py` defines it).
+- **`unzip`, `tar`, `zip`** (`archives.py`) - listing and testing an archive is approved anywhere.
+  Unpacking and creating are approved in the destinations listed for `cp` above, and overwriting there is allowed, as it is for `cp`.
+  Creating takes inputs from the locations `cp` may read its sources from (`_source_allowed` in `commands.py`).
+  A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
+  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as do a `$` expansion and an `export` of a variable these tools read options from.
+  These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
@@ -202,7 +214,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 `safe-compounds-learned`. The sync:
 - Inserts newly learned names into the correct set literals in `trust.py` / `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
-  (private/company-specific commands).
+  (private/company-specific commands), and every command name `archives.py` has a checker for.
 - Excludes the names of tools with `cloud.py` specs, which those specs decide.
 - Promotes only the command and subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
 - Is idempotent and best-effort (failures never disrupt session end).
@@ -219,7 +231,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents (the built-in folders and how an entry's path resolves: the safe-compounds README's Configuration section) |
 | `learned_sync_exclude` | Learned commands to exclude from PR sync |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to blanket-allow - never matches an inline/dynamic script, which is instead judged fresh each run by the AI content check in `workflow.py` |
-| `trusted_destination_dirs` | Extra dirs `cp`/`mv`/`ln` and the Write/Edit tools may write to outside the repo, beyond the built-in default (`~/Downloads`) |
+| `trusted_destination_dirs` | Extra trusted destination dirs outside the repo, beyond the built-in default (`~/Downloads`); §3 says which commands may write there |
 
 ---
 
@@ -242,7 +254,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
-   | `cp`/`mv`/`ln` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
+   | Writing to a specific dir outside the repo (see §3 for which commands may) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
 
 3. **Apply the safety test** in "Core philosophy" - an operation that passes it belongs
    in the allowlist.
@@ -259,7 +271,8 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 |------|------|
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
-| `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`) + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`, archive tools in `archives.py`) + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/archives.py` | `unzip`/`tar`/`zip` checkers (see §3) |
 | `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |
