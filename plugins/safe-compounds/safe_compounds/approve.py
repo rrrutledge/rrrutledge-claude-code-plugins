@@ -1,6 +1,7 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
+import os
 import re
 import shlex
 
@@ -109,17 +110,19 @@ def is_wrapped_command_trusted(word, seg, trusted):
     if replace and replace in words[i]:
         return False
     inner_seg = re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg)
-    if enforce_bash(inner_seg) or not is_segment_trusted(inner_seg, trusted):
-        return False
-    return word != 'xargs' or is_name_trusted(inner_seg)
+    if word == 'xargs':
+        return is_name_trusted_inner(inner_seg, trusted)
+    return not enforce_bash(inner_seg) and is_segment_trusted(inner_seg, trusted)
 
 
-def is_name_trusted(seg):
-    """True when no argument rule covers this command, so its name alone
-    decides. xargs and find -exec add arguments the hook can't see, and a
-    command judged by its arguments could be judged on the wrong ones, so only
-    a name-trusted one is approved under them."""
-    return command_rule_verdict(first_word(seg), seg, set()) is None
+def is_name_trusted_inner(seg, trusted):
+    """Judge a command xargs or find -exec runs. Both add arguments the hook
+    can't see, and a command judged by its arguments could be judged on the
+    wrong ones, so it must pass the usual checks with no argument rule
+    covering it: its name alone decides."""
+    from .enforce import enforce_bash
+    return (command_rule_verdict(first_word(seg), seg, trusted) is None
+            and not enforce_bash(seg) and is_segment_trusted(seg, trusted))
 
 
 def is_find_trusted(seg, trusted):
@@ -133,8 +136,10 @@ def is_find_trusted(seg, trusted):
             return False
         if tokens[i] in ('-exec', '-execdir', '-ok', '-okdir'):
             end = next((j for j in range(i + 1, len(tokens)) if tokens[j] in (';', '+')), len(tokens))
+            if end == i + 1 or '{}' in tokens[i + 1]:
+                return False
             inner = ' '.join(shlex.quote(t) for t in tokens[i + 1:end])
-            if not (is_segment_trusted(inner, trusted) and is_name_trusted(inner)):
+            if not is_name_trusted_inner(inner, trusted):
                 return False
             i = end
         i += 1
@@ -183,12 +188,13 @@ def runs_file_claude_could_write(seg, word):
     the real program. Setting PATH (as a prefix, or with export), or a command
     path somewhere Claude can write, can point that name at a file Claude
     wrote; a script there is the exception, since its own rule reads it."""
-    if re.search(r'(^|\s)PATH=', seg):
+    tokens = shell_tokenize(seg)
+    if any(re.match(r'PATH\+?=', t) for t in tokens):
         return True
-    path = next((t for t in shell_tokenize(seg) if not re.match(r'^(\w+=|\d*[<>])', t)), '')
+    path = next((t for t in tokens if not re.match(r'^(\w+=|\d*[<>])', t)), '')
     if '/' not in path and '\\' not in path:
         return False
-    if word.endswith(('.py', '.js', '.mjs', '.ts')):
+    if word.lower().endswith(('.py', '.js', '.mjs', '.ts')):
         return False
     return claude_could_write(path)
 
@@ -229,32 +235,33 @@ def command_rule_verdict(word, seg, trusted):
         return check_direct_script_segment(seg, 'javascript')
     if word == 'sed':
         return commands.is_sed_command_safe(seg)
-    if word == 'awk':
+    if word in ('awk', 'gawk', 'mawk', 'nawk'):
         return commands.is_awk_safe(seg)
     if word == 'claude':
         return commands.is_claude_safe(seg)
     if word == 'find':
         return is_find_trusted(seg, trusted)
     if word in ('source', '.'):
-        # Running a file's lines in this shell: one Claude could have written prompts.
+        # Runs a file's lines in this shell, so it is approved only for a real
+        # file Claude could not have written (a pipe or /dev/stdin prompts).
         args = shell_tokenize(seg)[1:]
-        return bool(args) and not claude_could_write(args[0])
+        return (bool(args) and os.path.isfile(args[0]) and not args[0].startswith(('/dev/', '/proc/'))
+                and not claude_could_write(args[0]))
     if word in commands.SUBCOMMAND_TOOLS:
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
-    # Windows finds a program whatever its case, so these launchers match any case.
-    if word.lower() in WRAPPERS:
-        return is_wrapped_command_trusted(word.lower(), seg, trusted)
-    if word.lower() == 'start':
+    if word in WRAPPERS:
+        return is_wrapped_command_trusted(word, seg, trusted)
+    if word == 'start':
         return commands.is_start_safe(seg)
-    if word.lower() == 'explorer':
+    if word == 'explorer':
         return commands.is_explorer_safe(seg)
-    if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
+    if word.removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
-    if word.lower() == 'taskkill':
+    if word == 'taskkill':
         return commands.is_taskkill_safe(seg)
-    if word.lower() in commands.HEADLESS_BROWSER_NAMES:
+    if word in commands.HEADLESS_BROWSER_NAMES:
         return commands.is_headless_browser_safe(seg)
     if word == 'wt':
         # Windows Terminal runs whatever command line follows it in a new tab,

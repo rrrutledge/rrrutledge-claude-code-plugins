@@ -908,12 +908,13 @@ class TestNameTrustNeedsTheRealProgram:
         trusted = get_trusted()
         for cmd in ('./.tmp/ls', '.tmp/git status', './ls -la', 'PATH=.tmp git status',
                     'FOO=1 PATH=.tmp:$PATH ls', 'env PATH=.tmp git status', 'export PATH=.tmp:/usr/bin',
-                    '~/Downloads/git status', 'source .tmp/x', '. ./x.sh'):
+                    '~/Downloads/git status', 'source .tmp/x', '. ./x.sh', 'export "PATH=.tmp:/usr/bin"',
+                    'source /dev/stdin', 'find .tmp -name evil -exec {} ;'):
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
     def test_bare_and_system_paths_still_approved(self):
         trusted = get_trusted()
-        for cmd in ('ls -la', 'git status', '/usr/bin/ls', 'FOO=1 ls'):
+        for cmd in ('ls -la', 'git status', '/usr/bin/ls', 'FOO=1 ls', 'git commit -m "fix PATH= handling"'):
             assert is_segment_trusted(cmd, trusted) is True, cmd
 
 

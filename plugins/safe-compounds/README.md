@@ -64,7 +64,7 @@ For each tool call the hook produces one of:
   CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
-  A wrapper command (`WRAPPERS` in `approve.py`) is judged by the command it launches; the comment in `is_wrapped_command_trusted` covers the `xargs` limit.
+  A wrapper command (`WRAPPERS` in `approve.py`) is judged by the command it launches; the docstring of `is_name_trusted_inner` covers the `xargs` limit.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.

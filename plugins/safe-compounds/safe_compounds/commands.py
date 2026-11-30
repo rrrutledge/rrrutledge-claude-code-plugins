@@ -689,13 +689,8 @@ def is_powershell_safe(seg):
 def is_awk_safe(seg):
     """awk's program is code. Approved when the only options are -F and -v and
     the program reads and prints: no system, | pipe, > write, or @ directive."""
-    args = shell_tokenize(seg)[1:]
-    for a in args:
-        if a.startswith('-') and not a.startswith(('-F', '-v')):
-            return False
-        if re.search(r'system|[|>@]', a):
-            return False
-    return True
+    return not any((a.startswith('-') and not a.startswith(('-F', '-v'))) or re.search(r'system|[|>@]', a)
+                   for a in shell_tokenize(seg)[1:])
 
 
 # claude's other flags and subcommands can load settings, hooks, MCP servers
