@@ -119,7 +119,7 @@ def is_stray_root_file(path):
 SENSITIVE_READ_DIRS = [
     '.ssh', '.aws', '.azure', '.gnupg', '.docker', '.kube',
     '.netrc', '.git-credentials', '.npmrc',
-    '.claude/ms-graph',
+    '.claude/ms-graph', '.claude/.credentials.json', '.config/gh', '.config/gcloud',
     'Documents/PowerShell', 'Documents/WindowsPowerShell',
 ]
 
@@ -133,7 +133,9 @@ def overlaps_sensitive_read_path(path):
     could name any folder."""
     if re.search(r'\{[^}]*[~/]', path):
         return True
-    parts = _canonical(_abs_against_cwd(re.sub(r'\{[^}]*\}', '*', path))).split('/')
+    while (flat := re.sub(r'\{[^{}]*\}', '*', path)) != path:  # innermost first, for nesting
+        path = flat
+    parts = _canonical(_abs_against_cwd(path)).split('/')
     home = os.path.expanduser('~')
     for rel in SENSITIVE_READ_DIRS:
         target = _canonical(os.path.join(home, *rel.split('/'))).split('/')

@@ -4,7 +4,7 @@ import pytest
 
 from safe_compounds import ai, writes
 from safe_compounds.approve import is_segment_trusted
-from safe_compounds.commands import is_output_redirection_safe, is_start_safe, is_unknown_command_safe
+from safe_compounds.commands import is_output_redirection_safe, is_start_safe
 from safe_compounds.enforce import enforce_bash
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 
@@ -113,7 +113,10 @@ def test_find_judges_what_it_runs(command, approved):
 
 @pytest.mark.parametrize('command', [
     'bash -c "rm -rf ~/Documents"', 'sh -c ls', 'bash', 'bash -lc ls', 'zsh -c ls', 'bash.exe -c ls',
-    'env bash -c ls', 'timeout 5 sh -c ls',
+    'env bash -c ls', 'timeout 5 sh -c ls', 'bash.EXE -c ls', 'source ./x', '. ./x',
+    'find.EXE . -exec cat {} ; -fprint /c/Windows/x',
+    'xargs -rIca cat', 'xargs -I at nice cat x',
+    'cp -r ~/.{x,{ssh,y}} .tmp/', 'cp ~/.claude/.credentials.json .tmp/', 'cp -r ~/.config/gh .tmp/',
 ])
 def test_shell_prompts_even_when_learned(command):
     assert is_segment_trusted(command, TRUSTED) is False
@@ -139,6 +142,8 @@ def test_case_prompts(command):
     'ls; popd; cp a b',
     'if true; then cd /etc; fi; cp a b',
     'ls; command cd /etc; cp a b',
+    '"cd" /etc\nls',
+    '\\cd /etc && ls',
 ])
 def test_cd_anywhere_before_more_commands_is_blocked(command):
     assert 'BLOCKED: "' in (enforce_bash(command) or '')
@@ -199,10 +204,10 @@ def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():
     assert is_output_redirection_safe('echo hi > /dev/null') is True
 
 
-@pytest.mark.parametrize('word', ['if', 'then', 'case', 'while', 'function', 'time'])
+@pytest.mark.parametrize('word', ['case', 'coproc', 'function'])
 def test_shell_keyword_is_never_asked_about_or_learned(word, monkeypatch):
     monkeypatch.setattr(ai, 'call_ai', lambda prompt: pytest.fail('AI asked about a keyword'))
-    assert is_unknown_command_safe(word, f'{word} rm -rf ~') is False
+    assert is_segment_trusted(f'{word} rm -rf ~', TRUSTED) is False
 
 
 @pytest.mark.parametrize('command', ['coproc rm -rf ~', 'function rm -rf ~', 'case x in x) rm -rf ~'])

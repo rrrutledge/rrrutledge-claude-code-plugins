@@ -91,7 +91,6 @@ Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) skip this folder rule 
 A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
 A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
 A wrapper, a command that runs another program named in its arguments, is judged by that program instead of its own name (§3).
-`source` runs its file unchecked.
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
@@ -153,15 +152,15 @@ Some commands are approved based on their *arguments*, not just their name:
   A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
   Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as do a `$` expansion and an `export` of a variable these tools read options from.
   These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
-- **Copy and archive sources** - a source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it (`cp -r ~`), or a glob that could match it (`~/.ss*`).
+- **Copy and archive sources** - a source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob that could match it.
 - **Wrappers** (`wrappers.py`) - `env`, `timeout`, `xargs`, `exec`, `command`, `nohup`, `nice`, `time`, and `find -exec` are judged by each command they run, found by stepping over the wrapper's own options, through any nesting.
   An option a wrapper doesn't list prompts, since it can hide where the command starts or move the folder it runs in.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a read-only command (`READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py`) is approved.
   A command given a variable through `env` prompts, as a variable set before a plain command is blocked.
   `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
-  A shell (`bash`, `sh`, ...) always prompts, even when learned, since it runs a script string or input the hook can't read.
+  A shell (`bash`, `sh`, ...) or `source` prompts, even when learned, since it runs a script string or input the hook can't read; one running a script file is BLOCKed in step 1.
   A `case` statement prompts, since its arms run commands on the same line.
-- **Paths with `..`** - the Write/Edit check and the redirect check resolve `..` first, so `.tmp/../x` is judged where it lands.
+- **Paths with `..`** - the Write/Edit check and the redirection-target check (`is_output_redirection_safe` in `commands.py`) resolve `..` first, so `.tmp/../x` is judged where it lands.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)

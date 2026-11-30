@@ -910,7 +910,7 @@ SHELL_RESERVED_WORDS = frozenset({
 
 def is_unknown_command_safe(command_name, full_segment):
     """Ask Haiku whether an unrecognized CLI tool is a safe dev tool; remember it."""
-    if not UNKNOWN_CMD_PATTERN.match(command_name) or command_name in SHELL_RESERVED_WORDS:
+    if not UNKNOWN_CMD_PATTERN.match(command_name):
         return False
     log_debug(f"Unknown command '{command_name}', asking AI")
     prompt = f"""Is the CLI tool "{command_name}" a safe, common development or productivity tool?

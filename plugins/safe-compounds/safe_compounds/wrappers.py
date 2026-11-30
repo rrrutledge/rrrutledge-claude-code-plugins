@@ -39,7 +39,8 @@ WRAPPERS = {
 FIND_RUNNERS = ('-exec', '-execdir', '-ok', '-okdir')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 
-# Shells run a script string or stdin the hook can't read, so any call prompts.
+# Shells run a script string or stdin the hook can't read, so any call prompts;
+# approve.py treats `source` and `.` the same.
 SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'})
 
 
@@ -84,8 +85,9 @@ def _unwrap(tokens, appended, env_set):
             span = _flag_span(token, ''.join(tokens[i + 1:i + 2]), value_flags, bare_flags)
             if span is None:
                 return False
-            if program == 'xargs' and token.startswith('-I'):
-                replace = token[2:] or ''.join(tokens[i + 1:i + 2])
+            # -I may come last in a bundle (-rI{}), its value attached or next.
+            if program == 'xargs' and not token.startswith('--') and 'I' in token:
+                replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
             i += span
         elif token == '-' or (program == 'env' and '=' in token):
             env_set = env_set or token != '-'
@@ -99,8 +101,9 @@ def _unwrap(tokens, appended, env_set):
     if i >= len(tokens):
         return []
     # xargs -I writes each input line wherever the replace string appears, so
-    # in the command word it lets the input choose the program.
-    if replace and replace in tokens[i]:
+    # in the command word, or in a wrapper's words hiding the command word one
+    # level down, it lets the input choose the program.
+    if replace and (replace in tokens[i] or _unwrap(tokens[i:], appended, env_set) is not None):
         return False
     return _resolve(tokens[i:], appended, env_set)
 

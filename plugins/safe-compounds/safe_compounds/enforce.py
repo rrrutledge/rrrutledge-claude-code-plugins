@@ -300,14 +300,16 @@ def detect_cd_compound(command):
         text = seg.strip().lstrip('({').strip()
         # A keyword or `command`/`builtin` in front still runs the cd.
         text = re.sub(r'^(?:(?:then|do|else|elif|if|while|until|time|!|command|builtin|exec)\s+)+', '', text)
-        if not re.match(r'(cd|pushd|popd)(\s|$)', text):
+        # The command word unquoted, as bash reads it: "cd" and \cd are cd too.
+        word, rest = (re.split(r'\s', text, maxsplit=1) + [''])[:2]
+        if shell_tokenize(word)[:1] not in (['cd'], ['pushd'], ['popd']):
             continue
         # A target read raw, so an unquoted C:\... keeps its backslashes. Any
         # option or extra word means the target can't be read, so it counts as
         # another folder.
-        m = re.fullmatch(r'\w+(?:\s+("([^"]+)"|\'([^\']+)\'|([^\s-]\S*)))?\s*', text)
+        m = re.fullmatch(r'\s*(?:("([^"]+)"|\'([^\']+)\'|([^\s-]\S*)))?\s*', rest)
         if not m:
-            return text.split(None, 1)[-1]
+            return rest.strip()
         target = m.group(2) or m.group(3) or m.group(4) or '~'
         # Equal both ways, so any spelling of the working directory (`.`, /c/...) passes.
         if not (path_under(target, cwd) and path_under(cwd, resolve_against_cwd(target), resolve_cwd=False)):

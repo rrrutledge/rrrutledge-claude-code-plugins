@@ -4,7 +4,7 @@ passes this check."""
 import re
 
 from . import archives, commands, wrappers
-from .cloud import cloud_tool_name
+from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
@@ -127,16 +127,18 @@ def is_segment_trusted(seg, trusted):
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
         return commands.check_subcommand_tool(cloud_tool, seg)
-    if word.lower() in wrappers.SHELLS:
+    # Any spelling Windows runs: case, and a .exe/.cmd/.bat suffix.
+    program = _program(word)
+    if program in wrappers.SHELLS or program in ('source', '.'):
         return False
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
             return False
-        if word.lower() != 'find':
+        if program != 'find':
             return True
     # find's own output actions write a file anywhere.
-    if word.lower() == 'find' and any(
+    if program == 'find' and any(
             t in ('-fprint', '-fprint0', '-fprintf', '-fls') for t in shell_tokenize(seg)):
         return False
 
