@@ -49,12 +49,6 @@ WRAPPERS = {
                '-P', '--max-procs', '-s', '--max-chars'}),
 }
 
-# Commands whose safety depends on their arguments. xargs appends arguments the
-# hook can't see, so an inner command it runs must be trusted by name alone.
-ARGUMENT_JUDGED = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell',
-                   'taskkill', 'find'}
-
-
 def is_wrapped_command_trusted(word, seg, trusted):
     """Judge the command a wrapper launches. A wrapper with no command left to
     run (`env` printing the environment, `command -v` looking a name up) is
@@ -114,13 +108,9 @@ def is_wrapped_command_trusted(word, seg, trusted):
     inner_seg = re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg)
     if enforce_bash(inner_seg) or not is_segment_trusted(inner_seg, trusted):
         return False
-    if word != 'xargs':
-        return True
-    inner_word = first_word(inner_seg)
-    return (inner_word in trusted and inner_word not in ARGUMENT_JUDGED
-            and inner_word not in WRAPPERS and inner_word not in commands.SUBCOMMAND_TOOLS
-            and inner_word not in commands.CWD_FILE_COMMAND_CONFIG
-            and inner_word.lower() not in commands.HEADLESS_BROWSER_NAMES)
+    # xargs appends arguments the hook can't see, so a command judged by its
+    # arguments could be judged on the wrong ones; only a name-trusted one runs.
+    return word != 'xargs' or command_rule_verdict(first_word(inner_seg), inner_seg, trusted) is None
 
 
 def is_segment_trusted(seg, trusted):
@@ -142,7 +132,19 @@ def is_segment_trusted(seg, trusted):
     seg = commands.strip_safe_redirections(seg)
 
     word = first_word(seg)
+    verdict = command_rule_verdict(word, seg, trusted)
+    if verdict is not None:
+        return verdict
+    if word in SHELL_STRUCTURE_ONLY or word in SHELL_BODY_KEYWORDS:
+        return check_shell_keyword(word, seg, trusted)
+    if word in trusted:
+        return True
+    return commands.is_unknown_command_safe(word, seg)
 
+
+def command_rule_verdict(word, seg, trusted):
+    """The verdict of the rule that judges this command by its arguments, or
+    None when no such rule covers it and its name alone decides."""
     if word.lower().endswith(('.cmd', '.bat')):
         # A batch file can hide what it runs behind & chains, %-expansion and
         # call, so it always goes to a manual prompt. A scratch one Claude
@@ -197,9 +199,4 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-
-    if word in SHELL_STRUCTURE_ONLY or word in SHELL_BODY_KEYWORDS:
-        return check_shell_keyword(word, seg, trusted)
-    if word in trusted:
-        return True
-    return commands.is_unknown_command_safe(word, seg)
+    return None

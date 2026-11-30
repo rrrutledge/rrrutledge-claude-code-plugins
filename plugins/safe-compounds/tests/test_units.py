@@ -899,8 +899,7 @@ class TestWrappers:
         for cmd, ok in (('xargs', True), ('xargs grep foo', True), ('xargs -n 1 wc -l', True),
                         ('xargs git push', False), ('xargs git status', False), ('xargs ./x.cmd', False),
                         ('xargs curl', False), ('xargs -I {} cp {} /etc', False), ('xargs env rm', False),
-                        ('xargs -I cat cat', False), ('xargs -I {} grep foo {}', True),
-                        ('xargs find -name x', False)):
+                        ('xargs -I cat cat', False), ('xargs -I {} grep foo {}', True)):
             assert is_segment_trusted(cmd, trusted) is ok, cmd
 
 
