@@ -581,17 +581,16 @@ def is_start_safe(seg):
 
 def is_explorer_safe(seg):
     """explorer opens its one argument with the default handler, as start does;
-    with no argument it opens a window, and /select,<path> highlights a file in
-    its folder without opening it. explorer splits its argument on commas, so
-    any other argument holding one prompts."""
+    with no argument it opens a window. /select,<path> is judged by its path,
+    since Git Bash can rewrite the switch so the path opens. explorer splits its
+    argument on commas, so a path holding one prompts."""
     args = shell_tokenize(seg)[1:]
     if not args:
         return True
     if len(args) != 1:
         return False
-    if args[0].lower().startswith('/select,'):
-        return True
-    return ',' not in args[0] and is_launch_target_safe(args[0])
+    target = args[0][len('/select,'):] if args[0].lower().startswith('/select,') else args[0]
+    return ',' not in target and is_launch_target_safe(target)
 
 
 def is_launch_target_safe(target):

@@ -24,7 +24,7 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        return first_word(rest) in trusted
+        return is_segment_trusted(rest, trusted)
     return False
 
 
@@ -33,8 +33,10 @@ def check_shell_keyword(word, seg, trusted):
 # can step over them to reach the command it launches; that inner command is
 # then judged as its own segment. Any other option - a bundle like -iS, a
 # shortened --split - prompts, since it may change which word is the command.
+# env's -C prompts too: it moves the working directory every path check
+# resolves against.
 WRAPPERS = {
-    'env': ({'-i', '--ignore-environment', '-0', '--null'}, {'-u', '--unset', '-C', '--chdir'}),
+    'env': ({'-i', '--ignore-environment', '-0', '--null'}, {'-u', '--unset'}),
     'exec': ({'-c', '-l'}, {'-a'}),
     'command': ({'-p'}, set()),
     'time': ({'-p'}, set()),
@@ -49,11 +51,11 @@ WRAPPERS = {
 # Commands whose safety depends on their arguments. xargs appends arguments the
 # hook can't see, so an inner command it runs must be trusted by name alone.
 ARGUMENT_JUDGED = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell',
-                   'taskkill'}
+                   'taskkill', 'find'}
 
 
 def is_wrapped_command_trusted(word, seg, trusted):
-    """Judge the command a wrapper launches instead of the wrapper. A wrapper
+    """Judge the command a wrapper launches. A wrapper
     with no command left to run (`env` printing the environment, `command -v`
     looking a name up) is trusted.
 
@@ -63,6 +65,7 @@ def is_wrapped_command_trusted(word, seg, trusted):
     from .enforce import enforce_bash
     flags, valued = WRAPPERS[word]
     words = seg.split()
+    replace = None
     i = 0
     while re.match(r'^(\w+=|\d*[<>])', words[i]):
         i += 1
@@ -78,6 +81,8 @@ def is_wrapped_command_trusted(word, seg, trusted):
             if w in flags:
                 i += 1
             elif w in valued:
+                if w == '-I' and i + 1 < len(words):
+                    replace = words[i + 1]
                 i += 2
             elif w.startswith('--') and w.split('=', 1)[0] in valued:
                 i += 1
@@ -89,11 +94,17 @@ def is_wrapped_command_trusted(word, seg, trusted):
             continue
         break
     if word == 'timeout':
+        if i < len(words) and not re.fullmatch(r'\d+(\.\d+)?[smhd]?', words[i]):
+            return False
         i += 1
     if any(c in w for w in words[:i] for c in '"\'\\$`'):
         return False
     if i >= len(words):
         return True
+    # xargs -I puts each input line wherever the replace string appears, so
+    # in the command word it lets input choose the program.
+    if replace and replace in words[i]:
+        return False
     inner_seg = re.sub(r'^\s*(?:\S+\s+){%d}' % i, '', seg)
     if enforce_bash(inner_seg) or not is_segment_trusted(inner_seg, trusted):
         return False

@@ -59,8 +59,8 @@ For each tool call the hook produces one of:
   `curl` to localhost / a configured domain / any GET, package-manager installs,
   CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
-  and `start`/`explorer` on viewable file types.
-  A wrapper command such as `env` or `timeout` (`WRAPPERS` in `approve.py`) is judged by the command it launches.
+  and `start`/`explorer` opening a viewable file, a folder, or a web URL.
+  A wrapper command (`WRAPPERS` in `approve.py`) is judged by the command it launches; the `ARGUMENT_JUDGED` comment there covers the `xargs` limit.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
@@ -165,7 +165,7 @@ tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> P
 Subcommand-shaped tools (git, gh, the package managers) share one
 `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py` -
 adding a new such tool is a table entry, not new code. Tools whose safety isn't
-subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
+subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 

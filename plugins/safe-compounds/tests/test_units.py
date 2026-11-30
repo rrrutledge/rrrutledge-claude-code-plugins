@@ -853,7 +853,8 @@ class TestExplorer:
     def test_explorer_judges_its_target(self):
         trusted = get_trusted()
         for cmd, ok in (('explorer', True), ('explorer .', True), ('explorer report.pdf', True),
-                        ('explorer /select,C:\\x\\evil.bat', True), ('explorer .tmp\\x.bat', False),
+                        ('explorer /select,C:\\x\\report.pdf', True), ('explorer /select,C:\\x\\evil.bat', False),
+                        ('explorer /select,a.txt,C:\\x\\evil.bat', False), ('explorer .tmp\\x.bat', False),
                         ('explorer evil.exe', False), ('explorer a.txt b.txt', False),
                         ('explorer evil.exe,report.pdf', False)):
             assert is_segment_trusted(cmd, trusted) is ok, cmd
@@ -868,7 +869,9 @@ class TestWrappers:
                     'env timeout 5 ./x.cmd', 'timeout 5 cmd //c del x', 'env wt',
                     "env -iS'git push --force origin main'", "env --split='git push --force origin main'",
                     'env -iC ls git push --force origin main', 'env --ch ls git push --force origin main',
-                    'timeout 60 find / -name x', 'env python -c "print(1)"', 'env "FOO=a b" ls'):
+                    'timeout 60 find / -name x', 'env python -c "print(1)"', 'env "FOO=a b" ls',
+                    'env -C /c/Users/x mv junk .bashrc', 'timeout /t 5', 'then git push --force origin main',
+                    'then timeout 5 ./x.cmd'):
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
     def test_wrapped_trusted_command_still_approved(self):
@@ -882,7 +885,9 @@ class TestWrappers:
         trusted = get_trusted()
         for cmd, ok in (('xargs', True), ('xargs grep foo', True), ('xargs -n 1 wc -l', True),
                         ('xargs git push', False), ('xargs git status', False), ('xargs ./x.cmd', False),
-                        ('xargs curl', False), ('xargs -I {} cp {} /etc', False), ('xargs env rm', False)):
+                        ('xargs curl', False), ('xargs -I {} cp {} /etc', False), ('xargs env rm', False),
+                        ('xargs -I cat cat', False), ('xargs -I {} grep foo {}', True),
+                        ('xargs find -name x', False)):
             assert is_segment_trusted(cmd, trusted) is ok, cmd
 
 
