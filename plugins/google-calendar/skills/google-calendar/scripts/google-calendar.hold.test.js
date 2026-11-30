@@ -7,8 +7,13 @@ const { holdRefusal } = require('./google-calendar');
 
 const hold = { summary: 'HOLD: call option', organizer: { self: true } };
 
-test('accepts a solo, one-off event the account organizes', () => {
+test('accepts a solo, one-off "HOLD:" event the account organizes', () => {
   assert.strictEqual(holdRefusal(hold), null);
+});
+
+test('refuses an event whose title does not start "HOLD:"', () => {
+  assert.strictEqual(holdRefusal({ ...hold, summary: 'Dentist' }), 'title does not start "HOLD:"');
+  assert.strictEqual(holdRefusal({ organizer: { self: true } }), 'title does not start "HOLD:"');
 });
 
 test('accepts an event whose only attendee is the account itself', () => {
@@ -17,7 +22,7 @@ test('accepts an event whose only attendee is the account itself', () => {
 
 test('refuses an event organized by someone else', () => {
   assert.strictEqual(holdRefusal({ ...hold, organizer: { email: 'a@example.com' } }), 'organized by someone else');
-  assert.strictEqual(holdRefusal({ summary: 'no organizer' }), 'organized by someone else');
+  assert.strictEqual(holdRefusal({ summary: 'HOLD: no organizer' }), 'organized by someone else');
 });
 
 test('refuses an event with a guest', () => {

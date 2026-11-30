@@ -16,8 +16,9 @@
 //                (Leaves Google Meet off. Times are local wall clock in --tz, default America/Chicago.
 //                Guests get the invite email with --send and are added silently without it.)
 // Delete a hold: node google-calendar.js --delete-hold --event=<id>
-//                (Deletes an event on the primary calendar that the signed-in account organizes, has no
-//                guests, and does not recur, notifying no one. Refuses any other event.)
+//                (Deletes a hold, notifying no one: an event on the primary calendar whose title starts
+//                "HOLD:", that the signed-in account organizes, with no guests and no recurrence. Refuses any
+//                other event.)
 //
 // Reusable from other scripts (require.main-guarded, so requiring this file does not run the CLI):
 //   const { listEvents, stripMeet, createEvent } = require('<google-calendar>/scripts/google-calendar.js');
@@ -129,6 +130,7 @@ async function createEvent({
 
 // Why an Event resource is not a hold, or null when it is one.
 function holdRefusal(ev) {
+  if (!ev.summary?.startsWith('HOLD:')) return 'title does not start "HOLD:"';
   if (!ev.organizer?.self) return 'organized by someone else';
   if ((ev.attendees || []).some(a => !a.self)) return 'has guests';
   if (ev.recurrence || ev.recurringEventId) return 'recurring';

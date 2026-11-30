@@ -1,6 +1,6 @@
 ---
 name: google-calendar
-description: Schedule or create a Zoom (or other non-Meet) meeting on Google Calendar with no Google Meet link, read a Google Calendar's events over a time range, remove the Meet link from an existing event, or delete a hold (a one-off event with no guests) via the Calendar API - no browser. Use when putting a meeting, call, or invite on Google Calendar (especially one with a Zoom or Teams link), when a script needs a Google Calendar's events, when a Meet link has to come off an event, or when a placeholder hold has to come off the calendar.
+description: Schedule or create a Zoom (or other non-Meet) meeting on Google Calendar with no Google Meet link, read a Google Calendar's events over a time range, remove the Meet link from an existing event, or delete a hold via the Calendar API - no browser. Use when putting a meeting, call, or invite on Google Calendar (especially one with a Zoom or Teams link), when a script needs a Google Calendar's events, when a Meet link has to come off an event, or when a placeholder hold has to come off the calendar.
 ---
 
 # Google Calendar - Creating Events Without Meet, Listing, Meet Removal, and Hold Deletion
@@ -10,14 +10,14 @@ description: Schedule or create a Zoom (or other non-Meet) meeting on Google Cal
 1. Create every meeting with `google-calendar.js --create` (Commands, below), with its Zoom (or other) link as `--join`.
 2. Pass `--send` once Russell says to send the invites; without it, guests are added with no email.
 3. To take a Meet link off an event that already has one, run `--strip-meet`.
+4. Title a placeholder hold `HOLD: <what it holds>`, the title `--delete-hold` accepts.
 
 Reschedule or otherwise edit an event with the claude.ai connector's `update_event`, leaving `addGoogleMeetUrl` out; it adds Meet when that flag is `true`.
 
 ## Deleting an event
 
-A hold is an event on the signed-in account's primary calendar that the account organizes, with no guests and no recurrence.
-Delete a hold with `google-calendar.js --delete-hold` (Commands, below).
-Delete any other event with the claude.ai connector's `delete_event`, which asks Russell to approve it.
+Delete an event with `google-calendar.js --delete-hold` (Commands, below).
+When it reports `not a hold` or cannot find the event, delete it with the claude.ai connector's `delete_event`, which asks Russell to approve it.
 
 ## The Calendar API script
 
@@ -52,8 +52,7 @@ Claude Code installs the script dependencies (`googleapis`, `google-auth-library
   The event id is the one `--create` prints, or the `id` the connector's `list_events` returns.
   For a recurring meeting, pick the scope: an occurrence id clears that one date, and its `recurringEventId` clears the series, except occurrences already edited on their own, which each need their own id.
 - **Delete a hold:** `node google-calendar.js --delete-hold --event=<id>`
-  It notifies no one, and Google Calendar keeps the deleted event in its Trash for 30 days.
-  A refusal names why the event is not a hold.
+  Google Calendar keeps the deleted event in its Trash for 30 days.
 - **Call it from another script:** `require('<google-calendar>/scripts/google-calendar.js').listEvents({ calendar, start, end })` resolves to the raw `Event` resources overlapping `[start, end)`, recurring events expanded to single instances and ordered by start time.
   Cancelled events are left out.
   `stripMeet({ calendar, event, send })` from the same module resolves to the patched `Event`, or `null` when the event had no conference.
