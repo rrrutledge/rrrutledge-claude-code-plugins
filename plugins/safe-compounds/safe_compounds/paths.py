@@ -330,9 +330,7 @@ def is_untracked_in_git_repo(filename):
     is False: only an uncommitted file inside a repo reads as scratch.
     """
     try:
-        path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
-        if not os.path.isabs(path):
-            path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+        path = _local_script_path(filename)
         if not os.path.isfile(path):
             return False
         result = subprocess.run(
@@ -345,19 +343,34 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
+def _local_script_path(filename):
+    """Map a script argument to a local path: ~, variables, /c/, and CWD-relative."""
+    path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
+    if not os.path.isabs(path):
+        path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+    return path
+
+
+def is_script_missing(filename):
+    """True only when `filename` names one local path with nothing at it.
+
+    A glob, brace pattern, or unexpanded `$` variable leaves the path unknown.
+    So does a POSIX root such as /tmp on Windows, a Git Bash mount this process
+    can't map."""
+    if os.name == 'nt' and convert_msys_path_to_windows(filename).startswith('/'):
+        return False
+    if any(c in os.path.expandvars(filename) for c in '$*?[{'):
+        return False
+    return not os.path.exists(_local_script_path(filename))
+
+
 def read_script_file(filename):
-    """Read a script file (handling /c/ <-> C:/ and CWD-relative paths)."""
-    original = filename
+    """Return a script file's text, or None when it can't be read."""
     try:
-        filename = convert_msys_path_to_windows(filename)
-        filename = os.path.expandvars(os.path.expanduser(filename))
-        if not os.path.isabs(filename):
-            cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-            filename = os.path.join(cwd, filename)
-        with open(filename, 'r', encoding='utf-8') as f:
+        with open(_local_script_path(filename), 'r', encoding='utf-8') as f:
             return f.read()
     except Exception as e:
-        log_debug(f"read_script_file failed for {original!r} -> {filename!r}: {type(e).__name__}: {e}")
+        log_debug(f"read_script_file failed for {filename!r}: {type(e).__name__}: {e}")
         return None
 
 
