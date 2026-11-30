@@ -1157,7 +1157,7 @@ class TestBatchFiles:
 
     def test_scratch_batch_file_blocks_with_python_instruction(self):
         for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd',
-                    '2>/dev/null .tmp/x.cmd', 'C:/Users/x/Dev/repo/.tmp/x.bat'):
+                    '2>/dev/null .tmp/x.cmd', '2> /dev/null .tmp/x.cmd','C:/Users/x/Dev/repo/.tmp/x.bat'):
             reason = enforce_bash(cmd) or ''
             assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
 

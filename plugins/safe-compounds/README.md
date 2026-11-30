@@ -61,7 +61,7 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
-  A batch file (`.cmd`/`.bat`) outside the scratch case under Enforcement prompts, since `&` chains, `%`-expansion and `call` hide what it runs.
+  A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`

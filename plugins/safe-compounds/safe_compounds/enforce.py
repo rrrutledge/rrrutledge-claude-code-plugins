@@ -21,8 +21,8 @@ import re
 from .commands import GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, is_within_claude_jobs_dir,
-    normalize_path_cross_platform, read_script_file, resolve_against_cwd,
+    PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
+    read_script_file, resolve_against_cwd,
 )
 from .scripts import extract_script_filename
 from .shell import (
@@ -206,13 +206,15 @@ def detect_own_batch_file(command):
     downloaded tool, a repo) and prompts like any other. A bare name is looked
     up on PATH, so it is never scratch."""
     for seg in split_segments(command):
-        tokens = [t for t in shell_tokenize(seg.strip()) if not re.match(r'^(\w+=|\d*[<>])', t)]
+        tokens = shell_tokenize(seg.strip())
+        while tokens and re.match(r'^(\w+=|\d*[<>])', tokens[0]):
+            tokens = tokens[2:] if re.fullmatch(r'\d*[<>]+&?', tokens[0]) else tokens[1:]
         if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
             continue
         path = tokens[0]
         if '/' not in path and '\\' not in path:
             continue
-        folder = os.path.dirname(os.path.normpath(convert_msys_path_to_windows(resolve_against_cwd(path))))
+        folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
         if os.path.basename(folder).lower() == '.tmp':
             return path
     return None
