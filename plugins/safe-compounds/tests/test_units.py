@@ -12,7 +12,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    has_unquoted_windows_drive_path, split_segments, strip_var_assignment,
+    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -128,6 +128,72 @@ class TestSplitSegments:
 
     def test_newline_inside_quotes_does_not_split(self):
         assert split_segments('echo "a\nb"') == ['echo "a\nb"']
+
+
+class TestRewriteForJudging:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("ls & shutdown /s", "ls ; shutdown /s"),
+        ("ls&shutdown /s", "ls;shutdown /s"),
+        ("node a.js & node b.js & wait", "node a.js ; node b.js ; wait"),
+        ("npm run dev &", "npm run dev ;"),
+        ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
+        ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
+        ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
+        ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
+        ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
+    ])
+    def test_background_ampersands_and_comments(self, cmd, rewritten):
+        assert rewrite_for_judging(cmd) == (rewritten, False)
+
+    @pytest.mark.parametrize("cmd", [
+        "ls missing 2>&1",
+        "ls >&2",
+        "cat <&0",
+        "ls &>/dev/null",
+        'curl "https://example.com/?a=1&b=2"',
+        "grep 'a & b' file.txt",
+        "grep a\\&b file.txt",
+        "git commit -m \"fix #12\"",
+        "echo a#b $# \\# '# x'",
+        "echo $'\\' #' && ls",
+        "echo ${HOME} && ls",
+    ])
+    def test_other_ampersands_and_hashes_are_kept(self, cmd):
+        assert rewrite_for_judging(cmd) == (cmd, False)
+
+    @pytest.mark.parametrize("cmd", [
+        "(ls -a)# it's\nshutdown /s",
+        "cat <(ls)# & shutdown /s",
+        "ls |# x\nwc",
+        "[[ a =~ (#) ]] || shutdown /s",
+        "[[ a =~ x|y ]] # note",
+        "(( 1 & 2 ))",
+        "git push origin ${x:-&ls} --force",
+        "echo ${x:- #} ; shutdown /s",
+        "echo \"${x:-\" #\"}\" ; shutdown /s",
+        "echo \"`echo \" #\"`\" ; shutdown /s",
+        "true || echo $[ #] ; shutdown /s",
+        "true || echo $\\\n{x:- #} ; shutdown /s",
+        "true || [\\\n[ y == #z ]] ; shutdown /s",
+        "echo $\\\n'\\'' & shutdown /s",
+        "echo \"${x:-'\"'}\" & shutdown /s",
+        "BASH_CMDS=([ #]=1); shutdown /s",
+        "a[ #]=1; shutdown /s",
+        "echo $$ & shutdown /s",
+    ])
+    def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
+        assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestAnsiQuoting:
+    @pytest.mark.parametrize("cmd, segments", [
+        ("echo $'\\'' ; ls", ["echo $'\\'' ", " ls"]),
+        ("echo $$'\\' ; ls", ["echo $$'\\' ", " ls"]),
+        ("echo \\$'\\' ; ls", ["echo \\$'\\' ", " ls"]),
+        ("echo $\\\n'\\'' ; ls", ["echo $\\\n'\\'' ", " ls"]),
+    ])
+    def test_escaped_quote_closes_only_where_bash_closes_it(self, cmd, segments):
+        assert split_segments(cmd) == segments
 
 
 class TestFirstWord:
@@ -827,6 +893,14 @@ class TestMcp:
     def test_leading_read_with_trailing_destructive_prompts(self):
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
+
+    def test_known_readonly_tool_allowed(self):
+        set_config()
+        assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
+
+    def test_same_operation_on_another_server_prompts(self):
+        set_config()
+        assert classify_mcp_tool("mcp__s__suggest_time") is False
 
     def test_blanket_tool_configured(self):
         set_config(mcp_blanket_tools=["mcp__s__frobnicate_thing"])

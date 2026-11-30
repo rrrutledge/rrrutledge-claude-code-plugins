@@ -7,7 +7,7 @@ written down in advance:
   conversation's newest message that isn't Russell's and isn't a chaser, no reply from Russell since, not
   already acked, not screen-flagged, not a self-email), with the deterministic vetoes that sit on top of
   triage's `sender` and `chaser` calls;
-- the business-hours clock;
+- the business-hours clock, which skips weekends and the days `us_holidays` returns;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
@@ -32,7 +32,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
@@ -41,10 +41,10 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
+import pending  # noqa: E402
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 DUE_FILE = "ack-due.json"
-VERDICTS_FILE = "judged-verdicts.json"
 ACK_THRESHOLD_HOURS = 48
 # A message from Russell this long after a ledger entry is a real reply, not the ack itself.
 SUPERSEDE_GRACE = timedelta(minutes=5)
@@ -62,8 +62,37 @@ _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messagi
 
 # ---------------------------------------------------------------------------- the clock
 
+def us_holidays(year):
+    """The days around `year`'s US holidays when nobody is expected to answer email: the holidays most US
+    offices close for, plus the whole week of Christmas and the whole week after it, which holds New Year's
+    Day of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is observed the Friday
+    before and one on a Sunday the Monday after."""
+    def nth(month, weekday, n):
+        first = date(year, month, 1)
+        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
+
+    def observed(month, day):
+        actual = date(year, month, day)
+        return actual + timedelta(days={5: -1, 6: 1}.get(actual.weekday(), 0))
+
+    may_31 = date(year, 5, 31)
+    thanksgiving = nth(11, 3, 4)
+    christmas = date(year, 12, 25)
+    christmas_monday = christmas - timedelta(days=christmas.weekday())
+    return {
+        observed(1, 1),                            # New Year's Day
+        may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
+        observed(7, 4),                            # Independence Day
+        nth(9, 0, 1),                              # Labor Day
+        thanksgiving,
+        thanksgiving + timedelta(days=1),
+        *(christmas_monday + timedelta(days=n) for n in range(14)),  # the weeks of Christmas and New Year's
+    }
+
+
 def business_hours_between(start, end):
-    """Hours between two moments counting weekdays only, in the machine's local time zone."""
+    """Hours between two moments counting business days only (weekdays outside `us_holidays`), in the
+    machine's local time zone."""
     if not start or not end or end <= start:
         return 0.0
     cur = start.astimezone().replace(tzinfo=None)
@@ -71,7 +100,7 @@ def business_hours_between(start, end):
     total = 0.0
     while cur < stop:
         seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if cur.weekday() < 5:
+        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year - 1) | us_holidays(cur.year):
             total += (seg_end - cur).total_seconds() / 3600
         cur = seg_end
     return total
@@ -252,15 +281,20 @@ def _public_item(item):
     return {k: v for k, v in item.items() if k not in ("_correspondent",)}
 
 
-def _apply_verdict(item, triage, screen):
-    """Stamp the poller's cached triage and screen verdicts onto an enumerated item, the fields `veto`
-    reads. Returns False when either verdict is missing, so an unjudged item is never acked."""
-    if not triage or not screen:
+def apply_held_verdict(runtime_dir, item):
+    """Stamp the verdicts the poller stored on an enumerated item's pending entry onto it, the fields
+    `veto` and `wait_clock` read. Returns False when the item has no pending entry, so an unjudged item
+    is never acked.
+
+    Every item the sweep can ack is on the pending list: the poller puts each judged needs-you item there
+    and removes it once a worker takes it. The entry keeps its verdicts for as long as the item waits, so
+    an item held for days still carries the triage that judged it."""
+    entry = pending.get(runtime_dir, item["_source"], item["_id"])
+    if not entry:
         return False
-    item["_bucket"], item["_sender"] = triage.get("bucket"), triage.get("sender")
-    item["_chaser"] = bool(triage.get("chaser"))
-    if screen.get("flagged"):
-        item["_screen"] = {"flagged": True}
+    for k in ("_bucket", "_sender", "_chaser", "_screen"):
+        if k in entry:
+            item[k] = entry[k]
     return True
 
 
@@ -339,13 +373,12 @@ def sweep(waiting, providers_by_name, runtime_dir, active_correspondents, now=No
 
 def daily_sweep(review, now=None, dry_run=False):
     """The once-a-day sweep the digest launcher runs before it starts the review: every in-scope source's
-    live listing, minus what the poller already dispatched, judged by the verdicts the poller cached for
-    each held item. Returns the due list, or [] (written as empty) when the open-worker scan fails, since
+    live listing, minus what the poller already dispatched, judged by the verdicts on each held item's
+    pending entry. Returns the due list, or [] (written as empty) when the open-worker scan fails, since
     that scan is what proves no real reply is already in progress."""
     opened = review.open_correspondents()
     if opened is None:
         return sweep([], review.providers, review.runtime_dir, set(), now=now, dry_run=dry_run)
-    verdicts = _read_json(os.path.join(review.runtime_dir, VERDICTS_FILE), {})
     waiting = []
     for name, p in review.providers.items():
         if name not in SOURCES:
@@ -357,9 +390,7 @@ def daily_sweep(review, now=None, dry_run=False):
             print(f"ack sweep: could not list {name} - {e}")
             continue
         for it in listing:
-            entry = verdicts.get(it["_id"]) or {}
-            if it["_id"] not in seen and _apply_verdict(it, (entry.get("triage") or {}).get("verdict"),
-                                                        (entry.get("screen") or {}).get("verdict")):
+            if it["_id"] not in seen and apply_held_verdict(review.runtime_dir, it):
                 waiting.append(it)
     return sweep(waiting, review.providers, review.runtime_dir, opened, now=now, dry_run=dry_run)
 
@@ -443,12 +474,6 @@ def ledger_set(runtime_dir, key, entry):
         raise ProviderError(f"ledger write failed for {key}: {res.stderr.strip()[:300]}", kind="config")
 
 
-def _load_verdict(runtime_dir, item_id):
-    """The cached triage and screen verdicts for an item id (whatever their age), or (None, None)."""
-    entry = _read_json(os.path.join(runtime_dir, VERDICTS_FILE), {}).get(item_id) or {}
-    return (entry.get("triage") or {}).get("verdict"), (entry.get("screen") or {}).get("verdict")
-
-
 class Review:
     """The review session's deterministic side: one live listing per source, re-checks against it, and
     the per-source sends."""
@@ -506,8 +531,8 @@ class Review:
             for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
                 if k in prior:
                     current[k] = prior[k]
-        elif not _apply_verdict(current, *_load_verdict(self.runtime_dir, current["_id"])):
-            return None, "a newer message hasn't been judged yet", None
+        elif not apply_held_verdict(self.runtime_dir, current):
+            return None, "a newer message isn't on the pending list (not judged yet, or held out this cycle)", None
         reason = veto(p, current)
         if reason:
             return None, reason, None

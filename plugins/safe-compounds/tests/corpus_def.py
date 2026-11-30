@@ -22,6 +22,20 @@ CASES = [
     {"id": "trusted_grep_devnull", "tool": "Bash", "command": "grep -r foo . 2>/dev/null", "expect": "ALLOW"},
     {"id": "trusted_compound", "tool": "Bash", "command": "cd plugins && grep -r x . 2>/dev/null", "expect": "BLOCK"},
 
+    # --- background `&` and comments ----------------------------------------
+    {"id": "background_all_trusted", "tool": "Bash", "command": "ls & wc -l x & wait", "expect": "ALLOW"},
+    {"id": "background_then_disown", "tool": "Bash", "command": "ls & disown", "expect": "ALLOW"},
+    {"id": "background_then_untrusted", "tool": "Bash", "command": "ls & shutdown /s", "expect": "PROMPT"},
+    {"id": "comment_quote_then_untrusted", "tool": "Bash", "command": "ls # it's fine\nshutdown /s", "expect": "PROMPT"},
+    {"id": "background_comment_quote_then_force_push", "tool": "Bash", "command": "git push & # it's\ngit push --force", "expect": "BLOCK"},
+    {"id": "comment_only", "tool": "Bash", "command": "# nothing to run", "expect": "ALLOW"},
+    {"id": "comment_after_paren_then_untrusted", "tool": "Bash", "command": "(ls -a)# it's\nshutdown /s", "expect": "PROMPT"},
+    {"id": "ansi_quote_then_untrusted", "tool": "Bash", "command": "echo $'\\'' & shutdown /s", "expect": "PROMPT"},
+    {"id": "ansi_quote_after_continuation_then_untrusted", "tool": "Bash", "command": "echo $\\\n'\\'' ; shutdown /s ; echo \\'", "expect": "PROMPT"},
+    {"id": "hash_in_test_pattern_then_untrusted", "tool": "Bash", "command": "[[ a =~ (#) ]] || shutdown /s", "expect": "PROMPT"},
+    {"id": "hash_in_glob_bracket_then_untrusted", "tool": "Bash", "command": "ls a[ #]b ; shutdown /s", "expect": "PROMPT"},
+    {"id": "hash_in_array_subscript_then_untrusted", "tool": "Bash", "command": "BASH_CMDS=([ #]=1); shutdown /s", "expect": "BLOCK"},
+
     # --- git allowlist (deny-by-default) ------------------------------------
     {"id": "git_status", "tool": "Bash", "command": "git status", "expect": "ALLOW"},
     {"id": "git_log", "tool": "Bash", "command": "git log --oneline -5", "expect": "ALLOW"},
