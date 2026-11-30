@@ -17,8 +17,8 @@ Read the shared brain → situational-check → DO the action → contact the pe
 **You and Russell are one unit working this item - reason about "us," not "you" vs. "him."**
 The question at every step is never split into "my part" and "his part" as if handing off between two parties; it's one shared question: is there something for *us* to do?
 Work-for-us lives in exactly two places: an **incoming triage source** (an unread email, an unread Slack/Teams message, a card not yet promoted to a worker session) or an **open worker session** already in progress.
-It never lives parked in a Trello card - a card's only three legitimate jobs are tracking that a *third party* owes the next move (see "Waiting on someone else" in step 6), backing up a paused session's resume (see "Blocked on another in-flight session's work" in step 6), or holding a source's incoming items back purely for lack of open-session capacity (job-search outreach cards, which would already be live sessions if the drainer could run enough of them at once).
-Carry this framing through step 3 (you do the work, not just describe it) and the close-out at the end of step 6: the session stays open until your part and Russell's part are both actually finished, not just tracked somewhere.
+It never lives parked in a Trello card, apart from work phone mode parked (`/session-mgr:phone-mode`) - otherwise a card's only three legitimate jobs are tracking that a *third party* owes the next move (see "Waiting on someone else" in step 6), backing up a paused session's resume (see "Blocked on another in-flight session's work" in step 6), or holding a source's incoming items back purely for lack of open-session capacity (job-search outreach cards, which would already be live sessions if the drainer could run enough of them at once).
+Carry this framing through step 3 (you do the work, not just describe it) and the close-out at the end of step 6: the session stays open until your part and Russell's part are both actually finished, not just tracked somewhere (after a phone-mode park, `/session-mgr:phone-mode` decides whether the session stays open).
 
 ## Sending
 This section is the drainer's one statement of when anything goes out; every other drainer file points here.
@@ -30,6 +30,7 @@ A drainer session sends only in these scoped forms:
   Silence, or a generic go-ahead earlier in the conversation, doesn't count.
 - **A Slack reaction that passes send-confidence's auto-send test**, which `slack_reaction.py` adds itself (`providers/slack-provider.md`, REACTION-PROPOSAL).
 - **The acknowledgements Russell approves as a batch** in the ack review (`engine/ack-review.md`).
+- **A timer site's final submit**, on Russell's live go-ahead against its saved batch (`engine/browser-gate.md`, "A site that times out").
 
 Apart from the Slack reaction above, default, silence, and any autonomous drain (no live Russell present, e.g. an `auto-handle` item) mean draft-only, since there's no one there to give the go-ahead.
 Dispatching work to another session (step 3) moves *where* it runs, never *whether* it waits for Russell.
@@ -188,8 +189,11 @@ Settle with that session before any other work, by the rule in `duplicate-sessio
 When a message wakes this session after it sat waiting, first run `date` and re-read the item's source as it stands now: for a card, its list, its Start, and its newest comments.
 What you last presented is as old as that wait, so a date you called upcoming may have passed and another session may have finished the work.
 Then do what the waking message asks.
-When it asks nothing beyond the item, and another session has since archived the card or moved it to a terminal list, close per "Close silently".
+When it asks nothing beyond the item, leaves Russell no step of his own (below), and another session has since archived the card or moved it to a terminal list, close per "Close silently".
 When the event a card prepared for has passed, end it per the trello provider's DUE-CARD.
+**A launched session's report with a `Russell still to do:` line hands that step to your session.**
+Present each one to him in a visible message, set up per §3's "An ask only his own hands can finish".
+It is open work on this item: hold the CLEAR and stay open until he confirms it.
 
 ## 2b. Resolve a pointer - open the real content yourself
 If this item is a **pointer** (a stub linking to content that lives elsewhere - a newsletter "view in browser" link, a hosted PDF, a "X just messaged you" notification, a portal notice with no link; `triage.md` defines the kinds), open and read that underlying content yourself before doing anything else.
@@ -227,24 +231,25 @@ What still must not slip: anything this session doesn't finish before ending nee
 Once you've cleared under this section, step 6 is a no-op for this item - nothing left to clear there, just present the result once the work and any draft are done.
 
 ## Close silently
-Every item you resolve without surfacing it to Russell closes this way: a pointer re-triaged to fyi or junk (§2b), a content re-triage to fyi (§2c), a situational no-op close (nothing to do right now), standing down for a live peer already on the same work when your source cleared at capture (§2), an item already over at its source when you wake from a wait (§2), completed work that left nothing for Russell (§6a), and an `auto-handle` item (`engine/auto-handle.md`).
+Every item you resolve without surfacing it to Russell closes this way: a pointer re-triaged to fyi or junk (§2b), a content re-triage to fyi (§2c), a situational no-op close (nothing to do right now), standing down for a live peer already on the same work when your source cleared at capture (§2), an item already over at its source when you wake from a wait (§2), a phone-mode park that closes the session, completed work that left nothing for Russell (§6a), and an `auto-handle` item (`engine/auto-handle.md`).
 A silently-resolved session left open is just noise, so close it at once:
 
-1. **CLEAR the source item** per your provider's CLEAR op, unless §2d or step 6 already cleared it (a §6a close always comes after step 6's CLEAR), the path that sent you here leaves it for the daily digest (a resolved pointer does), or the item is a Trello card that already sits on a terminal list or is archived.
+1. **CLEAR the source item** per your provider's CLEAR op, unless §2d or step 6 already cleared it (a §6a close always comes after step 6's CLEAR), the path that sent you here leaves it for the daily digest (a resolved pointer does), a phone-mode park already settled its CLEAR, or the item is a Trello card that already sits on a terminal list or is archived.
 2. **When the path queues a digest entry, re-tag first.**
    Edit `items/<id>.json` (Edit tool) and set `triage` to the value the path names, so the digest files it correctly: the bucket you re-triaged to for §2b and §2c, `"auto-handle"` for §6a.
    An `auto-handle` entry also carries its `disposition` and `dispositionReason`, per `engine/auto-handle.md` step 4.
 3. **Queue the digest entry:**
    `node <skill>/scripts/seen-state.js queue-add <runtime_dir> <source> <id> <path to items/<id>.json>`
    (`<runtime_dir>` is the parent of the `items/` folder).
-   A situational no-op close, a stand-down, and an item already over at its source when you wake from a wait queue nothing: there is nothing for the digest to report.
+   A situational no-op close, a stand-down, an item already over at its source when you wake from a wait, and a phone-mode park queue nothing: there is nothing for the digest to report.
 4. **Close your browser tabs** if you opened any, now, with browser-chauffeur's `chauffeur.py --close-owned`: a silent close leaves no human step for them to wait on.
 5. **Close the session** with `python <skill>/scripts/close-session.py`.
    Never raw-`taskkill` your own session instead: a force-killed session dies before its SessionEnd event can fire, and a background session's service just respawns it under a new PID.
 
-## 2e. A browser gate only Russell can clear: report HELP_NEEDED, not a silent stall
+## 2e. A browser gate only Russell can clear
 If any browser-chauffeur work this session drives - resolving a pointer (§2b), doing the item's work (step 3), staging a draft (step 4), or a provider's browser-driven CLEAR - hits a gate only Russell can clear (login, CAPTCHA, MFA-to-phone, an in-page action needing a human), do NOT follow browser-chauffeur's live `AskUserQuestion` step or wait on a subagent's `HELP_NEEDED`: a drainer worker runs unattended, so nobody would answer and the item would stall.
-Instead park the gate and keep this session open, per **`engine/browser-gate.md`**.
+Instead follow **`engine/browser-gate.md`**, which says where the gate waits, phone mode included.
+A page staged for his final press that expires before he reaches it, and an item whose record carries a `Timer site:` line, follow that file's **A site that times out**.
 
 ## 3. Do the action (you do the work WITH the user)
 
@@ -306,7 +311,7 @@ You open it.
 Filing its ticket?
 You file it.
 Completing a form?
-You fill it out, and Russell presses Submit.
+You fill it out, and Submit waits for Russell.
 Writing the code it calls for?
 You write it.
 **The user guides if needed, but you drive the keyboard.**
@@ -331,7 +336,7 @@ A draft carrying an attachment or inline image also sends each file to Russell i
 Send only as "Sending" above allows.
 
 **The reply reports the sender's ask done, in the past tense.**
-It describes what step 3 finished - the form filled, the link or fact supplied, the invites accepted - and Russell presses any staged final button before he sends it.
+It describes what step 3 finished - the form filled, the link or fact supplied, the invites accepted - and any staged final button is pressed, per "Sending" above, before he sends it.
 Before staging, confirm every ask the draft mentions is one step 3 finished; for any that isn't, return to step 3, do it, and rewrite the draft.
 When the ask depends on an input the sender or a system still owes (an invite not yet sent, a document still coming), tell Russell what it's waiting on and hold the reply until it can report the ask done.
 
@@ -396,7 +401,8 @@ Decide by who's holding the conversation:
 The test: **if my next step cannot start until a session I launched or a named peer finishes, I hand that session the resume command and close paused now.**
 Distinct from both "waiting on Russell in this session" (stay open, §6's closing rules) and "waiting on a third party" (tracker card, above): here the block is a **specific, identifiable session** doing work this item depends on - a peer session Russell redirected you to let finish first (find it with `ListAgents`), or a fresh session you spawn for that work.
 A Russell-only step that happens *inside* that session belongs to that session's wait: this session still closes paused, and the resume brings it back for the reply reporting the work done.
-Sitting open then wastes Russell's attention as he cycles through his sessions and holds one of the drainer's limited worker slots for nothing.
+A step the report hands back on a `Russell still to do:` line is yours from the wake (§2).
+Sitting open while the other session works wastes Russell's attention as he cycles through his sessions and holds one of the drainer's limited worker slots for nothing.
 Instead, hand that other session the instruction to resume you when its work is genuinely done, and close now
 - the **resume-on-completion** pattern in `session-mgr` (`skills/resume-sessions/resume-on-completion.md`), then close via `close-session.py --pause`, which stops the session instead of removing it so the resume finds its worktree.
   **Leave the card un-cleared**, its Start untouched or moved to the check-back date per `resume-on-completion.md` step 3 (`providers/trello-provider.md`, CAPTURE and DUE-CARD outcome 4): the work isn't done, and the resumed session is what CLEARs it once it finishes.
@@ -408,11 +414,13 @@ Instead, hand that other session the instruction to resume you when its work is 
 If the next step is something only Russell can produce - content only he has the judgment or standing to write, a decision only he can make - filing a card for it and moving on leaves it unfinished; see step 3, "you drive the keyboard."
 Stay in the session and make progress on it with him instead: draft an outline, ask him for the missing content live, start the piece you can start without him.
 Don't create a card for this kind of work unless he's told you, in this session, that he wants to pick it up later rather than now - and even then, per the next section, that doesn't clear you to close the session.
+Phone mode is his standing instruction to card what it parks, per `/session-mgr:phone-mode`.
 
 **A Trello card you create mid-session gets a future Start date - never today.**
 The poller holds no seen-state entry for a card it never dispatched, so a freshly-created card that's startable now (Start now-or-earlier, or no Start) is eligible for its own worker on the next feed cycle and dispatch pass - a second worker launched onto work this session is already doing.
 Set the card's Start out to when the work should genuinely next surface (the real follow-up date if you know it, otherwise tomorrow or later); it then stays out of the queue until this session has set that date for real or closed, and the poller picks it up on its own terms once the date arrives.
 This is the created card's correct starting date, not a claim bump on a card the poller already owns, which the trello provider's CAPTURE rules out.
+A phone-mode park is the one same-day case: its script sets a Start an hour out, which holds the card the same way.
 
 **Before presenting, check whether there's anything left TO present** - see §6a.
 If there genuinely isn't, self-close there instead of continuing below.
@@ -455,6 +463,7 @@ When they've told you their part is done and you've finished any follow-up, clos
 If a tab you opened was never something the user needed to see - its content is already mirrored where they work (a Slack draft that shows in their own Slack) - close it as soon as that's clear rather than waiting.
 
 **Close your own session too, once truly finished - don't wait to be asked.**
+After a phone-mode park, `/session-mgr:phone-mode` alone decides whether this session closes.
 Apply the same "truly finished" bar to this session, not just to browser tabs opened along the way - and the bar is about what's still *live*, not about whether the eventual outcome has happened yet.
 The session and the source item are two different places to hold state, and they serve different jobs: the source item's own mechanism (a Trello Start date, a resurfaced email) is what brings the item back around on its own schedule, but **the open session is where the two of you hold your shared unfinished work on this item right now**, per the framing at the top of this file.
 Closing it early throws that away and substitutes nothing until whatever Start date you set eventually fires - far too late for something Russell meant to do today, like sending a draft you staged.

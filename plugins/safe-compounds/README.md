@@ -53,7 +53,7 @@ For each tool call the hook produces one of:
 
 ## What it does
 
-- **Bash** - splits a compound command (`a && b | c`) into segments and approves
+- **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
@@ -72,8 +72,11 @@ For each tool call the hook produces one of:
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
   into `.tmp/`.
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
-  verbs (`delete`, `purge`, …). Whole servers can be blanket-approved via config,
-  and individual tools (by full name) can be blanket-approved too.
+  verbs (`delete`, `purge`, …).
+  Known read-only tools whose names carry no verb from the lists in `mcp.py` are
+  built in and approved by full name.
+  Whole servers can be blanket-approved via config, and individual tools (by full
+  name) can be blanket-approved too.
 
 ## Configuration
 

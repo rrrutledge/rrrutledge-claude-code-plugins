@@ -15,6 +15,10 @@
 //                 --folder, searches the whole mailbox; --folder=sent scopes to Sent Items -
 //                 the send-confidence familiarity count reads a recipient's prior-sent count
 //                 this way, e.g. --search="to:name@example.com" --folder=sent.)
+// Recent:        node mail.js --recent [--minutes=15]
+//                (every message that arrived in the last N minutes, in any folder but Sent Items, newest first, each
+//                 with its folder and a [CODE?] tag when the subject reads like a sign-in
+//                 code; the arrivals lookup for an emailed sign-in code.)
 // Sent since:    node mail.js --sent-since=<YYYY-MM-DD> [--json]
 //                (every Sent Items message sent on or after that day, oldest first: id, conversationId,
 //                 To and Cc addresses, send time, and the plain-text body; read-only - the
@@ -396,6 +400,40 @@ async function getAttachments(client) {
     console.log(`Saved: ${outPath} (${a.contentType || 'unknown type'}, ${a.size} bytes)`);
   }
   return saved;
+}
+
+// Subject words that mark a message as carrying a sign-in code. The match only tags a line; every arrival
+// in the window is printed, since a site can phrase its code mail any way. The match reads the subject alone,
+// because ordinary mail (a failed CI pipeline, an ad) mentions "code" in its body often enough that a body match would tag most arrivals.
+// The words name the code itself rather than the sign-in, since a sign-in alert ("New sign-in to your account") carries no code.
+const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|\botp\b/i;
+
+// Graph $search ranks by relevance and can't be ordered, so this uses $filter, which can; the ordered
+// property leads the filter, as Graph requires.
+async function recent(client) {
+  const minutes = Math.max(parseInt(args.minutes, 10) || 15, 1);
+  const since = new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
+  const sent = (await client.api('/me/mailFolders/sentitems').select('id').get()).id;
+  const data = await client.api('/me/messages')
+    .filter(`receivedDateTime ge ${since} and isDraft eq false and parentFolderId ne '${sent}'`)
+    .orderby('receivedDateTime desc')
+    .top(50)
+    .select('id,subject,from,receivedDateTime,parentFolderId')
+    .get();
+  const msgs = data.value || [];
+  if (!msgs.length) { console.log(`Nothing arrived in the last ${minutes} minutes, in any folder.`); return; }
+  const capped = data['@odata.nextLink'] ? ' (the newest 50; more arrived)' : '';
+  console.log(`${msgs.length} message(s) from the last ${minutes} minutes${capped}, any folder, newest first:`);
+  const folderIds = [...new Set(msgs.map(m => m.parentFolderId))];
+  const folders = new Map(await Promise.all(folderIds.map(id => client.api(`/me/mailFolders/${id}`)
+    .select('displayName').get().then(f => [id, f.displayName], () => [id, '?']))));
+  for (const m of msgs) {
+    const at = new Date(m.receivedDateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
+    const tag = CODE_WORDS.test(m.subject || '') ? '[CODE?] ' : '';
+    console.log(`\n--- ${at}  |  ${tag}${m.subject || '(no subject)'}  [${folders.get(m.parentFolderId)}]`);
+    console.log(`    from: ${addr(m.from)}`);
+    console.log(`    id:   ${m.id}`);
+  }
 }
 
 // Well-known folder ids --folder accepts (only the ones a caller has needed so far).
@@ -787,6 +825,7 @@ if (require.main === module) {
     if (args['list-junk']) return listJunk(client);
     if (args['list-drafts']) return listDrafts(client);
     if (args.search) return search(client);
+    if (args.recent) return recent(client);
     if (args['sent-since']) return sentSince(client);
     if (args.show) return show(client);
     if (args.auth) return auth(client);
@@ -804,6 +843,6 @@ if (require.main === module) {
     if (args['create-rule']) return createRule(client);
     if (args['append-rule']) return appendRule(client);
     if (args['delete-rule']) return deleteRule(client);
-    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --show, --auth, --thread, --reply, --draft-new, --send-self, --send-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
+    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --recent, --show, --auth, --thread, --reply, --draft-new, --send-self, --send-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
   })().catch(e => { console.error('Error:', e.message); process.exit(1); });
 }

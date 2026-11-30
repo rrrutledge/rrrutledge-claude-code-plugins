@@ -19,6 +19,7 @@ SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 
 import ack_sweep  # noqa: E402
+import pending  # noqa: E402
 from provider_base import ProviderBase, load_seen, load_ack_ledger, received_dt  # noqa: E402
 
 failures = []
@@ -52,6 +53,28 @@ check("a Saturday-to-Sunday span counts nothing",
 check("Wednesday 9am to Friday 9am is 48",
       round(ack_sweep.business_hours_between(local(2026, 10, 14, 9), FRI_9), 3), 48.0)
 check("an end before the start is zero", ack_sweep.business_hours_between(FRI_9, FRI_9 - timedelta(hours=1)), 0.0)
+
+# Thanksgiving 2026 is Thursday Nov 26.
+TUE_11PM = local(2026, 11, 24, 23)
+check("a message from Tuesday 11pm before Thanksgiving reaches 48 business hours only the next Monday 11pm "
+      "(Thursday and Friday don't count)",
+      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 30, 23)), 3), 48.0)
+check("on the Saturday after Thanksgiving the Tuesday 11pm message has waited 25 business hours",
+      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 28, 17)), 3), 25.0)
+check("2026's holidays, with Independence Day observed on Friday Jul 3 and two weeks off from Monday Dec 21",
+      sorted(d.isoformat() for d in ack_sweep.us_holidays(2026)),
+      ["2026-01-01", "2026-05-25", "2026-07-03", "2026-09-07", "2026-11-26", "2026-11-27"]
+      + [f"2026-12-{d}" for d in range(21, 32)] + ["2027-01-01", "2027-01-02", "2027-01-03"])
+check("Friday Jul 3, 2026 (Independence Day observed) doesn't count",
+      round(ack_sweep.business_hours_between(local(2026, 7, 2, 9), local(2026, 7, 6, 9)), 3), 24.0)
+check("a Sunday holiday is observed the Monday after (Jul 5, 2027)",
+      ack_sweep.business_hours_between(local(2027, 7, 5, 0), local(2027, 7, 6, 0)), 0.0)
+check("the clock runs on both sides of the weeks of Christmas and New Year's, Dec 21, 2026 through Jan 3, 2027",
+      round(ack_sweep.business_hours_between(local(2026, 12, 18, 0), local(2027, 1, 5, 0)), 3), 48.0)
+check("a Monday Christmas puts the week after it in January (Jan 5, 2024)",
+      ack_sweep.business_hours_between(local(2024, 1, 5, 0), local(2024, 1, 6, 0)), 0.0)
+check("a Sunday New Year's Day is observed the Monday after the two weeks (Jan 2, 2023)",
+      ack_sweep.business_hours_between(local(2023, 1, 2, 0), local(2023, 1, 3, 0)), 0.0)
 
 
 # --- a fake source -----------------------------------------------------------------------------------------
@@ -357,9 +380,9 @@ check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("dem
 
 newer = item("w2", "c-w", datetime.now(timezone.utc) - timedelta(hours=1), corr="w@example.com")
 r, demo = review_for([due_entry(waiting)], [waiting, newer])
-with open(os.path.join(r.runtime_dir, ack_sweep.VERDICTS_FILE), "w", encoding="utf-8") as f:
-    json.dump({"w2": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                      "screen": {"verdict": {"flagged": False}}}}, f)
+check("a newer message with no pending entry hasn't been judged, so the re-check drops the ack",
+      r.recheck(r.entry("demo|c-w"))[1], "a newer message isn't on the pending list (not judged yet, or held out this cycle)")
+pending.put(r.runtime_dir, newer)
 check("a message that arrived after the sweep restarts the wait, so the re-check drops the ack",
       r.recheck(r.entry("demo|c-w"))[1].startswith("a newer message restarted the wait"), True)
 
@@ -370,7 +393,7 @@ print("\ndaily sweep")
 
 
 def bare(iid, conv, received):
-    """An enumerated item as the source lists it: no verdict fields until the sweep reads the cache."""
+    """An enumerated item as the source lists it: no verdict fields until the sweep reads its pending entry."""
     it = item(iid, conv, received)
     for k in ("_bucket", "_sender", "_id", "_source"):
         it.pop(k)
@@ -378,18 +401,16 @@ def bare(iid, conv, received):
 
 
 r, demo = review_for([], [bare("judged", "c-j", OLD), bare("unjudged", "c-u", OLD), bare("done", "c-d", OLD),
-                          bare("bot", "c-b", OLD)])
-with open(os.path.join(r.runtime_dir, ack_sweep.VERDICTS_FILE), "w", encoding="utf-8") as f:
-    json.dump({"judged": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                          "screen": {"verdict": {"flagged": False}}},
-               "done": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                        "screen": {"verdict": {"flagged": False}}},
-               "bot": {"triage": {"verdict": {"bucket": "needs-you", "sender": "automated"}},
-                       "screen": {"verdict": {"flagged": False}}}}, f)
+                          bare("bot", "c-b", OLD), bare("flagged", "c-f", OLD), bare("legacy", "c-l", OLD)])
+for held in (item("judged", "c-j", OLD), item("done", "c-d", OLD), item("bot", "c-b", OLD, _sender="automated"),
+             item("flagged", "c-f", OLD, _screen={"flagged": True, "reason": "injection"}),
+             {k: v for k, v in item("legacy", "c-l", OLD).items() if k != "_sender"}):
+    pending.put(r.runtime_dir, held)
 with open(os.path.join(r.runtime_dir, "seen.json"), "w", encoding="utf-8") as f:
     json.dump({"demo": {"done": {"triage": "needs-you"}}}, f)
 due = ack_sweep.daily_sweep(r, now=NOW)
-check("the daily sweep acks only the judged, still-waiting person's item", [d["itemId"] for d in due], ["judged"])
+check("the daily sweep acks only the held, still-waiting person's item, judged days before it came due",
+      [d["itemId"] for d in due], ["judged"])
 check("it writes the due list", [d["itemId"] for d in ack_sweep.load_due(r.runtime_dir)], ["judged"])
 
 r, demo = review_for([], [bare("judged", "c-j", OLD)])

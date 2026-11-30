@@ -24,7 +24,7 @@ AI is invoked for exactly three judgments, plus the judgment-free sessions in it
 5. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
    Each gets a code-written prompt and makes no triage judgment; the diagnostic sessions are visible to Russell in the Claude app, so a broken source can reach him before the daily digest does.
 
-Triage's `sender` field (person / automated) is cached with the rest of the verdict, where the once-a-day acknowledgement sweep in the digest's daily task reads it (`engine/ack-review.md`).
+Triage's `sender` and `chaser` verdicts are stored on the item's pending entry (step 4c), where the once-a-day acknowledgement sweep in the digest's daily task reads them (`engine/ack-review.md`).
 
 Everything else - enumerate, stable ids, the seen-state check, the concurrency cap, capture, spawn, record - is code.
 No AI re-implements the loop.
@@ -71,6 +71,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
     The fail-closed hold is for the call itself being unavailable.)
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
+    The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
     Every other item that comes back to judging (its listing changed, or it left the list while its source failed to list) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.

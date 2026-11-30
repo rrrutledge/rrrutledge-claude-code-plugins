@@ -82,6 +82,13 @@ check("a changed listing is judged again", poller.reuse_pending_verdicts(rt, cha
 check("an item not on the list is judged",
       poller.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
 
+judged = {"id": "m2", "subject": "subject m2", "_id": "m2", "_source": "gmail"}
+poller._apply_triage(judged, {"bucket": "needs-you", "kind": "reply", "sender": "person", "chaser": True})
+pending.put(rt, judged)
+entry = pending.get(rt, "gmail", "m2")
+check("triage's sender and chaser calls reach the pending entry, where the ack sweep reads them",
+      (entry["_sender"], entry["_chaser"]), ("person", True))
+
 # ---------------------------------------------------------------------------- feed_pending
 print("\nfeed_pending: store needs-you and auto-handle, drop no-worker items, prune what no clean listing offers")
 rt = tempfile.mkdtemp(prefix="pending-")

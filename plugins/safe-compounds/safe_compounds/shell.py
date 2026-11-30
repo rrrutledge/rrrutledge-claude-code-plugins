@@ -29,6 +29,7 @@ class ShellTokenizer:
         self.pos = 0
         self.in_single = False
         self.in_double = False
+        self.in_ansi = False  # the open single quote is `$'`, which takes escapes
 
     def peek(self, offset=0):
         idx = self.pos + offset
@@ -41,9 +42,10 @@ class ShellTokenizer:
         return self.pos >= len(self.text)
 
     def consume_escape(self):
-        """If positioned on a backslash escape (outside single quotes), consume
-        and return the two-char sequence; otherwise return None."""
-        if not self.in_single and self.peek() == '\\' and self.peek(1):
+        """If positioned on a backslash escape (outside single quotes, or inside
+        `$'...'`), consume and return the two-char sequence; otherwise return
+        None."""
+        if (not self.in_single or self.in_ansi) and self.peek() == '\\' and self.peek(1):
             escaped = self.text[self.pos:self.pos + 2]
             self.advance(2)
             return escaped
@@ -55,6 +57,7 @@ class ShellTokenizer:
         ch = self.peek()
         if ch == "'" and not self.in_double:
             self.in_single = not self.in_single
+            self.in_ansi = self.in_single and self._follows_ansi_dollar()
             return True
         if ch == '"' and not self.in_single:
             self.in_double = not self.in_double
@@ -63,6 +66,32 @@ class ShellTokenizer:
 
     def in_quotes(self):
         return self.in_single or self.in_double
+
+    def _follows_ansi_dollar(self):
+        """True if an unescaped `$` that isn't half of `$$` precedes `pos`,
+        reading past line continuations the way bash joins them."""
+        i = self._before(self.pos)
+        dollars = 0
+        while i >= 0 and self.text[i] == '$':
+            dollars += 1
+            i = self._before(i)
+        if self._backslashes_ending_at(i) % 2:
+            dollars -= 1  # the first `$` is escaped
+        return dollars % 2 == 1
+
+    def _before(self, i):
+        """Index of the character bash reads before index `i`, skipping each
+        backslash-newline, or -1 at the start."""
+        i -= 1
+        while i >= 1 and self.text[i] == '\n' and self._backslashes_ending_at(i - 1) % 2:
+            i -= 2
+        return i
+
+    def _backslashes_ending_at(self, i):
+        count = 0
+        while i - count >= 0 and self.text[i - count] == '\\':
+            count += 1
+        return count
 
 
 def shell_tokenize(text):
@@ -141,6 +170,52 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
+def rewrite_for_judging(cmd):
+    """Return `(text, unsure)`, where `text` is `cmd` with comments removed and
+    each `&` control operator, which backgrounds the command before it, written
+    as `;`. Quoted and escaped text is kept as it is, and so are the other
+    operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`,
+    `<&0`, `&>file`).
+
+    `unsure` is True when this scan can't tell how bash reads the command: a `#`
+    right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
+    backtick, `(`, `[`, or `{`, which open syntax with its own rules; or a quote
+    left open. A `#` or `&` in doubt stays as written."""
+    rewritten = list(cmd)
+    unsure = False
+    nested = False  # past an opener that the `unsure` cases above list
+    tok = ShellTokenizer(cmd)
+    prev = ' '
+    while not tok.at_end():
+        escaped = tok.consume_escape()
+        if escaped:
+            # A backslash-newline joins two lines, so `prev` keeps the character before it.
+            if escaped != '\\\n':
+                prev = escaped
+            continue
+        ch = tok.peek()
+        tok.update_quote_state()
+        if not tok.in_single and ch in ('$', '`'):
+            nested = True
+        if not tok.in_quotes():
+            nested = nested or ch in ('(', '[', '{')
+            comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
+            background = (ch == '&' and tok.peek(1) not in ('&', '>')
+                          and prev not in ('<', '>', '|', ';', '&'))
+            if (comment or background) and (nested or (comment and prev in (')', '|', '<', '>'))):
+                unsure = True
+            elif comment:
+                while not tok.at_end() and tok.peek() != '\n':
+                    rewritten[tok.pos] = ''
+                    tok.advance()
+                continue
+            elif background:
+                rewritten[tok.pos] = ';'
+        prev = ch
+        tok.advance()
+    return ''.join(rewritten), unsure or tok.in_quotes()
+
+
 def split_segments(cmd, process_substitution=False):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
@@ -153,8 +228,8 @@ def split_segments(cmd, process_substitution=False):
     With process_substitution=True (the trust check only), a `<(...)` after a
     data-reading command is split out as its own segments; anything else with
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
-    call prompts.  The raw-text detectors in enforce.py keep the default and
-    see the command text unchanged."""
+    call prompts.  The text detectors in enforce.py keep the default, which
+    leaves `<(...)` text in place."""
     segments = []
     inner_segments = []
     current = []
