@@ -4,6 +4,7 @@ Whole servers can be blanket-allowed; otherwise the operation's verb (leading,
 trailing, or anywhere in the name) decides: read-only and reversible-write
 verbs allow, while a destructive or irreversible word anywhere, or no
 recognized verb, falls through to a manual prompt.
+A leading-only read verb counts when it is the name's first word.
 """
 import re
 
@@ -15,6 +16,8 @@ MCP_READONLY_VERBS = (
     'lookup', 'find', 'show', 'check', 'browse', 'preview', 'inspect',
     'count', 'download', 'status',
 )
+# Elsewhere in a name these describe the object of another verb (accept_suggestion).
+MCP_LEADING_READONLY_VERBS = ('suggest',)
 MCP_REVERSIBLE_WRITE_VERBS = (
     'create', 'add', 'update', 'edit', 'comment', 'transition', 'link',
     'set', 'put', 'post', 'append', 'rename', 'move', 'assign', 'label',
@@ -57,6 +60,8 @@ def classify_mcp_tool(tool_name):
         return False
 
     kind = _verb_kind(name, verb)
+    if kind is None and verb in MCP_LEADING_READONLY_VERBS:
+        kind = 'readonly'
     if kind is None:
         # Noun-first names (recordings_list, meetings_get) carry the verb last.
         trailing = words[-1] if words else name
