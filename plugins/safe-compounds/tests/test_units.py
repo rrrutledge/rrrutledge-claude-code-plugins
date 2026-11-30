@@ -29,7 +29,7 @@ from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read,detect_gh_api_contents_write, detect_raw_trello_write,
-    detect_unbounded_wide_find, detect_tool_results_reference, detect_background_ampersand, enforce_bash,
+    detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
 from safe_compounds import ai  # noqa: E402
@@ -128,6 +128,46 @@ class TestSplitSegments:
 
     def test_newline_inside_quotes_does_not_split(self):
         assert split_segments('echo "a\nb"') == ['echo "a\nb"']
+
+    @pytest.mark.parametrize("cmd, segments", [
+        ("ls & shutdown /s", ["ls ", " shutdown /s"]),
+        ("ls&shutdown /s", ["ls", "shutdown /s"]),
+        ("node a.js & node b.js & wait", ["node a.js ", " node b.js ", " wait"]),
+        ("npm run dev &", ["npm run dev ", ""]),
+        ("node a.js 2>&1 &\nwait", ["node a.js 2>&1 ", "", "wait"]),
+        ("ls \\\n& shutdown /s", ["ls \\\n", " shutdown /s"]),
+        ("ls a\\ #b & shutdown /s", ["ls a\\ #b ", " shutdown /s"]),
+        ("echo ${x:- #} & shutdown /s", ["echo ${x:- #} ", " shutdown /s"]),
+        ("echo $$ & shutdown /s", ["echo $$ ", " shutdown /s"]),
+        ("echo $${ & shutdown /s", ["echo $${ ", " shutdown /s"]),
+    ])
+    def test_single_ampersand_splits(self, cmd, segments):
+        assert split_segments(cmd) == segments
+
+    @pytest.mark.parametrize("cmd", [
+        "ls missing 2>&1",
+        "ls >&2",
+        "cat <&0",
+        "ls &>/dev/null",
+        'curl "https://example.com/?a=1&b=2"',
+        "grep 'a & b' file.txt",
+        "grep a\\&b file.txt",
+        "ls # this & that",
+        "ls ${x} # this & that",
+        # Bash reads this `&` as part of the word, so `--force` belongs to the push.
+        "git push origin ${x:-&ls} --force",
+    ])
+    def test_other_ampersands_stay_in_their_segment(self, cmd):
+        assert split_segments(cmd) == [cmd]
+
+    def test_quote_in_comment_leaves_a_later_ampersand_splitting(self):
+        assert split_segments("ls # it's fine\nls & shutdown /s")[-1] == " shutdown /s"
+
+    def test_each_side_of_an_ampersand_is_judged(self):
+        trusted = get_trusted()
+        for cmd, allowed in (("ls & wc -l x & wait", True), ("ls & shutdown /s", False)):
+            segments = [s for s in split_segments(cmd) if s.strip()]
+            assert all(is_segment_trusted(s, trusted) for s in segments) is allowed
 
 
 class TestFirstWord:
@@ -1644,49 +1684,6 @@ class TestRawTrelloWriteBlocking:
         assert reason is not None
         assert 'trello_utils' in reason
         assert 'api.trello.com' in reason
-
-
-class TestBackgroundAmpersandBlocking:
-    """A single `&` backgrounds a command and is blocked; other `&` spellings pass."""
-
-    @pytest.mark.parametrize('cmd', [
-        'python .tmp/a.py "out.txt" & python .tmp/b.py',
-        'ls & shutdown /s',
-        'ls&shutdown /s',
-        'npm run dev &',
-        'node a.js & node b.js & wait',
-        'node a.js 2>&1 &\nwait',
-        'ls \\\n& shutdown /s',
-        'ls # it\'s fine\nls & shutdown /s',
-        'ls a\\ #b & shutdown /s',
-        'echo ${x:- #} & shutdown /s',
-        'cat <(ls)# & shutdown /s',
-        'curl https://example.com/?a=1&b=2',
-    ])
-    def test_blocks_background_operator(self, cmd):
-        assert detect_background_ampersand(cmd) is True
-
-    @pytest.mark.parametrize('cmd', [
-        'git status && git diff',
-        'ls missing 2>&1',
-        'ls >&2',
-        'cat <&0',
-        'ls &>/dev/null',
-        'ls |& grep x',
-        'curl "https://example.com/?a=1&b=2"',
-        "grep 'a & b' file.txt",
-        'grep a\\&b file.txt',
-        'ls # this & that',
-        'ls\n# this & that\nls',
-        'ls ${x} # this & that',
-    ])
-    def test_passes_other_ampersands(self, cmd):
-        assert detect_background_ampersand(cmd) is False
-
-    def test_enforce_bash_blocks_with_separate_call_hint(self):
-        reason = enforce_bash('python .tmp/a.py & python .tmp/b.py')
-        assert reason is not None
-        assert 'run_in_background' in reason
 
 
 class TestCdCompoundDetection:

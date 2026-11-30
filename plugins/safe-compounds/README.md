@@ -53,7 +53,7 @@ For each tool call the hook produces one of:
 
 ## What it does
 
-- **Bash** - splits a compound command (`a && b | c`) into segments and approves
+- **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
@@ -64,10 +64,9 @@ For each tool call the hook produces one of:
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
-  3+-stage pipelines, brace groups), shell scripts run directly or via
-  `bash`/`sh` (rewrite as a `.tmp/` Python script), and a single `&`
-  (separate Bash calls, or the tool's `run_in_background`).
-  Each returns a message pointing at the validatable alternative.
+  3+-stage pipelines, brace groups), and shell scripts run directly or via
+  `bash`/`sh` (rewrite as a `.tmp/` Python script). Each returns a message pointing at the
+  validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),

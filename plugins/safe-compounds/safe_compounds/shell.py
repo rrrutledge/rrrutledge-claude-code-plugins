@@ -141,10 +141,49 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
+def _background_operator_positions(cmd):
+    """Return the indexes of each `&` control operator in `cmd`, which
+    backgrounds the command before it. Quoted, escaped, commented, and `${...}`
+    text is skipped, and so are the other operators spelled with `&`: `&&`,
+    `|&`, `;&`, and the redirects (`2>&1`, `<&0`, `&>file`)."""
+    positions = set()
+    tok = ShellTokenizer(cmd)
+    prev = ' '
+    open_expansions = 0  # depth of `${...}`
+    while not tok.at_end():
+        escaped = tok.consume_escape()
+        if escaped:
+            # A backslash-newline joins two lines, so `prev` keeps the character before it.
+            if escaped != '\\\n':
+                prev = escaped
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes():
+            if tok.peek() == '$' and tok.peek(1) == '$':
+                # `$$` is the process id, so a `{` after it opens no expansion.
+                prev = '$$'
+                tok.advance(2)
+                continue
+            if tok.peek() == '{' and prev == '$':
+                open_expansions += 1
+            elif tok.peek() == '}' and open_expansions:
+                open_expansions -= 1
+            elif not open_expansions:
+                if tok.peek() == '#' and prev in (' ', '\t', '\n', ';', '&', '|', '('):
+                    while not tok.at_end() and tok.peek() != '\n':
+                        tok.advance()
+                    continue
+                if tok.peek() == '&' and tok.peek(1) not in ('&', '>') and prev not in ('<', '>', '|', ';', '&'):
+                    positions.add(tok.pos)
+        prev = tok.peek()
+        tok.advance()
+    return positions
+
+
 def split_segments(cmd, process_substitution=False):
-    """Split a compound command into segments on &&, ||, ;, |, and bare newline
-    operators, only when those operators appear outside quotes -- matching real
-    bash, where an unquoted newline terminates a statement exactly like `;`.
+    """Split a compound command into segments on &&, ||, ;, |, &, and bare
+    newline operators, only when those operators appear outside quotes --
+    matching real bash, where an unquoted newline terminates a statement exactly
+    like `;`.
     A backslash-newline line continuation is consumed whole by consume_escape()
     before reaching this check, so it stays part of the current segment instead
     of splitting -- exactly like a `\\<newline>`-continued command runs as one
@@ -159,6 +198,7 @@ def split_segments(cmd, process_substitution=False):
     inner_segments = []
     current = []
     tok = ShellTokenizer(cmd)
+    background = _background_operator_positions(cmd)
 
     while not tok.at_end():
         escaped = tok.consume_escape()
@@ -168,6 +208,14 @@ def split_segments(cmd, process_substitution=False):
 
         if tok.update_quote_state():
             current.append(tok.peek())
+            tok.advance()
+            continue
+
+        # Checked ahead of the quote state below: the `&` scan skips comments,
+        # so a quote mark inside a comment leaves a later `&` splitting.
+        if tok.pos in background:
+            segments.append(''.join(current))
+            current = []
             tok.advance()
             continue
 
