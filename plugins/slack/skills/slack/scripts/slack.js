@@ -56,12 +56,11 @@
 // Send (REAL):   node slack.js --send --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--file=<path>[,<path>...]]
 //                (chat.postMessage of the reviewed body in <file> as the signed-in user, then prints the
 //                 sent message's permalink. The body is Slack mrkdwn — a link is `<url|anchor text>`. This
-//                 is the one write that reaches another person: human-in-the-loop only, run solely on
-//                 Russ's explicit per-message say-so after he's reviewed this exact body this turn, and
-//                 gated by the writing-review receipt on <file>. See "Sending" in the skill's SKILL.md.
+//                 post reaches another person: gated by the writing-review receipt on <file>, and run
+//                 only as "Sending" in the skill's SKILL.md allows.
 //                 With --file=<path>, uploads that local file instead of posting plain text: files.
 //                 getUploadURLExternal, POST the bytes to the returned URL, then files.completeUploadExternal
-//                 with the --body-file text as initial_comment — same gate, same human-in-the-loop bar.
+//                 with the --body-file text as initial_comment — same gate, same "Sending" rule.
 //                 A comma-separated --file=a.png,b.png uploads each file's bytes, then one
 //                 completeUploadExternal call posts the body and every file as a single message.
 //                 --broadcast (thread replies only, not with --file) ticks "Also send to <channel>":
@@ -749,9 +748,8 @@ function postedTs(fileEntry, channel) {
 }
 
 // REAL SEND — post a reviewed body (optionally with an attached file) to a conversation as the signed-in
-// user. This is the only write in this script that reaches another person, so it stays human-in-the-loop:
-// run it solely on Russ's explicit per-message instruction to send, after he has reviewed this exact body
-// this turn. The body comes from a file (never an inline arg) so the writing-review gate can read and
+// user. When it may run is "Sending" in the skill's SKILL.md.
+// The body comes from a file (never an inline arg) so the writing-review gate can read and
 // receipt it, the same way the mail staging commands take --body-file. The body is Slack mrkdwn:
 // chat.postMessage (and a file's initial_comment) render `<url|text>` as a link and `<@U…>` as a mention.
 async function send() {

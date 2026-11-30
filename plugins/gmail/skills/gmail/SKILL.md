@@ -1,6 +1,6 @@
 ---
 name: gmail
-description: Read/draft/clear a personal Gmail or Google Workspace mailbox via the Gmail REST API over OAuth - no app password. Use to list the inbox, show a message, archive mail, or stage reply/new drafts and emoji reactions (a 👍 acknowledgement) in the Drafts folder. Staging is draft-only; a reviewed draft is sent only on Russ's explicit per-message say-so via --send-draft. One OAuth sign-in also manages Gmail filters programmatically (list/create/append/delete) - filters.js.
+description: Read/draft/clear a personal Gmail or Google Workspace mailbox via the Gmail REST API over OAuth - no app password. Use to list the inbox, show a message, archive mail, or stage reply/new drafts and emoji reactions (a 👍 acknowledgement) in the Drafts folder. Composing stages a draft; sending it (--send-draft) takes the go-ahead of document-authoring's send rule. One OAuth sign-in also manages Gmail filters programmatically (list/create/append/delete) - filters.js.
 ---
 
 # Gmail - Personal/Workspace Mail via the Gmail REST API (OAuth)
@@ -160,7 +160,7 @@ Under `scripts/` (run with `node`):
     Each staged file prints an `attachment: <path>` line, an inline image marked `(inline)`.
     The reply presenting a draft with `--attach` files or inline images sends those files to Russ, per `document-authoring:writing-flow`'s **Stage** step.)
   - React to a message (never sends): `node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>]`
-    stages a Gmail emoji reaction to that message as a draft and prints its `draft-id`, which `--send-draft` sends once Russ says to.
+    stages a Gmail emoji reaction to that message as a draft and prints its `draft-id`, which `--send-draft` takes.
     The emoji defaults to 👍.
     When to acknowledge with a reaction is `message-rules`' **Acknowledge with the channel's native 👍 reaction** rule.
     A Gmail recipient sees it as the same "👍 1" chip on their message that Gmail's own reaction button produces.
@@ -170,8 +170,8 @@ Under `scripts/` (run with `node`):
     A reaction draft goes out through `--send-draft` alone, because Gmail's compose window rebuilds the message on Send and drops the reaction part.
     Staging it leaves any other draft on the thread alone, but a later `--reply` on that thread replaces the staged reaction, so send the reaction before staging a reply.
   - Send a staged draft (REAL SEND): `node gmail.js --send-draft --draft-id=<draft-id>`
-    (sends that one draft and removes it from Drafts; Gmail files the copy in Sent). See **Sending**
-    below - this runs only on Russ's explicit per-message say-so.
+    (sends that one draft and removes it from Drafts; Gmail files the copy in Sent).
+    Run it only as **Sending** below allows.
   - Archive one (reversible): `node gmail.js --archive=<message-id>` (removes the message from the inbox,
     keeps it in **All Mail** - the way mail is cleared: handled and out of the inbox, never discarded)
   - Delete a draft: `node gmail.js --delete-draft=<draft-id>` (discards a staged draft that's no
@@ -182,21 +182,11 @@ Under `scripts/` (run with `node`):
 
 ## Sending
 
-Staging is the default and stays draft-only. A staged draft becomes a real send **only** when Russ
-gives an explicit per-message instruction to send (e.g. "send it") **after** he has reviewed that exact
-draft in this turn. When that happens:
+Whether a staged draft may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
+To send one:
 
-1. Re-show (or confirm he just saw) the exact draft text that will go out.
-2. Run `node gmail.js --send-draft --draft-id=<the draft-id printed when it was staged>`.
-
-Hold the line on these - they are what keep send safe:
-
-- Default, silence, or ambiguous phrasing mean draft-only. Never infer a send from anything but a
-  clear, explicit instruction to send this message.
-- Send only the draft Russ reviewed this turn. Because `--reply` replaces prior drafts on the thread,
-  the `draft-id` you just staged is the one he saw - send that id, never an older one.
-- An autonomous or `auto-handle` drain never sends. `--send-draft` is human-in-the-loop only; in any
-  non-interactive run, stop at the staged draft.
+1. On Russ's say-so, re-show (or confirm he just saw) the exact draft text that will go out.
+2. Run `node gmail.js --send-draft --draft-id=<draft-id>` with the id from the latest staging, since `--reply` replaces prior drafts on the thread.
 
 ## Filter management
 
@@ -244,5 +234,5 @@ If Google declines to return a refresh token, revoke prior access at
   sent.
 - The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--react` / `--draft-new` print:
   pass it to `--send-draft` and `--delete-draft`.
-- Drafts (`--reply` / `--react` / `--draft-new`) land in **Drafts**. They go out only via `--send-draft` on Russ's
-  explicit say-so (see **Sending**); otherwise he reviews and sends a reply or new draft in Gmail himself.
+- Drafts (`--reply` / `--react` / `--draft-new`) land in **Drafts**.
+  They go out through `--send-draft` (see **Sending**), or Russ reviews and sends a reply or new draft in Gmail himself.

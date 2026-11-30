@@ -1,6 +1,6 @@
 ---
 name: slack
-description: Read, mark-read, and (on explicit approval) send in a Slack workspace via the Slack Web API - no browser. Use to list unread DMs / group DMs / channels (@-mentions included) / unread thread replies (muted conversations skipped), show a message with its permalink, mark a conversation or thread read, or send one reviewed message, optionally with attached files, on Russ's explicit per-message say-so (gated by the writing-review receipt). Headless-safe. Reply drafting runs through the message-draft skill's `slack` mode, which stages with this skill's `--create-draft`; this skill's send posts an already-reviewed body.
+description: Read, mark-read, and send in a Slack workspace via the Slack Web API - no browser. Use to list unread DMs / group DMs / channels (@-mentions included) / unread thread replies (muted conversations skipped), show a message with its permalink, mark a conversation or thread read, or send one reviewed message, optionally with attached files, when document-authoring's send rule allows (gated by the writing-review receipt). Headless-safe. Reply drafting runs through the message-draft skill's `slack` mode, which stages with this skill's `--create-draft`; this skill's send posts an already-reviewed body.
 ---
 
 # Slack — Read/Mark a Workspace via the Web API
@@ -10,7 +10,7 @@ npm dependencies: `slack.js` uses Node's built-in `fetch` (Node 18+).
 
 **This skill reads unread items, advances read cursors, and saves drafts; the one gated send is `--send`.**
 Composing a reply is the **`message-draft`** skill's `slack` mode: it authors and reviews the body, then stages it with this skill's `--create-draft` and leaves it unsent for Russ to review in his own Slack.
-The one write in this script that reaches another person is `--send` (see **Sending** below): it posts a body Russ has already reviewed and explicitly told you to send this turn.
+`--send` posts a reviewed body to another person; **Sending** below covers when it may run.
 
 ## Auth
 
@@ -72,13 +72,13 @@ Under `scripts/` (run with `node`):
     flow below), then prints the sent message's permalink. Pass `--thread-ts` to reply inside a thread; omit
     it to post a top-level message (a DM, group DM, or channel message). The body is **Slack mrkdwn**: a link
     is `<url|anchor text>` and a mention is `<@U…>`. `--body-file` (never an inline body) is what lets the
-    writing-review gate read and receipt the exact bytes that go out. See **Sending** below - this runs only
-    on Russ's explicit per-message say-so.
+    writing-review gate read and receipt the exact bytes that go out. Run it only as **Sending** below
+    allows.
     **Mentions:** a person's mention id is the `fromId` of a message they wrote (printed as `<@U…>` after their name by `--show` and `--history`), or the user id `--find-dm` prints after their name.
     Add `--file=<path>` to attach local files, comma-separated for several (`--file=a.png,b.png`).
     It uploads each file via `files.getUploadURLExternal`, then one `files.completeUploadExternal` call posts
     them all as a single message with the `--body-file` text as the caption.
-    Same gate, same say-so - `--file` only changes how the reviewed body reaches Slack.
+    Same gate, same **Sending** rule - `--file` only changes how the reviewed body reaches Slack.
     Add `--broadcast` to a `--thread-ts` reply to tick "Also send to #channel" (`reply_broadcast=true`).
     It does not combine with `--file`.
     A plain-text send marks the conversation read up to the sent message.
@@ -165,9 +165,7 @@ Act on its `on-demand:` line:
 
 ## Sending
 
-Reading and drafting stay draft-only; `--send` is the single exception, and it is human-in-the-loop.
-A message goes out **only** when Russ, having read the exact body you printed in the terminal this turn,
-gives an explicit per-message instruction to send it - the same bar as the `gmail`/`ms-graph` send paths.
+Whether a message may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
 `--send` posts the body it is handed rather than sending a staged draft by id; the writing-review
 receipt on `--body-file` proves that exact body was reviewed, so the gate blocks a send whose bytes have no
 fresh receipt.
@@ -190,13 +188,6 @@ When Russ says to send:
 
 1. Resolve the target: a DM channel via `--find-dm` (by name) or `--open-dm` (by user ID), a channel via `--find-channel` (by name), or the `channel` (+ `thread-ts`) from the captured item.
 2. Run `--send` as described under Send above, and report the permalink.
-
-These constraints keep send safe:
-
-- **Draft-only by default:** silence or ambiguous phrasing never becomes a send; infer a send only from a
-  clear, explicit instruction to send this message.
-- **Never in an autonomous run:** an `auto-handle` or otherwise non-interactive drain has no one to give
-  that instruction, so it stops at the staged draft. `--send` is human-in-the-loop only.
 
 ## Notes
 

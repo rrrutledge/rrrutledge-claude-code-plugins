@@ -84,11 +84,10 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-calendar.js <com
 
 `outlook-calendar.js` can also be used as a Node.js library (`require('./outlook-calendar')`), exporting `{ TZ, calendarView, getSchedule, eventGet, eventCreate, eventMove, eventSetTime, eventDelete }`.
 
-## DRAFT-ONLY default (never auto-send)
-`create-draft` and `create-reply` only ever produce **drafts** - they never send. Sending is a
-separate, gated step (`send-draft --yes`) reserved for an explicit OK from Russell. Drafting lands the
-message in **Drafts** for him to review, edit, and send himself - which also preserves learning
-from the send (`document-authoring`'s `learn-from-send.md`).
+## Drafting and sending
+`create-draft` and `create-reply` produce **drafts**.
+Sending is a separate, gated step (`send-draft --yes`); run it only as `document-authoring:document-authoring`'s **When a message sends** allows.
+Drafting lands the message in **Drafts** for Russell to review, edit, and send himself - which also preserves learning from the send (`document-authoring`'s `learn-from-send.md`).
 
 ## AUTH-GLANCE (is a token available?)
 Run `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js token`. `Token OK ✅` means a valid token is cached

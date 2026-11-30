@@ -1,13 +1,13 @@
 ---
 name: document-authoring
-description: Russell's personal style conventions for authoring or editing any document or message that contains links or formatted prose — Confluence pages, Word docs, email, Teams messages, PRs, etc. Use whenever composing such content. It is the writer's process - the drafting loop, staging, and learning from the send - over the two rule rubrics it loads.
+description: Russell's personal style conventions for authoring or editing any document or message that contains links or formatted prose — Confluence pages, Word docs, email, Teams messages, PRs, etc. Use whenever composing such content, and before sending any message to another person. It is the writer's process - the drafting loop, staging, which messages may send, and learning from the send - over the two rule rubrics it loads.
 ---
 
 # Document Authoring Style (Russell's preferences)
 
 Apply this whenever authoring or editing a document or message in Russell's name.
 
-This skill is the **writer's process**: how you get to a finished message - the drafting loop, staging, and learning from the send.
+This skill is the **writer's process**: how you get to a finished message - the drafting loop, staging, sending, and learning from the send.
 The rules for what the finished message must *be* live in two rubrics it reads:
 
 **REQUIRED BACKGROUND - load both first:**
@@ -15,7 +15,7 @@ The rules for what the finished message must *be* live in two rubrics it reads:
 - `message-rules` - the message-specific artifact rules: register, warmth, asks, links, personas, emoji, sign-offs, and nudges. It is the second rubric the reviewer checks an outward message against.
 
 The split mirrors the cover-letter writer/reviewer pattern: the two rubrics are what the writer composes toward and the reviewer checks; this skill is the generative and process side that never restates them.
-Compose against what those two files say; this skill covers only the loop that gets a draft there, staged and learned from.
+Compose against what those two files say; this skill covers only the loop that gets a draft there, staged, sent, and learned from.
 
 ## The drafting loop: Read → Write → Verify → Stage → Learn (mandatory)
 
@@ -43,12 +43,25 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    When the loop converges, mint the review receipt on the exact body file you'll stage (see `writing-review`'s **The stage gate**): the mail-staging commands are gated and refuse a draft that has no fresh receipt for its content, which is what makes this step contractual rather than a documented "should."
    For an outward message, pass the reviewer's rule coverage and uncertain spots on that mint, per `send-confidence.md`; the gate scores the draft when it's staged.
    **This step applies every time this skill is used to draft or edit a message, in every caller** — a provider doc or another skill that says "invoke document-authoring" gets Verify as part of that, with no separate reminder needed at the call site.
-4. **Stage, never send** — a draft that survives verify is staged for Russell's approval; by default he sends it himself.
+4. **Stage** — a draft that survives verify is staged where Russell reviews it, and **When a message sends**, below, decides whether it goes out from there.
    Put the text where it'll be sent, so he sees it in context, edits inline, and clicks the app's own Send: an email draft through its stage script, a Slack draft or the Teams compose box through `message-draft`, a ticket comment box through `browser-chauffeur`.
+   A reaction has its own stage command: `send-confidence.md`, **Reactions**, for Slack, and the `gmail` skill's `gmail.js --react` for Gmail.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in a plain fenced code block rather than a blockquote - a blockquote's per-line `>` prefix rides along when Russell copies the text and corrupts the paste into the destination composer.
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
-   The one send exception: when a channel has a programmatic send path and Russell, having reviewed the exact draft this turn, gives an explicit per-message instruction to send it, you may send that reviewed text for him (today personal Gmail via the `gmail` skill's `gmail.js --send-draft`, personal Outlook via the `ms-graph` skill's `mail.js --send-draft`, and Slack via the `slack` skill's `slack.js --send`). Default, silence, and any autonomous run mean draft-only — never infer a send. This exception is the same one an interactive **drainer worker session** uses (see `worker-core.md`); an **autonomous drain** (no live Russell present, e.g. an `auto-handle` item) has no one to give that instruction, so it stays draft-only unconditionally.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
    The learning session it spawns does the rest, filling any gap in the rules in one PR.
 
 A draft that reaches Russell should already read as his, because you verified it against the specific rules — not because you intended to.
+
+## When a message sends
+
+This section decides whether anything addressed to another person goes out: an email, a chat message, a comment, a reaction.
+A staged message waits for Russell, and by default he sends it himself.
+A session sends it in two cases:
+
+- **On Russell's say-so.**
+  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path: personal Gmail (`gmail` skill, `gmail.js --send-draft`), personal Outlook (`ms-graph`, `mail.js --send-draft`), work Outlook (`ms-rest`, `outlook-mail.js send-draft <id> --yes`), or Slack (`slack`, `slack.js --send`; a proposed reaction goes by `send-confidence.md`, **Reactions**).
+  His answer to a batch, such as the drainer's acknowledgement review, is say-so for exactly the entries it names.
+  Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run, such as a drainer `auto-handle` item, has nobody to give say-so.
+- **On a send-confidence release.**
+  `send-confidence.md`, **Which sends go out on their own**, lists what goes out without him, autonomous runs included.
