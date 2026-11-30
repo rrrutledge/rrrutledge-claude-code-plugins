@@ -18,7 +18,10 @@ proceed to approval. Individual detectors are exposed for unit testing.
 import os
 import re
 
-from .commands import GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag
+from .commands import (
+    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag, strip_safe_redirections,
+)
+from . import wrappers
 from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
@@ -399,7 +402,7 @@ def detect_complex_bash(command):
 
 def _subprocess_in_tmp_python(seg, word):
     """Block .tmp/ python scripts that shell out via subprocess."""
-    filename = extract_script_filename(seg, word)
+    filename = extract_script_filename(strip_safe_redirections(seg), word)
     if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
         content = read_script_file(filename)
         if content and re.search(r'(?<!\w)subprocess[.\s]', content):
@@ -815,6 +818,11 @@ def enforce_bash(command):
     if inline_flag:
         return (f'BLOCKED: Inline script flag "{inline_flag}" can\'t be validated inline. '
                 f'{inline_alternative}')
+
+    for seg in split_segments(command):
+        reason = wrappers.block_reason(seg.strip())
+        if reason:
+            return reason
 
     shell_script = detect_shell_script(command)
     if shell_script:

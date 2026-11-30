@@ -66,7 +66,7 @@ All under `scripts/`:
     Each inline image prints an `attachment: <path> (inline)` line.
     The reply presenting a draft with `--attach` files or inline images sends those files to Russell, per `document-authoring:writing-flow`'s **Stage** step.
   - Send to self: `node mail.js --send-self --subject="..." --body-file=note.txt`
-  - Send a staged draft: `node mail.js --send-draft --message-id=<draftId>` (promotes a draft from `--reply`/`--draft-new` to a real send via Graph's own send action, transmitting exactly what's saved in Drafts; the only path that emits real mail - use only on Russ's explicit per-message instruction after he's reviewed this exact draft)
+  - Send a staged draft: `node mail.js --send-draft --message-id=<draftId>` (promotes a draft from `--reply`/`--draft-new` to a real send via Graph's own send action, transmitting exactly what's saved in Drafts; load `document-authoring:document-authoring` and run it only as its **When a message sends** allows)
   - Delete one (reversible): `node mail.js --delete=<messageId>` (moves to Deleted Items, never a permanent purge)
   - Reusable from other scripts: `require('<…>/mail.js')` exports `createDraft(client, {to, subject, body, cc, attach, replace, contentType, baseDir})` (CLI is `require.main`-guarded).
     Pass `baseDir` when the body places inline images by relative path.
@@ -96,6 +96,6 @@ Access tokens auto-refresh via MSAL. If a call fails with "Not signed in" or an 
 ## Notes
 
 - `$search` and `$orderby` can't be combined on `/me/messages` - search returns relevance order; don't add `orderby`.
-- Draft replies (`--reply`) land in **Drafts** and are never sent automatically - the user reviews and sends, or gives an explicit per-message "send it" that triggers `--send-draft` on that exact reviewed draft.
+- Draft replies (`--reply`) land in **Drafts**, where the user reviews and sends them; `--send-draft` (under **Scripts**) sends one from here.
 - `--search` and `--show` both select `isDraft` and tag a still-drafted message, so a session checking on an exchange can't mistake an unsent draft for a message that actually went out.
 - `--send-self` is the reliable "transfer text to my phone" path (arrives in Outlook mobile) when a self-chat isn't available.

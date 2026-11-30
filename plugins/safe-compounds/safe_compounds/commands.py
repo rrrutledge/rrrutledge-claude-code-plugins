@@ -682,24 +682,16 @@ POWERSHELL_ENV_PATTERN = re.compile(
 
 
 def is_powershell_safe(seg):
+    """True only for reading one environment variable in exactly this form,
+    optionally with a 'User', 'Machine', or 'Process' scope:
+    powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"
+    The hook can't check what any other PowerShell command does, so enforce.py
+    BLOCKs every other segment that starts with `pwsh`/`powershell` (any
+    letter case, with or without `.exe`), and a PowerShell name is never
+    AI-learned or taken from a settings.json allow entry. A PowerShell run
+    behind a trusted wrapper (`env pwsh ...`) slips past the block, the same
+    wrapper gap `approve.runs_unvetted_copy` describes."""
     return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
-
-
-# ------------------------------------------------------------ awk, claude -----
-def is_awk_safe(seg):
-    """awk's program is code. Approved when the only options are -F and -v and
-    the program reads and prints: no system, | pipe, > write, or @ directive."""
-    return not any((a.startswith('-') and not a.startswith(('-F', '-v'))) or re.search(r'system|[|>@]', a)
-                   for a in shell_tokenize(seg)[1:])
-
-
-# claude's other flags and subcommands can load settings, hooks, MCP servers
-# or plugins that act without asking, so only these read-only forms approve.
-CLAUDE_SAFE_FORMS = {('--version',), ('-v',), ('--help',), ('-h',), ('agents',)}
-
-
-def is_claude_safe(seg):
-    return tuple(shell_tokenize(seg)[1:]) in CLAUDE_SAFE_FORMS
 
 
 # ------------------------------------------------------------ taskkill --------
@@ -795,8 +787,13 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod only when paths stay within CWD (and, for
-    sources, safe read locations)."""
+    """Approve cp/mv/touch/ln/chmod only when every destination passes
+    _dest_allowed: the working directory, a worktree the same command creates
+    with `git worktree add`, a settings.json
+    allowed-edit path, ~/.claude/plugins/, the Claude jobs dir, /dev/null, or
+    any `.tmp` directory anywhere on disk (always scratch space); cp/mv/ln may
+    also write to a trusted destination dir.
+    Sources may also come from safe read locations."""
     cfg = CWD_FILE_COMMAND_CONFIG.get(command)
     if not cfg:
         return False

@@ -22,8 +22,6 @@ APPROVED = [
     'gcloud logging read "severity>=ERROR" --limit 5',
     'gcloud projects delete --help',
     '/usr/bin/gcloud projects list',
-    'xargs -n1 grep -l kubectl',
-    'xargs -I{} grep docker {}',
     'timeout --signal=KILL 60 docker ps',
     'aws ec2 describe-instances',
     'bq ls',
@@ -72,8 +70,6 @@ APPROVED = [
     'env timeout 5 docker ps',
     'command -v gcloud',
     'command -v docker',
-    'xargs grep -l kubectl',
-    'find . -name docker -exec grep -l x {} +',
     'if docker ps',
 ]
 
