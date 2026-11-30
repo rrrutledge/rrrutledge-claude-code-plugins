@@ -102,6 +102,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **Asking an institution or company for your own records: state what you need, not why.** A former employer, bank, or similar org doesn't need the personal reason behind a document request (a loan application, a life event) to act on it — naming it only shares more than necessary. State the document and stop.
 - **Relaying a third party's request for someone's personal/sensitive info (a phone number, an address): attribute it to that third party and ask about their comfort sharing it, rather than requesting the detail directly as your own ask.**
 - **Flag an ask buried after dense content with a light lead-in** — Russell's go-to is "One small ask -". But when the message is short and the thread already carries the context, cut both the context and the lead-in and let the bare question stand. When the ask is backed by a screenshot or a brief supporting fact rather than dense context, lead with the ask and let that evidence follow it.
+  **Announce a favor that puts the reader's name behind Russell before the background they need for it:** open that background with a plain sentence saying you want their help, a job the acknowledgment under **Reconnecting after a long gap specifically to ask a favor** does when it applies.
 - **Frame the ask to match the recipient's role.**
   When their job is to route you to a third party (find a volunteer, recommend a speaker), make the asks conditional on that handoff rather than personal requests to them — and don't narrate the follow-up's timing.
   On a repeat ask to someone with standing local knowledge, lean on that ("you have much more insight than me here") rather than citing a specific thing they said they'd do — the former trusts their judgment, the latter reads as holding them to an obligation.
@@ -486,6 +487,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Open with warmth** — open on a short positive or appreciative reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
+    When it shows neither but does show a contact Russell has known for years, open on gladness that the two of you are still connected.
     Your own genuine good news takes precedence as the opener (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** below.
   - **When the recipient is heading away (travel, leave), the closing warm line is a short well-wish for the trip or leave;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
@@ -670,6 +672,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - Lead with the person's name, then hand them the thing plainly with the link anchored to its title.
 - Frame as helpful and low-pressure; invite a look.
 - **Share event news through the reader:** for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
+  When the news is background to a favor that **Announce a favor** under **Asks** covers, that rule's announcing sentence takes the place of the missed-it allowance.
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).
