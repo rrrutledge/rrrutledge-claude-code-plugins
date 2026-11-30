@@ -35,7 +35,7 @@ One run:
 5. **Back-test.** A fit that passed the gate is refit on all resolved drafts, and both it and the
    live model re-score every resolved reaction and every resolved written draft the current judge
    scored, auto-sent reactions included, each draft body once. A draft is protected when the live
-   model passes it and Russell kept it: it went out near as-is, or the model sent it on its own
+   model passes it and Russell kept it: it went out with no material change, or the model sent it on its own
    and he left it in place. The new fit ships only when it passes every protected draft.
 6. **Ship.** The fit on all resolved drafts is written as the model one version above the highest
    on disk.
@@ -364,7 +364,7 @@ def log_loss(ps, ys):
 
 def residual_cells(rows, ps, taken):
     """Three-flag groups the predictions miss: (|z|, literals) for every group of at least
-    SCREEN_MIN_DRAFTS drafts whose near-as-is count sits SCREEN_MIN_Z standard errors from the
+    SCREEN_MIN_DRAFTS drafts whose good-outcome count sits SCREEN_MIN_Z standard errors from the
     predicted count."""
     fv = [scm.flags(r["attrs"]) for r in rows]
     out = []
@@ -516,7 +516,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         record["skipped"] = (f"{sc.JUDGE_MODEL} has judged {len(rows)} resolved drafts; the first fit on its "
                              f"readings waits for {GENERATION_MIN_DRAFTS}")
     elif not hold or {r["y"] for r in train} != {0, 1}:
-        record["skipped"] = "the training split needs both a near-as-is draft and another, and the holdout a draft"
+        record["skipped"] = "the training split needs both a good outcome and a miss, and the holdout a draft"
     else:
         ys = [r["y"] for r in hold]
         fitted_at = sc._parse_ts((live or {}).get("fitted_at"))
@@ -623,7 +623,7 @@ def main():
         print(json.dumps(record, indent=2))
         return 0
     print(f"send-confidence refit{' (dry run - nothing written)' if record['dry_run'] else ''}: "
-          f"{record['n']} resolved drafts, {record['positives']} near as-is; "
+          f"{record['n']} resolved drafts, {record['positives']} good outcomes; "
           f"trained on {record['n_train']}, held out {record['n_holdout']}")
     if record.get("skipped"):
         print(f"no fit: {record['skipped']}")
