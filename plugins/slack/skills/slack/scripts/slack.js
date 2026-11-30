@@ -289,12 +289,12 @@ async function mutedSet() {
   }
 }
 
-// Resolve <@U...> mentions in message text to readable @Name for previews.
+// Resolve <@U...> mentions in message text to readable @Name, keeping the message's line breaks.
 async function renderText(text) {
   let out = text || '';
   const ids = [...new Set([...out.matchAll(/<@([A-Z0-9]+)>/g)].map(m => m[1]))];
   for (const id of ids) out = out.replaceAll(`<@${id}>`, `@${await userName(id)}`);
-  return clean(out);
+  return out.trim();
 }
 
 // Bot/app posts (the GitHub app, CI, forms) usually carry an empty `text` and put the readable content
@@ -331,7 +331,8 @@ async function messageText(m) {
   const base = await renderText(m.text);
   const extra = attachmentLines(m);
   if (!base) extra.push(...blockLines(m));
-  const joined = [base, ...extra.filter(l => l !== base)].filter(Boolean).join('\n');
+  const flat = clean(base);
+  const joined = [base, ...extra.filter(l => l !== flat)].filter(Boolean).join('\n');
   return joined.replace(/<([^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1');
 }
 
@@ -555,7 +556,8 @@ async function history() {
   for (const m of out) {
     console.log(`\n--- ${m.received.slice(0, 16)} | ${m.from}${m.isMe ? ' (you)' : m.fromId ? ` <@${m.fromId}>` : ''} (ts=${m.ts}` +
       `${m.threadTs ? `, thread=${m.threadTs}` : ''}${m.replyCount ? `, replies=${m.replyCount}` : ''})`);
-    console.log(m.text || '(no text)');
+    // Every body line is indented so message text can't pass for a header or attachment line.
+    console.log((m.text || '(no text)').replace(/^/gm, '  '));
     for (const f of m.files || []) console.log(`[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
   }
 }
