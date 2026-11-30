@@ -1542,7 +1542,7 @@ def card_orphan(it, provider, runtime_dir):
         print(f"card_orphan {sid}: the loaded session-mgr predates carding; left pending until the keeper restarts.")
         return False
     card_id = (bg_session.load_cards().get(sid) or {}).get("card_id") or next(
-        (rec["cardId"] for _, rec in _worker_items(runtime_dir, {sid, sid.split("-", 1)[0]})
+        (rec["cardId"] for _, rec in _worker_items(runtime_dir, {sid, sid.split("-", 1)[0], it.get("short_id")} - {None})
          if rec.get("cardId")), None)
     try:
         card_id, url = provider.card(it, card_id)

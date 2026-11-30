@@ -181,7 +181,7 @@ class FakeTrello:
 
 
 def test_card_fields_pass_through():
-    print("test: enumerate carries find-orphans' card fields onto the item, and capture marks it a card")
+    print("test: enumerate carries find-orphans' card fields onto the item")
     saved = adapter_mod.run_subprocess_bounded
     adapter_mod.run_subprocess_bounded = lambda *a, **kw: subprocess.CompletedProcess(
         [], 0, json.dumps([{**CARD_ITEM, "ended_at": "2026-11-30T12:25:51.155Z"}]), "")
@@ -190,10 +190,6 @@ def test_card_fields_pass_through():
     finally:
         adapter_mod.run_subprocess_bounded = saved
     check("card fields carried", all(items[0].get(k) == CARD_ITEM[k] for k in adapter_mod._CARD_FIELDS), items)
-    provider = adapter_mod.Provider()
-    with tempfile.TemporaryDirectory() as runtime_dir:
-        with open(provider.capture(items[0], provider.stable_id(items[0]), runtime_dir), encoding="utf-8") as f:
-            check("captured kind is card", json.load(f).get("kind") == "card")
 
 
 def test_configure_reads_card_target():
@@ -215,11 +211,6 @@ def test_card_creates_or_updates():
     print("test: card() makes a new card on the configured list, or comments on and restarts a known one")
     provider = adapter_mod.Provider()
     provider._trello = fake = FakeTrello()
-    try:
-        provider.card(CARD_ITEM)
-        check("unconfigured -> config error", False)
-    except adapter_mod.ProviderError as e:
-        check("unconfigured -> config error", e.kind == "config", e.kind)
     provider.card_board, provider.card_list = "B123", "To Do"
     check("new card returned", provider.card(CARD_ITEM) == ("NEW", "https://trello.com/c/new"))
     kind, list_id, data = fake.calls[-1]

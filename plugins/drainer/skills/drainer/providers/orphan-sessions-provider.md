@@ -14,17 +14,17 @@ Every other provider's needs-you item opens a **fresh** worker session that read
 This source is different: the poller acts on the session itself - resuming it (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`), or carding it (below) - and that is the entire action.
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 A retired background session is woken in place instead (see `spawn_bg` in session-mgr's `bg_session.py`).
-An orphan `find-orphans.py` marks `card` goes on a Trello card instead of being woken (`card_orphan` in `run-poller.py`, `Provider.card` in the adapter); a new card lands on the `card_board` / `card_list` set in this provider's block of `.claude/drainer.local.md`, and an orphan is woken until both keys are set.
+An orphan `find-orphans.py` marks `card` goes on a Trello card instead of being woken (`card_orphan` in `run-poller.py`, `Provider.card` in the adapter, configured by `card_board` / `card_list` in this provider's block of `.claude/drainer.local.md`).
 An orphan to resume takes a needs-you worker slot like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once; a carded one opens no session and takes no slot.
 An orphan that ended within the last week goes ahead of every other source; an older one waits behind every other needs-you item (`order_needs` in `run-poller.py`).
 A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
 A resumed orphan continues in Russell's own conversation from there - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
-Because of this, the sections below that a normal provider's worker would use are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.
+Because of this, the worker-facing sections below (CLEAR, JUNK-LEARNING, DRAFT-MODE) are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.
 
 ## AUTH-GLANCE
 
-N/A - carding uses the Trello account the trello plugin's `trello_utils.py` signs into, and nothing else here signs in.
+Carding signs in to Trello through the trello plugin's `trello_utils.py`; it is the only account this source uses.
 The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session list (`claude agents --json`) this source reads are local to the machine.
 
 ## Deterministic triage (not an AUTH-GLANCE-adjacent judgment call)
@@ -34,7 +34,7 @@ Every `orphan-sessions` item is needs-you by rule, with no AI triage call (`run-
 
 ## CAPTURE (needs-you)
 
-`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume"|"card",` `"session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
+`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume",` `"session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
 `ended_at` is a retired background session's retirement time (null otherwise); the item id is built from it when present, else from `started_at`, so each later retirement of the same session is a new item.
 No body file - there's nothing to display beyond the session's own `cwd` and when it ended.
 

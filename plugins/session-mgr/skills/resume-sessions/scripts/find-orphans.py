@@ -238,25 +238,29 @@ def _parse_time(value):
 
 
 def last_message(session_id):
-    """The text of the session's last assistant message, cut to LAST_MESSAGE_CHARS, or "" when its
-    transcript has none in its final records."""
+    """The text of the session's last assistant message that has any, cut to LAST_MESSAGE_CHARS from its
+    end, or "" when its transcript has none in its final records. A transcript writes each block of a
+    message as its own record, so every text block sharing that message's id is joined."""
     path = transcript_path(session_id)
     try:
         lines = _tail_lines(path, 200) if path else []
     except OSError:
         return ""
-    for line in reversed(lines):
+    texts = {}  # message id -> its text blocks, in transcript order
+    last_id = None
+    for line in lines:
         try:
             message = json.loads(line).get("message") or {}
         except (ValueError, TypeError, AttributeError):
             continue
         if message.get("role") != "assistant" or not isinstance(message.get("content"), list):
             continue
-        text = "\n".join(b.get("text", "") for b in message["content"]
-                         if isinstance(b, dict) and b.get("type") == "text").strip()
-        if text:
-            return text[:LAST_MESSAGE_CHARS]
-    return ""
+        blocks = [b["text"].strip() for b in message["content"]
+                  if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip()]
+        if blocks:
+            last_id = message.get("id") or line
+            texts.setdefault(last_id, []).extend(blocks)
+    return "\n\n".join(texts.get(last_id, []))[-LAST_MESSAGE_CHARS:]
 
 
 def retired_job_orphans(jobs, active, now=None):

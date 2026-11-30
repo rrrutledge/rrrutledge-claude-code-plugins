@@ -117,10 +117,12 @@ class Provider(ProviderBase):
 
     def configure(self, cfg):
         """Read card_board / card_list from this provider's block in `.claude/drainer.local.md`."""
+        if not cfg.get("repo"):
+            return
         try:
-            with open(os.path.join(cfg.get("repo") or "", ".claude", "drainer.local.md"), encoding="utf-8") as f:
+            with open(os.path.join(cfg["repo"], ".claude", "drainer.local.md"), encoding="utf-8") as f:
                 block = _config_block(f.read(), self.name)
-        except OSError:
+        except (OSError, ValueError):
             return
         for key in ("card_board", "card_list"):
             m = re.search(rf"""^\s*{key}\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#]*?))\s*(?:#.*)?$""", block, re.MULTILINE)
@@ -159,8 +161,8 @@ class Provider(ProviderBase):
     def card(self, item, card_id=None):
         """Put the unfinished session `item` on Trello: `card_id` while it is still an open card in play gets
         its Start moved to now, so it comes up again, and a dated comment; otherwise a new card goes on
-        card_board / card_list. Returns (card id, link). Raises ProviderError when no board is configured
-        or Trello refuses."""
+        card_board / card_list, which the caller checks with can_card first. Returns (card id, link). Raises
+        ProviderError when Trello refuses."""
         name, desc = card_text(item)
         now = datetime.now(timezone.utc)
         start = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
@@ -173,10 +175,7 @@ class Provider(ProviderBase):
                 stamp = now.astimezone().strftime("%Y-%m-%d %H:%M %Z")
                 trello.add_comment(card_id, f"{stamp}: {desc}", session)
             else:
-                if not self.can_card():
-                    raise ProviderError("orphan-sessions: set card_board and card_list under orphan-sessions in "
-                                        ".claude/drainer.local.md to card unfinished sessions.", kind="config")
-                lists = trello.get_board_lists(self.card_board, session)
+                lists =trello.get_board_lists(self.card_board, session)
                 target = next((lst for lst in lists if lst["name"] == self.card_list), None)
                 if not target:
                     raise ProviderError(f"orphan-sessions: board {self.card_board} has no list named "
@@ -242,7 +241,7 @@ class Provider(ProviderBase):
             "id": iid,
             "source": self.name,
             "triage": item.get("_bucket", "needs-you"),
-            "kind": "card" if item.get("card") else item.get("_kind", "resume"),
+            "kind": item.get("_kind", "resume"),
             "triageReason": item.get("_triageReason"),
             "session_id": item.get("session_id"),
             "cwd": item.get("cwd"),

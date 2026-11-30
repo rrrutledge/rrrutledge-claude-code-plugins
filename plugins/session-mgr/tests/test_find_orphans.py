@@ -419,9 +419,20 @@ def by_id(sid):
     return next((o for o in find_orphans.find_confirmed_orphans() if o["session_id"] == sid), None)
 
 
-def wrote(text):
+def wrote(text, message_id=None):
     """A transcript record of the assistant replying with `text`."""
-    return {"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": text}]}}
+    return {"type": "assistant", "message": {"id": message_id, "role": "assistant",
+                                             "content": [{"type": "text", "text": text}]}}
+
+
+def test_last_message_joins_its_blocks():
+    print("test: last_message joins every text block of the final message, and skips earlier messages")
+    sid = new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        write_transcript(sid, [wrote("Earlier reply.", "m1"), wrote("Here is the summary.", "m2"),
+                               ran("ls"), wrote("Waiting on your answer.", "m2")])
+        got = find_orphans.last_message(sid)
+        check("both blocks of the final message", got == "Here is the summary.\n\nWaiting on your answer.", got)
 
 
 def test_untouched_after_wake_goes_on_a_card():
@@ -612,6 +623,7 @@ if __name__ == "__main__":
     test_registry_entry_judged_by_its_job()
     test_untouched_after_wake_goes_on_a_card()
     test_deleted_transcript_drops_cached_orphan()
+    test_last_message_joins_its_blocks()
     test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()
