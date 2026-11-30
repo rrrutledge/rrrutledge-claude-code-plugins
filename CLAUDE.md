@@ -63,6 +63,8 @@ For every Bash call:
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
    It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
+   A single `&` is BLOCKed too, with an instruction to use separate Bash calls or the tool's `run_in_background`.
+   The segment split leaves `&` in place, so a trust check would judge only the first command, and Claude Code can hold such a call for approval even when the hook allows it.
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.

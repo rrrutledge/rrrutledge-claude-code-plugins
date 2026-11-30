@@ -29,7 +29,7 @@ from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read,detect_gh_api_contents_write, detect_raw_trello_write,
-    detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash,
+    detect_unbounded_wide_find, detect_tool_results_reference, detect_background_ampersand, enforce_bash,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
 from safe_compounds import ai  # noqa: E402
@@ -1644,6 +1644,46 @@ class TestRawTrelloWriteBlocking:
         assert reason is not None
         assert 'trello_utils' in reason
         assert 'api.trello.com' in reason
+
+
+class TestBackgroundAmpersandBlocking:
+    """A single `&` backgrounds a command and is blocked; other `&` spellings pass."""
+
+    @pytest.mark.parametrize('cmd', [
+        'python .tmp/a.py "out.txt" & python .tmp/b.py',
+        'ls & shutdown /s',
+        'ls&shutdown /s',
+        'npm run dev &',
+        'node a.js & node b.js & wait',
+        'node a.js 2>&1 &\nwait',
+        'ls \\\n& shutdown /s',
+        'ls # it\'s fine\nls & shutdown /s',
+        'ls a\\ #b & shutdown /s',
+        'curl https://example.com/?a=1&b=2',
+    ])
+    def test_blocks_background_operator(self, cmd):
+        assert detect_background_ampersand(cmd) is True
+
+    @pytest.mark.parametrize('cmd', [
+        'git status && git diff',
+        'ls missing 2>&1',
+        'ls >&2',
+        'cat <&0',
+        'ls &>/dev/null',
+        'ls |& grep x',
+        'curl "https://example.com/?a=1&b=2"',
+        "grep 'a & b' file.txt",
+        'grep a\\&b file.txt',
+        'ls # this & that',
+        'ls\n# this & that\nls',
+    ])
+    def test_passes_other_ampersands(self, cmd):
+        assert detect_background_ampersand(cmd) is False
+
+    def test_enforce_bash_blocks_with_separate_call_hint(self):
+        reason = enforce_bash('python .tmp/a.py & python .tmp/b.py')
+        assert reason is not None
+        assert 'run_in_background' in reason
 
 
 class TestCdCompoundDetection:

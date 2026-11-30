@@ -240,6 +240,36 @@ def detect_input_redirection(command):
     return False
 
 
+def detect_background_ampersand(command):
+    """True if `command` holds the `&` control operator, which backgrounds the
+    command before it. Quoted, escaped, and commented text is skipped, and so
+    are the other operators spelled with `&`: `&&`, `|&`, `;&`, and the
+    redirects (`2>&1`, `<&0`, `&>file`)."""
+    tok = ShellTokenizer(command)
+    prev = ' '
+    while not tok.at_end():
+        escaped = tok.consume_escape()
+        if escaped:
+            # A backslash-newline joins two lines, so what preceded it still does.
+            if escaped != '\\\n':
+                prev = escaped
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes():
+            if tok.peek() == '#' and prev in (' ', '\t', '\n', ';', '&', '|', '(', ')'):
+                while not tok.at_end() and tok.peek() != '\n':
+                    tok.advance()
+                continue
+            if tok.peek() == '&' and tok.peek(1) == '&':
+                prev = '&'
+                tok.advance(2)
+                continue
+            if tok.peek() == '&' and tok.peek(1) != '>' and prev not in ('<', '>', '|', ';'):
+                return True
+        prev = tok.peek()
+        tok.advance()
+    return False
+
+
 def detect_function_definition(command):
     """Return the defined name if a segment defines a shell function
     (`name() { ... }` or `function name { ... }`), else None. Function
@@ -846,5 +876,12 @@ def enforce_bash(command):
         return (f'BLOCKED: Command contains {reason}, whose safety cannot be statically validated. Rewrite the '
                 'logic as a Python script in .tmp/ (which the hook can read and check) and run it with: '
                 'python .tmp/script_name.py')
+
+    if detect_background_ampersand(command):
+        return ('BLOCKED: A single "&" runs the command before it in the background. This hook cannot '
+                'check the commands joined that way one at a time, and Claude Code can hold such a call '
+                'for manual approval. Run each command as its own Bash call, and set run_in_background '
+                'on the Bash tool for one that has to keep running while others run. Quote a literal '
+                '"&", such as the one in a URL.')
 
     return None
