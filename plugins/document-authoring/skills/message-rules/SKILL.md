@@ -73,6 +73,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 **One concrete question or request per message.**
 Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
+**Speak as the org**'s attendance question ahead of event news sits outside this count and every other one-ask limit.
 
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
@@ -328,6 +329,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Speak as the org when you represent it, and add a brief warm aside.**
   Writing on behalf of an organization Russell leads, use "we/us" for its appreciation, questions, position, and ongoing activity - not a bare, subject-less verb; open with a short human acknowledgment before getting to the point.
   **Set news from the org's own event at that event:** after the warm opener, lead one sentence with the event's name and date as its setting and carry straight on into what "we" shared there.
+  **Check attendance first in a message to one person:** when no source shows whether they attended, ask whether they did, or allow that they may have missed it; a question names the event in its own sentence, in place of the one-sentence setting above, and the news follows in the next.
   **When someone else owns the work or the plan, name them rather than saying "we"**, so they get the credit and the recipient knows whose it is and who to expect to hear from.
   "We" is for the org's standing processes and for work that shares the credit with others; a discrete ad hoc task Russell did himself is "I", even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
   This covers confirming a completed institutional-onboarding action too - "we made you a new email address" reads as the org processing someone into it, not Russell personally handling it; contrast the next bullet's personal "I'll", which is for work that's Russell's own to do, not the org's standing process.
@@ -484,6 +486,8 @@ The specifics that most often separate a message that reads as Russell's from on
   - "Happy to" opening an offer, and "I'm on it": their own rules ("Never open an offer with" and "type a casual bare acknowledgment") hold the detail.
 - **Open with warmth** — open on a short positive or appreciative reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
+    **Date a look-back well-wish from seeing them:** when it looks back to an occasion and a source shows Russell saw the recipient there, hope they've been well since he saw them, so the line is about the two of them.
+  - **Break after the warm opener** in an outreach message longer than one paragraph, so the next paragraph starts on the lead-in to the reason for writing and carries the detail it introduces.
   - **When the recipient is heading away (travel, leave), the closing warm line is a short well-wish for the trip or leave;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
   - **A closing compliment lands as real appreciation of what they're already doing** - most of all to someone Russell leads or a member of his community, not a generic welcome or a forward-looking invitation to do more.
   - **React to being asked before diving into the answer** - when someone is specifically asking for his own expertise or experience, "I'm honored that you'd want to hear from me" reads warmer than a transactional "glad to help."
