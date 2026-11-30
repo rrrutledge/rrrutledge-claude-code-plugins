@@ -26,7 +26,6 @@ Staging a draft is automatic, and sending it is a separate act:
 
 - **A message to another person** goes out only as `document-authoring`'s **When a message sends** allows.
 - **A timer site's final submit** goes on Russell's live go-ahead against its saved batch (`engine/browser-gate.md`, "A site that times out").
-- **Every other irreversible final button** waits for Russell, per the global `CLAUDE.md` rule "Stage anything irreversible"; an item running `engine/auto-handle.md` takes the action its matched AUTO-HANDLE rule names.
 
 Dispatching work to another session (step 3) leaves these rules in force.
 
@@ -295,7 +294,7 @@ You are the implementer, not a task manager.
 
 **An ask in the item is ours to carry out, then the reply reports it done.**
 Whatever the sender asks Russell to do is step 3's work whenever the pod can do it with facts it can find (`context.md`, `~/OneDrive/Claude/personal-facts.md`, his mailboxes, calendars, and files) or a system it can drive: a form to fill, a link or document to send, a fact about him to share, a calendar slot to book or an invite to accept, an account or access to set up.
-Do it now, and stage only its irreversible final button (a form's Submit, an invite's Send) for Russell, per "Sending" above; step 4's reply then reports the ask done.
+Do it now, and stage only its irreversible final button (a form's Submit, an invite's Send) for Russell, per the global staging rule; step 4's reply then reports the ask done.
 An ask that needs a fact or a judgment only Russell holds comes back to him as one complete question (§1's one-brief rule), and the work resumes on his answer.
 An ask only his own hands can finish is still ours to set up: open the page for him in the browser (browser-chauffeur), ready at the step he takes, or give him the exact steps when there is no page to open; every LinkedIn action gets its link for him to click, per the LinkedIn ban.
 The reply then reports the ask done once he has done it.
@@ -314,7 +313,7 @@ You write it.
 Complete the work BEFORE moving to step 4 (drafting a reply).
 The item stays in the queue as your task list until the underlying deliverable is done - don't advance to step 6 until the work itself is complete.
 
-Safe, reversible work proceeds immediately; anything irreversible follows "Sending" above.
+Safe, reversible work proceeds immediately; anything irreversible waits for Russell, per the global `CLAUDE.md` staging rule.
 
 **If browser-chauffeur work here hits a gate only Russell can clear, follow §2e.**
 

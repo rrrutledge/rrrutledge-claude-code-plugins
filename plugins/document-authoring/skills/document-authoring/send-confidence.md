@@ -2,7 +2,7 @@
 
 The stage gate scores every written outward draft it lets through, and a proposed reaction is scored by the script that proposes it (Reactions, below); the drafting session supplies the reviewer's rule coverage and uncertain spots at mint, below.
 The scorer estimates how likely the draft is to need a change before Russell sends it, from the aspects of uncertainty described in `send-confidence/uncertainty-aspects.md`: how well the writing rules cover it, how much of its content the ask left open, whether its facts are backed, what's at stake, and how familiar the recipient is.
-No score reaches Russell in a reply - it only ever surfaces in the weekly rollup's trend.
+A score reaches Russell only through the weekly rollup's trend.
 Scoring is fail-open: a failed judge call or a scorer exception never blocks staging or the review receipt.
 What happens once he sends or discards the draft is `learn-from-send.md`.
 

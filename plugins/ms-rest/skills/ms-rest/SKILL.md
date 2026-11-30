@@ -86,7 +86,7 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-calendar.js <com
 
 ## Drafting and sending
 `create-draft` and `create-reply` produce **drafts**.
-Sending is a separate, gated step (`send-draft --yes`); run it only as `document-authoring:document-authoring`'s **When a message sends** allows.
+Sending is a separate, gated step (`send-draft --yes`); load `document-authoring:document-authoring` and run it only as its **When a message sends** allows.
 Drafting lands the message in **Drafts** for Russell to review, edit, and send himself - which also preserves learning from the send (`document-authoring`'s `learn-from-send.md`).
 
 ## AUTH-GLANCE (is a token available?)

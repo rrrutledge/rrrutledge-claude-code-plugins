@@ -47,7 +47,8 @@
 //                (your last_read ts on the conversation, plus on the thread when --thread-ts is given;
 //                 read-only)
 // React:        node slack.js --react --channel=<C> --ts=<ts> --emoji=<name>
-//                (reactions.add; emoji name without colons, e.g. "thumbsup", "+1", "tada")
+//                (reactions.add; emoji name without colons, e.g. "thumbsup", "+1", "tada". Run it only
+//                 as "Sending" in the skill's SKILL.md allows.)
 // Unreact:      node slack.js --unreact --channel=<C> --ts=<ts> --emoji=<name>
 //                (reactions.remove; undoes a --react with the same emoji)
 // Mark read:     node slack.js --mark --channel=<C> --ts=<ts> [--thread-ts=<tts>]

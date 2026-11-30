@@ -8,9 +8,9 @@ description: Read, mark-read, and send in a Slack workspace via the Slack Web AP
 Read and clear a Slack workspace directly over the **Slack Web API** with a token call — no browser. Zero
 npm dependencies: `slack.js` uses Node's built-in `fetch` (Node 18+).
 
-**This skill reads unread items, advances read cursors, and saves drafts; the one gated send is `--send`.**
+**This skill reads unread items, advances read cursors, and saves drafts; `--send` and `--react` reach another person.**
 Composing a reply is the **`message-draft`** skill's `slack` mode: it authors and reviews the body, then stages it with this skill's `--create-draft` and leaves it unsent for Russ to review in his own Slack.
-`--send` posts a reviewed body to another person; **Sending** below covers when it may run.
+**Sending** below covers when they may run.
 
 ## Auth
 
@@ -166,7 +166,7 @@ Act on its `on-demand:` line:
 
 ## Sending
 
-Whether a message may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
+Whether a message or reaction may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
 `--send` posts the body it is handed rather than sending a staged draft by id; the writing-review
 receipt on `--body-file` proves that exact body was reviewed, so the gate blocks a send whose bytes have no
 fresh receipt.
