@@ -229,7 +229,8 @@ def split_segments(cmd, process_substitution=False):
     data-reading command is split out as its own segments; anything else with
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
     call prompts.  The text detectors in enforce.py keep the default, which
-    leaves `<(...)` text in place."""
+    leaves `<(...)` text in place, so a new caller that decides trust must pass
+    the flag."""
     segments = []
     inner_segments = []
     current = []
