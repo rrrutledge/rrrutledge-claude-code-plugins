@@ -380,8 +380,8 @@ def claude_temp_dirs():
 
 def _session_repo_roots():
     """The repo the session works in: the git root above CLAUDE_CWD and, for a
-    linked worktree, its main checkout too. Falls back to CLAUDE_CWD itself
-    when it is outside any repo."""
+    linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
+    any repo."""
     cwd = os.path.abspath(convert_msys_path_to_windows(os.environ.get('CLAUDE_CWD', os.getcwd())))
     path = cwd
     while True:
@@ -402,7 +402,7 @@ def _session_repo_roots():
             return roots
         parent = os.path.dirname(path)
         if parent == path:
-            return [cwd]
+            return []
         path = parent
 
 
@@ -415,22 +415,35 @@ def _session_repo_roots():
 REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
 
 
-def _in_repo_dir(path, root, d):
-    if d == '.claude' and path_under(path, os.path.join(root, '.claude', 'worktrees'), resolve_cwd=False):
-        return False
-    return path_under(path, os.path.join(root, d), resolve_cwd=False)
+def _expand_vars(path):
+    """Expand environment variables, reading an unset HOME as the home folder
+    (Windows often leaves HOME unset in the hook's own environment)."""
+    if 'HOME' not in os.environ:
+        path = re.sub(r'\$\{HOME\}|\$HOME\b', lambda _: os.path.expanduser('~').replace('\\', '/'), path)
+    return os.path.expandvars(path)
 
 
 def is_in_trusted_script_dir(filename):
     """True if the script lives in a trusted folder: one of
-    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, ~/.claude (installed
-    plugins and background-job scratch), the harness session scratchpad, or a
-    "trusted_script_dirs" config entry. An absolute config entry is that
-    folder; a relative one is that folder inside the session's repo, and one
-    that names the repo itself or a folder outside it is ignored."""
+    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
+    ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
+    scratch), the harness session scratchpad, or a "trusted_script_dirs"
+    config entry. An absolute config entry is that folder; a relative one is
+    that folder inside the session's repo, and one that names the repo itself
+    or a folder outside it is ignored.
+
+    A path still holding a variable after expansion is never trusted: the
+    session's shell may hold a value the hook can't see, so the hook can't
+    know which file it names."""
     from . import config
-    path = _abs_against_cwd(os.path.expandvars(convert_msys_path_to_windows(filename)))
-    if path_under(path, os.path.expanduser('~/.claude'), resolve_cwd=False):
+    expanded = _expand_vars(filename)
+    if '$' in expanded or re.search(r'%[^%]+%', expanded):
+        return False
+    path = _abs_against_cwd(expanded)
+    config_dirs = [os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR')]
+    if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
+        return True
+    if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
         path_under(path, base, resolve_cwd=resolve_cwd) for base, resolve_cwd in claude_temp_dirs()
@@ -438,7 +451,7 @@ def is_in_trusted_script_dir(filename):
         return True
     repo_dirs = list(REPO_TRUSTED_SCRIPT_DIRS)
     for entry in config.get_config().get('trusted_script_dirs', []):
-        entry = os.path.expanduser(entry)
+        entry = _expand_vars(os.path.expanduser(entry))
         if os.path.isabs(entry) or re.match(r'^/[a-zA-Z]/', entry):
             if path_under(path, entry, resolve_cwd=False):
                 return True
@@ -446,4 +459,8 @@ def is_in_trusted_script_dir(filename):
             entry = os.path.normpath(entry)
             if entry != '.' and entry.split(os.sep)[0] != '..':
                 repo_dirs.append(entry)
-    return any(_in_repo_dir(path, root, d) for root in _session_repo_roots() for d in repo_dirs)
+    return any(
+        path_under(path, os.path.join(root, d), resolve_cwd=False)
+        and not (d == '.claude' and path_under(path, os.path.join(root, '.claude', 'worktrees'), resolve_cwd=False))
+        for root in _session_repo_roots() for d in repo_dirs
+    )

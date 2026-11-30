@@ -1154,6 +1154,32 @@ class TestTrustedScriptDirsAreAnchored:
         monkeypatch.setenv('SC_TEST_REPO', str(repo))
         assert paths.is_in_trusted_script_dir('$SC_TEST_REPO/.tmp/x.py') is True
 
+    def test_unexpanded_variable_is_not_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('SC_UNSET_VAR', raising=False)
+        assert paths.is_in_trusted_script_dir('$SC_UNSET_VAR/../scripts/setup.py') is False
+
+    def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
+        set_config()
+        archive = tmp_path / 'archive'
+        archive.mkdir()
+        os.environ['CLAUDE_CWD'] = str(archive)
+        assert paths.is_in_trusted_script_dir(str(archive / 'scripts' / 'setup.py')) is False
+        assert paths.is_in_trusted_script_dir(str(archive / '.tmp' / 'x.py')) is True
+
+    def test_claude_config_dir_is_trusted(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path / 'cfg'))
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'cfg' / 'plugins' / 'cache' / 'x.py')) is True
+
+    def test_unset_home_reads_as_home_folder(self, tmp_path, monkeypatch):
+        set_config()
+        self._repo(tmp_path)
+        monkeypatch.delenv('HOME', raising=False)
+        assert paths.is_in_trusted_script_dir('$HOME/.claude/plugins/cache/p/run.py') is True
+
     def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
         repo = self._repo(tmp_path)
         set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
