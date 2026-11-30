@@ -8,6 +8,13 @@ suppress Claude Code's own prompt anyway. Below that, a file inside .tmp/ or
 a .claude config dir is approved *before* the temp-name check, so e.g.
 ".tmp/commit_tmp.txt" is allowed rather than redirected. A new file in system
 temp is redirected only when no allow rule approves it.
+
+A trusted destination dir (~/Downloads plus `trusted_destination_dirs`) is
+approved only for a file that doesn't exist yet, because an overwrite outside
+git can't be undone, so editing an existing file there prompts. Creating a
+non-dotfile directly in the home folder or a drive root is BLOCKed with a
+redirect to .tmp/ or a git repo, because a scratch file written there almost
+always lost its intended directory; editing a file already there prompts.
 """
 import os
 import re

@@ -643,6 +643,11 @@ POWERSHELL_ENV_PATTERN = re.compile(
 
 
 def is_powershell_safe(seg):
+    """True only for reading one environment variable, optionally scoped to
+    User, Machine, or Process. The hook can't check what any other PowerShell
+    command does, so enforce.py BLOCKs every other `pwsh`/`powershell` call
+    (any letter case, with or without `.exe`), and a PowerShell name is never
+    AI-learned or taken from a settings.json allow entry."""
     return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
 
 

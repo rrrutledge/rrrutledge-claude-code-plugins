@@ -25,6 +25,8 @@ isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
 
+Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
+
 Cloud and database tools are held to a narrower standard, described under
 [What it does](#what-it-does).
 
@@ -68,7 +70,8 @@ For each tool call the hook produces one of:
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
-  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (`is_admin_only_program` in `paths.py` lists the folders and why each qualifies).
+  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
+  A wrapper (`env`, `exec`, `timeout`, `xargs`, ...) runs the program in its arguments without that check, and a writable folder already on PATH is an accepted risk; the `approve.py` docstrings give the reasons.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
@@ -78,18 +81,20 @@ For each tool call the hook produces one of:
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
+  Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
   into `.tmp/`.
+  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the `writes.py` docstring gives both reasons).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
   Known read-only tools whose names carry no verb from the lists in `mcp.py` are
   built in and approved by full name.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
-- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is judged by the AI on each run against the prompts it hands to `agent()`.
+- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved or BLOCKed by the AI, which reads the prompts it hands to `agent()` on each run, and prompts when the AI can't decide.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration
@@ -124,7 +129,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
-| `trusted_destination_dirs` | Extra folders outside the repo that `cp`/`mv`/`ln` and the Write/Edit tools may write to, beyond the built-in `~/Downloads` |
+| `trusted_destination_dirs` | Extra folders outside the repo that `cp`/`mv`/`ln` may write to and Write/Edit may create new files in, beyond the built-in `~/Downloads` |
 | `learned_sync_exclude` | Learned commands kept out of the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve; an inline script never matches and is judged by the AI each run |
 
@@ -182,9 +187,9 @@ Then put it where its form belongs:
 | `curl` to a new domain | `curl_domains` in your config |
 | Private or company command, kept out of the public repo | `trusted_commands` in your config |
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
-| `cp`/`mv`/`ln` or Write/Edit to a folder outside the repo | `trusted_destination_dirs` in your config |
+| `cp`/`mv`/`ln` or a new Write/Edit file in a folder outside the repo | `trusted_destination_dirs` in your config |
 
-Add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ## Architecture
 
@@ -217,7 +222,7 @@ commands/sync-learned.md slash command to promote learnings into a PR
 tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> PR
 ```
 
-Each module's docstring holds the full rules for what it decides and why; read it before changing that module.
+Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
 
 Subcommand-shaped tools (git, gh, the package managers, the cloud and database
 CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
