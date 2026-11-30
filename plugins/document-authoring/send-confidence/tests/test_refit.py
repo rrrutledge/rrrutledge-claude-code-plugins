@@ -488,11 +488,11 @@ def _channel_model(passes):
                           support_rows=[[0]] * 25, support_flags=[scm.flags(_attrs(channel="email"))] * 25)
 
 
-def test_drafts_with_no_kind_count_together():
-    rows = _tested(("bare", _attrs(kind=None), 1), ("unlabeled", _attrs(kind={"label": None}), 1))
+def test_drafts_with_no_kind_label_count_together():
+    rows = _tested(("bare", _attrs(kind=None), 1), ("empty", _attrs(kind={"label": None}), 1))
     result = refit.backtest(_passing_model(), _passing_model(intercept=[0.0]), rows)
-    assert result["kinds"] == {"no kind": {"live": 2, "new": 0}}
-    assert [d["kind"] for d in result["lost"]] == ["no kind", "no kind"]
+    assert result["kinds"] == {"unlabeled": {"live": 2, "new": 0}}
+    assert [d["kind"] for d in result["lost"]] == ["unlabeled", "unlabeled"]
 
 
 def test_pass_counts_split_by_kind_and_cluster():

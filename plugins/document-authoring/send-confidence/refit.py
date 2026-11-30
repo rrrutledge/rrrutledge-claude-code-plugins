@@ -461,7 +461,7 @@ def backtest(live, candidate, rows):
         for r, old, new in zip(rows, verdicts(live, rows), verdicts(candidate, rows)):
             if r["y"] == 0 or not (old["auto_send"] or new["auto_send"]):
                 continue
-            kind = scm._kind_label(r["attrs"]) or "no kind"
+            kind = scm._kind_label(r["attrs"]) or "unlabeled"
             counts = kinds.setdefault(kind, {"live": 0, "new": 0})
             counts["live"] += old["auto_send"]
             counts["new"] += new["auto_send"]
@@ -638,7 +638,7 @@ def main():
     else:
         print(f"held-out log loss: new {record['candidate_loss']}, live {record['live_loss']} -> "
               f"{'shipped as v' + str(record['version']) if record['shipped'] else 'kept the live model'}")
-        if "backtest" in record and record["live_version"] is not None:
+        if record.get("backtest", {}).get("kinds"):
             bt = record["backtest"]
             print(f"back-test: {bt['n']} drafts; the live model passes {bt['protected']} kept drafts, and the new "
                   f"fit fails {len(bt['lost'])} of those")
