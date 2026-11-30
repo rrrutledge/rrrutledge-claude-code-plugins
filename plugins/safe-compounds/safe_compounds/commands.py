@@ -643,8 +643,10 @@ POWERSHELL_ENV_PATTERN = re.compile(
 
 
 def is_powershell_safe(seg):
-    """True only for reading one environment variable, optionally scoped to
-    User, Machine, or Process. The hook can't check what any other PowerShell
+    """True only for reading one environment variable in exactly this form,
+    optionally with a 'User', 'Machine', or 'Process' scope:
+    powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"
+    The hook can't check what any other PowerShell
     command does, so enforce.py BLOCKs every other segment that starts with
     `pwsh`/`powershell` (any letter case, with or without `.exe`; one run
     through a wrapper slips past, as `approve.runs_unvetted_copy` notes), and
@@ -746,8 +748,12 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod only when paths stay within CWD (and, for
-    sources, safe read locations)."""
+    """Approve cp/mv/touch/ln/chmod only when every destination passes
+    _dest_allowed: the current git repo or worktree, a settings.json
+    allowed-edit path, ~/.claude/plugins/, the Claude jobs dir, /dev/null, or
+    any `.tmp` directory anywhere on disk (always scratch space); cp/mv/ln may
+    also write to a trusted destination dir.
+    Sources may also come from safe read locations."""
     cfg = CWD_FILE_COMMAND_CONFIG.get(command)
     if not cfg:
         return False

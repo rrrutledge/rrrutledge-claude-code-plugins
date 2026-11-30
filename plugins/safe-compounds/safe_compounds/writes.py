@@ -10,9 +10,9 @@ a .claude config dir is approved *before* the temp-name check, so e.g.
 temp is redirected only when no allow rule approves it.
 
 Creating a non-dotfile directly in the home folder or a drive root is BLOCKed
-with a redirect to .tmp/ or a git repo. That rule and the new-files-only rule
-for trusted destination dirs give their reasons beside their checks in
-decide_write_edit.
+with a redirect to .tmp/ or a git repo (paths.is_stray_root_file gives the
+reason). A trusted destination dir takes new files only; the reason sits
+beside that check in decide_write_edit.
 """
 import os
 import re
