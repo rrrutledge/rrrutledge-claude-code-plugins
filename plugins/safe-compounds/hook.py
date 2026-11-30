@@ -88,9 +88,7 @@ def handle_bash(command):
     segments = split_segments(judged, process_substitution=True)
     non_empty = [s for s in segments if s.strip()]
     if not non_empty:
-        if command.lstrip().startswith('#'):
-            allow()  # nothing but comments runs nothing
-        defer()
+        allow()  # only comments and separators: nothing runs
 
     trusted = get_trusted()
     paths.extract_pending_worktree_paths(non_empty)

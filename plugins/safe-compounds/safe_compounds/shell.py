@@ -177,22 +177,23 @@ def rewrite_for_judging(cmd):
                 prev = escaped
             continue
         ch = tok.peek()
-        if not tok.update_quote_state() and not tok.in_single:
-            if ch in ('$', '`') or (not tok.in_double and ch in ('(', '[', '{')):
-                nested = True
-            if not tok.in_double:
-                comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
-                background = (ch == '&' and tok.peek(1) not in ('&', '>')
-                              and prev not in ('<', '>', '|', ';', '&'))
-                if (comment or background) and nested or comment and prev in (')', '|', '<', '>'):
-                    unsure = True
-                elif comment:
-                    while not tok.at_end() and tok.peek() != '\n':
-                        rewritten[tok.pos] = ''
-                        tok.advance()
-                    continue
-                elif background:
-                    rewritten[tok.pos] = ';'
+        is_quote = tok.update_quote_state()
+        if not is_quote and not tok.in_single and ch in ('$', '`'):
+            nested = True
+        if not is_quote and not tok.in_quotes():
+            nested = nested or ch in ('(', '[', '{')
+            comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
+            background = (ch == '&' and tok.peek(1) not in ('&', '>')
+                          and prev not in ('<', '>', '|', ';', '&'))
+            if (comment or background) and (nested or (comment and prev in (')', '|', '<', '>'))):
+                unsure = True
+            elif comment:
+                while not tok.at_end() and tok.peek() != '\n':
+                    rewritten[tok.pos] = ''
+                    tok.advance()
+                continue
+            elif background:
+                rewritten[tok.pos] = ';'
         prev = ch
         tok.advance()
     return ''.join(rewritten), unsure or tok.in_quotes()
