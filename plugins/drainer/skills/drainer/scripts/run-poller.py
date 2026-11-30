@@ -1549,7 +1549,8 @@ def card_orphan(it, provider, runtime_dir):
     except ProviderError as e:
         print(f"card_orphan {sid}: {e} Left pending for the next pass.")
         return False
-    bg_session.record_card(sid, card_id, url, bg_session.human_turns(sid))
+    # The count find-orphans judged untouched, so a message typed since still reads as new.
+    bg_session.record_card(sid, card_id, url, it.get("turns", 0))
     print(f"card_orphan {sid}: on card {url}")
     return True
 
@@ -2676,8 +2677,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # lifts above and leads.
     needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
     # A session left untouched since its last wake goes on a Trello card instead of another wake. Plain
-    # code with no session to open, so it takes no slot and runs whatever the buffer holds.
-    carded = [it for it in needs if it["_source"] == "orphan-sessions" and it.get("card")]
+    # code with no session to open, so it takes no slot and runs whatever the buffer holds. With no card
+    # target configured it is woken like any other orphan.
+    carded = [it for it in needs if it["_source"] == "orphan-sessions" and it.get("card")
+              and prov["orphan-sessions"].can_card()]
     needs = [it for it in needs if it not in carded]
     for it in carded:
         if card_orphan(it, prov["orphan-sessions"], runtime_dir):

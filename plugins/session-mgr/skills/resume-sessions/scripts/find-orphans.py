@@ -28,7 +28,8 @@ Run directly, prints JSON to stdout:
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it -
 its retirement. One to put on a card instead of waking also carries "card": true and what the card
-needs: "short_id", "name", "detail", "result" and "last_message".
+needs: "turns" (Russell's message count it was judged untouched at), "short_id", "name", "detail",
+"result" and "last_message".
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
@@ -313,7 +314,7 @@ def retired_job_orphans(jobs, active, now=None):
             if sid in cards and turns <= cards[sid].get("turns", 0):
                 continue
             if sid in wakes and turns <= wakes[sid].get("turns", 0):
-                orphan.update(card=True, short_id=job.get("daemonShort") or sid.split("-", 1)[0],
+                orphan.update(card=True, turns=turns, short_id=job.get("daemonShort") or sid.split("-", 1)[0],
                               name=job.get("name"), detail=job.get("detail"),
                               result=(job.get("output") or {}).get("result"), last_message=last_message(sid))
         seen.add(sid)

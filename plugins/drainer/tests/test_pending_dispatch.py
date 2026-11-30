@@ -232,7 +232,10 @@ print("\ndispatch_pass: an orphan marked card goes on a card, slot or not; a fai
 class OrphanProvider(Provider):
     def __init__(self):
         super().__init__("orphan-sessions")
-        self.carded, self.fail = [], False
+        self.carded, self.fail, self.target = [], False, True
+
+    def can_card(self):
+        return self.target
 
     def card(self, it, card_id=None):
         if self.fail:
@@ -241,15 +244,17 @@ class OrphanProvider(Provider):
         return "C1", "https://trello.com/c/c1"
 
 
+saved_cards_path = poller.bg_session.CARDS_PATH
 poller.bg_session.CARDS_PATH = os.path.join(tempfile.mkdtemp(prefix="cards-"), "carded.json")
 orphans = OrphanProvider()
 prov["orphan-sessions"] = orphans
-rt, cfg = setup([item("o1", source="orphan-sessions", session_id="guid-1", card=True), item("a")])
+rt, cfg = setup([item("o1", source="orphan-sessions", session_id="guid-1", card=True, turns=3), item("a")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("carded although the scan failed", orphans.carded, [("guid-1", None)])
 check("no worker opens", launched, [])
 check("the card is recorded seen", seen.get("orphan-sessions"), {"o1": "needs-you"})
 check("the card is logged with session-mgr", poller.bg_session.load_cards().get("guid-1", {}).get("card_id"), "C1")
+check("logged at the judged message count", poller.bg_session.load_cards()["guid-1"]["turns"], 3)
 check("only the gmail item stays pending", ids(pending.load_all(rt)), ["a"])
 orphans.fail = True
 rt, cfg = setup([item("o2", source="orphan-sessions", session_id="guid-2", card=True)])
@@ -259,7 +264,15 @@ orphans.fail = False
 rt, cfg = setup([item("o3", source="orphan-sessions", session_id="guid-1", card=True)])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("a session carded before updates its card", orphans.carded[-1], ("guid-1", "C1"))
+orphans.target = False
+resumed = []
+poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or True
+agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
+rt, cfg = setup([item("o4", source="orphan-sessions", session_id="guid-4", card=True, cwd="C:/x")])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("no card target -> woken instead", (resumed, orphans.carded[-1][0]), (["guid-4"], "guid-1"))
 del prov["orphan-sessions"]
+poller.bg_session.CARDS_PATH = saved_cards_path
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_lock: one pass at a time")

@@ -11,20 +11,20 @@ id prefix: `orphan-`.
 ## Not like the other sources: no worker, no CLEAR, no draft
 
 Every other provider's needs-you item opens a **fresh** worker session that reads `../engine/worker-core.md` and drafts a reply.
-This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action.
+This source is different: the poller acts on the session itself - resuming it (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`), or carding it (below) - and that is the entire action.
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 A retired background session is woken in place instead (see `spawn_bg` in session-mgr's `bg_session.py`).
-An orphan `find-orphans.py` marks `card` goes on a Trello card instead of being woken (`card_orphan` in `run-poller.py`, `Provider.card` in the adapter); a new card lands on the `card_board` / `card_list` set in this provider's block of `.claude/drainer.local.md`.
+An orphan `find-orphans.py` marks `card` goes on a Trello card instead of being woken (`card_orphan` in `run-poller.py`, `Provider.card` in the adapter); a new card lands on the `card_board` / `card_list` set in this provider's block of `.claude/drainer.local.md`, and an orphan is woken until both keys are set.
 An orphan to resume takes a needs-you worker slot like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once; a carded one opens no session and takes no slot.
 An orphan that ended within the last week goes ahead of every other source; an older one waits behind every other needs-you item (`order_needs` in `run-poller.py`).
 A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
-Russell continues in his own resumed conversation from there - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
+A resumed orphan continues in Russell's own conversation from there - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
 Because of this, the sections below that a normal provider's worker would use are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.
 
 ## AUTH-GLANCE
 
-N/A - no external account to sign into.
+N/A - carding uses the Trello account the trello plugin's `trello_utils.py` signs into, and nothing else here signs in.
 The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session list (`claude agents --json`) this source reads are local to the machine.
 
 ## Deterministic triage (not an AUTH-GLANCE-adjacent judgment call)
@@ -41,7 +41,7 @@ No body file - there's nothing to display beyond the session's own `cwd` and whe
 ## CLEAR
 
 N/A - there is no source-side state to advance or mark read.
-Dispatch (launching the resumed session, or carding it) is recorded as seen the same fail-safe-after-dispatch way every other source's needs-you item is; there is no separate CLEAR step because there is no separate source state pointing back at this item once the session is open.
+Dispatch (resuming the session, or carding it) is recorded as seen the same fail-safe-after-dispatch way every other source's needs-you item is; there is no separate CLEAR step because no source state points back at this item once it is dispatched.
 
 ## JUNK-LEARNING
 

@@ -137,14 +137,30 @@ def test_timeout_is_its_own_transient_kind():
     check("bounded call got the scan limit", seen.get("timeout") == adapter_mod.SCAN_TIMEOUT_SECONDS, seen)
 
 
-CARD_ITEM = {"session_id": "8aa435c4-59cc-4b69-a911-76a2925cf1f5", "cwd": "C:/fake/pod", "card": True,
+CARD_ITEM = {"session_id": "8aa435c4-59cc-4b69-a911-76a2925cf1f5", "cwd": "C:/fake/pod", "card": True, "turns": 2,
              "short_id": "8aa435c4", "name": "Outlook: New dresser drawers", "detail": "Cart not checked out",
              "result": "Session left open", "last_message": "Cart filled.\nWaiting on you to check out."}
+
+
+class Gone(Exception):
+    code = 404
 
 
 class FakeTrello:
     def __init__(self):
         self.calls = []
+        self.cards = {"OLD": {"closed": False, "list": {"name": "In Progress", "closed": False}},
+                      "DONE": {"closed": False, "list": {"name": "Finished", "closed": False}}}
+
+    def trello_request(self, method, path, session, params=None):
+        card = self.cards.get(path.rsplit("/", 1)[-1])
+        if card is None:
+            raise Gone()
+        return card
+
+    @staticmethod
+    def _is_terminal_list(name):
+        return name in ("Finished", "Abandoned")
 
     def get_trello_session(self):
         return "session"
@@ -185,12 +201,14 @@ def test_configure_reads_card_target():
     with tempfile.TemporaryDirectory() as repo:
         os.makedirs(os.path.join(repo, ".claude"))
         with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
-            f.write("---\nproviders:\n  orphan-sessions:\n    card_board: \"B123\"\n    card_list: To Do  # where\n"
-                    "  trello:\n    card_list: Wrong\n---\n")
+            f.write("---\nproviders:\n  orphan-sessions:\n    card_board: \"B123\"  # board\n"
+                    "    card_list: \"Sessions #2\"\n  trello:\n    card_list: Wrong\n---\n")
         provider = adapter_mod.Provider()
+        check("nothing configured -> cannot card", not provider.can_card())
         provider.configure({"repo": repo})
-        check("board read", provider.card_board == "B123", provider.card_board)
-        check("list read, comment dropped", provider.card_list == "To Do", provider.card_list)
+        check("board read, comment dropped", provider.card_board == "B123", provider.card_board)
+        check("quoted list keeps its #", provider.card_list == "Sessions #2", provider.card_list)
+        check("configured -> can card", provider.can_card())
 
 
 def test_card_creates_or_updates():
@@ -213,11 +231,35 @@ def test_card_creates_or_updates():
     check("start set", bool(data.get("start")))
     fake.calls.clear()
     check("known card returned", provider.card(CARD_ITEM, "OLD") == ("OLD", "https://trello.com/c/old"))
-    check("comment then start", [c[0] for c in fake.calls] == ["comment", "update"], fake.calls)
-    check("no new card", not any(c[0] == "create" for c in fake.calls))
+    check("start then comment", [c[0] for c in fake.calls] == ["update", "comment"], fake.calls)
+    for gone in ("DELETED", "DONE"):
+        fake.calls.clear()
+        check(f"{gone} card -> a new card", provider.card(CARD_ITEM, gone) == ("NEW", "https://trello.com/c/new"))
+        check(f"{gone} card left untouched", [c[0] for c in fake.calls] == ["create"], fake.calls)
+
+
+def test_broken_trello_plugin_is_a_provider_error():
+    print("test: a trello_utils.py that fails to load raises ProviderError and caches nothing")
+    saved = adapter_mod.find_skill_script
+    with tempfile.TemporaryDirectory() as tmp:
+        broken = os.path.join(tmp, "trello_utils.py")
+        with open(broken, "w", encoding="utf-8") as f:
+            f.write("def (\n")
+        adapter_mod.find_skill_script = lambda *a, **kw: broken
+        provider = adapter_mod.Provider()
+        provider.card_board, provider.card_list = "B123", "To Do"
+        try:
+            provider.card(CARD_ITEM)
+            check("raises", False, "no error")
+        except adapter_mod.ProviderError:
+            check("raises ProviderError", True)
+        finally:
+            adapter_mod.find_skill_script = saved
+        check("nothing cached", provider._trello is None)
 
 
 if __name__ == "__main__":
+    test_broken_trello_plugin_is_a_provider_error()
     test_card_fields_pass_through()
     test_configure_reads_card_target()
     test_card_creates_or_updates()

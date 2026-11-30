@@ -36,7 +36,7 @@ from provider_base import (  # noqa: E402
     slug)
 
 # The card fields find-orphans adds to a session it reports for a card instead of a wake.
-_CARD_FIELDS = ("card", "short_id", "name", "detail", "result", "last_message")
+_CARD_FIELDS = ("card", "turns", "short_id", "name", "detail", "result", "last_message")
 
 # The scan waits on `claude agents` once per account and on respawn/stop calls of up to 60s each,
 # so its own bounds exceed any short limit; this covers them.
@@ -123,9 +123,13 @@ class Provider(ProviderBase):
         except OSError:
             return
         for key in ("card_board", "card_list"):
-            m = re.search(rf"^\s*{key}\s*:\s*(.+?)\s*$", block, re.MULTILINE)
+            m = re.search(rf"""^\s*{key}\s*:\s*(?:"([^"]*)"|'([^']*)'|([^#]*?))\s*(?:#.*)?$""", block, re.MULTILINE)
             if m:
-                setattr(self, key, m.group(1).split(" #")[0].strip().strip('"\''))
+                setattr(self, key, next(g for g in m.groups() if g is not None).strip() or None)
+
+    def can_card(self):
+        """True when a board and list are configured for new cards."""
+        return bool(self.card_board and self.card_list)
 
     def _trello_utils(self):
         if self._trello is None:
@@ -134,26 +138,42 @@ class Provider(ProviderBase):
                 raise ProviderError("orphan-sessions: the trello plugin's trello_utils.py was not found.",
                                     kind="config")
             spec = importlib.util.spec_from_file_location("trello_utils", path)
-            self._trello = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(self._trello)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            self._trello = module
         return self._trello
 
+    def _open_card(self, trello, card_id, session):
+        """True when `card_id` is an open card on an open, non-terminal list, so the queue can still
+        surface it; False when Trello says it is gone or it is finished. Any other failure raises."""
+        try:
+            card = trello.trello_request("GET", f"/cards/{card_id}", session, params={
+                "fields": "closed", "list": "true", "list_fields": "name,closed"})
+        except Exception as e:
+            if getattr(e, "code", None) in (400, 404):
+                return False
+            raise
+        lst = card.get("list") or {}
+        return not (card.get("closed") or lst.get("closed") or trello._is_terminal_list(lst.get("name")))
+
     def card(self, item, card_id=None):
-        """Put the unfinished session `item` on Trello: a dated comment on `card_id` with its Start moved to
-        now, so the card comes up again, or else a new card on card_board / card_list. Returns
-        (card id, link). Raises ProviderError when no board is configured or Trello refuses."""
-        trello = self._trello_utils()
+        """Put the unfinished session `item` on Trello: `card_id` while it is still an open card in play gets
+        its Start moved to now, so it comes up again, and a dated comment; otherwise a new card goes on
+        card_board / card_list. Returns (card id, link). Raises ProviderError when no board is configured
+        or Trello refuses."""
         name, desc = card_text(item)
         now = datetime.now(timezone.utc)
         start = now.strftime("%Y-%m-%dT%H:%M:%S.000Z")
         try:
+            trello = self._trello_utils()
             session = trello.get_trello_session()
-            if card_id:
+            if card_id and self._open_card(trello, card_id, session):
+                # Start first: a failure after the comment would repost it on the retry.
+                card = trello.update_card(card_id, {"start": start}, session)
                 stamp = now.astimezone().strftime("%Y-%m-%d %H:%M %Z")
                 trello.add_comment(card_id, f"{stamp}: {desc}", session)
-                card = trello.update_card(card_id, {"start": start}, session)
             else:
-                if not (self.card_board and self.card_list):
+                if not self.can_card():
                     raise ProviderError("orphan-sessions: set card_board and card_list under orphan-sessions in "
                                         ".claude/drainer.local.md to card unfinished sessions.", kind="config")
                 lists = trello.get_board_lists(self.card_board, session)
