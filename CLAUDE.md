@@ -198,7 +198,8 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 - Inserts newly learned subcommand names into the correct set literals in `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
   (private/company-specific commands).
-- Promotes only the subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.- Is idempotent and best-effort (failures never disrupt session end).
+- Promotes only the subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
+- Is idempotent and best-effort (failures never disrupt session end).
 
 ### Config file
 
@@ -210,7 +211,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `curl_domains` | Trusted domains for curl (e.g. `atlassian.net`) |
 | `mcp_blanket_servers` | MCP server names to blanket-allow |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents (the built-in folders and how an entry's path resolves: the safe-compounds README's Configuration section) |
-| `learned_sync_exclude` | Learned commands to exclude from PR sync |
+| `learned_sync_exclude` | Learned subcommands to exclude from PR sync |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to blanket-allow - never matches an inline/dynamic script, which is instead judged fresh each run by the AI content check in `workflow.py` |
 | `trusted_destination_dirs` | Extra dirs `cp`/`mv`/`ln` and the Write/Edit tools may write to outside the repo, beyond the built-in default (`~/Downloads`) |
 
