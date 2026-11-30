@@ -72,9 +72,11 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     os.makedirs(backup_dir)
     saved = (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
              bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH)
+             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+             bg_session.NOTES_PATH)
     find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
     bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
+    bg_session.NOTES_PATH = os.path.join(tmp, "announced.json")
     find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
@@ -100,7 +102,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     finally:
         (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
          bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH) = saved
+         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+         bg_session.NOTES_PATH) = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -418,25 +421,85 @@ def test_wake_backoff():
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(sid, [said("one")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=3))
         bg_session.record_wake(sid)
         check("first wake counted as touched", bg_session.load_wakes()[sid]["untouched"] == 0,
               bg_session.load_wakes())
         check("untouched since the wake -> held 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=13))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=13))
         check("past 12h -> orphan again", sid in orphan_ids())
         bg_session.record_wake(sid)
         check("second untouched wake counted", bg_session.load_wakes()[sid]["untouched"] == 1,
               bg_session.load_wakes())
         check("second round held past 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=25))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=25))
         check("past 24h -> orphan again", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=3))
         write_transcript(sid, [said("one"), said("two")])
         check("a new message lifts the backoff", sid in orphan_ids())
         bg_session.record_wake(sid)
         check("a touched round resets the count", bg_session.load_wakes()[sid]["untouched"] == 0,
               bg_session.load_wakes())
+
+
+def by_id(sid):
+    return next((o for o in find_orphans.find_confirmed_orphans() if o["session_id"] == sid), None)
+
+
+def wrote(text, message_id=None):
+    """A transcript record of the assistant replying with `text`."""
+    return {"type": "assistant", "message": {"id": message_id, "role": "assistant",
+                                             "content": [{"type": "text", "text": text}]}}
+
+
+def test_done_job_carries_its_excerpt_and_skips_backoff():
+    print("test: a retired done job carries its label and transcript excerpt and is reported even when "
+          "an untouched wake holds a blocked one back")
+    done, blocked = new_id(), new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        write_transcript(done, [said("order the bedsheets"), wrote("Cart filled.", "m1"), ran("ls"),
+                                wrote("Waiting on you to check out.", "m1")])
+        write_transcript(blocked, [said("review the doc")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, done, updated=ago(hours=1))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, blocked, state="blocked", updated=ago(hours=1))
+        bg_session.record_wake(done)
+        bg_session.record_wake(blocked)
+        got = by_id(done) or {}
+        check("done job reported despite an untouched wake", got.get("state") == "done", got)
+        check("request is the first message", got.get("request") == "order the bedsheets", got)
+        check("one message's blocks joined", got.get("recent") == [
+            {"from": "user", "text": "order the bedsheets"},
+            {"from": "session", "text": "Cart filled.\n\nWaiting on you to check out."}], got)
+        check("blocked job still held by its backoff", by_id(blocked) is None)
+        cache = find_orphans._load_json(find_orphans.RETIRED_VERDICTS_PATH)
+        check("excerpt cached with the verdict", cache.get(done, {}).get("request") == "order the bedsheets", cache)
+
+
+def test_announced_session_left_alone_until_answered():
+    print("test: a session the drainer re-announced is left alone, whatever its label, until a new "
+          "message reaches it")
+    sid = new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        write_transcript(sid, [said("one"), said("the drainer's note")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
+        bg_session.record_note(sid, 2)
+        check("noted and unanswered -> left alone", by_id(sid) is None)
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=8))
+        check("relabeled done, still unanswered -> left alone", by_id(sid) is None)
+        write_transcript(sid, [said("one"), said("the drainer's note"), said("done, thanks")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=7))
+        check("answered -> reported again", by_id(sid) is not None)
+
+
+def test_deleted_transcript_drops_cached_orphan():
+    print("test: a job whose transcript was deleted after its verdict was cached is no longer an orphan")
+    sid = new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        write_transcript(sid, [said("hi")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid)
+        check("orphan while its transcript exists", sid in orphan_ids())
+        os.remove(bg_session.transcript_files()[sid])
+        check("gone with its transcript, cached verdict or not", sid not in orphan_ids())
 
 
 def test_backoff_capped():
@@ -598,6 +661,9 @@ if __name__ == "__main__":
     test_registry_entry_judged_by_its_job()
     test_wake_backoff()
     test_backoff_capped()
+    test_done_job_carries_its_excerpt_and_skips_backoff()
+    test_announced_session_left_alone_until_answered()
+    test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()

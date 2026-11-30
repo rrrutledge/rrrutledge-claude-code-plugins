@@ -4,7 +4,7 @@ A provider for sessions the live-session registry confirms need resuming and are
 It also covers a background session the background service retired for idling (or for low memory) without anyone closing it, found through the service's own job records even after the service drops it from `claude agents` and its registry entry is gone.
 That includes one retired as blocked - waiting on Russell's answer - which `claude agents` keeps listing offline with no process behind it.
 A deliberate end - `/exit`, `/clear`, an executed `claude stop` or `claude rm`, or the `session-mgr:close` self-close - deregisters or stops the session instead, so it is not resumed.
-`find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched.
+`find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched, and the skip for a job whose transcript the retention cleanup deleted.
 Implements `../engine/provider.md`'s adapter contract; classify by `../engine/triage.md` - though in practice this source skips AI triage entirely (see below).
 id prefix: `orphan-`.
 
@@ -26,14 +26,27 @@ Because of this, the sections below that a normal provider's worker would use ar
 N/A - no external account to sign into.
 The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session list (`claude agents --json`) this source reads are local to the machine.
 
-## Deterministic triage (not an AUTH-GLANCE-adjacent judgment call)
+## Triage: by rule, except a retired session labeled done
 
-Every enumerated item is unconditionally `needs-you` - an orphaned session unconditionally needs resuming, no judgment involved.
-Every `orphan-sessions` item is needs-you by rule, with no AI triage call (`run-poller.py`'s pre-triage rules hold the list of sources triaged this way).
+A crashed session, and a retired background session labeled `working` or `blocked`, is `needs-you` by rule, with no AI triage call (`run-poller.py`'s pre-triage rules hold the list of sources triaged this way).
+
+A retired session labeled `done` gets one AI judgment instead, because the service sets that label from the tail of the last message alone, so a session still waiting on Russell can read `done`.
+`find-orphans.py` reports each one with its first message and last few messages, and the poller judges every such session in the cycle in one batched call (`judge_orphans` in `run-poller.py`):
+
+- **Finished:** recorded seen and left alone.
+  The item id carries the job's last update, so the session is judged again only after it runs again.
+- **Waiting on Russell:** `needs-you` with kind `announce`.
+  Dispatch wakes it in place, and a later dispatch pass, once the session is reachable, sends it a note asking it to restate what it needs and end its message with a line `blocked: <what it needs from Russell>`.
+  That line makes the service label the turn `blocked`, which sends Russell's phone notification, so the re-announced session is its own tracker and no card is opened.
+- **No verdict** (the call failed, the background account is out of usage, or the reply skipped it): held off the pending list and judged next cycle.
+
+A note that never lands within 30 minutes of the wake is dropped; the session is judged again after its next retirement.
+Once the note lands, `find-orphans.py` leaves the session alone until a new message reaches it, so a session Russell doesn't answer is never woken and re-noted in a loop.
 
 ## CAPTURE (needs-you)
 
-`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume",` `"session_id","cwd","started_at","ended_at","ts":"<ISO now>"}`.
+`items/<id>.json`: `{"id","source":"orphan-sessions","triage":"needs-you","kind":"resume" | "announce",` `"triageReason","session_id","cwd","started_at","ended_at","state","ts":"<ISO now>"}`.
+`state` is a retired job's label; `triageReason` on an `announce` item is the judge's one line on what the session needs from Russell.
 `ended_at` is a retired background session's retirement time (null otherwise); the item id is built from it when present, else from `started_at`, so each later retirement of the same session is a new item.
 No body file - there's nothing to display beyond the session's own `cwd` and when it ended; the resumed session carries its own full history once reopened.
 

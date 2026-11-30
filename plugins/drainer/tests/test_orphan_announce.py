@@ -1,0 +1,136 @@
+"""Tests for run-poller's handling of retired orphan sessions labeled done: the batched judge call that
+sorts them into finished and waiting, and the note a woken waiting session receives once reachable.
+
+Every test stubs the claude call and the session helpers, so nothing launches claude or touches real
+sessions.
+Run directly:
+    python plugins/drainer/tests/test_orphan_announce.py
+"""
+import importlib.util
+import json
+import os
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
+SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
+POLLER = os.path.join(SCRIPTS, "run-poller.py")
+
+sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
+spec = importlib.util.spec_from_file_location("run_poller", POLLER)
+poller = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(poller)
+
+failures = []
+
+
+def check(name, got, want):
+    if got == want:
+        print(f"  ok   {name}")
+    else:
+        print(f"  FAIL {name}\n         got:  {got!r}\n         want: {want!r}")
+        failures.append(name)
+
+
+CFG = {"background_config_dir": "", "triage_model": "haiku"}
+
+
+def item(iid, sid="11111111-aaaa"):
+    return {"_id": iid, "_source": "orphan-sessions", "session_id": sid, "name": iid,
+            "request": "order the bedsheets", "recent": [{"from": "session", "text": "Waiting on checkout."}]}
+
+
+def replying(stdout, returncode=0, stderr=""):
+    """A stand-in for run_subprocess_bounded that records the prompt and returns one result."""
+    calls = []
+
+    def fake(args, input=None, **kw):
+        calls.append(input)
+        return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode, timed_out=False)
+    return fake, calls
+
+
+def envelope(result):
+    return json.dumps({"type": "result", "is_error": False, "result": result})
+
+
+saved_run = poller.run_subprocess_bounded
+try:
+    print("judging retired done orphans")
+    a, b, c = item("orphan-a"), item("orphan-b"), item("orphan-c")
+    fake, calls = replying(envelope(json.dumps([
+        {"id": "orphan-a", "verdict": "finished", "needs": ""},
+        {"id": "orphan-b", "verdict": "waiting", "needs": "Check out the cart"},
+        {"id": "orphan-c", "verdict": "maybe"}])))
+    poller.run_subprocess_bounded = fake
+    verdicts, held = poller.judge_orphans([a, b, c], ".", CFG, poller.UsageBreaker())
+    check("one call for the whole batch", len(calls), 1)
+    check("the excerpt reaches the judge", "order the bedsheets" in calls[0], True)
+    check("finished verdict", verdicts.get("orphan-a"), {"verdict": "finished", "needs": ""})
+    check("waiting verdict carries the need", verdicts.get("orphan-b"),
+          {"verdict": "waiting", "needs": "Check out the cart"})
+    check("an unknown verdict is held", held, {"orphan-c"})
+
+    fake, calls = replying("", returncode=1, stderr="network down")
+    poller.run_subprocess_bounded = fake
+    verdicts, held = poller.judge_orphans([a, b], ".", CFG, poller.UsageBreaker())
+    check("a failed call holds every item", (verdicts, held), ({}, {"orphan-a", "orphan-b"}))
+
+    breaker = poller.UsageBreaker()
+    breaker.tripped = True
+    fake, calls = replying(envelope("[]"))
+    poller.run_subprocess_bounded = fake
+    check("a tripped breaker makes no call and holds all",
+          (poller.judge_orphans([a], ".", CFG, breaker), calls), (({}, {"orphan-a"}), []))
+finally:
+    poller.run_subprocess_bounded = saved_run
+
+
+print("delivering the re-announce note")
+names = ("live_agent", "session_address", "send_note", "record_note")
+saved = {n: getattr(poller, n) for n in names}
+saved_turns = poller.bg_session.human_turns
+tmp = tempfile.mkdtemp(prefix="test-orphan-announce-")
+try:
+    turns = {"guid-a": 3, "guid-b": 5, "guid-c": 1}
+    sent, noted = [], []
+    poller.bg_session.human_turns = lambda guid: turns.get(guid, 0)
+    poller.live_agent = lambda short, agents: next((a for a in agents if a["id"] == short), None)
+    # c is listed but has no inbox yet; d is not listed at all.
+    poller.session_address = lambda short, agents: (
+        ("pipe-" + short, None) if short != "c" and poller.live_agent(short, agents) else None)
+    poller.send_note = lambda address, message, cwd: sent.append(address) or True
+    poller.record_note = lambda guid, n: noted.append((guid, n))
+    now = datetime.now(timezone.utc)
+    owed = {
+        "a": {"session_id": "guid-a", "item": "orphan-a", "woken_at": now.isoformat(), "turns": 3},
+        "b": {"session_id": "guid-b", "item": "orphan-b", "woken_at": now.isoformat(), "turns": 4},
+        "c": {"session_id": "guid-c", "item": "orphan-c", "woken_at": now.isoformat(), "turns": 1},
+        "d": {"session_id": "guid-d", "item": "orphan-d",
+              "woken_at": (now - timedelta(hours=1)).isoformat(), "turns": 0},
+    }
+    poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), owed)
+    agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
+    landed = poller.deliver_announce_notes(tmp, ".", agents, now)
+    check("a reachable session gets the note", sent, [("pipe-a", None)])
+    check("a session whose count moved since its wake counts as delivered, with no second send",
+          ("pipe-b", None) in sent, False)
+    check("two landed", landed, 2)
+    check("each landing logged with session-mgr", sorted(noted), [("guid-a", 4), ("guid-b", 5)])
+    left = poller._load_announce_owed(tmp)
+    check("the unreachable one stays owed, the expired one is dropped", sorted(left), ["c"])
+finally:
+    for n, v in saved.items():
+        setattr(poller, n, v)
+    poller.bg_session.human_turns = saved_turns
+    shutil.rmtree(tmp, ignore_errors=True)
+
+
+if failures:
+    print(f"\n{len(failures)} FAILED: {failures}")
+    sys.exit(1)
+print("\nall passed")

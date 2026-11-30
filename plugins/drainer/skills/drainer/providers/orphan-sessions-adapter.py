@@ -91,7 +91,7 @@ class Provider(ProviderBase):
                                 kind="auth")
         items = []
         for o in orphans[:limit]:
-            items.append({
+            item = {
                 "session_id": o.get("session_id"),
                 "cwd": o.get("cwd"),
                 "started_at": o.get("started_at"),
@@ -100,7 +100,13 @@ class Provider(ProviderBase):
                 # which ones are recent enough to lead the needs-you queue - see order_needs
                 # in run-poller.py.
                 "received": o.get("ended_at") or o.get("started_at") or "",
-            })
+            }
+            # A retired job's label, and for one labeled done the transcript excerpt the poller's
+            # orphan judge reads (judge_orphans in run-poller.py).
+            for key in ("state", "name", "request", "recent"):
+                if key in o:
+                    item[key] = o[key]
+            items.append(item)
         return items
 
     def stable_id(self, item):
@@ -127,6 +133,7 @@ class Provider(ProviderBase):
             "cwd": item.get("cwd"),
             "started_at": item.get("started_at"),
             "ended_at": item.get("ended_at"),
+            "state": item.get("state"),
             "ts": datetime.now(timezone.utc).isoformat(),
         }
         json_file = os.path.join(items_dir, f"{iid}.json")

@@ -611,6 +611,22 @@ REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 # sent it by then, and how many wakes in a row he has left untouched. find-orphans reads it to back
 # off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
 WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
+# Every session the drainer woke and told to re-announce what it is waiting on: guid -> when, and how
+# many messages it had received counting that note. find-orphans leaves such a session alone until
+# Russell types into it, since the re-announcement already put it in front of him.
+NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/announced.json")
+
+
+def transcript_files():
+    """guid -> transcript path for every session with a transcript in any account, from one listing
+    of the projects folders - cheaper than a transcript_file lookup per session when many are checked
+    at once."""
+    paths = {}
+    for d in reversed(account_config_dirs()):  # so the first account's copy wins, as in transcript_file
+        root = os.path.expanduser(d or DEFAULT_CONFIG_DIR)
+        for p in glob.glob(os.path.join(root, "projects", "*", "*.jsonl")):
+            paths[os.path.basename(p)[:-len(".jsonl")]] = p
+    return paths
 
 
 def transcript_file(session_guid):
@@ -651,13 +667,40 @@ def human_turns(session_guid):
     return count
 
 
-def load_wakes():
+def _load_record(path):
     try:
-        with open(WAKES_PATH, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def load_wakes():
+    return _load_record(WAKES_PATH)
+
+
+def load_notes():
+    return _load_record(NOTES_PATH)
+
+
+def record_note(session_guid, turns):
+    """Log that the drainer's re-announce note reached `session_guid`, which had then received `turns`
+    messages counting the note. Best effort: a log that can't be written only means the session may be
+    noted again after its next retirement."""
+    for _ in range(5):
+        notes = load_notes()
+        notes[session_guid] = {"noted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                               "turns": turns}
+        try:
+            os.makedirs(os.path.dirname(NOTES_PATH), exist_ok=True)
+            tmp_path = NOTES_PATH + f".tmp.{os.getpid()}"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(notes, f, indent=2)
+            os.replace(tmp_path, NOTES_PATH)
+            return
+        except OSError:
+            continue
 
 
 def record_wake(session_guid):

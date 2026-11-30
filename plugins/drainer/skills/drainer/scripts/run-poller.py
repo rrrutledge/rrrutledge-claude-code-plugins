@@ -1521,15 +1521,164 @@ def spawn_resume(session_id, cwd, repo):
     source, there's no prompt seed to write; the session already has its full history. The resumed session
     keeps the orphan's own name (so a later re-crash still reads it back); a session with no recorded name
     is titled `Resume: <cwd basename>`. A background session the service retired is woken in place under
-    its own id and name instead (spawn_bg says when). True when the launch returned a session id."""
+    its own id and name instead (spawn_bg says when). Returns the short id the launch printed, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
     own = _orphan_session_name(session_id)
     title = _session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")
-    if not spawn_bg(None, None, cwd or repo, title, resume=session_id):
+    short_id = spawn_bg(None, None, cwd or repo, title, resume=session_id)
+    if not short_id:
         print(f"spawn_resume {session_id}: headless `claude --bg --resume` launch returned no id; "
               "left unrecorded and pending for the next pass.")
-        return False
-    return True
+    return short_id
+
+
+# ---------------------------------------------------------------------------- orphans labeled done (the AI step)
+#
+# The background service labels each turn from the tail of the session's last message alone, and only
+# `blocked` reaches Russell's phone. A session that ended on a status line while still waiting on him reads
+# `done`, and a wake adds no turn, so it stays `done`. find-orphans reports every retired `done` session with
+# an excerpt of its transcript; one batched call per cycle judges which are finished and which wait on
+# Russell. A finished one is recorded seen and never woken. A waiting one is woken in place, and once it is
+# reachable it gets ANNOUNCE_NOTE, which makes it restate its need and end on the `blocked:` line the
+# service's classifier takes as blocked. Each verdict covers one turn: the item id carries the job's
+# updatedAt, so the session is judged again only after it runs again.
+
+ORPHAN_JUDGE_INSTRUCTIONS = (
+    "You are the drainer's check on Claude Code background sessions that ended without being closed. Each "
+    "item is one session: its name, the first message it received (its task), and its last few messages, "
+    "from the user (Russell, or another session writing to it) or from the session itself. The background "
+    "service labeled each one done, but that label comes from the tail of its last message alone, so a "
+    "session still waiting on Russell often reads done too. For each session decide:\n"
+    "- finished: the task is complete or was dropped, and nothing is left in this session for Russell to "
+    "answer, decide, review, or do.\n"
+    "- waiting: the session still needs something from Russell before it can finish - an answer, a "
+    "decision, a review, or a step only he can take (a send, a purchase, a sign-in) - including a session "
+    "that says it is staying open until he does something.\n"
+    "When unclear, waiting. Return ONLY a JSON array, one object per input id: "
+    '[{"id": "...", "verdict": "finished|waiting", "needs": "<for waiting, what it needs from Russell in '
+    'one short line; else empty>"}] - no prose, no code fence.')
+
+ANNOUNCE_NOTE = (
+    "The drainer woke this session. It ended its last turn without closing, and its last messages read as "
+    "waiting on Russell, but the background service labeled it done, so it never reached him. If you are "
+    "still waiting on Russell, restate in a few lines what you need from him and why, written for someone "
+    "reading it cold, and end your message with a line of its own: `blocked: <what you need from "
+    "Russell>`. If nothing is outstanding, close this session the way your instructions say to.")
+
+# Woken sessions still owed ANNOUNCE_NOTE: short id -> the orphan's guid, the item id, when it was woken,
+# and how many messages it had received by then. A wake returns before the session is reachable, so the
+# note goes out from a later dispatch pass; one not delivered within ANNOUNCE_NOTE_TTL is dropped, and the
+# session is judged again after its next retirement.
+ANNOUNCE_OWED_FILE = "orphan-announce-owed.json"
+ANNOUNCE_NOTE_TTL = timedelta(minutes=30)
+record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
+
+
+def _judge_payload_item(it):
+    return {"id": it["_id"], "name": it.get("name"), "request": it.get("request"), "recent": it.get("recent")}
+
+
+def judge_orphans(items, repo, cfg, breaker):
+    """Judge every retired `done` orphan in `items` in one `claude -p` call. Returns (verdicts, unavailable_ids):
+    verdicts maps an item id to {"verdict": "finished" | "waiting", "needs": str}. A failed call, a refusal
+    (which trips `breaker`), or an item the reply skips lands in unavailable_ids, held for a later cycle."""
+    ids = {it["_id"] for it in items}
+    if not items:
+        return {}, set()
+    if breaker.tripped:
+        return {}, ids
+    payload = [_judge_payload_item(it) for it in items]
+    prompt = f"{ORPHAN_JUDGE_INSTRUCTIONS}\n\n## Sessions (JSON)\n{json.dumps(payload, indent=2)}\n"
+    bg_config_dir = cfg["background_config_dir"] or None
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": bg_config_dir} if bg_config_dir else None
+    claude = shutil.which("claude") or "claude"
+    try:
+        res = run_subprocess_bounded([claude, "-p", "--model", cfg["triage_model"], *HEADLESS_CLAUDE_FLAGS],
+                                     input=prompt, timeout=420, cwd=repo, env=env, creationflags=NO_WINDOW)
+        if getattr(res, "timed_out", False):
+            raise TriageUnavailable("orphan judge call timed out after 420s")
+        _raise_if_account_refused(res, "orphan-sessions", "orphan judge")
+        if res.returncode != 0:
+            raise TriageUnavailable(f"orphan judge call failed: {res.stderr.strip()[:400]}")
+    except UsageLimitReached as e:
+        breaker.trip(e.kind, e.retry_at, str(e))
+        print(f"orphan judge: {e} - background account backed off until {_local_time_str(e.retry_at)}.")
+        return {}, ids
+    except (OSError, TriageUnavailable) as e:
+        print(f"orphan judge: {e} - holding {len(items)} session(s) for the next cycle.")
+        return {}, ids
+    result = res.stdout
+    try:
+        result = json.loads(res.stdout).get("result", res.stdout)
+    except (ValueError, AttributeError):
+        pass
+    m = re.search(r"\[.*\]", result or "", re.DOTALL)
+    try:
+        parsed = json.loads(m.group(0)) if m else []
+    except ValueError:
+        parsed = []
+    verdicts = {v["id"]: {"verdict": v.get("verdict"), "needs": (v.get("needs") or "").strip()}
+                for v in parsed if isinstance(v, dict) and v.get("id") in ids
+                and v.get("verdict") in ("finished", "waiting")}
+    if len(verdicts) < len(ids):
+        print(f"orphan judge: no verdict for {len(ids) - len(verdicts)} session(s); held for the next cycle.")
+    return verdicts, ids - set(verdicts)
+
+
+def _load_announce_owed(runtime_dir):
+    try:
+        with open(os.path.join(runtime_dir, ANNOUNCE_OWED_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def owe_announce(runtime_dir, short_id, it):
+    """Record that the session just woken as `short_id` for item `it` is owed ANNOUNCE_NOTE."""
+    owed = _load_announce_owed(runtime_dir)
+    owed[short_id] = {"session_id": it["session_id"], "item": it["_id"],
+                      "woken_at": datetime.now(timezone.utc).isoformat(),
+                      "turns": bg_session.human_turns(it["session_id"])}
+    write_json_atomic(os.path.join(runtime_dir, ANNOUNCE_OWED_FILE), owed)
+
+
+def deliver_announce_notes(runtime_dir, repo, agents, now=None):
+    """Send ANNOUNCE_NOTE to every woken session still owed it that is reachable now. A session whose message
+    count already moved past its wake took a message since, which counts as the note landing (a send whose
+    confirmation was lost), so the note is never sent twice. Each delivery is logged with session-mgr
+    (record_note) so find-orphans leaves the session alone until Russell answers. Returns how many landed."""
+    owed = _load_announce_owed(runtime_dir)
+    if not owed:
+        return 0
+    now = now or datetime.now(timezone.utc)
+    landed, kept = 0, {}
+    for short_id, entry in owed.items():
+        agent = live_agent(short_id, agents) if agents else None
+        guid = (agent or {}).get("sessionId") or entry["session_id"]
+        turns = bg_session.human_turns(guid)
+        delivered = turns > entry.get("turns", 0)
+        if not delivered:
+            address = session_address(short_id, agents) if agents else None
+            if address and send_note(address, ANNOUNCE_NOTE, repo):
+                delivered, turns = True, max(turns, entry.get("turns", 0)) + 1
+        if delivered:
+            for sid in {guid, entry["session_id"]}:
+                record_note(sid, turns)
+            landed += 1
+            print(f"announce: {entry['item']} - note delivered to woken session {short_id}.")
+            continue
+        try:
+            expired = now - datetime.fromisoformat(entry["woken_at"]) >= ANNOUNCE_NOTE_TTL
+        except (KeyError, TypeError, ValueError):
+            expired = True
+        if expired:
+            print(f"announce: {entry['item']} - woken session {short_id} never took the note; dropped, "
+                  "and judged again after its next retirement.")
+            continue
+        kept[short_id] = entry
+    write_json_atomic(os.path.join(runtime_dir, ANNOUNCE_OWED_FILE), kept)
+    return landed
 
 
 # ---------------------------------------------------------------------------- the cycle
@@ -2240,8 +2389,16 @@ def main():
     pre_triaged = []
     correctly_junked = []
     ai_triage = []
+    orphans_to_judge = []
     for it in all_new:
-        if it["_source"] == "trello":
+        if it["_source"] == "orphan-sessions" and it.get("state") == "done":
+            # A `done` label can hide a session still waiting on Russell, so the orphan judge decides it,
+            # unless the pending list already holds its verdict from an earlier cycle.
+            if reuse_pending_verdicts(cfg["runtime_dir"], it, drop_changed=not args.dry_run):
+                pre_triaged.append(it)
+            else:
+                orphans_to_judge.append(it)
+        elif it["_source"] == "trello":
             # The adapter only enumerates cards in play - Start now-or-earlier, or no Start at all.
             # A started card's moment has arrived ("the Start date IS the queue"); a Start-less card is on
             # the board precisely because it needs a look - at minimum to give it a Start - so it must not
@@ -2251,8 +2408,8 @@ def main():
             it["_complexity"] = "simple"
             pre_triaged.append(it)
         elif it["_source"] == "orphan-sessions":
-            # An orphaned session unconditionally needs resuming - no judgment to make, so
-            # this skips the AI call the same way trello's started cards do.
+            # Any other orphaned session (crashed, or retired working or blocked) unconditionally needs
+            # resuming - no judgment to make, so this skips the AI call the same way trello's started cards do.
             it["_bucket"], it["_kind"] = "needs-you", "resume"
             it["_complexity"] = "simple"
             pre_triaged.append(it)
@@ -2297,6 +2454,29 @@ def main():
         n_screen_only = len(screen_unavailable_ids - triage_unavailable_ids)
         print(f"  {len(unjudged)} item(s) held this cycle (triage unavailable: {len(triage_unavailable_ids)}, "
               f"unscreened: {n_screen_only}); will retry next cycle.")
+    if orphans_to_judge:
+        orphan_breaker = UsageBreaker(cfg["runtime_dir"], persist=not args.dry_run)
+        orphan_breaker.check(datetime.now(timezone.utc))
+        orphan_verdicts, orphan_unjudged = judge_orphans(orphans_to_judge, repo, cfg, orphan_breaker)
+        finished = []
+        for it in orphans_to_judge:
+            v = orphan_verdicts.get(it["_id"])
+            if not v:
+                continue
+            if v["verdict"] == "finished":
+                finished.append(it)
+                continue
+            it["_bucket"], it["_kind"], it["_complexity"] = "needs-you", "announce", "simple"
+            it["_triageReason"] = v["needs"]
+        # A finished session is recorded seen with no capture, so it is never woken for this turn.
+        for it in finished:
+            if not args.dry_run:
+                seen_state("record", cfg["runtime_dir"], it["_source"], it["_id"], "finished")
+            print(f"  orphan judged finished, left alone: {it.get('name') or it['session_id']}")
+        drop = orphan_unjudged | {it["_id"] for it in finished}
+        all_new = [it for it in all_new if it["_id"] not in drop]
+        if orphan_unjudged:
+            print(f"  {len(orphan_unjudged)} orphan session(s) labeled done held this cycle (judge unavailable).")
     if pre_triaged:
         print(f"  {len(pre_triaged)} item(s) judged without an AI call (Trello, orphan sessions, physical tasks "
               "by rule; anything already on the pending list by its stored verdicts)")
@@ -2374,9 +2554,11 @@ def main():
                     claimed_convs.add(key)
             hold_label = "HOLD (same correspondent)" if corr_held else "HOLD (buffer full)"
             if it["_source"] == "orphan-sessions":
-                action = hold_label if held else "resume in background"
+                announce = it.get("_kind") == "announce"
+                action = hold_label if held else ("wake and re-announce" if announce else "resume in background")
+                needs = f"\n        needs: {it.get('_triageReason')}" if announce else ""
                 print(f"    [{it['_source']:20}] {it['_id']}  ->  {action}\n"
-                      f"        {it.get('received')} | cwd={it.get('cwd')} | session={it.get('session_id')}")
+                      f"        {it.get('received')} | cwd={it.get('cwd')} | session={it.get('session_id')}{needs}")
                 continue
             model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
             action = hold_label if held else f"spawn worker [{it['_complexity']} -> {model}]"
@@ -2591,6 +2773,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     runtime_dir = cfg["runtime_dir"]
     on_demand = [] if on_demand is None else on_demand
     started = datetime.now(timezone.utc)
+    if not channel and _load_announce_owed(runtime_dir):
+        deliver_announce_notes(runtime_dir, repo, _claude_agents(), started)
 
     # The dispatch lock makes this pass the only writer of needs-you and auto-handle seen records while it
     # runs, so one read of the seen record up front is the still-pending check for the whole pass.
@@ -2800,9 +2984,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if it["_source"] == "orphan-sessions":
             # A failed resume stays unrecorded and pending, so the same orphan, whose id changes only when
             # it ends again, is tried again next pass.
-            if not spawn_resume(it["session_id"], it["cwd"], repo):
+            short_id = spawn_resume(it["session_id"], it["cwd"], repo)
+            if not short_id:
                 slots -= 1
                 continue
+            if it.get("_kind") == "announce":
+                owe_announce(runtime_dir, short_id, it)  # sent by a later pass, once the session is reachable
         else:
             model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,

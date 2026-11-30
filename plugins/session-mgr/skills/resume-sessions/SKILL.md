@@ -54,7 +54,10 @@ instructions: |-
   don't need to re-check this by hand.
 
   Prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
-  added for a session found through its job record.
+  and `state` added for a session found through its job record.
+  An entry with `state` `done` also carries `request` and `recent`, its first and last few
+  messages: resume it only when those show it still waiting on Russell, and leave a finished
+  one closed.
   Everything in this list is confirmed - go straight to the launch list (Step 3) for these; do
   not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
   only, next section) - the registry or the job record already proved they were still open.
