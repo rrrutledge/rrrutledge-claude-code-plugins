@@ -68,7 +68,7 @@ A block or an untrusted segment in either reading decides the call, so the secon
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
-   Only this trust check opts in, with `split_segments(command, process_substitution=True)`; the raw-text detectors in `enforce.py` keep the default and see the command unchanged, so a new caller in the trust path must pass the flag.
+   Only this trust check opts in, with `split_segments(command, process_substitution=True)`; the raw-text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
 3. For each segment: `is_segment_trusted()`. If any segment fails → **PROMPT**.
 4. All segments trusted → **ALLOW**.
 

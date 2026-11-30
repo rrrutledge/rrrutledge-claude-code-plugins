@@ -148,7 +148,7 @@ def rewrite_for_judging(cmd):
     `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`, `<&0`, `&>file`).
 
     The comment rule is approximate, so the hook judges this reading alongside
-    the command as written, never in place of it."""
+    the command as written."""
     rewritten = list(cmd)
     tok = ShellTokenizer(cmd)
     prev = ' '
@@ -191,8 +191,8 @@ def split_segments(cmd, process_substitution=False):
     With process_substitution=True (the trust check only), a `<(...)` after a
     data-reading command is split out as its own segments; anything else with
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
-    call prompts.  The raw-text detectors in enforce.py keep the default and
-    see the command text unchanged."""
+    call prompts.  The raw-text detectors in enforce.py keep the default, which
+    leaves `<(...)` text in place."""
     segments = []
     inner_segments = []
     current = []

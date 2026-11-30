@@ -130,7 +130,6 @@ class TestSplitSegments:
         assert split_segments('echo "a\nb"') == ['echo "a\nb"']
 
 
-
 class TestRewriteForJudging:
     @pytest.mark.parametrize("cmd, rewritten", [
         ("ls & shutdown /s", "ls ; shutdown /s"),

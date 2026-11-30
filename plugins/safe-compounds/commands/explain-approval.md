@@ -41,6 +41,8 @@ alone, since behavior can drift from the comments:
   (`split_segments`) to break it into compound segments, then `approve.py`
   (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, learned/settings integration)
   and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool).
+  `hook.py` runs these on both the command as written and `shell.py`'s `rewrite_for_judging`
+  reading of it, so trace both.
 - **Write/Edit** - `writes.py` (`decide_write_edit`).
 - **mcp__* ** - `mcp.py` (`classify_mcp_tool`).
 - **Workflow** - `workflow.py` (`classify_workflow_tool` - blanket-trusted saved names vs. an
