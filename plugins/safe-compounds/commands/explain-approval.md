@@ -40,7 +40,8 @@ alone, since behavior can drift from the comments:
   heredocs, redirection, `$()`, 3+ pipes, loops, cross-repo `cd &&`), then `shell.py`
   (`split_segments`) to break it into compound segments, then `approve.py`
   (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, learned/settings integration)
-  and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool).
+  and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool; the cloud and
+  database specs live in `cloud.py`).
 - **Write/Edit** - `writes.py` (`decide_write_edit`).
 - **mcp__* ** - `mcp.py` (`classify_mcp_tool`).
 - **Workflow** - `workflow.py` (`classify_workflow_tool` - blanket-trusted saved names vs. an
@@ -70,8 +71,7 @@ what the hook did.
 
 - **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the
   "Typical workflow: adding a new safe command" table in root `CLAUDE.md` (bare command →
-  `TRUSTED_COMMANDS` in `trust.py`; subcommand → the right `*_TRUSTED_SUBCOMMANDS` set or
-  `conditional` dict in `commands.py`; curl domain / private command / workflow name / trusted
+  `TRUSTED_COMMANDS` in `trust.py`; subcommand → the right set or dict that table names; curl domain / private command / workflow name / trusted
   destination dir → `~/.claude/safe-compounds-config.json`), and propose the specific diff.
 - **If it was a timing/ordering artifact**, say so and explain there's nothing to fix in the
   allowlists - the manual prompt was the hook correctly failing to prove safety at that moment,

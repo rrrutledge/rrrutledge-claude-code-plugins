@@ -1,0 +1,154 @@
+import pytest
+
+from safe_compounds import ai
+from safe_compounds.approve import check_shell_keyword, is_segment_trusted
+from safe_compounds.cloud import CLOUD_SPECS
+from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
+
+# The learned store on a real machine can hold these names; the rules must win.
+TRUSTED = SHELL_BUILTINS | TRUSTED_COMMANDS | set(CLOUD_SPECS) | {'time'}
+
+APPROVED = [
+    'gcloud',
+    'gcloud --version',
+    'gcloud version',
+    'gcloud help compute',
+    'gcloud projects list',
+    'gcloud --project demo compute instances list',
+    'gcloud compute instances describe web-1 --zone us-central1-a',
+    'gcloud beta run services list --format=json',
+    'gcloud config get-value project',
+    'gcloud projects get-iam-policy demo',
+    'gcloud logging read "severity>=ERROR" --limit 5',
+    'gcloud projects delete --help',
+    'gcloud.cmd projects list',
+    '"C:/Program Files/Google/gcloud.cmd" projects list',
+    'bq ls',
+    'bq --project_id demo show dataset.table',
+    'gsutil ls gs://bucket',
+    'gsutil -m du gs://bucket',
+    'az --version',
+    'az account show',
+    'az group list -o table',
+    'az keyvault secret list --vault-name v',
+    'aws --version',
+    'aws s3 ls',
+    'aws --profile dev ec2 describe-instances',
+    'aws iam list-users',
+    'aws sts get-caller-identity',
+    'docker --version',
+    'docker ps -a',
+    'docker logs -f web',
+    'docker image ls',
+    'docker compose -f stack.yml ps',
+    'docker run --help',
+    'docker-compose logs web',
+    'kubectl get pods -A',
+    'kubectl -n prod get pods -o yaml',
+    'kubectl get secrets',
+    'kubectl describe secret api',
+    'kubectl config view',
+    'kubectl rollout status deployment/web',
+    'kubectl cluster-info',
+    'terraform -version',
+    'terraform -chdir=infra plan',
+    'terraform plan -out=tfplan',
+    'tofu validate',
+    'tofu fmt -check -recursive',
+    'tofu show tfplan',
+    'tofu state list',
+    'tofu providers',
+    'tofu workspace list',
+    'timeout 60 tofu plan',
+    'env -u FOO docker ps',
+    'command -v gcloud',
+    'command -v docker',
+    'xargs grep -l kubectl',
+    'find . -name docker -exec grep -l x {} +',
+    'if docker ps',
+]
+
+PROMPTED = [
+    'gcloud projects delete example',
+    'gcloud projects delete list',
+    'gcloud compute instances delete web-1 --quiet',
+    'gcloud compute ssh list',
+    'gcloud --unknown list projects delete example',
+    'gcloud sql instances delete prod-db --quiet',
+    'gcloud projects add-iam-policy-binding p --member=user:x@example.com --role=roles/owner',
+    'gcloud auth print-access-token',
+    'gcloud auth application-default print-access-token',
+    'gcloud secrets versions access latest --secret=api-key',
+    'gcloud.cmd projects delete example',
+    'GCLOUD projects delete example',
+    '"C:/Program Files/Google/gcloud.cmd" projects delete example',
+    'bq rm -r -f dataset',
+    'bq query "DELETE FROM d.t WHERE true"',
+    'gsutil rm -r gs://bucket',
+    'az group delete --name prod --yes',
+    'az account get-access-token',
+    'az keyvault secret show --name n --vault-name v',
+    'aws s3 rb s3://bucket --force',
+    'aws secretsmanager get-secret-value --secret-id x',
+    'aws cognito-idp describe-user-pool-client --user-pool-id p',
+    'docker system prune -a -f --volumes',
+    'docker run --rm -v /c/Users/me:/h alpine rm -rf /h',
+    'docker run alpine ls --help',
+    'docker compose down -v',
+    'docker --context ps rm web',
+    'docker.exe rm web',
+    'docker-compose down',
+    'kubectl delete namespace prod',
+    'kubectl --context get delete pod web',
+    'kubectl get secret api -o yaml',
+    'kubectl get secrets -ojson',
+    'kubectl config view --raw',
+    'kubectl get --raw /api/v1/namespaces/default/secrets/api',
+    'kubectl cluster-info dump --output-directory=/tmp/x',
+    'kubectl exec web -- sh',
+    'psql',
+    'psql --version',
+    'psql -c "DROP DATABASE app"',
+    'terraform destroy -auto-approve',
+    'terraform apply',
+    'tofu destroy -auto-approve',
+    'tofu init',
+    'tofu fmt',
+    'tofu output -raw password',
+    'tofu show -json tfplan',
+    'tofu plan -show-sensitive',
+    'tofu plan -out=/etc/tfplan',
+    'tofu providers lock',
+    'tofu state pull',
+    'tofu state rm aws_s3_bucket.b',
+    'timeout 600 tofu destroy -auto-approve',
+    'env FOO=1 timeout 5 docker rm web',
+    'xargs docker rm',
+    'xargs docker',
+    'command gcloud projects delete example',
+    'find . -exec docker rm {} +',
+    'time kubectl delete pod web',
+]
+
+
+@pytest.fixture(autouse=True)
+def no_ai(monkeypatch):
+    monkeypatch.setattr(ai, 'call_ai', lambda *a, **k: pytest.fail('cloud rules must not ask the AI'))
+
+
+@pytest.mark.parametrize('command', APPROVED)
+def test_looking_is_approved(command):
+    assert is_segment_trusted(command, TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', PROMPTED)
+def test_changes_and_secret_reads_prompt(command):
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
+def test_a_shell_keyword_does_not_trust_the_tool_behind_it():
+    assert check_shell_keyword('if', 'if tofu destroy', TRUSTED) is False
+
+
+def test_cloud_names_are_not_trusted_by_name():
+    assert not TRUSTED_COMMANDS & set(CLOUD_SPECS)

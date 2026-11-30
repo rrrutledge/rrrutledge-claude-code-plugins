@@ -2,6 +2,7 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import first_word, shell_tokenize
 
@@ -22,7 +23,10 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        return first_word(rest) in trusted
+        inner = first_word(rest)
+        if cloud_tool_name(inner) or check_wrapped_cloud_tool(inner, rest) is not None:
+            return is_segment_trusted(rest, trusted)
+        return inner in trusted
     return False
 
 
@@ -45,6 +49,15 @@ def is_segment_trusted(seg, trusted):
     seg = commands.strip_safe_redirections(seg)
 
     word = first_word(seg)
+
+    # Ahead of every name-trust path below, so a learned or configured name and a
+    # `.cmd` launcher are both judged by the tool's subcommand rules.
+    cloud_tool = cloud_tool_name(word)
+    if cloud_tool:
+        return commands.check_subcommand_tool(cloud_tool, seg)
+    wrapped = check_wrapped_cloud_tool(word, seg)
+    if wrapped is not None:
+        return wrapped
 
     if word == 'curl':
         return commands.is_curl_safe(seg)

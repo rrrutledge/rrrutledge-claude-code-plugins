@@ -61,6 +61,11 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
+- **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
+  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking
+  (list, describe, logs, version, help, viewing settings, Terraform preview and
+  validation). Changes and secret or token reads prompt, and so does every
+  `psql` call.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
@@ -147,6 +152,8 @@ safe_compounds/
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/cmd/file ops/taskkill)
+  cloud.py               specs for cloud/container/infrastructure/database CLIs,
+                         whose subcommands run several words deep
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
@@ -158,9 +165,9 @@ commands/sync-learned.md slash command to promote learnings into a PR
 tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> PR
 ```
 
-Subcommand-shaped tools (git, gh, the package managers) share one
-`check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py` -
-adding a new such tool is a table entry, not new code. Tools whose safety isn't
+Subcommand-shaped tools (git, gh, the package managers, the cloud and database
+CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
+`commands.py` - adding a new such tool is a table entry, not new code. Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
 `.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.

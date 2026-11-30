@@ -19,8 +19,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 
-REPO = "rrrutledge/rrrutledge-claude-code-plugins"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from safe_compounds.cloud import cloud_tool_name  # noqa: E402
+
+REPO ="rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
 
 # learned-store key -> (path in repo, set name in that file)
@@ -126,7 +131,8 @@ def main():
     exclude = share_exclusions()
     plan = {}  # learned-key -> [values]
     if learned.get("commands"):
-        vals = [v for v in learned["commands"] if v not in exclude]
+        # A tool with subcommand rules is never trusted by name, so promoting it adds nothing.
+        vals = [v for v in learned["commands"] if v not in exclude and not cloud_tool_name(v)]
         if vals:
             plan["commands"] = vals
     for key, vals in (learned.get("subcommands") or {}).items():

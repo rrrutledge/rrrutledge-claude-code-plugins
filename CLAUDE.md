@@ -102,6 +102,12 @@ evaluated by a **declarative spec engine**. Each spec has:
 `*_TRUSTED_SUBCOMMANDS` set in `commands.py`. If it's safe only without certain flags,
 add it to the `conditional` dict with the blocking flags.
 
+**Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
+These tools reach live systems, so their specs approve looking and prompt for everything else, secret and token reads included.
+Their subcommands run several words deep, so `trusted` holds full paths such as `compute instances list`.
+The specs decide every call to these tools: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules, with no AI fallback.
+The `cloud.py` docstring describes the spec keys.
+
 #### 3. Argument/path-based allows (`commands.py`)
 
 Some commands are approved based on their *arguments*, not just their name:
@@ -213,6 +219,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    |------|-------------|
    | New bare tool (e.g. `terraform`) | `TRUSTED_COMMANDS` in `trust.py` |
    | New subcommand of git/gh/npm/etc. | Appropriate `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
+   | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
    | Subcommand safe only without certain flags | `conditional` dict in the tool's spec in `commands.py` |
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
@@ -235,6 +242,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
 | `plugins/safe-compounds/safe_compounds/commands.py` | All per-tool safety checkers + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |
 | `plugins/safe-compounds/safe_compounds/workflow.py` | Classifies Workflow tool calls: `workflow_blanket_names` for saved workflows, AI content check for inline scripts |
