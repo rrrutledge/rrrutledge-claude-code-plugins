@@ -632,7 +632,8 @@ def is_headless_browser_safe(seg):
 
 # ---------------------------------------------------------- powershell --------
 POWERSHELL_ENV_PATTERN = re.compile(
-    r'^powershell\s+-NoProfile\s+-Command\s+"?\[System\.Environment\]::GetEnvironmentVariable\('
+    r'^powershell\s+-NoProfile\s+-Command\s+"\[System\.Environment\]::GetEnvironmentVariable\('
+    r"'\w+'(\s*,\s*'(User|Machine|Process)')?\)\"$"
 )
 
 
