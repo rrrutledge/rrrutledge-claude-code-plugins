@@ -569,7 +569,7 @@ def test_label_edits_keeps_only_known_labels(monkeypatch):
 @pytest.mark.parametrize("changes,expected", [
     ([{"label": "tone-voice", "material": False}], False),
     ([{"label": "tone-voice", "material": False}, {"label": "factual-correction", "material": True}], True),
-    ([], None),
+    ([], False),
     ([{"label": "tone-voice", "material": False}, {"label": "tone-voice"}], None),
     ([{"label": "tone-voice", "material": "yes"}], None),
 ])
