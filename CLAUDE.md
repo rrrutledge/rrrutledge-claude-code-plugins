@@ -67,6 +67,8 @@ For every Bash call, the steps judge the text `rewrite_for_judging` returns: the
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
    It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder, where Claude writes its own scripts, with the same Python rewrite message, an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
+   Running PowerShell from Bash (`pwsh` or `powershell`, any letter case, with or without `.exe`) is BLOCKed with a redirect to bash commands or a `.tmp/` Python script, because the hook can't check what a PowerShell command does.
+   The one form approved is `powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"`, optionally with a `'User'`, `'Machine'`, or `'Process'` scope.
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
@@ -150,10 +152,12 @@ prompt never appears again for that command on this machine.
 Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
 `cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
 
+A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
+
 #### 5. User settings.json allows (`trust.py`)
 
 Commands matching `Bash(command-name)` in `permissions.allow` in your `settings.json`
-are automatically pulled into the trusted set.
+are automatically pulled into the trusted set, except a PowerShell name (see §4).
 
 #### 6. Workflow tool scripts (`workflow.py`)
 
