@@ -13,7 +13,7 @@ Everything you read and clear is under `runtime_dir`.
 
 ## 0. Provider health - surface any stuck source FIRST (the headless poller can't)
 
-The poller runs headless (no console - its output is discarded), so a provider whose credential expired fails **silently** every cycle unless a diagnostic session catches it (`engine/poller-core.md`, "Where AI is used", item 5).
+The poller runs headless (no console - its output is discarded), so a provider whose credential expired fails **silently** every cycle unless a diagnostic session catches it (`engine/poller-core.md`, "Where AI is used", item 6).
 This daily digest is the guaranteed-visible channel that closes that gap.
 Before anything else:
 

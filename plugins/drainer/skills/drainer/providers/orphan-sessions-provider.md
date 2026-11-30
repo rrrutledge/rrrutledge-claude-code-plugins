@@ -30,16 +30,13 @@ The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session l
 
 A crashed session, and a retired background session labeled `working` or `blocked`, is `needs-you` by rule, with no AI triage call (`run-poller.py`'s pre-triage rules hold the list of sources triaged this way).
 
-A retired session labeled `done` gets one AI judgment instead, because the service sets that label from the tail of the last message alone, so a session still waiting on Russell can read `done`.
-`find-orphans.py` reports each one with its first message and last few messages, and the poller judges every such session in the cycle in one batched call (`judge_orphans` in `run-poller.py`):
+A retired session labeled `done` gets one AI judgment instead, since that label can hide a session still waiting on Russell (the `JUDGED_STATES` comment in `find-orphans.py` says why).
+`find-orphans.py` reports each one with its first message and last few messages, and the poller judges every such session in the cycle in one batched call (`judge_orphans` in `run-poller.py`, which also says what happens when the call fails):
 
 - **Finished:** recorded seen and left alone.
-  The item id carries the job's last update, so the session is judged again only after it runs again.
 - **Waiting on Russell:** `needs-you` with kind `announce`.
-  Dispatch wakes it in place, and a later dispatch pass, once the session is reachable, sends it a note asking it to restate what it needs and end its message with a line `blocked: <what it needs from Russell>`.
-  That line makes the service label the turn `blocked`, which sends Russell's phone notification, so the re-announced session is its own tracker and no card is opened.
-- **No verdict for one session in a working call:** treated as waiting.
-- **The call failed, or the background account is out of usage:** held off the pending list and judged next cycle.
+  Dispatch wakes it in place, and a later dispatch pass, once the session is reachable, sends it the re-announce note (`ANNOUNCE_NOTE` in `run-poller.py`), which has it end on a `blocked:` line.
+  That line makes the service label the turn `blocked`, which sends Russell's phone notification, so the re-announced session is its own tracker.
 
 The note's delivery window and the hold until Russell answers live in `deliver_announce_notes` in `run-poller.py` and `find-orphans.py`'s docstring.
 

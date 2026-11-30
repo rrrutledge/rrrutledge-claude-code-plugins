@@ -452,27 +452,26 @@ def wrote(text, message_id=None):
                                              "content": [{"type": "text", "text": text}]}}
 
 
-def test_done_job_carries_its_excerpt_and_skips_backoff():
-    print("test: a retired done job carries its label and transcript excerpt and is reported even when "
-          "an untouched wake holds a blocked one back")
-    done, blocked = new_id(), new_id()
+def test_done_job_carries_its_excerpt():
+    print("test: a retired done job carries its label and transcript excerpt, minus injected text; "
+          "an untouched wake holds it back like any other")
+    done, held = new_id(), new_id()
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(done, [said("<local-command-stdout>resumed</local-command-stdout>"),
                                 said("order the bedsheets"), wrote("Cart filled.", "m1"), ran("ls"),
                                 wrote("Waiting on you to check out.", "m1"),
                                 said("<task-notification>agent done</task-notification>")])
-        write_transcript(blocked, [said("review the doc")])
+        write_transcript(held, [said("review the doc")])
         write_job(bg_session.DEFAULT_CONFIG_DIR, done, updated=ago(hours=1))
-        write_job(bg_session.DEFAULT_CONFIG_DIR, blocked, state="blocked", updated=ago(hours=1))
-        bg_session.record_wake(done)
-        bg_session.record_wake(blocked)
+        write_job(bg_session.DEFAULT_CONFIG_DIR, held, updated=ago(hours=1))
+        bg_session.record_wake(held)
         got = by_id(done) or {}
-        check("done job reported despite an untouched wake", got.get("state") == "done", got)
+        check("done job reported with its label", got.get("state") == "done", got)
         check("request is the first message", got.get("request") == "order the bedsheets", got)
         check("one message's blocks joined", got.get("recent") == [
             {"from": "user", "text": "order the bedsheets"},
             {"from": "session", "text": "Cart filled.\n\nWaiting on you to check out."}], got)
-        check("blocked job still held by its backoff", by_id(blocked) is None)
+        check("done job woken and left untouched is held by its backoff", by_id(held) is None)
         cache = find_orphans._load_json(find_orphans.RETIRED_VERDICTS_PATH)
         check("excerpt cached with the verdict", cache.get(done, {}).get("request") == "order the bedsheets", cache)
 
@@ -663,7 +662,7 @@ if __name__ == "__main__":
     test_registry_entry_judged_by_its_job()
     test_wake_backoff()
     test_backoff_capped()
-    test_done_job_carries_its_excerpt_and_skips_backoff()
+    test_done_job_carries_its_excerpt()
     test_announced_session_left_alone_until_answered()
     test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()

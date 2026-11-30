@@ -10,7 +10,7 @@ those sessions in two places:
     process is gone, whether or not `claude agents` still lists it. Only a stopped job (an executed
     `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
     bounded by JOBS_SINCE. A job labeled done is reported with an excerpt of its transcript, for
-    the caller to judge whether it finished or is waiting on Russell; any other label is held back
+    the caller to judge whether it finished or is waiting on Russell. Every label is held back
     by the wake backoff for a session Russell keeps leaving untouched (wake_backoff). A session the
     drainer already re-announced is left alone until Russell types into it. A job whose transcript
     is gone is skipped, since there is nothing to resume or judge. A registry entry that has a job
@@ -264,25 +264,6 @@ def wake_backoff(session_id, wakes, turns=None):
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
 
-# Text Claude Code itself writes into user records (slash-command echoes and output, background-task
-# notices, interrupt markers), which no one typed.
-INJECTED_PREFIXES = ("<command-", "<local-command-", "<task-notification>", "[Request interrupted")
-
-
-def _typed_text(record):
-    """The text a person or another session typed in a transcript record, or None for anything else
-    (a tool result, a meta record, text Claude Code injected, the assistant's own output)."""
-    if record.get("type") != "user" or record.get("isMeta"):
-        return None
-    content = (record.get("message") or {}).get("content")
-    if isinstance(content, str):
-        texts = [content]
-    else:
-        texts = [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
-    texts = [t.strip() for t in texts if t.strip() and not t.strip().startswith(INJECTED_PREFIXES)]
-    return "\n\n".join(texts) or None
-
-
 def judge_context(path):
     """`(request, recent)` from the transcript at `path`: the first message the session received, and
     its last RECENT_MESSAGES messages as {"from": "user" | "session", "text"} in order, each cut to
@@ -294,7 +275,7 @@ def judge_context(path):
         with open(path, encoding="utf-8", errors="replace") as f:
             for _, line in zip(range(500), f):
                 try:
-                    request = _typed_text(json.loads(line)) or ""
+                    request = bg_session.typed_text(json.loads(line)) or ""
                 except (ValueError, TypeError, AttributeError):
                     continue
                 if request:
@@ -310,7 +291,7 @@ def judge_context(path):
             continue
         if not isinstance(record, dict):
             continue
-        typed = _typed_text(record)
+        typed = bg_session.typed_text(record)
         if typed:
             recent.append(["user", typed, None])
             continue
@@ -337,8 +318,8 @@ def retired_job_orphans(jobs, active, now=None):
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
     (nothing to resume or judge), any the drainer re-announced that Russell hasn't typed into
-    since, and any outside JUDGED_STATES still inside its wake backoff. A job in JUDGED_STATES
-    carries its judge_context instead, for the caller to judge."""
+    since, and any still inside its wake backoff. A job in JUDGED_STATES also carries its
+    judge_context, for the caller to judge."""
     now = now or datetime.now(timezone.utc)
     wakes, notes = bg_session.load_wakes(), bg_session.load_notes()
     # The retention cleanup can delete a transcript after its verdict was cached, so presence is
@@ -377,7 +358,7 @@ def retired_job_orphans(jobs, active, now=None):
             turns = verdict["turns"]
             if sid in notes and turns <= notes[sid].get("turns", 0):
                 continue
-            if not judged and now - ended < wake_backoff(sid, wakes, turns):
+            if now - ended < wake_backoff(sid, wakes, turns):
                 continue
         seen.add(sid)
         orphan = {

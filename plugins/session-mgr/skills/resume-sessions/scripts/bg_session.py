@@ -639,10 +639,30 @@ def transcript_file(session_guid):
     return None
 
 
+# Text Claude Code itself writes into user records (slash-command echoes and output, background-task
+# notices, interrupt markers), which no one typed.
+INJECTED_PREFIXES = ("<command-", "<local-command-", "<task-notification>", "[Request interrupted")
+
+
+def typed_text(record):
+    """The text a person or another session typed in a transcript record, or None for anything else
+    (a tool result, a meta record, text Claude Code injected, the assistant's own output)."""
+    if record.get("type") != "user" or record.get("isMeta"):
+        return None
+    content = (record.get("message") or {}).get("content")
+    if isinstance(content, str):
+        texts = [content]
+    else:
+        texts = [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+    texts = [t.strip() for t in texts if t.strip() and not t.strip().startswith(INJECTED_PREFIXES)]
+    return "\n\n".join(texts) or None
+
+
 def human_turns(session_guid):
     """How many messages a person (or another session) has typed into the session: transcript records
-    of type "user" carrying text, as opposed to tool results. A wake or a stop appends only
-    bookkeeping records, so this count moves only when someone actually talks to the session. 0 when there is no readable transcript."""
+    carrying typed_text, as opposed to tool results and text Claude Code injects. A wake or a stop
+    appends neither, so this count moves only when someone actually talks to the session. 0 when there
+    is no readable transcript."""
     path = transcript_file(session_guid)
     if not path:
         return 0
@@ -656,11 +676,7 @@ def human_turns(session_guid):
                     record = json.loads(line)
                 except ValueError:
                     continue
-                if record.get("type") != "user" or record.get("isMeta"):
-                    continue
-                content = (record.get("message") or {}).get("content")
-                if isinstance(content, str) or any(
-                        isinstance(b, dict) and b.get("type") == "text" for b in content or []):
+                if isinstance(record, dict) and typed_text(record):
                     count += 1
     except OSError:
         return 0

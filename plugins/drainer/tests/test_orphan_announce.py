@@ -81,6 +81,16 @@ try:
     verdicts, held = poller.judge_orphans([a], ".", CFG, poller.UsageBreaker())
     check("a bracket in leading prose doesn't break parsing", verdicts["orphan-a"]["verdict"], "finished")
 
+    fake, calls = replying(envelope('{"id": "orphan-a", "verdict": "finished"}'))
+    poller.run_subprocess_bounded = fake
+    verdicts, held = poller.judge_orphans([a], ".", CFG, poller.UsageBreaker())
+    check("a lone object is accepted", verdicts["orphan-a"]["verdict"], "finished")
+
+    fake, calls = replying(envelope("I could not decide."))
+    poller.run_subprocess_bounded = fake
+    check("a reply with no JSON holds the batch",
+          poller.judge_orphans([a, b], ".", CFG, poller.UsageBreaker()), ({}, {"orphan-a", "orphan-b"}))
+
     fake, calls = replying("", returncode=1, stderr="network down")
     poller.run_subprocess_bounded = fake
     verdicts, held = poller.judge_orphans([a, b], ".", CFG, poller.UsageBreaker())
@@ -97,14 +107,15 @@ finally:
 
 
 print("delivering the re-announce note")
-names = ("live_agent", "session_address", "send_note", "record_note")
+names = ("live_agent", "session_address", "send_note", "record_note", "_notes_in_transcript")
 saved = {n: getattr(poller, n) for n in names}
 saved_turns = poller.bg_session.human_turns
 tmp = tempfile.mkdtemp(prefix="test-orphan-announce-")
 try:
-    turns = {"guid-a": 3, "guid-b": 5, "guid-c": 1}
+    notes_seen = {"guid-b": 1}  # b's note already landed; the others hold none yet
     sent, noted = [], []
-    poller.bg_session.human_turns = lambda guid: turns.get(guid, 0)
+    poller._notes_in_transcript = lambda guid: notes_seen.get(guid, 0)
+    poller.bg_session.human_turns = lambda guid: {"guid-a": 4, "guid-b": 5}.get(guid, 0)
     poller.live_agent = lambda short, agents: next((a for a in agents if a["id"] == short), None)
     # c is listed but has no inbox yet; d is not listed at all.
     poller.session_address = lambda short, agents: (
@@ -112,23 +123,24 @@ try:
     poller.send_note = lambda address, message, cwd: sent.append(address) or True
     poller.record_note = lambda guid, n: noted.append((guid, n))
     now = datetime.now(timezone.utc)
-    owed = {
-        "a": {"session_id": "guid-a", "item": "orphan-a", "woken_at": now.isoformat(), "turns": 3},
-        "b": {"session_id": "guid-b", "item": "orphan-b", "woken_at": now.isoformat(), "turns": 4},
-        "c": {"session_id": "guid-c", "item": "orphan-c", "woken_at": now.isoformat(), "turns": 1},
-        "d": {"session_id": "guid-d", "item": "orphan-d",
-              "woken_at": (now - timedelta(hours=1)).isoformat(), "turns": 0},
-    }
+    owed = {short: {"session_id": "guid-" + short, "item": "orphan-" + short, "woken_at": now.isoformat(),
+                    "notes": 0} for short in "abc"}
+    owed["d"] = {"session_id": "guid-d", "item": "orphan-d", "woken_at": (now - timedelta(hours=1)).isoformat(),
+                 "notes": 0}
     poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), owed)
     agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
     poller.deliver_announce_notes(tmp, ".", agents, now)
     check("a reachable session gets the note", sent, [("pipe-a", None)])
-    check("a session whose count moved since its wake counts as delivered, with no second send",
-          ("pipe-b", None) in sent, False)
-    check("each landing, and the expired one, logged with session-mgr", sorted(noted),
-          [("guid-a", 4), ("guid-b", 5), ("guid-d", 0)])
+    check("a note already in the transcript is logged with its count, not sent again", noted, [("guid-b", 5)])
     left = poller._load_announce_owed(tmp)
-    check("the unreachable one stays owed, the expired one is dropped", sorted(left), ["c"])
+    check("the sent one waits to show up, the unreachable one stays owed, the expired one is dropped",
+          sorted(left), ["a", "c"])
+    poller.deliver_announce_notes(tmp, ".", agents, now)
+    check("a confirmed send isn't repeated while it waits to show up", sent, [("pipe-a", None)])
+    notes_seen["guid-a"] = 1
+    poller.deliver_announce_notes(tmp, ".", agents, now)
+    check("once it shows up it is logged with the count that includes it", noted[-1], ("guid-a", 4))
+    check("and leaves the owed list", sorted(poller._load_announce_owed(tmp)), ["c"])
 finally:
     for n, v in saved.items():
         setattr(poller, n, v)
