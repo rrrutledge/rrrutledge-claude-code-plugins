@@ -88,8 +88,10 @@ def is_segment_trusted(seg, trusted):
         filepath = tokens[0] if tokens else seg.strip()
         return commands.is_cmd_file_safe(filepath, trusted)
 
-    if check_shell_keyword(word, seg, trusted):
-        return True
+    # A keyword is judged by its body alone, so a rejected body never reaches the
+    # name checks below, where the keyword itself could be approved as a command.
+    if word in SHELL_STRUCTURE_ONLY | SHELL_BODY_KEYWORDS:
+        return check_shell_keyword(word, seg, trusted)
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)

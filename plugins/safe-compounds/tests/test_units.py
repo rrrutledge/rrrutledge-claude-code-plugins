@@ -1,5 +1,6 @@
 """Unit tests for the pure parsing/classification helpers - the pieces most
 prone to subtle regression during refactoring."""
+import json
 import os
 import sys
 import tempfile
@@ -15,7 +16,7 @@ from safe_compounds.shell import (  # noqa: E402
     has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
 )
 from safe_compounds.approve import is_segment_trusted  # noqa: E402
-from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS, get_trusted  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
@@ -1375,6 +1376,12 @@ class TestArchiveTools:
     @pytest.fixture(autouse=True)
     def project(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / "cwd"))
+        # Pin the trusted set and keep the AI fallback off, so no case reads or
+        # writes this machine's learned store.
+        pinned = tmp_path / "trusted.json"
+        pinned.write_text(json.dumps(sorted(SHELL_BUILTINS | TRUSTED_COMMANDS)), encoding="utf-8")
+        monkeypatch.setenv('SAFE_COMPOUNDS_TRUSTED_JSON', str(pinned))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
         set_config()
 
     @pytest.mark.parametrize("command", [
@@ -1468,6 +1475,9 @@ class TestArchiveTools:
 
     def test_checker_outranks_a_learned_name(self):
         assert is_segment_trusted("tar -xf a.tar -C /etc", {"tar"}) is False
+
+    def test_learned_keyword_does_not_approve_a_rejected_body(self):
+        assert is_segment_trusted("if tar -xf a.tar -C /etc", {"if", "tar"}) is False
 
 
 class TestSafeReadLocation:
