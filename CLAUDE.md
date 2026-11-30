@@ -127,10 +127,10 @@ Some commands are approved based on their *arguments*, not just their name:
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
 - **`unzip`, `tar`, `zip`** (`archives.py`) - listing and testing an archive is approved anywhere.
   Unpacking and creating are approved in the destinations listed for `cp` above, and overwriting there is allowed, as it is for `cp`.
-  A trusted destination dir is the exception, covered next.
-  A trusted destination dir takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
-  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts.
-  These checkers outrank a learned or configured bare name, and `sync_learned.py` keeps those names out of `TRUSTED_COMMANDS`.
+  Creating reads its inputs from where `cp` may copy.
+  A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
+  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as does an `export` of a variable these tools read options from.
+  These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
@@ -186,7 +186,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 `safe-compounds-learned`. The sync:
 - Inserts newly learned names into the correct set literals in `trust.py` / `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
-  (private/company-specific commands).
+  (private/company-specific commands), and every command name `archives.py` has a checker for.
 - Promotes only the command and subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
 - Is idempotent and best-effort (failures never disrupt session end).
 
@@ -202,7 +202,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `trusted_script_dirs` | Directories containing safe scripts |
 | `learned_sync_exclude` | Learned commands to exclude from PR sync |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to blanket-allow - never matches an inline/dynamic script, which is instead judged fresh each run by the AI content check in `workflow.py` |
-| `trusted_destination_dirs` | Extra dirs `cp`/`mv`/`ln` and the Write/Edit tools may write to outside the repo, beyond the built-in default (`~/Downloads`) |
+| `trusted_destination_dirs` | Extra trusted destination dirs outside the repo, beyond the built-in default (`~/Downloads`); §3 says which commands may write there |
 
 ---
 
@@ -223,7 +223,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    | `curl` to a new domain | `curl_domains` in `~/.claude/safe-compounds-config.json` |
    | Private/company command (don't want in public PR) | `trusted_commands` in `~/.claude/safe-compounds-config.json` |
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
-   | `cp`/`mv`/`ln` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
+   | `cp`/`mv`/`ln`/`unzip -n` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
 
 3. **Consider reversibility** - if the operation is reversible (can be undone), it
    belongs in the allowlist. If it's irreversible or unknowable, it should remain a

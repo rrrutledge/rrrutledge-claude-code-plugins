@@ -22,6 +22,8 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
+        if archives.tool_name(first_word(rest)):
+            return is_segment_trusted(rest, trusted)
         return first_word(rest) in trusted
     return False
 
@@ -62,10 +64,10 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
-    # Windows resolves TAR.EXE and Tar to the same program, so match any case.
-    archive_tool = word.lower().removesuffix('.exe')
-    if archive_tool in archives.CHECKERS:
-        return archives.CHECKERS[archive_tool](seg)
+    if archives.tool_name(word):
+        return archives.is_archive_command_safe(archives.tool_name(word), seg)
+    if word == 'export' and archives.sets_option_variable(seg):
+        return False
     if word == 'start':
         return commands.is_start_safe(seg)
     if word == 'powershell':

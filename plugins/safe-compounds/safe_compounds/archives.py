@@ -1,26 +1,41 @@
 """Safety checkers for unzip, tar, and zip.
 
 Listing and testing an archive is approved anywhere. Unpacking and creating are
-approved where cp/mv may write. Each checker allowlists the options it
-understands, so an option that deletes originals, runs another program, or lets
-an archive write outside the chosen folder goes to a manual prompt.
+approved where cp may write, and creating reads its inputs from where cp may
+copy. Each checker allowlists the options it understands, so an option that
+deletes originals, runs another program, or lets an archive write outside the
+chosen folder goes to a manual prompt.
 """
-import re
+import os
 
-from .commands import _dest_allowed
+from .commands import _dest_allowed, _source_allowed
 from .paths import is_path_within_trusted_destination
 from .shell import first_word, shell_tokenize
 
-_INFO_ONLY = (['--version'], ['--help'])
+# Environment variables these tools read extra options from.
+_OPTION_VARIABLES = {'TAR_OPTIONS', 'UNZIP', 'UNZIPOPT', 'ZIP', 'ZIPOPT'}
 
 
-def _args(seg, command):
-    """The arguments after the command name, or None when something precedes it:
-    an env assignment such as UNZIP= or TAR_OPTIONS= injects options unseen."""
+def sets_option_variable(seg):
+    """True if an `export` segment names a variable that injects archive options."""
+    return any(t.split('=', 1)[0] in _OPTION_VARIABLES for t in shell_tokenize(seg)[1:])
+
+
+def tool_name(word):
+    """The archive tool `word` names, or None. Windows resolves TAR.EXE and Tar
+    to the same program, so any case matches."""
+    name = word.lower().removesuffix('.exe')
+    return name if name in CHECKERS else None
+
+
+def is_archive_command_safe(tool, seg):
+    """Judge a segment that runs `tool`. Anything ahead of the command name, such
+    as a TAR_OPTIONS= assignment that injects options unseen, goes to a prompt."""
     tokens = shell_tokenize(seg)
-    if not tokens or first_word(tokens[0]).lower().removesuffix('.exe') != command:
-        return None
-    return tokens[1:]
+    if not tokens or tool_name(first_word(tokens[0])) != tool:
+        return False
+    args = tokens[1:]
+    return args in (['--version'], ['--help']) or CHECKERS[tool](args)
 
 
 # --------------------------------------------------------------- unzip --------
@@ -29,13 +44,10 @@ _UNZIP_READ_MODES = set('ltvzpc')
 _UNZIP_EXTRACT_FLAGS = set('qonjfuaCLDbh')
 
 
-def is_unzip_safe(seg):
+def _unzip_ok(args):
     """Approve unzip's read modes anywhere, and extraction into a folder cp may
     write to. A trusted destination dir (~/Downloads) takes extraction only with
     -n, because the command doesn't show which files an archive would replace."""
-    args = _args(seg, 'unzip')
-    if args is None:
-        return False
     if args and args[0].startswith('-Z'):
         return True  # zipinfo mode only describes the archive
     flags, dirs, archive = set(), [], None
@@ -43,9 +55,7 @@ def is_unzip_safe(seg):
     for token in tokens:
         if not token.startswith('-'):
             archive = archive or token
-        elif token.startswith('-d'):
-            dirs.append(token[2:] or next(tokens, ''))
-        elif archive:
+        elif archive and not token.startswith('-d'):
             # Past the archive name, unzip takes only -d and -x as options.
             if token != '-x':
                 return False
@@ -59,10 +69,9 @@ def is_unzip_safe(seg):
                 flags.add(char)
     if archive is None or flags & _UNZIP_READ_MODES:
         return True
-    dirs = dirs or ['.']
     never_overwrites = 'n' in flags and not flags & set('ofu')
     return all(d and (_dest_allowed(d) or (never_overwrites and is_path_within_trusted_destination(d)))
-               for d in dirs)
+               for d in dirs or ['.'])
 
 
 # ----------------------------------------------------------------- tar --------
@@ -79,8 +88,9 @@ _TAR_LONG_VALUES = {'--file', '--directory', '--exclude', '--strip-components'}
 
 
 def _parse_tar(args):
-    """Return (modes, {long option: [values]}), or None for an unknown option."""
-    modes, values = set(), {}
+    """Return (modes, {long option: [values]}, member paths), or None for an
+    unknown option."""
+    modes, values, members = set(), {}, []
     tokens = iter(args)
 
     def add_short(char):
@@ -115,61 +125,59 @@ def _parse_tar(args):
                     break
                 if not add_short(char):
                     return None
-    return modes, values
+        else:
+            members.append(token)
+    return modes, values, members
 
 
-def is_tar_safe(seg):
+def _tar_ok(args):
     """Approve listing anywhere, extraction into a folder cp may write to, and
     creation of an archive at such a path."""
-    args = _args(seg, 'tar')
-    if args is None:
-        return False
-    if args in _INFO_ONLY:
-        return True
     parsed = _parse_tar(args)
     if parsed is None:
         return False
-    modes, values = parsed
+    modes, values, members = parsed
     archives = values.get('--file', [])
     dirs = values.get('--directory', [])
     # Repeated -C values chain relative to each other, so only one is judged.
     if len(modes) != 1 or len(archives) > 1 or len(dirs) > 1:
         return False
-    # GNU tar reads `host:path` as an archive on another machine.
-    if any(':' in re.sub(r'^[A-Za-z]:', '', a) for a in archives):
+    # GNU tar reads `host:path`, a drive letter included, as an archive on another machine.
+    if '--force-local' not in args and any(':' in a for a in archives):
         return False
     mode = modes.pop()
     if mode == 'list':
         return True
+    base = dirs[0] if dirs else ''
     if mode == 'extract':
-        return _dest_allowed(dirs[0] if dirs else '.')
-    return all(a == '-' or _dest_allowed(a) for a in archives)
+        return _dest_allowed(base or '.')
+    return (all(a == '-' or _dest_allowed(a) for a in archives)
+            and all(_source_allowed(os.path.join(os.path.expanduser(base), os.path.expanduser(m)))
+                    for m in members))
 
 
 # ----------------------------------------------------------------- zip --------
-_ZIP_FLAGS = re.compile(r'^-[rqvjyXD0-9]+$')
+_ZIP_FLAGS = set('rqvjyXD0123456789')
 
 
-def is_zip_safe(seg):
+def _zip_ok(args):
     """Approve creating or updating an archive at a path cp may write to. -m
     (delete the originals), -d (delete entries), and -T/-TT (run a command) fall
     outside the allowed flags."""
-    args = _args(seg, 'zip')
-    if args is None:
-        return False
-    if args in _INFO_ONLY:
-        return True
-    archive = None
+    paths, in_patterns = [], False
     for token in args:
-        if token in ('-x', '-i'):
-            if archive is None:
-                return False
+        if token in ('-x', '-i') and paths:
+            in_patterns = True
         elif token.startswith('-') and token != '-':
-            if not _ZIP_FLAGS.match(token):
+            if not set(token[1:]) <= _ZIP_FLAGS:
                 return False
-        elif archive is None:
-            archive = token
-    return archive is not None and (archive == '-' or _dest_allowed(archive))
+            in_patterns = False
+        elif not in_patterns:
+            paths.append(token)
+    if not paths:
+        return False
+    archive, *inputs = paths
+    return (archive == '-' or _dest_allowed(archive)) and all(_source_allowed(p) for p in inputs)
 
 
-CHECKERS = {'unzip': is_unzip_safe, 'tar': is_tar_safe, 'zip': is_zip_safe}
+CHECKERS = {'unzip': _unzip_ok, 'tar': _tar_ok, 'zip': _zip_ok}

@@ -25,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from safe_compounds.archives import CHECKERS  # noqa: E402
 
-REPO ="rrrutledge/rrrutledge-claude-code-plugins"
+REPO = "rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
 
 # learned-store key -> (path in repo, set name in that file)

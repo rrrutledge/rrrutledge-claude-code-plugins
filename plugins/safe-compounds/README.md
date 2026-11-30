@@ -120,7 +120,8 @@ running hook only ever reads its own source, never rewrites it.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a
 `SessionEnd` hook runs `tools/sync_learned.py`, which folds each new entry into
-the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
+the matching allowlist in the source (except names with their own checker in
+`archives.py`; the allowlists are `TRUSTED_COMMANDS` in `trust.py` and the
 `*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
 `safe-compounds-learned` PR via the GitHub API. It needs no local checkout
 (works from the installed plugin), never touches your working tree, and is
