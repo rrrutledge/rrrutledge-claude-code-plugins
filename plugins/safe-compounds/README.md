@@ -61,8 +61,9 @@ For each tool call the hook produces one of:
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
+  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
+  `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
@@ -134,7 +135,8 @@ running hook only ever reads its own source, never rewrites it.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a
 `SessionEnd` hook runs `tools/sync_learned.py`, which folds each promotable entry
-(the cloud and database tool names above stay local) into
+(the cloud and database tool names above, and names with their own checker in
+`archives.py`, stay local) into
 the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
 `*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
 `safe-compounds-learned` PR via the GitHub API. It needs no local checkout
@@ -168,6 +170,7 @@ safe_compounds/
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
+  archives.py            unzip/tar/zip checkers: which options and destinations pass
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -182,7 +185,8 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
+`taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-

@@ -178,8 +178,7 @@ def is_within_claude_jobs_dir(path):
     rather than anchored to expanduser('~') so it still matches regardless of
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
-    resolved = _abs_against_cwd(path)
-    segs = normalize_path_cross_platform(resolved).split('/')
+    segs = _canonical(_abs_against_cwd(path)).split('/')
     return any(segs[i] == '.claude' and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
@@ -190,9 +189,7 @@ def is_within_any_tmp_dir(path):
     a `.tmp` destination is disposable regardless of which repo it falls
     under. Mirrors the same "anywhere" scope is_output_redirection_safe()
     already gives `.tmp/` for `>`/`>>` targets."""
-    resolved = _abs_against_cwd(path)
-    normalized = normalize_path_cross_platform(resolved)
-    return '.tmp' in normalized.split('/')
+    return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
 # Built into the plugin: dirs cp/mv/ln may write to even though they're
