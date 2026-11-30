@@ -2284,6 +2284,8 @@ def main():
         it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
         it["_complexity"] = v.get("complexity", "simple")
         it["_triageReason"] = (v.get("reason") or "").strip() or None
+        # The ack sweep reads these off the pending entry, the one place a held item's verdicts last.
+        it["_sender"], it["_chaser"] = v.get("sender"), bool(v.get("chaser"))
         _apply_screen(it, screen_verdicts.get(it["_id"]))  # a flag forces needs-you (strips autonomy)
         _apply_slack_overrides(it)  # known-contact junk -> needs-you; phishing kind cleared (Slack-only)
     if unjudged:

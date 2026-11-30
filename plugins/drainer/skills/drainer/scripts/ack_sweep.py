@@ -41,10 +41,10 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
+import pending  # noqa: E402
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 DUE_FILE = "ack-due.json"
-VERDICTS_FILE = "judged-verdicts.json"
 ACK_THRESHOLD_HOURS = 48
 # A message from Russell this long after a ledger entry is a real reply, not the ack itself.
 SUPERSEDE_GRACE = timedelta(minutes=5)
@@ -281,15 +281,20 @@ def _public_item(item):
     return {k: v for k, v in item.items() if k not in ("_correspondent",)}
 
 
-def _apply_verdict(item, triage, screen):
-    """Stamp the poller's cached triage and screen verdicts onto an enumerated item, the fields `veto`
-    reads. Returns False when either verdict is missing, so an unjudged item is never acked."""
-    if not triage or not screen:
+def apply_held_verdict(runtime_dir, item):
+    """Stamp the verdicts the poller stored on an enumerated item's pending entry onto it, the fields
+    `veto` and `wait_clock` read. Returns False when the item has no pending entry, so an unjudged item
+    is never acked.
+
+    Every item the sweep can ack is on the pending list: the poller puts each judged needs-you item there
+    and removes it once a worker takes it. The entry keeps its verdicts for as long as the item waits, so
+    an item held for days still carries the triage that judged it."""
+    entry = pending.get(runtime_dir, item["_source"], item["_id"])
+    if not entry:
         return False
-    item["_bucket"], item["_sender"] = triage.get("bucket"), triage.get("sender")
-    item["_chaser"] = bool(triage.get("chaser"))
-    if screen.get("flagged"):
-        item["_screen"] = {"flagged": True}
+    for k in ("_bucket", "_sender", "_chaser", "_screen"):
+        if k in entry:
+            item[k] = entry[k]
     return True
 
 
@@ -368,13 +373,12 @@ def sweep(waiting, providers_by_name, runtime_dir, active_correspondents, now=No
 
 def daily_sweep(review, now=None, dry_run=False):
     """The once-a-day sweep the digest launcher runs before it starts the review: every in-scope source's
-    live listing, minus what the poller already dispatched, judged by the verdicts the poller cached for
-    each held item. Returns the due list, or [] (written as empty) when the open-worker scan fails, since
+    live listing, minus what the poller already dispatched, judged by the verdicts on each held item's
+    pending entry. Returns the due list, or [] (written as empty) when the open-worker scan fails, since
     that scan is what proves no real reply is already in progress."""
     opened = review.open_correspondents()
     if opened is None:
         return sweep([], review.providers, review.runtime_dir, set(), now=now, dry_run=dry_run)
-    verdicts = _read_json(os.path.join(review.runtime_dir, VERDICTS_FILE), {})
     waiting = []
     for name, p in review.providers.items():
         if name not in SOURCES:
@@ -386,9 +390,7 @@ def daily_sweep(review, now=None, dry_run=False):
             print(f"ack sweep: could not list {name} - {e}")
             continue
         for it in listing:
-            entry = verdicts.get(it["_id"]) or {}
-            if it["_id"] not in seen and _apply_verdict(it, (entry.get("triage") or {}).get("verdict"),
-                                                        (entry.get("screen") or {}).get("verdict")):
+            if it["_id"] not in seen and apply_held_verdict(review.runtime_dir, it):
                 waiting.append(it)
     return sweep(waiting, review.providers, review.runtime_dir, opened, now=now, dry_run=dry_run)
 
@@ -472,12 +474,6 @@ def ledger_set(runtime_dir, key, entry):
         raise ProviderError(f"ledger write failed for {key}: {res.stderr.strip()[:300]}", kind="config")
 
 
-def _load_verdict(runtime_dir, item_id):
-    """The cached triage and screen verdicts for an item id (whatever their age), or (None, None)."""
-    entry = _read_json(os.path.join(runtime_dir, VERDICTS_FILE), {}).get(item_id) or {}
-    return (entry.get("triage") or {}).get("verdict"), (entry.get("screen") or {}).get("verdict")
-
-
 class Review:
     """The review session's deterministic side: one live listing per source, re-checks against it, and
     the per-source sends."""
@@ -535,7 +531,7 @@ class Review:
             for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
                 if k in prior:
                     current[k] = prior[k]
-        elif not _apply_verdict(current, *_load_verdict(self.runtime_dir, current["_id"])):
+        elif not apply_held_verdict(self.runtime_dir, current):
             return None, "a newer message hasn't been judged yet", None
         reason = veto(p, current)
         if reason:

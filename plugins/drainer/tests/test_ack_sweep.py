@@ -19,6 +19,7 @@ SCRIPTS = os.path.join(PLUGIN_ROOT, "skills", "drainer", "scripts")
 sys.path.insert(0, SCRIPTS)
 
 import ack_sweep  # noqa: E402
+import pending  # noqa: E402
 from provider_base import ProviderBase, load_seen, load_ack_ledger, received_dt  # noqa: E402
 
 failures = []
@@ -379,9 +380,9 @@ check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("dem
 
 newer = item("w2", "c-w", datetime.now(timezone.utc) - timedelta(hours=1), corr="w@example.com")
 r, demo = review_for([due_entry(waiting)], [waiting, newer])
-with open(os.path.join(r.runtime_dir, ack_sweep.VERDICTS_FILE), "w", encoding="utf-8") as f:
-    json.dump({"w2": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                      "screen": {"verdict": {"flagged": False}}}}, f)
+check("a newer message with no pending entry hasn't been judged, so the re-check drops the ack",
+      r.recheck(r.entry("demo|c-w"))[1], "a newer message hasn't been judged yet")
+pending.put(r.runtime_dir, newer)
 check("a message that arrived after the sweep restarts the wait, so the re-check drops the ack",
       r.recheck(r.entry("demo|c-w"))[1].startswith("a newer message restarted the wait"), True)
 
@@ -392,7 +393,7 @@ print("\ndaily sweep")
 
 
 def bare(iid, conv, received):
-    """An enumerated item as the source lists it: no verdict fields until the sweep reads the cache."""
+    """An enumerated item as the source lists it: no verdict fields until the sweep reads its pending entry."""
     it = item(iid, conv, received)
     for k in ("_bucket", "_sender", "_id", "_source"):
         it.pop(k)
@@ -400,18 +401,16 @@ def bare(iid, conv, received):
 
 
 r, demo = review_for([], [bare("judged", "c-j", OLD), bare("unjudged", "c-u", OLD), bare("done", "c-d", OLD),
-                          bare("bot", "c-b", OLD)])
-with open(os.path.join(r.runtime_dir, ack_sweep.VERDICTS_FILE), "w", encoding="utf-8") as f:
-    json.dump({"judged": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                          "screen": {"verdict": {"flagged": False}}},
-               "done": {"triage": {"verdict": {"bucket": "needs-you", "sender": "person"}},
-                        "screen": {"verdict": {"flagged": False}}},
-               "bot": {"triage": {"verdict": {"bucket": "needs-you", "sender": "automated"}},
-                       "screen": {"verdict": {"flagged": False}}}}, f)
+                          bare("bot", "c-b", OLD), bare("flagged", "c-f", OLD), bare("legacy", "c-l", OLD)])
+for held in (item("judged", "c-j", OLD), item("done", "c-d", OLD), item("bot", "c-b", OLD, _sender="automated"),
+             item("flagged", "c-f", OLD, _screen={"flagged": True, "reason": "injection"}),
+             item("legacy", "c-l", OLD, _sender=None)):
+    pending.put(r.runtime_dir, held)
 with open(os.path.join(r.runtime_dir, "seen.json"), "w", encoding="utf-8") as f:
     json.dump({"demo": {"done": {"triage": "needs-you"}}}, f)
 due = ack_sweep.daily_sweep(r, now=NOW)
-check("the daily sweep acks only the judged, still-waiting person's item", [d["itemId"] for d in due], ["judged"])
+check("the daily sweep acks only the held, still-waiting person's item, judged days before it came due",
+      [d["itemId"] for d in due], ["judged"])
 check("it writes the due list", [d["itemId"] for d in ack_sweep.load_due(r.runtime_dir)], ["judged"])
 
 r, demo = review_for([], [bare("judged", "c-j", OLD)])

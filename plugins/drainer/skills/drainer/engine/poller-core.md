@@ -71,6 +71,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
     The fail-closed hold is for the call itself being unavailable.)
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
+    The entry stores triage's `sender` and `chaser` calls alongside the bucket and the screen flag, and the 48-hour ack sweep reads all four from it.
     Every other item that comes back to judging (its listing changed, or it left the list while its source failed to list) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.
