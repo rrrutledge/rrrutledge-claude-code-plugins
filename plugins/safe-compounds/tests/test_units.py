@@ -828,19 +828,13 @@ class TestMcp:
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
 
-    def test_leading_suggest_allowed(self):
+    def test_known_readonly_tool_allowed(self):
         set_config()
         assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
 
-    @pytest.mark.parametrize("operation", ["accept_suggestion", "apply_suggestion"])
-    def test_non_leading_suggest_prompts(self, operation):
+    def test_same_operation_on_another_server_prompts(self):
         set_config()
-        assert classify_mcp_tool(f"mcp__s__{operation}") is False
-
-    @pytest.mark.parametrize("operation", ["suggest_and_send", "suggest_and_deletes_files"])
-    def test_leading_suggest_with_risky_word_prompts(self, operation):
-        set_config()
-        assert classify_mcp_tool(f"mcp__s__{operation}") is False
+        assert classify_mcp_tool("mcp__s__suggest_time") is False
 
     def test_blanket_tool_configured(self):
         set_config(mcp_blanket_tools=["mcp__s__frobnicate_thing"])
