@@ -405,12 +405,12 @@ async function getAttachments(client) {
 // Subject words that mark a message as carrying a sign-in code. The match only tags a line; every arrival
 // in the window is printed, since a site can phrase its code mail any way. The match reads the subject alone,
 // because ordinary mail (a failed CI pipeline, an ad) mentions "code" in its body often enough to drown the tag.
-// Sign-in alerts ("New sign-in to your account") carry no code, so the words are the code's own names.
+// The words name the code itself (passcode, one-time, verification, OTP) rather than the sign-in, since a
+// sign-in alert ("New sign-in to your account") carries no code.
 const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|\botp\b/i;
 
-// Every message that arrived in the last --minutes (default 15), in any folder but Sent Items, newest
-// first. Graph $search ranks by relevance and can't be ordered, so this uses $filter, which can; the
-// ordered property leads the filter, as Graph requires.
+// Graph $search ranks by relevance and can't be ordered, so this uses $filter, which can; the ordered
+// property leads the filter, as Graph requires.
 async function recent(client) {
   const minutes = Math.max(parseInt(args.minutes, 10) || 15, 1);
   const since = new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
