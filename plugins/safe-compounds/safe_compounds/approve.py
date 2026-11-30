@@ -29,7 +29,7 @@ def check_shell_keyword(word, seg, trusted):
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations."""
     seg = seg.strip()
-    if not seg or seg.startswith('#'):
+    if not seg:
         return True
 
     if not commands.is_output_redirection_safe(seg):

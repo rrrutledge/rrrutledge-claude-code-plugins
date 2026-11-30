@@ -173,6 +173,11 @@ class TestRewriteForJudging:
         "echo ${x:- #} ; shutdown /s",
         "echo \"${x:-\" #\"}\" ; shutdown /s",
         "echo \"`echo \" #\"`\" ; shutdown /s",
+        "true || echo $[ #] ; shutdown /s",
+        "true || echo $\\\n{x:- #} ; shutdown /s",
+        "true || [\\\n[ y == #z ]] ; shutdown /s",
+        "echo $\\\n'\\'' & shutdown /s",
+        "echo \"${x:-'\"'}\" & shutdown /s",
     ])
     def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True

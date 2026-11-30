@@ -69,12 +69,16 @@ class ShellTokenizer:
 
     def _follows_ansi_dollar(self):
         """True if an unescaped `$` that isn't half of `$$` precedes `pos`."""
-        before = self.text[:self.pos]
-        head = before.rstrip('$')
-        dollars = len(before) - len(head)
-        if (len(head) - len(head.rstrip('\\'))) % 2:
-            dollars -= 1  # the first `$` is escaped
-        return dollars % 2 == 1
+        # Walks back from `pos`, so the cost doesn't grow with the text before it.
+        start = self.pos
+        while start and self.text[start - 1] == '$':
+            start -= 1
+        dollars = self.pos - start
+        slashes_end = start
+        while start and self.text[start - 1] == '\\':
+            start -= 1
+        # An odd run of backslashes escapes the first `$`.
+        return (dollars - (slashes_end - start) % 2) % 2 == 1
 
 
 def shell_tokenize(text):
@@ -160,12 +164,14 @@ def rewrite_for_judging(cmd):
     operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`,
     `<&0`, `&>file`).
 
-    `unsure` is True when this scan can't tell how bash reads a character, which
-    then stays as written: a `#` right after a parenthesis, pipe, or redirect,
-    and any later `#` or `&` once `[[`, `((`, `${`, or a backtick has appeared."""
+    `unsure` is True when this scan can't tell how bash reads the command: a `#`
+    right after a parenthesis, pipe, or redirect; any later `#` or `&` once
+    `[[`, `((`, `${`, `$[`, or a backtick has appeared; a line continuation
+    right after `$`, `(`, or `[`; or a quote left open. A `#` or `&` in doubt
+    stays as written."""
     rewritten = list(cmd)
     unsure = False
-    nested = False  # past a `[[`, `((`, `${`, or backtick
+    nested = False  # past a `[[`, `((`, `${`, `$[`, or backtick
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
@@ -174,11 +180,13 @@ def rewrite_for_judging(cmd):
             # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
+            elif prev in ('$', '(', '['):
+                unsure = True  # the join can split `${`, `((`, or `[[` out of sight
             continue
         ch = tok.peek()
         if not tok.update_quote_state() and not tok.in_single:
             pair = cmd[tok.pos:tok.pos + 2]
-            if ch == '`' or pair == '${' or (not tok.in_double and pair in ('[[', '((')):
+            if ch == '`' or pair in ('${', '$[') or (not tok.in_double and pair in ('[[', '((')):
                 nested = True
             if not tok.in_double:
                 comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
@@ -195,7 +203,7 @@ def rewrite_for_judging(cmd):
                     rewritten[tok.pos] = ';'
         prev = ch
         tok.advance()
-    return ''.join(rewritten), unsure
+    return ''.join(rewritten), unsure or tok.in_quotes()
 
 
 def split_segments(cmd, process_substitution=False):
@@ -210,7 +218,7 @@ def split_segments(cmd, process_substitution=False):
     With process_substitution=True (the trust check only), a `<(...)` after a
     data-reading command is split out as its own segments; anything else with
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
-    call prompts.  The raw-text detectors in enforce.py keep the default, which
+    call prompts.  The text detectors in enforce.py keep the default, which
     leaves `<(...)` text in place."""
     segments = []
     inner_segments = []

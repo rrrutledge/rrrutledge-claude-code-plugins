@@ -59,7 +59,7 @@ enumerate everything dangerous.
 ### Decision pipeline (`hook.py`)
 
 For every Bash call, the steps judge the text `rewrite_for_judging` returns: the command with comments removed and each backgrounding `&` written as `;`.
-It also reports whether it is unsure how bash reads a `#` or `&`, and an unsure command that step 1 leaves unblocked → **PROMPT**.
+`rewrite_for_judging` also reports whether it is unsure how bash reads a `#` or `&`, and an unsure command that step 1 leaves unblocked → **PROMPT**.
 
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
@@ -68,7 +68,7 @@ It also reports whether it is unsure how bash reads a `#` or `&`, and an unsure 
 2. Split compound command (`a && b | c`) into segments.
    A `<(...)` that is a plain positional argument of a bare command that only reads its file arguments is split out so its inner commands are judged as their own segments, leaving `/dev/fd/63` in the outer one.
    Every other `<(...)` or `>(...)` adds a segment nothing trusts, so the call prompts.
-   Only this trust check opts in, with `split_segments(command, process_substitution=True)`; the raw-text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
+   Only this trust check opts in, with `split_segments(command, process_substitution=True)`; the text detectors in `enforce.py` keep the default, which leaves `<(...)` text in place, so a new caller in the trust path must pass the flag.
 3. For each segment: `is_segment_trusted()`. If any segment fails → **PROMPT**.
 4. All segments trusted → **ALLOW**.
 

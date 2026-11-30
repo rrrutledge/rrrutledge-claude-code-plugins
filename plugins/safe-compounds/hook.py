@@ -15,7 +15,9 @@ Decision order (preserved from the original single-file hook):
   ExitWorktree     -> worktree_tool.classify_exit_worktree (keep, or a remove the
                        tool itself won't force past unsaved work; a forced
                        discard is denied with a redirect to git worktree remove)
-  Bash             -> enforce.enforce_bash (deny), then per-segment trust (allow)
+  Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
+                       then a defer if the rewrite is unsure, then per-segment
+                       trust (allow)
   anything else    -> defer (no output)
 
 Output uses the current hook schema: an allow/deny permissionDecision, or no
