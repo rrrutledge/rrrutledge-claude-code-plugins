@@ -610,8 +610,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
 
 **`1on1` — private direct chat or email reply:**
 - **Email greeting**: run it into the first sentence with ` - ` — "Hi [Name] - thanks and totally makes sense.", not "Hi [Name]," on its own line followed by a new paragraph.
-  **Greet with the word Russell's own past messages to that person open on.**
-  With no such message the word is "Hi", apart from **First introduction via an intermediary** below and the personal-friend greeting under **Register**.
+  **"Hello" takes the place of "Hi" when "Hi" would alliterate or rhyme with the name,** in email and chat alike.
   **Exception - the short-email terse opener** drops the greeting; see **Core voice**'s "Replying to someone who just messaged" bullet.
   **Exception — replying to more than one person you're actually engaging with:** keep it a standalone line, own paragraph below, not run into the sentence. Pick the word by group size and who you're actually engaging:
     - Two people → "Hi both", or "Hi [main correspondent] (and [the other])" when one clearly leads the exchange (they asked, the reply is chiefly to them) and the other shares in this message's news itself.
