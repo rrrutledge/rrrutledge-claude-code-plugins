@@ -186,17 +186,18 @@ def test_gather_skips_v1_routing_discards_and_unattributed_supersessions():
     _seed("d-super-fb", ts, _attrs(), {"disposition": "superseded", "feedback": True})
     sc._append_event({"event": "scored", "v": 1, "draft_id": "d-v1", "ts": ts.isoformat(), "features": {}})
     sc._append_event({"event": "outcome", "draft_id": "d-v1", "ts": ts.isoformat(), **SENT})
-    assert [r["draft_id"] for r in refit.gather()] == ["d-ok", "d-super-fb"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-ok", "d-super-fb"]
 
 
-def test_gather_keeps_only_the_current_judges_drafts():
+def test_gather_keeps_only_the_current_judges_written_drafts():
     ts = NOW - datetime.timedelta(days=40)
     _seed("d-now", ts, _attrs(), SENT)
     _seed("d-old", ts, _attrs(), SENT, judge="claude-older-judge")
+    _seed("r-old", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
     sc._append_event({"event": "scored", "v": 5, "draft_id": "d-unnamed", "ts": ts.isoformat(), "attributes": _attrs()})
     sc._append_event({"event": "outcome", "draft_id": "d-unnamed", "ts": ts.isoformat(), **SENT})
-    expected = ["d-now", "d-unnamed"] if sc.JUDGE_MODEL == sc.LEGACY_JUDGE_MODEL else ["d-now"]
-    assert [r["draft_id"] for r in refit.gather()] == expected
+    expected = ["d-now", "r-old", "d-unnamed"] if sc.JUDGE_MODEL == sc.LEGACY_JUDGE_MODEL else ["d-now", "r-old"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == expected
 
 
 def test_pooled_noise_needs_enough_drafts():
@@ -273,7 +274,7 @@ def test_gather_keeps_one_row_per_draft_body():
                           "ts": (ts + datetime.timedelta(hours=offset)).isoformat(), "attributes": _attrs(),
                           "judge_model": sc.JUDGE_MODEL})
         sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": ts.isoformat(), **SENT})
-    assert [r["draft_id"] for r in refit.gather()] == ["d-first"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-first"]
 
 
 def test_run_ships_a_fit_within_tolerance_and_writes_the_model():
@@ -314,6 +315,7 @@ def test_gate_grades_the_live_model_only_on_drafts_scored_after_it(monkeypatch):
 def test_a_new_judge_waits_for_enough_drafts_before_replacing_the_live_model():
     for i in range(refit.GENERATION_MIN_DRAFTS - 1):
         _seed(f"d-{i:02d}", NOW - datetime.timedelta(days=30 - i), _attrs(), SENT if i % 3 == 0 else EDITED)
+    _seed("r-old", NOW - datetime.timedelta(days=40), _reaction_attrs(), SENT, judge="claude-older-judge")
     _write(sc.model_path(), {**StubFit(0.25)([], [], {}), "version": 1})
     stub = StubFit(0.25)
     record = refit.run(now=NOW, fit_fn=stub, dry_run=True)
@@ -432,7 +434,7 @@ def _passing_model(**overrides):
             "effects": [], "divergences": 0, **overrides}
 
 
-def test_backtest_covers_reactions_from_any_judge_and_the_current_judges_written_drafts():
+def test_backtest_covers_what_the_fit_gathers_plus_auto_sent_reactions():
     ts = NOW - datetime.timedelta(days=40)
     _seed("r-auto", ts, _reaction_attrs(), AUTO_SENT)
     _seed("r-old-judge", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
@@ -471,11 +473,10 @@ def test_only_kept_drafts_the_live_model_passes_are_protected():
 
 def test_pass_counts_split_by_kind_and_cluster():
     cluster = ["slack", "short", "few_claims"]
-    model = _passing_model(version=3, binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]])
+    model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]])
     rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
             {"attrs": _reaction_attrs(), "y": None, "sha256": "c"}]
     counts = refit.pass_counts(model, rows)
-    assert counts["version"] == 3
     assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
     assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
     assert counts["kinds"]["decline"] == {"passed": 0, "kept": 0}
@@ -492,7 +493,7 @@ def test_run_holds_back_a_fit_that_loses_a_protected_draft():
     assert record["shipped"] is False and "version" not in record
     assert record["held_back"] == "the back-test lost 8 of 8 protected drafts"
     assert len(record["backtest"]["lost"]) == 8
-    assert record["passes"]["version"] == 3 and record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
+    assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
     with open(sc.model_path(), encoding="utf-8") as fh:
         assert json.load(fh) == live
     assert _clusters()["proposed"][0] == cluster
@@ -510,7 +511,7 @@ def test_run_ships_a_fit_that_passes_every_protected_draft():
     record = refit.run(now=NOW, fit_fn=fit_fn)
     assert record["shipped"] is True and record["version"] == 5 and "held_back" not in record
     assert record["backtest"] == {"n": 30, "protected": 8, "lost": []}
-    assert record["passes"]["version"] == 5
+    assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
     assert os.path.isfile(os.path.join(refit.model_dir(), "model-v5.json"))
 
 

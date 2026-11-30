@@ -14,11 +14,12 @@ One run:
    `features` held - one judge reading per attribute, word count from the draft snapshot, no kind.
    Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
-   Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
-   judge's readings sit on a scale of their own.
+   A written draft counts only when the current judge (`send_confidence.JUDGE_MODEL`) scored it,
+   since another judge's readings sit on a scale of their own; a reaction carries no readings, so
+   every one counts.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
-   resolved drafts, the run skips, so the first fit on a new judge's readings is graded against
-   the live model rather than a base rate.
+   resolved written drafts, the run skips, so the first fit on a new judge's readings is graded
+   against the live model rather than a base rate.
 2. **Noise.** Each judged attribute's noise figure is the pooled within-draft spread of every
    scored event's three readings from the current judge, resolved or not; until
    NOISE_MIN_DRAFTS drafts carry readings for it, the attribute enters as measured.
@@ -33,10 +34,10 @@ One run:
    the fit without them. A passing cluster joins the model when the fit ships, and stays proposed
    until then; a failing one is never proposed again.
 5. **Back-test.** A fit that passed the gate is refit on all resolved drafts, and both it and the
-   live model re-score every resolved reaction and every resolved written draft the current judge
-   scored, auto-sent reactions included, each draft body once. A draft is protected when the live
-   model passes it and Russell kept it: it went out near as-is, or the model sent it on its own
-   and he left it in place. The new fit ships only when it passes every protected draft.
+   live model re-score those drafts plus the reactions the model sent on its own, each draft body
+   once. A draft is protected when the live model passes it and Russell kept it: it went out near
+   as-is, or the model sent it on its own and he left it in place. The new fit ships only when it
+   passes every protected draft.
 6. **Ship.** The fit on all resolved drafts is written as the model one version above the highest
    on disk.
 7. **Screen.** Residual cells (every three flags shared by at least SCREEN_MIN_DRAFTS training
@@ -157,9 +158,9 @@ def judge_model(scored):
 
 
 def resolved_rows(drafts):
-    """[{"draft_id", "ts", "attrs", "y", "sha256", "current_judge"}] for every resolved draft,
-    oldest first: each one with a target, plus each one whose newest outcome is auto-sent, which
-    Russell hasn't ruled on, so it has no target (`y` is None)."""
+    """[{"draft_id", "ts", "attrs", "y", "sha256"}] for every resolved draft step 1 of the module
+    docstring admits, oldest first: each one with a target, plus each one whose newest outcome is
+    auto-sent, which Russell hasn't ruled on, so it has no target (`y` is None)."""
     rows = []
     for draft_id, d in drafts.items():
         scored, outcome = d["scored"], d["outcome"]
@@ -170,8 +171,9 @@ def resolved_rows(drafts):
         if ts is None or (y is None and (outcome or {}).get("disposition") != "auto-sent"):
             continue
         attrs = scored.get("attributes") or legacy_attributes(scored, _draft_text(draft_id))
-        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256"),
-                     "current_judge": judge_model(scored) == sc.JUDGE_MODEL})
+        if judge_model(scored) != sc.JUDGE_MODEL and not scm.textless(attrs):
+            continue
+        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
     return sorted(rows, key=lambda r: r["ts"])
 
 
@@ -186,19 +188,16 @@ def one_per_body(rows):
     return out
 
 
-def gather(drafts=None):
-    """The rows the model fits on: every resolved draft the current judge scored that has a
-    target, oldest first, keeping the earliest scored row of each draft body."""
-    drafts = drafts if drafts is not None else sc.fold_drafts()
-    return one_per_body([r for r in resolved_rows(drafts) if r["current_judge"] and r["y"] is not None])
+def gather(drafts):
+    """The rows the model fits on, oldest first: the earliest row with a target of each draft
+    body."""
+    return one_per_body([r for r in resolved_rows(drafts) if r["y"] is not None])
 
 
 def backtest_rows(drafts):
-    """The rows the back-test scores: every resolved reaction, auto-sent ones included, and every
-    resolved written draft the current judge scored, one per draft body. A body takes the row the
-    fit would, and an auto-sent row stands for it when no row of that body has a target."""
-    rows = [r for r in resolved_rows(drafts) if r["current_judge"] or scm.textless(r["attrs"])]
-    return one_per_body(sorted(rows, key=lambda r: r["y"] is None))
+    """The rows the back-test (module docstring, step 5) scores. A body takes its earliest row
+    that has a target, and its earliest auto-sent row when none has one."""
+    return one_per_body(sorted(resolved_rows(drafts), key=lambda r: r["y"] is None))
 
 
 # --- 2. noise ---
@@ -451,8 +450,8 @@ def verdicts(model, rows):
 
 
 def backtest(live, candidate, rows):
-    """{"n", "protected", "lost"}: the drafts scored, how many are protected (the live model
-    passes them and Russell kept them), and each protected draft the candidate fails."""
+    """{"n", "protected", "lost"}: the drafts scored, how many are protected (module docstring,
+    step 5), and each protected draft the candidate fails."""
     protected, lost = 0, []
     if live:
         for r, old, new in zip(rows, verdicts(live, rows), verdicts(candidate, rows)):
@@ -467,16 +466,15 @@ def backtest(live, candidate, rows):
 
 
 def pass_counts(model, rows):
-    """{"version", "kinds", "clusters"}: for each kind and each cluster in `model`, how many of
-    `rows` the model passes and how many of those Russell kept."""
+    """{"kinds", "clusters"}: for each kind and each cluster in `model`, how many of `rows` the
+    model passes and how many of those Russell kept."""
     passed = [r for r, v in zip(rows, verdicts(model, rows)) if v["auto_send"]]
 
     def count(term):
         members = [r for r in passed if scm.binary_row(r["attrs"], [term])[0]]
         return {"passed": len(members), "kept": sum(r["y"] != 0 for r in members)}
 
-    return {"version": model.get("version"),
-            "kinds": {k: count([f"kind:{k}"]) for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS},
+    return {"kinds": {k: count([f"kind:{k}"]) for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS},
             "clusters": {scm.term_name(t): count(t) for t in model["binary_terms"] if _is_cluster(t)}}
 
 
@@ -508,8 +506,9 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     train, hold = split(rows, now)
     record.update(n_train=len(train), n_holdout=len(hold),
                   holdout_from=hold[0]["ts"].isoformat() if hold else None)
-    if live and len(rows) < GENERATION_MIN_DRAFTS:
-        record["skipped"] = (f"{sc.JUDGE_MODEL} has judged {len(rows)} resolved drafts; the first fit on its "
+    judged = sum(not scm.textless(r["attrs"]) for r in rows)
+    if live and judged < GENERATION_MIN_DRAFTS:
+        record["skipped"] = (f"{sc.JUDGE_MODEL} has judged {judged} resolved drafts; the first fit on its "
                              f"readings waits for {GENERATION_MIN_DRAFTS}")
     elif not hold or {r["y"] for r in train} != {0, 1}:
         record["skipped"] = "the training split needs both a near-as-is draft and another, and the holdout a draft"
