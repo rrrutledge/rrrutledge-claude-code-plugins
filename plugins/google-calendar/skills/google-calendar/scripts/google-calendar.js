@@ -1,5 +1,5 @@
 // Read a Google Calendar's events over a time range, create an event with no Google Meet link, remove one
-// event's Google Meet link, or delete a hold, via the
+// event's Google Meet link, or delete an event that has no guests, via the
 // official `googleapis` Calendar v3 client (OAuth path - see google-calendar-oauth.js).
 //
 // List a range:  node google-calendar.js --start=<date or RFC 3339> --end=<date or RFC 3339> [--calendar=<id>] [--json]
@@ -15,10 +15,10 @@
 //                  [--reminders=15,10,0] [--calendar=<id>] [--send]
 //                (Leaves Google Meet off. Times are local wall clock in --tz, default America/Chicago.
 //                Guests get the invite email with --send and are added silently without it.)
-// Delete a hold: node google-calendar.js --delete-hold --event=<id>
-//                (Deletes a hold, notifying no one: an event on the primary calendar whose title starts
-//                "HOLD:", that the signed-in account organizes, with no guests and no recurrence. Refuses any
-//                other event.)
+// Delete solo:   node google-calendar.js --delete-solo --event=<id>
+//                (Deletes an event on the primary calendar that the signed-in account organizes and that has
+//                no guests, notifying no one. A series id deletes the series, when every occurrence passes the
+//                same test. Refuses any other event.)
 //
 // Reusable from other scripts (require.main-guarded, so requiring this file does not run the CLI):
 //   const { listEvents, stripMeet, createEvent } = require('<google-calendar>/scripts/google-calendar.js');
@@ -34,6 +34,17 @@ function toRfc3339(value) {
   return /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00`).toISOString() : value;
 }
 
+async function listAllPages(api, params) {
+  const out = [];
+  let pageToken;
+  do {
+    const res = await api.events.list({ ...params, maxResults: 2500, pageToken });
+    out.push(...(res.data.items || []));
+    pageToken = res.data.nextPageToken;
+  } while (pageToken);
+  return out;
+}
+
 // Every event on `calendar` that overlaps [start, end), as the raw Google Calendar `Event` resources, with
 // every page fetched. Recurring events are expanded into their single instances (singleEvents=true), ordered
 // by start time. Cancelled events are left out (Google's default without showDeleted).
@@ -42,22 +53,13 @@ async function listEvents({ calendar = 'primary', start, end } = {}) {
   const auth = getAuthedClient();
   await assertAccountEmail(auth);
   const api = google.calendar({ version: 'v3', auth });
-  const out = [];
-  let pageToken;
-  do {
-    const res = await api.events.list({
-      calendarId: calendar,
-      timeMin: toRfc3339(start),
-      timeMax: toRfc3339(end),
-      singleEvents: true,
-      orderBy: 'startTime',
-      maxResults: 2500,
-      pageToken,
-    });
-    out.push(...(res.data.items || []));
-    pageToken = res.data.nextPageToken;
-  } while (pageToken);
-  return out;
+  return listAllPages(api, {
+    calendarId: calendar,
+    timeMin: toRfc3339(start),
+    timeMax: toRfc3339(end),
+    singleEvents: true,
+    orderBy: 'startTime',
+  });
 }
 
 // Remove the Google Meet conference from one event the signed-in account organizes. Resolves to the patched
@@ -128,31 +130,34 @@ async function createEvent({
   })).data;
 }
 
-// Why an Event resource is not a hold, or null when it is one.
-function holdRefusal(ev) {
-  if (!ev.summary?.startsWith('HOLD:')) return 'title does not start "HOLD:"';
+// Why an Event resource involves someone besides the calendar's owner, or null when it is the owner's alone.
+function soloRefusal(ev) {
   if (!ev.organizer?.self) return 'organized by someone else';
   if ((ev.attendees || []).some(a => !a.self)) return 'has guests';
-  if (ev.recurrence || ev.recurringEventId) return 'recurring';
   return null;
 }
 
-// Delete one hold from the primary calendar, where `organizer.self` means the signed-in account. Resolves to
-// the deleted Event resource, or to null when the event is already deleted.
-async function deleteHold({ event } = {}) {
-  if (typeof event !== 'string' || !event) throw new Error('deleteHold requires { event: <id> }');
+// Delete one solo event from the primary calendar, where `organizer.self` means the signed-in account. Deleting
+// a series also deletes the occurrences edited on their own, which share its iCalUID and can carry their own
+// guests, so each is tested too. Resolves to the deleted Event resource, or to null when it is already deleted.
+async function deleteSolo({ event } = {}) {
+  if (typeof event !== 'string' || !event) throw new Error('deleteSolo requires { event: <id> }');
   const auth = getAuthedClient();
   await assertAccountEmail(auth);
   const api = google.calendar({ version: 'v3', auth });
   const current = (await api.events.get({ calendarId: 'primary', eventId: event })).data;
   if (current.status === 'cancelled') return null;
-  const refusal = holdRefusal(current);
-  if (refusal) throw new Error(`${current.summary || '(no title)'}: ${refusal}, so not a hold - left in place`);
+  const series = current.recurrence
+    ? await listAllPages(api, { calendarId: 'primary', iCalUID: current.iCalUID })
+    : [];
+  // A cancelled occurrence carries no organizer, and deleting the series changes nothing for it.
+  const refusal = [current, ...series.filter(e => e.status !== 'cancelled')].map(soloRefusal).find(Boolean);
+  if (refusal) throw new Error(`${current.summary || '(no title)'}: ${refusal} - left in place`);
   await api.events.delete({ calendarId: 'primary', eventId: event, sendUpdates: 'none' });
   return current;
 }
 
-module.exports = { listEvents, stripMeet, createEvent, holdRefusal };
+module.exports = { listEvents, stripMeet, createEvent, soloRefusal };
 
 if (require.main === module) {
   const args = Object.fromEntries(
@@ -181,9 +186,9 @@ if (require.main === module) {
       console.log(ev ? `${ev.summary || '(no title)'}: Meet link removed` : 'No conference on that event - nothing changed');
       return;
     }
-    if (args['delete-hold']) {
-      const ev = await deleteHold({ event: args.event });
-      console.log(ev ? `${ev.summary}: hold deleted` : 'That event is already deleted - nothing changed');
+    if (args['delete-solo']) {
+      const ev = await deleteSolo({ event: args.event });
+      console.log(ev ? `${ev.summary || '(no title)'}: deleted` : 'That event is already deleted - nothing changed');
       return;
     }
     const events = await listEvents({ calendar: args.calendar, start: args.start, end: args.end });
