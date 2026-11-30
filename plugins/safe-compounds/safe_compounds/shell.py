@@ -69,10 +69,14 @@ class ShellTokenizer:
 
     def _follows_ansi_dollar(self):
         """True if an unescaped `$` that isn't half of `$$` precedes `pos`."""
-        before = self.text[:self.pos]
-        head = before.rstrip('$')
-        dollars = len(before) - len(head)
-        if (len(head) - len(head.rstrip('\\'))) % 2:
+        i = self.pos
+        while i and self.text[i - 1] == '$':
+            i -= 1
+        dollars = self.pos - i
+        backslashes = 0
+        while i - backslashes and self.text[i - backslashes - 1] == '\\':
+            backslashes += 1
+        if backslashes % 2:
             dollars -= 1  # the first `$` is escaped
         return dollars % 2 == 1
 
@@ -177,10 +181,10 @@ def rewrite_for_judging(cmd):
                 prev = escaped
             continue
         ch = tok.peek()
-        is_quote = tok.update_quote_state()
-        if not is_quote and not tok.in_single and ch in ('$', '`'):
+        tok.update_quote_state()
+        if not tok.in_single and ch in ('$', '`'):
             nested = True
-        if not is_quote and not tok.in_quotes():
+        if not tok.in_quotes():
             nested = nested or ch in ('(', '[', '{')
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
             background = (ch == '&' and tok.peek(1) not in ('&', '>')
