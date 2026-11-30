@@ -322,27 +322,41 @@ def is_path_within_allowed_edits(path):
     return False
 
 
-def is_untracked_in_git_repo(filename):
-    """True if `filename` sits inside a git work tree but git does not track it.
+def git_file_state(filename):
+    """'tracked', 'ignored' or 'untracked' for a file inside a git work tree;
+    None for a missing file, one outside any repo, or when git can't say.
 
     Asks git itself rather than looking for a .git directory, because a linked
-    worktree's .git is a file. A script outside any repo, or one git tracks,
-    is False: only an uncommitted file inside a repo reads as scratch.
+    worktree's .git is a file.
     """
     try:
         path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
         if not os.path.isabs(path):
             path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
         if not os.path.isfile(path):
-            return False
+            return None
+        folder, name = os.path.dirname(path), os.path.basename(path)
         result = subprocess.run(
-            ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],
+            ['git', '-C', folder, 'ls-files', '--error-unmatch', '--', name],
             capture_output=True, text=True, timeout=10,
         )
-        return result.returncode == 1
+        if result.returncode != 1:
+            return 'tracked' if result.returncode == 0 else None
+        ignored = subprocess.run(
+            ['git', '-C', folder, 'check-ignore', '-q', '--', name],
+            capture_output=True, text=True, timeout=10,
+        )
+        return 'ignored' if ignored.returncode == 0 else 'untracked'
     except Exception as e:
-        log_debug(f"is_untracked_in_git_repo failed for {filename!r}: {type(e).__name__}: {e}")
-        return False
+        log_debug(f"git_file_state failed for {filename!r}: {type(e).__name__}: {e}")
+        return None
+
+
+def is_untracked_in_git_repo(filename):
+    """True if `filename` sits inside a git work tree but git does not track it.
+    A script outside any repo, or one git tracks, is False: only an uncommitted
+    file inside a repo reads as scratch."""
+    return git_file_state(filename) in ('ignored', 'untracked')
 
 
 def read_script_file(filename):

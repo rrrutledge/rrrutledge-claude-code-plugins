@@ -61,11 +61,13 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
+  Any other batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
-  `bash`/`sh` (rewrite as a `.tmp/` Python script). Each returns a message pointing at the
+  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) under `.tmp` or untracked in a
+  git repo (rewrite as a `.tmp/` Python script). Each returns a message pointing at the
   validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
@@ -146,7 +148,7 @@ safe_compounds/
   learned.py             machine-local store of AI-approved commands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
-                         spec table) + bespoke checkers (curl/sed/start/cmd/file ops/taskkill)
+                         spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe

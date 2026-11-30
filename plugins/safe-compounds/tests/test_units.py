@@ -1114,6 +1114,20 @@ class TestBatchFiles:
             assert enforce_bash(cmd) is None, cmd
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
+    def test_ignored_or_tracked_under_tmp_batch_file_prompts(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / '.tmp' / 'clone'
+        (repo / 'node_modules' / '.bin').mkdir(parents=True)
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        (repo / '.gitignore').write_text('node_modules/\n')
+        (repo / 'node_modules' / '.bin' / 'tsc.cmd').write_text('@echo off\n')
+        (repo / 'gradlew.bat').write_text('@echo off\n')
+        subprocess.run(['git', '-C', str(repo), 'add', 'gradlew.bat'], check=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.chdir(repo)
+        for cmd in ('./gradlew.bat build', './node_modules/.bin/tsc.cmd'):
+            assert enforce_bash(cmd) is None, cmd
+
     def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
         trusted = get_trusted()

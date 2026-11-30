@@ -21,7 +21,7 @@ import re
 from .commands import GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, is_untracked_in_git_repo, is_within_any_tmp_dir, is_within_claude_jobs_dir,
+    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, git_file_state, is_within_claude_jobs_dir,
     normalize_path_cross_platform, read_script_file, resolve_against_cwd,
 )
 from .scripts import extract_script_filename
@@ -197,29 +197,37 @@ def detect_shell_script(command):
     return None
 
 
-BATCH_EXTENSIONS = ('.cmd', '.bat')
-
-
-def is_batch_file(word):
-    return word.lower().endswith(BATCH_EXTENSIONS)
-
-
 def detect_own_batch_file(command):
     """Return the scratch batch file a segment runs, else None.
 
-    Scratch means a `.tmp` folder anywhere, or a file inside a git repo that git
-    doesn't track: a batch file Claude just wrote, which can be a Python script
-    instead. A bare name is looked up on PATH, so it is never scratch."""
+    Scratch means a file in a `.tmp` folder, or a file inside a git repo that
+    git neither tracks nor ignores: a batch file Claude just wrote, which can be
+    a Python script instead. A repo cloned under `.tmp` is a project, not
+    scratch, so its files fall back to the git test, where an ignored file is
+    usually tool output such as `node_modules/.bin` and prompts. A bare name is
+    looked up on PATH, so it is never scratch."""
     for seg in split_segments(command):
         tokens = shell_tokenize(seg.strip())
-        if not tokens or not is_batch_file(tokens[0]):
+        if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
             continue
         path = tokens[0]
         if '/' not in path and '\\' not in path:
             continue
-        if is_within_any_tmp_dir(path) or is_untracked_in_git_repo(path):
+        if _in_tmp_outside_nested_repo(path) or git_file_state(path) == 'untracked':
             return path
     return None
+
+
+def _in_tmp_outside_nested_repo(path):
+    """True if `path` sits under a `.tmp` folder with no git repo between that
+    folder and the file."""
+    parts = convert_msys_path_to_windows(resolve_against_cwd(path)).replace('\\', '/').split('/')
+    lowered = [p.lower() for p in parts]
+    if '.tmp' not in lowered:
+        return False
+    tmp_at = len(parts) - 1 - lowered[::-1].index('.tmp')
+    return not any(os.path.exists('/'.join(parts[:i] + ['.git']))
+                   for i in range(tmp_at + 1, len(parts)))
 
 
 def detect_output_redirection(command):

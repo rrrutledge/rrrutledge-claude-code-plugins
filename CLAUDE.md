@@ -125,7 +125,7 @@ Some commands are approved based on their *arguments*, not just their name:
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
-- **Batch files (`.cmd`, `.bat`)** - always prompt, whatever folder they're in and whatever they contain, because `&` chains, `%`-expansion and `call` hide what a batch file runs.
+- **Batch files (`.cmd`, `.bat`)** - prompt, because `&` chains, `%`-expansion and `call` hide what a batch file runs.
   A scratch one Claude wrote is BLOCKed earlier instead (see the decision pipeline).
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 

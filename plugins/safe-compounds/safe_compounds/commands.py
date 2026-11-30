@@ -1,6 +1,6 @@
 """Per-command safety checkers for commands that need more than name-trust:
 git/gh write-protection, curl destination rules, sed -i, package managers,
-start/cmd launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
 """
 import os
 import re
