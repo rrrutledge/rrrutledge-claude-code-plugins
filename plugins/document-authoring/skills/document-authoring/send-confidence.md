@@ -35,7 +35,7 @@ A reaction the model sent on its own stays out of the fit until Russell undoes i
 ## The model and its weekly refit
 
 Each scored draft carries a `model` block, its score under the live coefficient file; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
-The coefficient file comes from the weekly refit, a plain-code job that fits the model on every resolved draft and ships a new version only when it does as well on the last four weeks' drafts as the live one:
+The coefficient file comes from the weekly refit, a plain-code job:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]
