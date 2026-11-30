@@ -1279,6 +1279,12 @@ class TestMissingScriptBlocks(object):
         monkeypatch.setattr(paths.os, 'stat', refuse)
         assert paths.is_script_missing('tool.py') is False
 
+    def test_tilde_inside_a_variable_stays_literal(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '~/tools')
+        resolved = paths.local_script_path('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
+        assert resolved == os.path.join(str(tmp_path), '~/tools/tool.py')
+
     def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
         monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
         monkeypatch.setattr(paths.os, 'name', 'posix')

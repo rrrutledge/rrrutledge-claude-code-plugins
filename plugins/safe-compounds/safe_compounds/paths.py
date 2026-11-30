@@ -351,8 +351,14 @@ def _expand_script_arg(filename):
 
 
 def local_script_path(filename):
-    """Map a script argument to a local path, resolving a relative one against CWD."""
-    return _abs_against_cwd(_expand_script_arg(filename))
+    """Map a script argument to a local path, resolving a relative one against CWD.
+
+    A `~` left after expansion came from a variable's value, which the shell
+    keeps literal."""
+    path = _expand_script_arg(filename)
+    if not os.path.isabs(path):
+        path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
+    return path
 
 
 def is_script_missing(filename):
