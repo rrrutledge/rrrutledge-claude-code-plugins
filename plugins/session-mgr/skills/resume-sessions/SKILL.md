@@ -181,8 +181,8 @@ instructions: |-
 
   ## Step 3 - Resume each session in the background
 
-  Merge Step 1 (registry-confirmed) and Step 2 (fallback, after exclusions) into one list,
-  de-duplicated by session ID. For each session in that list, run:
+  Merge Step 1 (its confirmed entries, plus each `done` entry you judged still waiting on Russell) and Step 2 (fallback, after exclusions) into one list, de-duplicated by session ID.
+  For each session in that list, run:
 
   ```bash
   python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py" \

@@ -254,12 +254,13 @@ def wake_backoff(session_id, wakes, turns=None):
     """How long after its latest retirement `session_id` waits before it is woken again. Zero unless
     an earlier automated wake (bg_session.record_wake) found it and Russell has typed nothing into it
     since: then WAKE_BACKOFF_BASE, doubled for each earlier wake he also left untouched, up to
-    WAKE_BACKOFF_CAP. Any message from him resets it to zero. `turns` is the session's human_turns
-    when the caller already has it."""
+    WAKE_BACKOFF_CAP. Any message from him resets it to zero, and so does an entry logged before the
+    count was kept as `typed` (record_wake says why). `turns` is the session's human_turns when the
+    caller already has it."""
     entry = wakes.get(session_id)
-    if not isinstance(entry, dict):
+    if not isinstance(entry, dict) or "typed" not in entry:
         return timedelta(0)
-    if (bg_session.human_turns(session_id) if turns is None else turns) > entry.get("turns", 0):
+    if (bg_session.human_turns(session_id) if turns is None else turns) > entry["typed"]:
         return timedelta(0)
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
@@ -353,9 +354,10 @@ def retired_job_orphans(jobs, active, now=None):
             verdict["request"], verdict["recent"] = judge_context(transcripts[sid])
         if sid in wakes or sid in notes:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
-            if "turns" not in verdict:
-                verdict["turns"] = bg_session.human_turns(sid)
-            turns = verdict["turns"]
+            # Cached as `typed`, so a count cached under `turns` before injected text was left out is redone.
+            if "typed" not in verdict:
+                verdict["typed"] = bg_session.human_turns(sid)
+            turns = verdict["typed"]
             if sid in notes and turns <= notes[sid].get("turns", 0):
                 continue
             if now - ended < wake_backoff(sid, wakes, turns):

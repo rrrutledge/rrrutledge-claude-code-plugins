@@ -124,7 +124,7 @@ try:
     poller.record_note = lambda guid, n: noted.append((guid, n))
     now = datetime.now(timezone.utc)
     owed = {short: {"session_id": "guid-" + short, "item": "orphan-" + short, "woken_at": now.isoformat(),
-                    "notes": 0} for short in "abc"}
+                    "notes": 0, "typed": typed} for short, typed in (("a", 3), ("b", 4), ("c", 0))}
     owed["d"] = {"session_id": "guid-d", "item": "orphan-d", "woken_at": (now - timedelta(hours=1)).isoformat(),
                  "notes": 0}
     poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), owed)
@@ -140,6 +140,13 @@ try:
     notes_seen["guid-a"] = 1
     poller.deliver_announce_notes(tmp, ".", agents, now)
     check("once it shows up it is logged with the count that includes it", noted[-1], ("guid-a", 4))
+    owed_e = {"e": {"session_id": "guid-e", "item": "orphan-e", "woken_at": now.isoformat(), "notes": 0, "typed": 2}}
+    poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), owed_e)
+    notes_seen["guid-e"] = 1
+    poller.bg_session.human_turns = lambda guid: 4  # the note, then a reply from Russell, before this pass
+    poller.deliver_announce_notes(tmp, ".", agents, now)
+    check("a reply that arrived before the pass isn't folded into the logged count", noted[-1], ("guid-e", 3))
+    poller.write_json_atomic(os.path.join(tmp, poller.ANNOUNCE_OWED_FILE), {"c": owed["c"]})
     check("and leaves the owed list", sorted(poller._load_announce_owed(tmp)), ["c"])
 finally:
     for n, v in saved.items():

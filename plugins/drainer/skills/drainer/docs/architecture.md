@@ -27,7 +27,7 @@ Who clears an item, and when, is `engine/poller-core.md` steps 5-6 for the polle
 ## The poller is code; AI is judgment
 
 The feed cycle and dispatch pass are deterministic algorithms, so they live in scripts (`scripts/run-poller.py`, `keeper.py`, `pending.py`): cheaper and more reliable than asking an AI to follow them on every run.
-AI is used only where a judgment is needed - triage, the security screen, and the worker itself - and `engine/poller-core.md` "Where AI is used" lists every call.
+AI is used only where a judgment is needed, and `engine/poller-core.md` "Where AI is used" lists every call.
 
 This is the **poller / worker split**: the poller enumerates and triages but never does an item's work; each needs-you item gets a **worker** that handles it to completion in its own headless background session, so context stays bounded and nothing is half-done.
 

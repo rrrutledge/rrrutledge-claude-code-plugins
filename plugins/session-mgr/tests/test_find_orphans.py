@@ -508,7 +508,7 @@ def test_backoff_capped():
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(sid, [said("one")])
-        wakes = {sid: {"woken_at": ago(days=30), "turns": 1, "untouched": 40}}
+        wakes = {sid: {"woken_at": ago(days=30), "typed": 1, "untouched": 40}}
         check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
 
 

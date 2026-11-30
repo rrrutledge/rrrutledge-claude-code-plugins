@@ -4,10 +4,8 @@ Its scheduled form runs the keeper (keeper.py): a long-running process whose fee
 --feed cycle (enumerate -> drop seen -> judge -> file fyi/junk -> write needs-you and auto-handle items to the
 pending list, pending.py) and whose dispatch loop runs dispatch_pass over that list about once a minute
 (cap -> dispatch -> record). Both are deterministic algorithms, so they live here in Python - cheaper and
-more reliable than asking an AI to follow it each cycle. Where AI is used (triage into the four buckets,
-the security screen, the worker, the routed-item delivery call, plus the Teams mark-read batch worker and
-the diagnostic sessions), and when this script clears a source item, are in engine/poller-core.md, the
-contract this script implements.
+more reliable than asking an AI to follow it each cycle. Where AI is used, and when this script clears a
+source item, are in engine/poller-core.md, the contract this script implements.
 
 The orchestration below is **provider-agnostic**: it reads which providers are enabled from
 `.claude/drainer.local.md` and drives each through a small adapter (provider_base.ProviderBase).
@@ -1534,9 +1532,8 @@ def spawn_resume(session_id, cwd, repo):
 
 # ---------------------------------------------------------------------------- orphans labeled done (the AI step)
 #
-# The background service labels each turn from the tail of the session's last message alone, and only
-# `blocked` reaches Russell's phone. A session that ended on a status line while still waiting on him reads
-# `done`, and a wake adds no turn, so it stays `done`. find-orphans reports every retired `done` session with
+# A retired session labeled `done` can still be waiting on Russell (the JUDGED_STATES comment in session-mgr's
+# find-orphans.py says why), and only `blocked` reaches his phone. find-orphans reports every retired `done` session with
 # an excerpt of its transcript; one batched call per cycle judges which are finished and which wait on
 # Russell. A finished one is recorded seen and never woken. A waiting one is woken in place, and once it is
 # reachable it gets ANNOUNCE_NOTE, which makes it restate its need and end on the `blocked:` line the
@@ -1572,17 +1569,26 @@ ANNOUNCE_NOTE = (
 ANNOUNCE_OWED_FILE = "orphan-announce-owed.json"
 ANNOUNCE_NOTE_TTL = timedelta(minutes=30)
 ANNOUNCE_SENDS_PER_PASS = 3
+# Sessions per judge call: each carries up to about 10KB of transcript excerpt.
+ORPHAN_JUDGE_BATCH = 10
 record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
 
 
 def judge_orphans(items, repo, cfg, breaker):
-    """Judge every retired `done` orphan in `items` in one `claude -p` call. Returns (verdicts, unavailable_ids):
-    verdicts maps an item id to {"verdict": "finished" | "waiting", "needs": str}. A failed call, a refusal
-    (which trips `breaker`), or a reply with no JSON verdicts puts every item in unavailable_ids, held for a
-    later cycle."""
+    """Judge every retired `done` orphan in `items`, ORPHAN_JUDGE_BATCH per `claude -p` call, so a large backlog
+    never outgrows one prompt. Returns (verdicts, unavailable_ids): verdicts maps an item id to
+    {"verdict": "finished" | "waiting", "needs": str}. A failed call, a refusal (which trips `breaker`), or a
+    reply with no JSON verdicts puts that call's items in unavailable_ids, held for a later cycle."""
+    verdicts, unavailable = {}, set()
+    for start in range(0, len(items), ORPHAN_JUDGE_BATCH):
+        got, held = _judge_orphan_batch(items[start:start + ORPHAN_JUDGE_BATCH], repo, cfg, breaker)
+        verdicts.update(got)
+        unavailable |= held
+    return verdicts, unavailable
+
+
+def _judge_orphan_batch(items, repo, cfg, breaker):
     ids = {it["_id"] for it in items}
-    if not items:
-        return {}, set()
     if breaker.tripped:
         return {}, ids
     payload = [{k: it.get(k) for k in ("name", "request", "recent")} | {"id": it["_id"]} for it in items]
@@ -1621,8 +1627,8 @@ def judge_orphans(items, repo, cfg, breaker):
     if not isinstance(parsed, list):
         print(f"orphan judge: no JSON verdicts in the reply - holding {len(items)} session(s) for the next cycle.")
         return {}, ids
-    verdicts = {v["id"]: {"verdict": v.get("verdict"), "needs": (v.get("needs") or "").strip()}
-                for v in parsed if isinstance(v, dict) and v.get("id") in ids
+    verdicts = {v["id"]: {"verdict": v["verdict"], "needs": str(v.get("needs") or "").strip()}
+                for v in parsed if isinstance(v, dict) and isinstance(v.get("id"), str) and v["id"] in ids
                 and v.get("verdict") in ("finished", "waiting")}
     # A session a parsed reply leaves without a usable verdict counts as waiting, so a reply the model keeps
     # getting wrong costs one call, not one every cycle, and no session goes quiet by default.
@@ -1654,7 +1660,8 @@ def owe_announce(runtime_dir, short_id, it):
     owed = _load_announce_owed(runtime_dir)
     owed[short_id] = {"session_id": it["session_id"], "item": it["_id"],
                       "woken_at": datetime.now(timezone.utc).isoformat(),
-                      "notes": _notes_in_transcript(it["session_id"])}
+                      "notes": _notes_in_transcript(it["session_id"]),
+                      "typed": bg_session.human_turns(it["session_id"])}
     write_json_atomic(os.path.join(runtime_dir, ANNOUNCE_OWED_FILE), owed)
 
 
@@ -1663,7 +1670,7 @@ def deliver_announce_notes(runtime_dir, repo, agents, now=None):
     ANNOUNCE_SENDS_PER_PASS per pass, since each send is a `claude -p` call made under the dispatch lock.
     An entry is settled once the note shows up in the session's transcript, so a send whose confirmation
     was lost is never repeated. Each landing is logged with session-mgr (record_note), with the session's
-    message count once the note is in, so find-orphans leaves it alone until Russell answers. A note that
+    message count as of the note, which find-orphans reads to hold the session. A note that
     hasn't landed within ANNOUNCE_NOTE_TTL is given up on; the wake backoff spaces out the next try."""
     owed = _load_announce_owed(runtime_dir)
     if not owed:
@@ -1674,7 +1681,8 @@ def deliver_announce_notes(runtime_dir, repo, agents, now=None):
         agent = live_agent(short_id, agents) if agents else None
         guid = (agent or {}).get("sessionId") or entry["session_id"]
         if _notes_in_transcript(guid) > entry.get("notes", 0):
-            turns = bg_session.human_turns(guid)
+            # The count as of the note itself, so a reply Russell sent before this pass still lifts the hold.
+            turns = min(bg_session.human_turns(guid), entry.get("typed", 0) + 1)
             for sid in {guid, entry["session_id"]}:
                 record_note(sid, turns)
             print(f"announce: {entry['item']} - note delivered to woken session {short_id}.")

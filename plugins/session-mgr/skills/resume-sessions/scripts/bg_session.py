@@ -612,9 +612,10 @@ REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 # off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
 WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
 # Every session the drainer woke and told to re-announce what it is waiting on: guid -> when, and how
-# many messages it had received counting that note. find-orphans leaves such a session alone until
-# Russell types into it, since the re-announcement already put it in front of him.
+# many messages it had received counting that note. find-orphans reads it to hold the session (see its
+# docstring).
 NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/announced.json")
+NOTES_KEEP = datetime.timedelta(days=60)
 
 
 def transcript_files():
@@ -719,23 +720,31 @@ def load_notes():
 
 def record_note(session_guid, turns):
     """Log that the drainer's re-announce note reached `session_guid`, which had then received `turns`
-    messages counting the note. A log that can't be written only means the session may be noted again
+    messages counting the note. Entries older than NOTES_KEEP are dropped on the way, since find-orphans
+    never reaches back that far. A log that can't be written only means the session may be noted again
     after its next retirement."""
-    _update_record(NOTES_PATH, lambda notes: notes.update({session_guid: {
-        "noted_at": datetime.datetime.now(datetime.timezone.utc).isoformat(), "turns": turns}}))
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    def mutate(notes):
+        for guid in [g for g, e in notes.items() if (_iso_at(e, "noted_at") or now - NOTES_KEEP) <= now - NOTES_KEEP]:
+            del notes[guid]
+        notes[session_guid] = {"noted_at": now.isoformat(), "turns": turns}
+    _update_record(NOTES_PATH, mutate)
 
 
 def record_wake(session_guid):
     """Log an automated wake of `session_guid`. `untouched` counts the wakes in a row that Russell
     never answered: it resets to 0 when he has typed into the session since the previous wake, and
-    otherwise goes up by one. A log that can't be written only means the next wake is not held back."""
-    turns = human_turns(session_guid)
+    otherwise goes up by one. The count is kept as `typed`, since an entry's older `turns` was counted
+    with injected text included and can't be compared with human_turns. A log that can't be written
+    only means the next wake is not held back."""
+    typed = human_turns(session_guid)
 
     def mutate(wakes):
         prev = wakes.get(session_guid) or {}
-        untouched = prev.get("untouched", -1) + 1 if prev and turns <= prev.get("turns", 0) else 0
+        untouched = prev.get("untouched", -1) + 1 if "typed" in prev and typed <= prev["typed"] else 0
         wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                               "turns": turns, "untouched": untouched}
+                               "typed": typed, "untouched": untouched}
     _update_record(WAKES_PATH, mutate)
 
 
