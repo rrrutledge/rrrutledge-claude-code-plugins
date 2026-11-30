@@ -15,7 +15,9 @@ Decision order (preserved from the original single-file hook):
   ExitWorktree     -> worktree_tool.classify_exit_worktree (keep, or a remove the
                        tool itself won't force past unsaved work; a forced
                        discard is denied with a redirect to git worktree remove)
-  Bash             -> enforce.enforce_bash (deny), then per-segment trust (allow)
+  Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
+                       then a defer if the rewrite is unsure, then per-segment
+                       trust (allow)
   anything else    -> defer (no output)
 
 Output uses the current hook schema: an allow/deny permissionDecision, or no
@@ -36,7 +38,7 @@ from safe_compounds.approve import is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
-from safe_compounds.shell import split_segments  # noqa: E402
+from safe_compounds.shell import rewrite_for_judging, split_segments  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
@@ -74,15 +76,19 @@ def handle_bash(command):
 
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
-    reason = enforce_bash(command)
+    judged, unsure = rewrite_for_judging(command)
+    reason = enforce_bash(judged)
     if reason:
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
         deny(reason)
+    if unsure:
+        log_debug("DECISION: Defer (unsure how bash reads a `#` or `&`)")
+        defer()
 
-    segments = split_segments(command, process_substitution=True)
+    segments = split_segments(judged, process_substitution=True)
     non_empty = [s for s in segments if s.strip()]
     if not non_empty:
-        defer()
+        allow()  # only comments and separators: nothing runs
 
     trusted = get_trusted()
     paths.extract_pending_worktree_paths(non_empty)
