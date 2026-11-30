@@ -10,6 +10,10 @@
   `--hung-tabs` and `--close-tab` take `--port` to reach it, and a connect timeout's message passes the port.
   `SKILL.md` Phase 0 says when to take one over the persistent browser.
 
+### Fixed
+- **A port check sees a browser on either loopback address.**
+  A port counts as free only when nothing answers on 127.0.0.1 or ::1, and `--fresh` refuses a port in use instead of launching a second browser behind the first.
+
 ## [1.21.0] - 2026-11-26
 
 ### Changed

@@ -64,7 +64,21 @@ async function findHungTargets(cdpPort, knownIds) {
 
 const describe = ts => ts.map(t => `  - ${t.title || '(untitled)'} ${t.url} [${t.id}]`).join('\n');
 
+// A just-launched isolated browser (chauffeur.py --isolated) stalls the first
+// connectOverCDP past its timeout, while a connect made after one evaluate on
+// its pages takes seconds - the evaluate wakes the new profile's renderer. So
+// wake them first. Scoped to isolated browsers, whose few pages are all the
+// caller's, so the persistent browser's connect is unchanged.
+async function wakeIsolatedPages(cdpPort) {
+  const state = path.join(require('os').homedir(), '.claude', 'browser-chauffeur', 'isolated', String(cdpPort), 'state.json');
+  if (!require('fs').existsSync(state)) return;
+  const pages = (await httpJson(`http://localhost:${cdpPort}/json`))
+    .filter(t => t.type === 'page' && t.webSocketDebuggerUrl);
+  await Promise.all(pages.map(t => probeTarget(t).catch(() => {})));
+}
+
 async function connectBrowser(cdpPort = '9222') {
+  await wakeIsolatedPages(cdpPort).catch(() => {});
   const knownIds = httpJson(`http://localhost:${cdpPort}/json`)
     .then(ts => new Set(ts.map(t => t.id)), () => null);
   const connecting = loadChromium().connectOverCDP(`http://localhost:${cdpPort}`);

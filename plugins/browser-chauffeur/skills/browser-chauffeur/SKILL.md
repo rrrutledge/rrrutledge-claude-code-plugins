@@ -161,9 +161,10 @@ Adjust the path to wherever your skill is mounted.
 
 **Automatic tab sweep.** When reusing an existing browser, this script keeps the tab count low. Reclaiming is driven by idleness; ownership just lets it clean up promptly. Three layers: (1) **owner reap** - a tab whose owning Claude session has ended is closed right away. Each tab is tied to the session that opened it (its `CLAUDE_PID`), not the short-lived script (a session fires many scripts), so a tab stays alive as long as its session runs and is cleaned up when that session ends. (2) **Idle age-out** - any tab idle longer than the TTL (default 12h, override with `BROWSER_CHAUFFEUR_TAB_TTL`) is closed, regardless of owner, catching genuinely abandoned tabs. (3) **Count cap** - if more than `MAX_TABS` (default 15, override with `BROWSER_CHAUFFEUR_MAX_TABS`) remain, close the least-recently-active until back under it. Activity is tracked automatically - a tab created or reused via `openTab`/`findTab`, or one whose URL/title the sweep sees change between runs, counts as recently active, so an in-use tab is never the one closed. It never closes the browser's last page. Layers 2–3 also cover tabs opened without the `openTab` helper (which have no owner to reap). This keeps `connectOverCDP` fast and reliable and stops the browser accumulating enough tabs to crash (see **Resilient Connection**). It's automatic - you don't invoke it directly.
 
-**Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess. Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session. So a tab is reclaimed precisely when its session ends, with nothing to set up. This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself. Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
+**Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, or, in an isolated browser, the session that launched that browser (**Take an isolated browser**), identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess. Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session. So a tab is reclaimed precisely when its session ends, with nothing to set up. This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself. Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
 
-**Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`. The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the persistent browser stays running and its profile persists.
+**Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`.
+The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the persistent browser stays running and its profile persists.
 
 If the script reports "Reusing existing browser," CDP is already responding - skip the wait. If it launched a fresh browser, wait 3–5s then verify:
 ```bash
@@ -174,7 +175,7 @@ curl -s http://localhost:<port>/json/version
 `chauffeur.py --isolated` launches a browser that only this session drives, on its own port and a new, empty profile, so no other session's tab can stall its connects.
 Choose it when any of these holds:
 
-- **The user signs in for this task anyway** - the site isn't signed in on the persistent profile, or it signs out between tasks, so the persistent profile's logins buy nothing.
+- **The user signs in anyway** - the site isn't signed in on the persistent profile, or it signs out between tasks, so the persistent profile's logins buy nothing.
 - **The site's session is time-limited** - it signs out when idle or after a fixed window, so a connect stall of a few minutes fails the task.
 - **The persistent browser keeps stalling** - `connectOverCDP` times out on tabs another session owns (**Resilient Connection**), and the task can't wait for those owners to answer.
 
@@ -185,7 +186,7 @@ python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py
 ```
 
 - **Use the printed port** - pass the printed `PORT` everywhere the persistent port would go.
-- **Subagents share the orchestrator's browser** - a subagent has its orchestrator's `CLAUDE_PID`, so it drives the orchestrator's isolated browser; a separately launched session gets its own.
+- **The orchestrator closes it** - a subagent shares its orchestrator's isolated browser, so it leaves `--close-isolated` to the orchestrator.
 - **The user signs in by hand** - the profile is not signed in to the Windows Microsoft account and has no saved passwords, so the user types each sign-in in that window.
 - **Site permission prompts can appear** - the profile has granted no site permissions yet, so a site may raise a browser permission prompt the persistent profile answered long ago.
   That prompt sits in the browser's own chrome, where CDP can neither read nor screenshot it, and a page screenshot can time out while it is open.
@@ -201,7 +202,9 @@ This only appears once since the profile persists.
 
 **Known quirk - Edge welcome popup window:** On the very first launch, Edge may spawn a small "welcome" popup as a separate browser window. This appears as a separate CDP context and may sort before the main maximized window in `browser.contexts()`. The templates handle this by selecting the context that already has a real `http`/`https` page, falling back to `contexts()[0]`. This only happens once per profile.
 
-**First-run overlays:** On the first launch, the profile may show in-page overlays (cookie consent banners, "What's new" modals). These DO block element waits - dismiss them via the pattern in **Common Patterns → Overlay Dismissal** below. Since the profile persists, dismissed overlays stay dismissed.
+**First-run overlays:** On the first launch, the profile may show in-page overlays (cookie consent banners, "What's new" modals).
+These DO block element waits - dismiss them via the pattern in **Common Patterns → Overlay Dismissal** below.
+On the persistent profile, dismissed overlays stay dismissed; an isolated browser's new profile shows them on every launch.
 
 **Step 2 - Snapshot the target**
 
@@ -226,7 +229,10 @@ Text matching, DOM selectors, and URL heuristics can't reliably tell a login wal
 1. **Read the screenshot** with the Read tool.
 2. **Decide visually**:
    - **Logged in** - app shell visible, real content, no login form or sign-up wall → record the CDP port and proceed with the next script.
-   - **Not logged in** - no account is signed in: a login form is visible, a wall like "Sign up to see this board" / "Sign in to access X", or the `FINAL_URL` is on an auth provider (e.g. `*.okta.com`, `login.microsoftonline.com`, `accounts.google.com`, `id.atlassian.com`) → ask the user to sign in, per **User Intervention**. The page is left open. Re-run `snapshot-target.js` once they confirm. On the persistent profile, the sign-in carries over to future tasks.
+   - **Not logged in** - no account is signed in: a login form is visible, a wall like "Sign up to see this board" / "Sign in to access X", or the `FINAL_URL` is on an auth provider (e.g. `*.okta.com`, `login.microsoftonline.com`, `accounts.google.com`, `id.atlassian.com`) → ask the user to sign in, per **User Intervention**.
+     The page is left open.
+     Re-run `snapshot-target.js` once they confirm.
+     On the persistent profile, the sign-in carries over to future tasks.
    - **Wrong account** - signed in, but as a different account than the task needs, or an access-denied page ("You need access", "Request access") that names the account it saw → switch accounts per **Wrong account - switch it yourself**, and re-run `snapshot-target.js` once on the right one.
    - **Ambiguous** (loading spinner, blank page) - re-run `snapshot-target.js` once more; if still ambiguous, ask the user to confirm, per **User Intervention**.
 
@@ -326,7 +332,7 @@ Before touching anything:
    Targeting by index is unreliable, and a bare `context.pages().find(...)` would hand you whichever session's tab matched first, so you could navigate another session's tab out from under it.
    **Get a tab with `openTab(context, url)` for a fresh one you own, or `findTab(context, predicate)` to reuse one you already own.**
    `openTab` bundles registration so the tab is tracked and reclaimable (see **Resilient Connection**) and navigates for you; a tab created any other way (`context.newPage()`, a fresh page you `goto()` yourself) is unregistered, escapes the orphan sweep, and lingers until the TTL/count backstop reaps it or the browser crashes under the accumulated count.
-   `findTab` returns only a tab this session owns: one it opened, or any tab in an isolated browser it launched (Phase 0, **Take an isolated browser**).
+   `findTab` returns only a tab this session owns (Phase 0, **Tying tab ownership to a session**).
    Save the page object reference and reuse it throughout the script.
 
    **Tabs a click spawns are owned automatically.**
@@ -675,7 +681,7 @@ Fix without asking: a violation is always wrong.
 
 **Stale State Cleanup** - Before the main loop in any multi-step batch script, call `cleanupStaleState(page)` from `browser-chauffeur-helpers`. If a previous run aborted mid-flow (e.g., a Save click timed out), the editor may still be open with dirty changes. The next run then hits a "Discard changes?" dialog that intercepts pointer events and silently blocks all subsequent clicks. This helper detects visible `[role="dialog"]`, `[role="alertdialog"]`, and `[role="menu"]` elements, clicks safe-close buttons in priority order (`Cancel` → `Discard` → `OK` → `Close`), falls back to Escape, and loops until no popup remains.
 
-**Overlay Dismissal** - A fresh browser profile will show first-run overlays - Edge sync prompts ("We are now syncing your browsing data"), cookie consent banners, "What's new" modals. These block the real UI and cause element waits to time out. The `dismissOverlays(page)` helper in `templates/overlay-dismissal.js` clears them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
+**Overlay Dismissal** - A fresh browser profile will show first-run overlays - cookie consent banners, "What's new" modals, and on the persistent profile Edge sync prompts ("We are now syncing your browsing data"). These block the real UI and cause element waits to time out. The `dismissOverlays(page)` helper in `templates/overlay-dismissal.js` clears them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
 
 **Screenshot on Failure** - Scripts save screenshots to `.tmp/diag-*.png` on failure so the recovery loop can read them. The `screenshotOnFailure(context, label)` helper in `templates/screenshot-on-failure.js` saves them; where a script calls it is `script-quality-standards.md` **Helper Calls and Logging**.
 

@@ -68,7 +68,7 @@ Which tabs to pass it, and when: SKILL.md Phase 3, **Tab cleanup**.
 ### `findTab(context, predicate)`
 
 Reuses **your own session's** tab that matches the predicate, and marks it active so a tab you keep returning to holds its place in the eviction order and isn't reaped as idle.
-It returns only a tab this session owns: one it opened, or any tab in an isolated browser it launched (`SKILL.md` Phase 0, **Take an isolated browser**); a tab another Claude session opened, or one the user opened by hand, is never returned even when it matches the predicate - so two sessions on the same URL never grab each other's tab.
+It returns only a tab this session owns (`SKILL.md` Phase 0, **Tying tab ownership to a session**); a tab another Claude session opened, or one the user opened by hand, is never returned even when it matches the predicate - so two sessions on the same URL never grab each other's tab.
 When you own no matching tab it returns `null`, and you open your own with `openTab`.
 
 - **Parameters**: `context` - Playwright browser context; `predicate` - `(page) => boolean`
