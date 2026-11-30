@@ -25,7 +25,6 @@ After Russell sends such a draft (he edited it in the app and clicked Send, or s
    `--recipient` names who the sent item went to, read from the same sent item as the text; a reply's stage command carries no addressee, so without it the learning session's title reads "to unknown".
    A Slack recipient given as an id appears in the title as the person's or channel's name, looked up by the command itself.
    The command labels each change itself, as `factual-correction`, `tone-voice`, or `structural-rewrite` (defined in its labelling prompt), logs whether the estimate was over- or under-confident, and decides whether the send has anything to teach.
-   The same call marks each change material, when it alters what the message says or asks, or cosmetic, and the send-confidence model counts a send with any material change as a miss.
    If it prints that labelling failed, rerun it with `--edit-nature` naming the labels yourself.
 3. **Run the spawn command it prints**, exactly as printed, and name the new session by its title in your reply so Russell can find it.
    No printed command means nothing to learn from this send.
@@ -41,7 +40,7 @@ There's no replacement to stage, so `--discarded` is still the right call; `--mo
 
 ## The outcome sweep
 
-A draft that never gets an outcome recorded here is settled by the outcome sweep, plain code with one model call per changed send:
+A draft that never gets an outcome recorded here is settled by the outcome sweep:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confidence.py sweep [--dry-run] [--json]
@@ -49,17 +48,16 @@ python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confi
 
 It reads Russell's sent Gmail, personal Outlook, and Slack history and matches each pending written draft by thread or recipient, send time, and text similarity.
 A match is logged as sent-as-is or edited with its measured edit distance, an earlier revision whose send went to a later one is logged as superseded, and a draft with no match seven days after it was scored is logged as discarded with no reason.
-A changed send gets the same labelling call as one recorded here, so its changes are labelled and marked material or cosmetic.
 Every swept outcome carries `source: "sweep"`, and a swept send spawns no learning session.
 The command prints its match rate: the share of settled drafts that matched a send.
 
-Sends recorded before the material-or-cosmetic marking get it once from their saved draft and sent copies:
+A changed send whose outcome carries no material-or-cosmetic mark gets it from its saved draft and sent copies:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confidence.py judge-past [--dry-run]
 ```
 
-It skips any send already marked, so a rerun only retries the calls that failed.
+If it reports failed calls, rerun it.
 
 ## When a learning session spawns
 

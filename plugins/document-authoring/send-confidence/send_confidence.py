@@ -1034,8 +1034,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
 
     A sent written draft with any change gets one labelling call; its labels give `edit_nature`
     unless the caller's `edit_nature` overrides them, and its judgment gives `material`, which
-    the model's target reads. A changed reaction is always material. An outcome whose call
-    failed carries no `material`, and the target falls back to the edit distance.
+    the model's target reads. A reaction, and an outcome whose call failed, carries no
+    `material`, and the target falls back to the edit distance.
 
     A learning session spawns on a voice edit only. Whether the estimate was wrong in either
     direction is still logged (`direction`, `miscalibrated`), and nothing here changes the
@@ -1090,7 +1090,6 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
                               "sent": sent_emoji.group(1) if sent_emoji else None}
             if reaction_emoji["sent"] != reaction_emoji["proposed"]:
                 edit_nature = [REACTION_EMOJI_CHANGE]
-            material = edit_distance > 0
         elif sweep is not None:
             # The sweep's sent text is its comparable reading, so the draft gets the same one.
             draft_text = comparable_text(draft_text, _signature_text())
@@ -1177,7 +1176,7 @@ def _find_draft_id_by_body_file(path):
 
 # --- the outcome sweep ---
 #
-# Plain code, no model calls. Every scored draft with no outcome is matched against what Russell
+# Plain code plus one labelling call per changed send. Every scored draft with no outcome is matched against what Russell
 # actually sent - Gmail and personal Outlook Sent folders and his Slack posts, read through those
 # plugins' own read-only `--sent-since` listings - and the match is written as an ordinary outcome
 # event. A draft whose window closes with no match is logged as discarded with no reason, the
@@ -1655,7 +1654,7 @@ def cmd_sweep(argv):
     return 0
 
 
-def judge_past(*, dry_run=False, workers=4):
+def judge_past(*, dry_run=False):
     """Judge, once, each past changed written draft whose newest outcome has no `material`, from
     its saved draft and sent copies, and append the judged outcome. Returns {"judged", "material",
     "cosmetic", "failed", "missing"}: the judged draft ids and how each came out, those whose call
@@ -1689,7 +1688,7 @@ def judge_past(*, dry_run=False, workers=4):
         out["judged"] = [t[0] for t in todo]
         return out
     api_key = _anthropic_api_key()
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda t: label_edits(t[2], t[3], api_key), todo))
     for (draft_id, outcome, _, _), (labels, changes, material, error) in zip(todo, results):
         if error or material is None:
