@@ -30,7 +30,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    When it's on the same topic as a prior message or email thread — even if it isn't a direct response, and even when the most recent message is one Russell sent himself — anchor it there rather than composing fresh, so the follow-up answers where the conversation actually stands and the history stays together.
    In Teams, use Reply on a message in that topic; in email, reply into the existing thread on that subject.
    **When one template is filled for many recipients, resolve each person's form of address and latest personal tie before filling the template.**
-   Search Russell's own past messages to them (sent mail, Slack DMs), and his calendar for a meeting in person.
+   Search Russell's own past messages to them (sent mail, Slack DMs), his calendar for a meeting in person, and the transcript of any recent meeting with them.
    Apply `message-rules`' **Open with warmth** to the tie you find, and ask him about a person whose form of address no prior message settles.
    **State only what the thread, the ask, or a source you actually read establishes, a reaction or verdict about the recipient or a third party included, even as the natural warm line to fill a gap.** When the draft would point to what an email or document says, open the source first.
    A routing choice or other logistic the ask left open follows `message-rules`' **When unsure**.
