@@ -2,9 +2,9 @@
 """The weekly send-confidence refit - plain code, no AI judgment.
 
 It fits a Bayesian logistic regression (PyMC, regularized horseshoe prior, non-centered) on every
-resolved draft in the log, gates the new fit on held-out drafts, and when it passes writes the
-coefficient file the scorer reads (`send_confidence_model.py` holds the terms and the scoring
-arithmetic both sides share).
+resolved draft in the log, gates the new fit on held-out drafts and a back-test, and when it
+passes both writes the coefficient file the scorer reads (`send_confidence_model.py` holds the
+terms and the scoring arithmetic both sides share).
 
 One run:
 
@@ -24,7 +24,7 @@ One run:
    NOISE_MIN_DRAFTS drafts carry readings for it, the attribute enters as measured.
 3. **Gate.** Fit on every resolved draft except the last HOLDOUT_DAYS, while the log is young
    capped at the newest half of the drafts so the fit always trains on at least half. The new
-   fit ships when its log loss is no worse than the live model's by more than GATE_TOLERANCE,
+   fit passes when its log loss is no worse than the live model's by more than GATE_TOLERANCE,
    each graded only on drafts neither was fitted on: the held-out drafts scored after the live
    model was fitted, once there are GATE_MIN_FRESH of them. Before that, and while no model is
    live, the comparison is the training split's base rate over every held-out draft.
@@ -32,15 +32,23 @@ One run:
    when its effect is clearly nonzero and that fit does at least as well on the held-out drafts as
    the fit without them. A passing cluster joins the model when the fit ships, and stays proposed
    until then; a failing one is never proposed again.
-5. **Ship.** A passing fit is refit on all resolved drafts and written as the next model version.
-6. **Screen.** Residual cells (every three flags shared by at least SCREEN_MIN_DRAFTS training
+5. **Back-test.** A fit that passed the gate is refit on all resolved drafts, and both it and the
+   live model re-score every resolved reaction and every resolved written draft the current judge
+   scored, auto-sent reactions included, each draft body once. A draft is protected when the live
+   model passes it and Russell kept it: it went out near as-is, or the model sent it on its own
+   and he left it in place. The new fit ships only when it passes every protected draft.
+6. **Ship.** The fit on all resolved drafts is written as the model one version above the highest
+   on disk.
+7. **Screen.** Residual cells (every three flags shared by at least SCREEN_MIN_DRAFTS training
    drafts, compared with what the live model predicts for them) and a three-level decision tree
    over the flags propose new clusters from the training split, so next week's held-out drafts
    test them on drafts they weren't chosen from.
 
-Every run appends a record to `refit-runs.jsonl` - the split, both log losses, the verdict, each
-cluster's verdict, the noise figures, and the new fit's clearly nonzero effects - for the weekly
-report.
+Every run builds a record for the weekly report, and every run but a dry run appends it to
+`refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
+held back, the back-test with each protected draft the new fit lost, passing and kept counts per
+kind and cluster under the model live after the run (in a dry run, the one that would be), each
+cluster's verdict, the noise figures, and the new fit's clearly nonzero effects.
 
 CLI:
     python refit.py [--dry-run] [--json]
@@ -52,6 +60,7 @@ import itertools
 import json
 import math
 import os
+import re
 import sys
 import traceback
 
@@ -148,22 +157,27 @@ def judge_model(scored):
     return scored.get("judge_model") or sc.LEGACY_JUDGE_MODEL
 
 
-def gather(drafts=None):
-    """[{"draft_id", "ts", "attrs", "y"}] for every resolved draft the current judge scored that
-    has a target, oldest first, keeping the earliest scored row of each draft body."""
-    drafts = drafts if drafts is not None else sc.fold_drafts()
+def resolved_rows(drafts):
+    """[{"draft_id", "ts", "attrs", "y", "sha256", "current_judge"}] for every resolved draft,
+    oldest first: each one with a target, plus each one whose newest outcome is auto-sent, which
+    Russell hasn't ruled on, so it has no target (`y` is None)."""
     rows = []
     for draft_id, d in drafts.items():
         scored, outcome = d["scored"], d["outcome"]
-        if not scored or (scored.get("v") or 1) < 2 or judge_model(scored) != sc.JUDGE_MODEL:
+        if not scored or (scored.get("v") or 1) < 2:
             continue
         y = scm.target(outcome)
         ts = sc._parse_ts(scored.get("ts"))
-        if y is None or ts is None:
+        if ts is None or (y is None and (outcome or {}).get("disposition") != "auto-sent"):
             continue
         attrs = scored.get("attributes") or legacy_attributes(scored, _draft_text(draft_id))
-        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
-    rows.sort(key=lambda r: r["ts"])
+        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256"),
+                     "current_judge": judge_model(scored) == sc.JUDGE_MODEL})
+    return sorted(rows, key=lambda r: r["ts"])
+
+
+def one_per_body(rows):
+    """The first of `rows` for each draft body."""
     seen, out = set(), []
     for r in rows:
         if r["sha256"] and r["sha256"] in seen:
@@ -171,6 +185,19 @@ def gather(drafts=None):
         seen.add(r["sha256"])
         out.append(r)
     return out
+
+
+def gather(drafts):
+    """The rows the model fits on: every resolved draft the current judge scored that has a
+    target, oldest first, keeping the earliest scored row of each draft body."""
+    return one_per_body([r for r in resolved_rows(drafts) if r["current_judge"] and r["y"] is not None])
+
+
+def backtest_rows(drafts):
+    """The rows the back-test (module docstring, step 5) scores. A body takes its earliest row
+    that has a target, and its earliest auto-sent row when none has one."""
+    rows = [r for r in resolved_rows(drafts) if r["current_judge"] or scm.textless(r["attrs"])]
+    return one_per_body(sorted(rows, key=lambda r: r["y"] is None))
 
 
 # --- 2. noise ---
@@ -248,7 +275,8 @@ def fit(rows, binary_terms, noise, *, sampler=None, seed=1):
                     k = np.array([obs[i][1] for i in idx], dtype=float)
                     pm.Normal(f"obs_{name}", mu=x[idx], sigma=noise[name] / np.sqrt(k),
                               observed=np.array([obs[i][0] for i in idx]))
-                columns.append((x - spec["center"]) / spec["scale"])
+                applies = np.array([not scm.textless(r["attrs"]) for r in rows])
+                columns.append(pm.math.switch(applies, (x - spec["center"]) / spec["scale"], 0.0))
             else:
                 columns.append(np.array([0.0 if x is None else (x - spec["center"]) / spec["scale"]
                                          for x, _ in obs]))
@@ -413,16 +441,67 @@ def _is_cluster(term):
     return len(term) >= 3
 
 
+# --- back-test and versions ---
+
+def verdicts(model, rows):
+    """Each row's stage-time score under `model`, seeded with the body hash as stage-time scoring
+    is, so a verdict is what the model would say of that draft today."""
+    return [scm.score(r["attrs"], model, seed=r["sha256"]) for r in rows]
+
+
+def backtest(live, candidate, rows):
+    """{"n", "protected", "lost"}: the drafts scored, how many are protected (module docstring,
+    step 5), and each protected draft the candidate fails."""
+    protected, lost = 0, []
+    if live:
+        for r, old, new in zip(rows, verdicts(live, rows), verdicts(candidate, rows)):
+            if not old["auto_send"] or r["y"] == 0:
+                continue
+            protected += 1
+            if not new["auto_send"]:
+                lost.append({"draft_id": r["draft_id"], "kind": scm._kind_label(r["attrs"]),
+                             "old": {"floor": old["floor"], "support": old["support"]},
+                             "new": {"floor": new["floor"], "support": new["support"]}})
+    return {"n": len(rows), "protected": protected, "lost": lost}
+
+
+def pass_counts(model, rows):
+    """{"kinds", "clusters"}: for each kind and each cluster in `model`, how many of `rows` the
+    model passes and how many of those Russell kept."""
+    passed = [r for r, v in zip(rows, verdicts(model, rows)) if v["auto_send"]]
+
+    def count(term):
+        members = [r for r in passed if scm.binary_row(r["attrs"], [term])[0]]
+        return {"passed": len(members), "kept": sum(r["y"] != 0 for r in members)}
+
+    return {"kinds": {k: count([f"kind:{k}"]) for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS},
+            "clusters": {scm.term_name(t): count(t) for t in model["binary_terms"] if _is_cluster(t)}}
+
+
+def next_version(live):
+    """One above the highest model version on disk, so every version file stays."""
+    names = os.listdir(model_dir()) if os.path.isdir(model_dir()) else []
+    found = [int(m.group(1)) for m in (re.fullmatch(r"model-v(\d+)\.json", n) for n in names) if m]
+    return max(found + [(live or {}).get("version") or 0]) + 1
+
+
 # --- one run ---
 
 def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     """One weekly refit. Returns the run record, which it also appends to refit-runs.jsonl unless
-    `dry_run`; writes the next model version when the new fit passes the gate."""
+    `dry_run`; writes the next model version when the new fit passes the gate and the back-test."""
     fit_fn = fit_fn or fit
     now = now or datetime.datetime.now().astimezone()
-    rows = gather()
+    drafts = sc.fold_drafts()
+    rows, tested = gather(drafts), backtest_rows(drafts)
     noise = pooled_noise()
-    live = _read_json(sc.model_path())
+    # A model file that exists but can't be read fails the run, so no fit replaces a model it
+    # wasn't back-tested against.
+    try:
+        with open(sc.model_path(), "r", encoding="utf-8") as fh:
+            live = json.load(fh)
+    except FileNotFoundError:
+        live = None
     live = live if isinstance(live, dict) and live.get("binary_terms") is not None else None
     clusters = _read_json(proposals_path(), {}) or {}
     proposed, rejected = clusters.get("proposed", []), clusters.get("rejected", [])
@@ -486,12 +565,22 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         record["candidate_divergences"] = candidate.get("divergences")
         record["effects"] = [e for e in candidate["effects"] if e["clear"]]
         record["shipped"] = record["candidate_loss"] <= record["live_loss"] + GATE_TOLERANCE
+        if not record["shipped"]:
+            record["held_back"] = (f"held-out log loss {record['candidate_loss']} is more than {GATE_TOLERANCE} "
+                                   f"worse than {record['live_loss']}")
+        else:
+            model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
+            record["backtest"] = backtest(live, model, tested)
+            lost = len(record["backtest"]["lost"])
+            if lost:
+                record["shipped"] = False
+                record["held_back"] = (f"the back-test lost {lost} of {record['backtest']['protected']} "
+                                       "protected drafts")
         # A cluster that passed stays proposed until a fit carrying it ships.
         proposed = [] if record["shipped"] else passed
 
         if record["shipped"]:
-            model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
-            model["version"] = ((live or {}).get("version") or 0) + 1
+            model["version"] = next_version(live)
             model["judge_model"] = sc.JUDGE_MODEL
             model["holdout"] = {"loss": record["candidate_loss"], "live_loss": record["live_loss"],
                                 "n": len(gate), "gate": record["gate"], "from": record["holdout_from"]}
@@ -503,6 +592,8 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
                 _write_json(sc.model_path(), model)
             live = model
 
+    if live:
+        record["passes"] = pass_counts(live, tested)
     screen_rows = train or rows
     if screen_rows:
         ps = (predict(live, screen_rows) if live
@@ -539,6 +630,14 @@ def main():
     else:
         print(f"held-out log loss: new {record['candidate_loss']}, live {record['live_loss']} -> "
               f"{'shipped as v' + str(record['version']) if record['shipped'] else 'kept the live model'}")
+        if "backtest" in record:
+            print(f"back-test: {record['backtest']['n']} drafts, {record['backtest']['protected']} protected, "
+                  f"{len(record['backtest']['lost'])} lost")
+        if "held_back" in record:
+            print(f"held back: {record['held_back']}")
+        for d in record.get("backtest", {}).get("lost", []):
+            print(f"  lost {d['draft_id']} ({d['kind']}): floor {d['old']['floor']} -> {d['new']['floor']}, "
+                  f"support {d['old']['support']} -> {d['new']['support']}")
         for v in record["cluster_verdicts"]:
             print(f"  cluster {v['cluster']}: {'kept' if v['kept'] else 'rejected'}")
         for e in record.get("effects", []):
