@@ -4,7 +4,7 @@ Whole servers can be blanket-allowed; otherwise the operation's verb (leading,
 trailing, or anywhere in the name) decides: read-only and reversible-write
 verbs allow, while a destructive or irreversible word anywhere, or no
 recognized verb, falls through to a manual prompt.
-A leading-only read verb counts when it is the name's first word.
+A verb in MCP_LEADING_READONLY_VERBS allows from the first position of a name.
 """
 import re
 
