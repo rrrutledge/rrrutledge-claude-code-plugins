@@ -231,6 +231,9 @@ class TestProgramByPath:
         'then /usr/bin/ls',
         'if git status',
         'export FOO=1',
+        '"git" status it\'s',
+        '"/c/Program Files/Git/usr/bin/ls.exe" it\'s',
+        'time git status',
     ])
     def test_admin_only_or_bare_name_still_approved(self, seg):
         assert is_segment_trusted(seg, get_trusted())
@@ -258,6 +261,13 @@ class TestProgramByPath:
         'FOO="a b" PATH=. git status',
         'export PATH=.:$PATH',
         'PATH+=:/c/Users/someone/Downloads',
+        'declare -x PATH=/c/Users/someone/Downloads',
+        'export FOO PATH=/c/Users/someone/Downloads',
+        "export 'PATH=/c/Users/someone/Downloads'",
+        'export \\PATH=/c/Users/someone/Downloads',
+        'env PATH=/c/Users/someone/Downloads git status',
+        'time /c/Users/someone/Downloads/evil',
+        '! /c/Users/someone/Downloads/evil',
     ])
     def test_user_writable_path_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())

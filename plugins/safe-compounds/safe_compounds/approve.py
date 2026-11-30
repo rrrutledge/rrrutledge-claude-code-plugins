@@ -6,9 +6,9 @@ import re
 from . import commands
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import command_token, first_word, shell_tokenize, strip_var_assignment
+from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
 
-SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
+SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
 # Script suffixes whose own checkers read the file's contents, so where the
@@ -31,20 +31,20 @@ def runs_unvetted_copy(seg):
     return not is_admin_only_program(token)
 
 
+PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
+
+
 def sets_path(seg):
-    """True when a segment sets PATH, inline before a command or through
-    export and its kin. A bare name runs whatever copy PATH finds first, so a
-    PATH the command chooses for itself would turn a trusted name into any
-    file the command points at."""
-    seg = re.sub(r'^(export|declare|typeset|readonly|local)\s+', '', seg.strip())
-    while re.match(r'^\w+\+?=', seg):
-        if re.match(r'^PATH\+?=', seg):
-            return True
-        rest = strip_var_assignment(seg)
-        if rest == seg:
-            break
-        seg = rest
-    return False
+    """True when a segment sets PATH, inline before a command or as any
+    argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
+    finds first, so a PATH the command chooses for itself would turn a
+    trusted name into any file the command points at."""
+    names, rest = split_leading_assignments(seg)
+    if 'PATH' in names:
+        return True
+    words = shell_tokenize(rest)
+    return bool(words) and words[0] in PATH_SETTERS and any(
+        re.match(r'^PATH\+?=', w) for w in words[1:])
 
 
 def check_shell_keyword(word, seg, trusted):
@@ -55,7 +55,7 @@ def check_shell_keyword(word, seg, trusted):
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
-        rest = re.sub(rf'^\s*{word}(?=\s|$)', '', seg, count=1)
+        rest = re.sub(rf'^\s*{re.escape(word)}(?=\s|$)', '', seg, count=1)
         return rest != seg and is_segment_trusted(rest, trusted)
     return None
 

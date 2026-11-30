@@ -85,7 +85,7 @@ A path anywhere else prompts, because anything running as the user can drop a fi
 Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) and `.cmd` files skip this folder rule and go to their own checkers instead.
 A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
 A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
-The rule judges the program a segment starts with; a trusted wrapper such as `env`, `exec`, `timeout`, or `xargs` still runs whatever program follows it unchecked.
+The folder rule judges the program a segment starts with, so a trusted command that runs another program named in its arguments (`env`, `exec`, `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that program unchecked.
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this only for commands where the command itself (with no subcommand logic) is safe,

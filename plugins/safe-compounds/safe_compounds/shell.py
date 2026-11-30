@@ -326,7 +326,7 @@ def extract_substitutions(cmd):
 def strip_var_assignment(segment):
     """Strip a leading VAR=value assignment (handling $(), quotes, escapes) and
     return the remainder, or the original segment if there is no assignment."""
-    m = re.match(r'^(\w+)=', segment)
+    m = re.match(r'^(\w+)\+?=', segment)
     if not m:
         return segment
     i = m.end()
@@ -353,23 +353,39 @@ def strip_var_assignment(segment):
     return segment[i:].strip()
 
 
-def command_token(segment):
-    """Return the executable as written in a segment - a bare name or the
-    path spelled out - ignoring leading env-var assignments and redirections."""
+def split_leading_assignments(segment):
+    """Return (names, rest): the variables a segment's leading VAR=value or
+    VAR+=value assignments set, and the text after them."""
+    names = []
     segment = segment.strip()
-    while re.match(r'^\w+=', segment):
+    while (m := re.match(r'^(\w+)\+?=', segment)):
         rest = strip_var_assignment(segment)
         if rest == segment:
             break
+        names.append(m.group(1))
         segment = rest
+    return names, segment
+
+
+def command_token(segment):
+    """Return the executable as written in a segment - a bare name or the
+    path spelled out - ignoring leading env-var assignments and redirections."""
+    _, segment = split_leading_assignments(segment)
     if not segment:
         return ASSIGNMENT_ONLY
     segment = re.sub(r'^\d*[<>]+\S*\s*', '', segment).strip()
     # Unquote the word the way bash does, so a quoted path with spaces
     # ("/c/Program Files/.../x.exe") stays whole and quotes or escapes inside
-    # a path can't make it read as a different folder than bash runs.
-    words = shell_tokenize(segment)
-    return (words[0] if words else '').lstrip('(')
+    # a path can't make it read as a different folder than bash runs. Only
+    # the first word is read, so a stray quote later in the line can't spoil it.
+    lexer = shlex.shlex(segment, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ''
+    try:
+        word = lexer.get_token() or ''
+    except ValueError:
+        word = ''
+    return word.lstrip('(')
 
 
 def first_word(segment):
