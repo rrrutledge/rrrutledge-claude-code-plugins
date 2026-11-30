@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 from datetime import datetime, timezone
 
 # scripts/ is on sys.path (the poller inserts it); fall back to a relative add when run standalone.
@@ -44,6 +45,11 @@ _UNRECOVERABLE_MARKER = "auto-refresh did not fix it"
 def _author_id(user_id):
     """The author's mention token after their name, so the id a worker tags in a reply is the sender's."""
     return f" <@{user_id}>" if user_id else ""
+
+
+def _indented(text):
+    """Indent every line of a message's text so it can't pass for a header or attachment line."""
+    return textwrap.indent(text, "  ", lambda _: True)
 
 
 def _attachment_lines(files):
@@ -237,7 +243,7 @@ class Provider(ProviderBase):
         unread = item.get("unread") or []
         if len(unread) > 1:
             parts = [f"**{m.get('from') or item.get('from') or '?'}**{_author_id(m.get('fromId'))} "
-                     f"({(m.get('received') or '')[:16].replace('T', ' ')}):\n{m.get('text', '')}"
+                     f"({(m.get('received') or '')[:16].replace('T', ' ')}):\n{_indented(m.get('text', ''))}"
                      f"{_attachment_lines(m.get('files'))}"
                      for m in unread]
             body = (f"{len(unread)} unread messages since your last read, oldest first. Group them into "
@@ -249,7 +255,7 @@ class Provider(ProviderBase):
                     "draft, or tracked on a follow-up card.\n\n"
                     + "\n\n".join(parts))
         else:
-            body = text + _attachment_lines(shown_files)
+            body = _indented(text) + _attachment_lines(shown_files)
         with open(body_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}{_author_id(item.get('fromId'))}\n"
                     f"Channel: {item.get('channelName')} ({channel})\nReceived: {item.get('received')}\n"

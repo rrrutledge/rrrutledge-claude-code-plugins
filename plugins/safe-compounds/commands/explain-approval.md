@@ -36,11 +36,7 @@ says so or the text is clearly a tool-call description rather than a shell comma
 Read the source for that branch and follow the real logic - don't guess from the docstrings
 alone, since behavior can drift from the comments:
 
-- **Bash** - `enforce.py` (`enforce_bash`, form validation that BLOCKs unvalidatable shapes:
-  heredocs, redirection, `$()`, 3+ pipes, loops, cross-repo `cd &&`), then `shell.py`
-  (`split_segments`) to break it into compound segments, then `approve.py`
-  (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, learned/settings integration)
-  and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool).
+- **Bash** - `shell.py` (`rewrite_for_judging`, which produces the text the later checks judge, and whose unsure result causes a prompt when nothing blocks), then `enforce.py` (`enforce_bash`, form validation that BLOCKs unvalidatable shapes: heredocs, redirection, `$()`, 3+ pipes, loops, cross-repo `cd &&`), then `shell.py` (`split_segments`) to break it into compound segments, then `approve.py` (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, learned/settings integration) and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool; the cloud and database specs live in `cloud.py`).
 - **Write/Edit** - `writes.py` (`decide_write_edit`).
 - **mcp__* ** - `mcp.py` (`classify_mcp_tool`).
 - **Workflow** - `workflow.py` (`classify_workflow_tool` - blanket-trusted saved names vs. an
@@ -61,18 +57,16 @@ code change is warranted.
 
 ## 3. Judge safety independently
 
-Don't just report what the hook decided - form your own judgment against the two-part test in
-this repo's root `CLAUDE.md`: **read-only** (can't change anything) or **surely reversible** (the
-effect can be cheaply undone). State plainly whether the command met that bar, regardless of
-what the hook did.
+Don't just report what the hook decided - form your own judgment against the two-part test under
+"Core philosophy" in this repo's root `CLAUDE.md`: **read-only** (can't change anything) or **surely reversible** (the
+effect can be cheaply undone), as that section scopes it for cloud and database tools.
+State plainly whether the command met that bar, regardless of what the hook did.
 
 ## 4. Recommend
 
 - **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the
-  "Typical workflow: adding a new safe command" table in root `CLAUDE.md` (bare command →
-  `TRUSTED_COMMANDS` in `trust.py`; subcommand → the right `*_TRUSTED_SUBCOMMANDS` set or
-  `conditional` dict in `commands.py`; curl domain / private command / workflow name / trusted
-  destination dir → `~/.claude/safe-compounds-config.json`), and propose the specific diff.
+  "Typical workflow: adding a new safe command" table in root `CLAUDE.md`, and propose the
+  specific diff.
 - **If it was a timing/ordering artifact**, say so and explain there's nothing to fix in the
   allowlists - the manual prompt was the hook correctly failing to prove safety at that moment,
   not a missing rule.

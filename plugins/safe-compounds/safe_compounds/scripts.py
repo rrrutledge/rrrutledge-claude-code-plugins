@@ -20,7 +20,8 @@ import re
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_untracked_in_git_repo, is_within_any_tmp_dir, read_script_file, resolve_against_cwd,
+    is_in_trusted_script_dir, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
+    local_script_path, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, has_unquoted_windows_drive_path, shell_tokenize
 from .trust import get_trusted
@@ -72,7 +73,7 @@ def _is_misplaced_helper(filename):
 
 def _record_missing_script(filename, language):
     global _last_block_reason
-    resolved = resolve_against_cwd(filename)
+    resolved = local_script_path(filename)
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
         'which doesn\'t exist. A relative filename resolves against the current working directory, not '
@@ -257,7 +258,8 @@ def _check_segment(seg, command, language, inline_flag):
             log_debug(f"Script in trusted directory, allowing: {filename}")
             return True
         if content is None:
-            _record_missing_script(filename, language)
+            if is_script_missing(filename):
+                _record_missing_script(filename, language)
             return False
         if _is_misplaced_helper(filename):
             _record_untracked_script_block(filename)
@@ -295,7 +297,8 @@ def check_direct_script_segment(seg, language):
         log_debug(f"Direct script in trusted directory, allowing: {filename}")
         return True
     if content is None:
-        _record_missing_script(filename, language)
+        if is_script_missing(filename):
+            _record_missing_script(filename, language)
         return False
     if _is_misplaced_helper(filename):
         _record_untracked_script_block(filename)

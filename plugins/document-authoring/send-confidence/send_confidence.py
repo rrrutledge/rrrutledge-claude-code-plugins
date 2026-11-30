@@ -39,12 +39,14 @@ CLI:
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
         --discarded [--reason "<text>"] [--moot]
     python send_confidence.py sweep [--dry-run] [--json]
+    python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
     python send_confidence.py weights-suggest
     python send_confidence.py show <draft_id>
     python send_confidence.py auto-score <job.json>   (launched by the stage gate, not by hand)
 
 `outcome` is the whole of the drafting session's part in learning from a send: it labels the
-edits (one Haiku call, unless `--edit-nature` overrides), records the outcome, and prints a
+edits and judges them material or cosmetic (one Haiku call; `--edit-nature` overrides the labels),
+records the outcome, and prints a
 spawn command for a learning session whenever the send has something to teach - see
 `learn-from-send.md` for what that session does.
 """
@@ -269,24 +271,36 @@ stayed intact.
 - structural-rewrite: sentences reordered, reshaped, merged, split, or cut.
 Ignore pure whitespace and formatting.
 
+Mark each change material or cosmetic. A change is material when it alters what the message \
+says or asks: a fact, a commitment, a request, a decision, who or what it names, or a point \
+added or removed. It is cosmetic when the message still says and asks the same thing, only \
+worded differently.
+
 Respond with ONLY this JSON, no other text:
-{"changes": [{"label": "...", "summary": "one short phrase naming what changed"}]}"""
+{"changes": [{"label": "...", "material": true, "summary": "one short phrase naming what changed"}]}"""
 
 
 def label_edits(draft_text, sent_text, api_key):
-    """One Haiku call labelling each draft-to-sent change. Returns (labels, changes, error),
-    labels being the distinct labels in first-seen order."""
+    """One Haiku call labelling each draft-to-sent change. Returns (labels, changes, material,
+    error): labels are the distinct labels in first-seen order, and material is True when any
+    change alters what the message says or asks, False when every change is cosmetic, and None,
+    with the error set, when the call failed, the reply listed no changes (it is only called on a
+    send that changed), or a change came back unmarked."""
     user = json.dumps({"draft": draft_text, "sent": sent_text})
     parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 1024)
     if error:
-        return [], [], error
-    changes = [c for c in (parsed.get("changes") or [])
-               if isinstance(c, dict) and c.get("label") in EDIT_LABELS]
+        return [], [], None, error
+    if not isinstance(parsed.get("changes"), list) or not parsed["changes"]:
+        return [], [], None, "labeller returned no changes"
+    raw = [c for c in parsed["changes"] if isinstance(c, dict)]
+    changes = [c for c in raw if c.get("label") in EDIT_LABELS]
     labels = []
     for c in changes:
         if c["label"] not in labels:
             labels.append(c["label"])
-    return labels, changes, None
+    if any(not isinstance(c.get("material"), bool) for c in raw):
+        return labels, changes, None, "labeller left a change unmarked material or cosmetic"
+    return labels, changes, any(c["material"] for c in raw), None
 
 
 def _judge_log_shape(judge):
@@ -1019,10 +1033,15 @@ def _write_brief(draft_id, scored, outcome_event, draft_text, sent_text):
 
 def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=False,
                    sweep=None, recipient=None):
-    """Compute disposition + edit_distance, label the edits (unless `edit_nature` overrides),
+    """Compute disposition + edit_distance, label the edits and judge them material or cosmetic,
     decide whether the send has something to teach, append the outcome event, and when it
     does, write the learning-session brief. Returns the outcome event plus "dispatch" (the
     spawn command string, or None) and "label_error".
+
+    A sent written draft with any change gets one labelling call; its labels give `edit_nature`
+    unless the caller's `edit_nature` overrides them, and its judgment gives `material`, which
+    the model's target reads. A reaction, and an outcome whose call failed, carries no
+    `material`, and the target falls back to the edit distance.
 
     A learning session spawns on a voice edit only. Whether the estimate was wrong in either
     direction is still logged (`direction`, `miscalibrated`), and nothing here changes the
@@ -1036,7 +1055,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     as an edit.
     `sweep` is the outcome sweep's own record of the match ({"edit_distance", "sent_ref"} for a
     send, {} for a draft that never went out): the distance it measured stands in for the
-    plain one, the edits stay unlabelled, no learning session spawns, and the event carries
+    plain one, no learning session spawns, and the event carries
     `source: "sweep"` so the report can tell swept outcomes from recorded ones."""
     d = fold_drafts().get(draft_id)
     if not d or not d["scored"]:
@@ -1055,6 +1074,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     edit_nature = list(edit_nature or [])
     reaction_emoji = None
     changes = []
+    material = None
     label_error = None
     draft_text = None
     if discarded:
@@ -1077,6 +1097,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             if reaction_emoji["sent"] != reaction_emoji["proposed"]:
                 edit_nature = [REACTION_EMOJI_CHANGE]
         elif sweep is not None:
+            # The sweep's sent text is its comparable reading, so the draft gets the same one.
+            draft_text = comparable_text(draft_text, _signature_text())
             edit_distance = sweep["edit_distance"]
         else:
             edit_distance = _edit_distance(draft_text, sent_text)
@@ -1084,9 +1106,9 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         os.makedirs(drafts_dir(), exist_ok=True)
         with open(os.path.join(drafts_dir(), f"{draft_id}.sent.txt"), "w", encoding="utf-8") as fh:
             fh.write(sent_text or "")
-        if (disposition == "edited" and not edit_nature and sweep is None
-                and scored.get("message_type") != REACTION):
-            edit_nature, changes, label_error = label_edits(draft_text, sent_text, _anthropic_api_key())
+        if edit_distance > 0 and scored.get("message_type") != REACTION:
+            labels, changes, material, label_error = label_edits(draft_text, sent_text, _anthropic_api_key())
+            edit_nature = edit_nature or labels
 
     factors = scored.get("factors", {})
     score = scored.get("score")
@@ -1108,7 +1130,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         elif score is not None and score >= composite_high:
             implicated = ["composite"]
             direction = "over"
-        if disposition == "edited" and VOICE_LABELS & set(edit_nature):
+        if disposition == "edited" and VOICE_LABELS & set(edit_nature) and sweep is None:
             learn_reasons.append("voice")
     elif disposition == "sent-as-is":
         under_factors = [f for f, s in factors.items() if s is not None and s < factor_low]
@@ -1129,10 +1151,12 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         event["sent_ref"] = sweep.get("sent_ref")
     if reaction_emoji:
         event["reaction_emoji"] = reaction_emoji
+    if material is not None:
+        event["material"] = material
     _append_event(event)
 
     dispatch = None
-    if learn_reasons and sweep is None:
+    if learn_reasons:
         brief_path = _write_brief(draft_id, scored, event, draft_text, sent_text)
         dispatch = (
             'python <drainer>/skills/drainer/scripts/spawn-handoff.py '
@@ -1158,7 +1182,7 @@ def _find_draft_id_by_body_file(path):
 
 # --- the outcome sweep ---
 #
-# Plain code, no model calls. Every scored draft with no outcome is matched against what Russell
+# Plain code plus one labelling call per changed send. Every scored draft with no outcome is matched against what Russell
 # actually sent - Gmail and personal Outlook Sent folders and his Slack posts, read through those
 # plugins' own read-only `--sent-since` listings - and the match is written as an ordinary outcome
 # event. A draft whose window closes with no match is logged as discarded with no reason, the
@@ -1449,8 +1473,9 @@ def match_pending(pending, items_by_source, now, signature=""):
 def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
     """Run the sweep over the whole log. Reads every source the pending drafts need once, from
     the day before the oldest pending draft, then writes an outcome for each match and each
-    closed-window miss unless `dry_run`. Returns the match_pending result plus "errors" and
-    "match_rate" (matched over matched plus unsent)."""
+    closed-window miss unless `dry_run`. Returns the match_pending result plus "errors",
+    "match_rate" (matched over matched plus unsent), and "unjudged" (matched changed sends whose
+    labelling call failed)."""
     now = now or datetime.datetime.now().astimezone()
     pending = []
     for draft_id, d in fold_drafts().items():
@@ -1475,10 +1500,13 @@ def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
                 errors[key] = str(e)
 
     result = match_pending(pending, items_by_source, now, _signature_text())
+    result["unjudged"] = []
     if not dry_run:
         for m in result["matched"]:
-            record_outcome(m["draft_id"], m["sent_text"], discarded=False, edit_nature=[], reason=None,
-                           sweep={"edit_distance": m["edit_distance"], "sent_ref": m["sent_ref"]})
+            recorded = record_outcome(m["draft_id"], m["sent_text"], discarded=False, edit_nature=[], reason=None,
+                                      sweep={"edit_distance": m["edit_distance"], "sent_ref": m["sent_ref"]})
+            if recorded["label_error"]:
+                result["unjudged"].append(m["draft_id"])
         for draft_id in result["superseded"]:
             _append_event({**_superseded_event(draft_id, now.isoformat()), "source": "sweep"})
         for draft_id in result["unsent"]:
@@ -1605,9 +1633,11 @@ def cmd_outcome(argv):
     print(f"outcome recorded: {draft_id} -> {result['disposition']}{suffix}")
     if result["edit_nature"]:
         print(f"edit labels: {', '.join(result['edit_nature'])}")
-    if result["label_error"]:
+    if result["label_error"] and not result["edit_nature"]:
         print(f"labelling failed ({result['label_error']}); rerun with --edit-nature "
               f"<{'|'.join(EDIT_LABELS)}> to label the edits yourself")
+    elif result["label_error"]:
+        print(f"material judgment failed ({result['label_error']}); `judge-past` retries it")
     if result["miscalibrated"]:
         print(f"miscalibrated: {result['direction']}-confident")
     if result["dispatch"]:
@@ -1630,10 +1660,71 @@ def cmd_sweep(argv):
     print(f"match rate: {'n/a' if rate is None else f'{rate:.0%}'} of settled drafts matched a send")
     for source, error in result["errors"].items():
         print(f"could not read {source}: {error}")
+    if result["unjudged"]:
+        print(f"{len(result['unjudged'])} changed sends left unjudged by a failed labelling call; `judge-past` retries them")
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
     return 0
+
+
+def judge_past(*, dry_run=False):
+    """Judge, once, each past changed written draft whose newest outcome has no `material`, from
+    its saved draft and sent copies, and append the judged outcome. Returns {"judged", "material",
+    "cosmetic", "failed", "missing"}: the judged draft ids and how each came out, those whose call
+    failed, and those whose saved copies are gone.
+
+    The appended event is the old outcome plus the judgment, at the old outcome's time plus one
+    microsecond: every reader takes a draft's newest outcome by time, so it supersedes the old one,
+    and a report counting outcomes by week still counts the draft in the week it was settled."""
+    todo, missing = [], []
+    for draft_id, d in fold_drafts().items():
+        scored, outcome = d["scored"], d["outcome"]
+        if (not scored or not outcome or outcome.get("disposition") not in ("sent-as-is", "edited")
+                or not outcome.get("edit_distance") or "material" in outcome
+                or scored.get("message_type") == REACTION or not _parse_ts(outcome.get("ts"))):
+            continue
+        try:
+            draft_text = _read_draft_text(draft_id)
+            with open(os.path.join(drafts_dir(), f"{draft_id}.sent.txt"), "r", encoding="utf-8") as fh:
+                sent_text = fh.read()
+        except OSError:
+            missing.append(draft_id)
+            continue
+        if scored.get("channel") in EMAIL_CHANNELS:
+            draft_text = rendered_text(draft_text)
+        if outcome.get("source") == "sweep":
+            draft_text = comparable_text(draft_text, _signature_text())
+        todo.append((draft_id, outcome, draft_text, sent_text))
+
+    out = {"judged": [], "material": [], "cosmetic": [], "failed": [], "missing": missing}
+    if dry_run:
+        out["judged"] = [t[0] for t in todo]
+        return out
+    api_key = _anthropic_api_key()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        results = list(pool.map(lambda t: label_edits(t[2], t[3], api_key), todo))
+    for (draft_id, outcome, _, _), (_, changes, material, error) in zip(todo, results):
+        if error:
+            out["failed"].append(draft_id)
+            continue
+        ts = (_parse_ts(outcome["ts"]) + datetime.timedelta(microseconds=1)).isoformat()
+        _append_event({**outcome, "ts": ts, "material": material, "changes": changes, "judged_later": True})
+        out["judged"].append(draft_id)
+        out["material" if material else "cosmetic"].append(draft_id)
+    return out
+
+
+def cmd_judge_past(argv):
+    dry_run = "--dry-run" in argv
+    result = judge_past(dry_run=dry_run)
+    if dry_run:
+        print(f"judge-past (dry run - nothing written): {len(result['judged'])} changed drafts to judge, "
+              f"{len(result['missing'])} missing their saved copies")
+        return 0
+    print(f"judge-past: {len(result['material'])} material, {len(result['cosmetic'])} cosmetic, "
+          f"{len(result['failed'])} failed, {len(result['missing'])} missing their saved copies")
+    return 1 if result["failed"] else 0
 
 
 def cmd_show(draft_id):
@@ -1648,11 +1739,14 @@ def cmd_show(draft_id):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        print("usage: send_confidence.py outcome|sweep|weights-suggest|show|auto-score ...", file=sys.stderr)
+        print("usage: send_confidence.py outcome|sweep|judge-past|weights-suggest|show|auto-score ...",
+              file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
     if verb == "outcome":
         return cmd_outcome(rest)
+    if verb == "judge-past":
+        return cmd_judge_past(rest)
     if verb == "auto-score":
         return cmd_auto_score(rest[0]) if rest else 0
     if verb == "sweep":
