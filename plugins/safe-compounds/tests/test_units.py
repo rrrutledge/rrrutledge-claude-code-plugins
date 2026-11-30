@@ -1206,6 +1206,21 @@ class TestMissingScriptBlocks(object):
         assert is_segment_trusted(seg, set()) is False
         assert get_block_reason() is None
 
+    def test_path_the_os_refuses_to_stat_is_not_missing(self, monkeypatch):
+        def refuse(path):
+            raise PermissionError
+
+        monkeypatch.setattr(paths.os, 'stat', refuse)
+        assert paths.is_script_missing('tool.py') is False
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
+    def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
+        (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
+        drive, rest = tmp_path.as_posix().split(':', 1)
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', f'/{drive.lower()}{rest}')
+        assert paths.read_script_file('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == "print(1)"
+        assert paths.is_script_missing('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') is False
+
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
     def test_unmappable_posix_root_prompts_without_block(self):
         set_config()

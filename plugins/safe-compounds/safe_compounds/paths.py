@@ -343,12 +343,14 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
+def _expand_script_arg(filename):
+    """Expand ~ and variables, then convert a /c/ path, which either may produce."""
+    return convert_msys_path_to_windows(os.path.expandvars(os.path.expanduser(filename)))
+
+
 def _local_script_path(filename):
-    """Map a script argument to a local path: ~, variables, /c/, and CWD-relative."""
-    path = os.path.expandvars(os.path.expanduser(convert_msys_path_to_windows(filename)))
-    if not os.path.isabs(path):
-        path = os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), path)
-    return path
+    """Map a script argument to a local path, resolving a relative one against CWD."""
+    return _abs_against_cwd(_expand_script_arg(filename))
 
 
 def is_script_missing(filename):
@@ -356,12 +358,17 @@ def is_script_missing(filename):
 
     A glob, brace pattern, or unexpanded `$` variable leaves the path unknown.
     So does a POSIX root such as /tmp on Windows, a Git Bash mount this process
-    can't map."""
-    if os.name == 'nt' and convert_msys_path_to_windows(filename).startswith('/'):
+    can't map, and so does a path the OS refuses to stat."""
+    expanded = _expand_script_arg(filename)
+    if os.name == 'nt' and expanded.startswith('/'):
         return False
-    if any(c in os.path.expandvars(filename) for c in '$*?[{'):
+    if any(c in expanded for c in '$*?[{'):
         return False
-    return not os.path.exists(_local_script_path(filename))
+    try:
+        os.stat(_local_script_path(filename))
+    except OSError as e:
+        return isinstance(e, (FileNotFoundError, NotADirectoryError))
+    return False
 
 
 def read_script_file(filename):
