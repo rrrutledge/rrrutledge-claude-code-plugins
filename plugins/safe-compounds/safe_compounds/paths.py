@@ -382,7 +382,7 @@ def _session_repo_roots():
     """The repo the session works in: the git root above CLAUDE_CWD and, for a
     linked worktree, its main checkout too. Falls back to CLAUDE_CWD itself
     when it is outside any repo."""
-    cwd = os.path.abspath(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    cwd = os.path.abspath(convert_msys_path_to_windows(os.environ.get('CLAUDE_CWD', os.getcwd())))
     path = cwd
     while True:
         dot_git = os.path.join(path, '.git')
@@ -392,8 +392,9 @@ def _session_repo_roots():
             roots = [path]
             try:
                 with open(dot_git, encoding='utf-8') as f:
-                    gitdir = f.read().strip().removeprefix('gitdir:').strip().replace('\\', '/')
-                main, sep, _ = gitdir.partition('/.git/worktrees/')
+                    gitdir = f.read().strip().removeprefix('gitdir:').strip()
+                gitdir = os.path.normpath(os.path.join(path, convert_msys_path_to_windows(gitdir)))
+                main, sep, _ = gitdir.replace('\\', '/').partition('/.git/worktrees/')
                 if sep:
                     roots.append(main)
             except OSError:
@@ -409,8 +410,15 @@ def _session_repo_roots():
 # a folder that merely shares one of these names (say a scripts/ folder in an
 # unzipped download) gets no trust from its name.
 # Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
-# (which also holds its worktrees), and its plugins/ and scripts/ code.
+# config, and its plugins/ and scripts/ code. The worktrees under .claude/ are
+# left out, since each holds a whole checkout plus whatever lands in it.
 REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
+
+
+def _in_repo_dir(path, root, d):
+    if d == '.claude' and path_under(path, os.path.join(root, '.claude', 'worktrees'), resolve_cwd=False):
+        return False
+    return path_under(path, os.path.join(root, d), resolve_cwd=False)
 
 
 def is_in_trusted_script_dir(filename):
@@ -418,9 +426,10 @@ def is_in_trusted_script_dir(filename):
     REPO_TRUSTED_SCRIPT_DIRS in the session's repo, ~/.claude (installed
     plugins and background-job scratch), the harness session scratchpad, or a
     "trusted_script_dirs" config entry. An absolute config entry is that
-    folder; a relative one is that folder inside the session's repo."""
+    folder; a relative one is that folder inside the session's repo, and one
+    that names the repo itself or a folder outside it is ignored."""
     from . import config
-    path = _abs_against_cwd(filename)
+    path = _abs_against_cwd(os.path.expandvars(convert_msys_path_to_windows(filename)))
     if path_under(path, os.path.expanduser('~/.claude'), resolve_cwd=False):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
@@ -434,8 +443,7 @@ def is_in_trusted_script_dir(filename):
             if path_under(path, entry, resolve_cwd=False):
                 return True
         else:
-            repo_dirs.append(entry)
-    return any(
-        path_under(path, os.path.join(root, d), resolve_cwd=False)
-        for root in _session_repo_roots() for d in repo_dirs
-    )
+            entry = os.path.normpath(entry)
+            if entry != '.' and entry.split(os.sep)[0] != '..':
+                repo_dirs.append(entry)
+    return any(_in_repo_dir(path, root, d) for root in _session_repo_roots() for d in repo_dirs)

@@ -1144,6 +1144,21 @@ class TestTrustedScriptDirsAreAnchored:
         os.environ['CLAUDE_CWD'] = str(wt)
         assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
         assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'setup.py')) is False
+        (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+
+    def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
+        set_config()
+        repo = self._repo(tmp_path)
+        monkeypatch.setenv('SC_TEST_REPO', str(repo))
+        assert paths.is_in_trusted_script_dir('$SC_TEST_REPO/.tmp/x.py') is True
+
+    def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
+        repo = self._repo(tmp_path)
+        set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
+        assert paths.is_in_trusted_script_dir(str(repo / 'src' / 'evil.py')) is False
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'evil.py')) is False
 
     def test_home_claude_is_trusted(self, tmp_path):
         set_config()
