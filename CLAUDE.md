@@ -119,8 +119,8 @@ Some commands are approved based on their *arguments*, not just their name:
 - **`python`, `node`** (`scripts.py`) - approved only when the hook has checked the code that runs, or the call runs none.
   The call is read as bash reads it (`bash_words` in `shell.py`), so the trusted-folder check and the AI read the file that actually runs.
   The call prompts when it starts with a `NAME=value` word, or when another segment of the same command can change a variable or the folder (`sets_variables` in `shell.py`), since either could change which code loads, through `NODE_OPTIONS`, `PYTHONPATH`, or the folder a relative path resolves against.
-  Help, version, and `node --check` run no code; a script file goes through the trusted-folder, untracked, and AI checks; inline code that enforcement lets through goes to the AI check; `python -m pytest` with only the options in `_PYTEST_FLAGS` / `_PYTEST_VALUED` and only git-tracked test paths under the repo outside `.tmp/`, and `node --test` with no file arguments, run the repo's own tests; `python -m pip` gets the `pip` check.
-  Everything else prompts, including code piped in on stdin (see `classify_interpreter_call` in `scripts.py`).
+  Calls that run no code, a checked script file, AI-checked inline code, the tests under the current folder, and `python -m pip` (via the `pip` check) are approved; everything else prompts, including code piped in on stdin.
+  The full case list is `classify_interpreter_call` and `_check_segment` in `scripts.py`.
 - **`cp`, `mv`, `touch`, `ln`, `chmod`** - approved when the destination path is within
   the current git repo (CWD, git worktree, or `settings.json` allowed-edit paths),
   `~/.claude/plugins/`, a `trusted_destination_dirs` entry, or any `.tmp` directory
