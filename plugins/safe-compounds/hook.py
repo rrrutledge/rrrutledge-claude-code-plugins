@@ -48,8 +48,8 @@ from safe_compounds.writes import decide_write_edit  # noqa: E402
 POWERSHELL_TOOL_REASON = (
     'BLOCKED: PowerShell tool is disabled per global CLAUDE.md rule '
     '("Always use Bash tool, never PowerShell tool"). Re-issue this command using the Bash tool. '
-    'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. If PowerShell '
-    'is genuinely required, invoke it from Bash via `powershell -NoProfile -Command "..."`.'
+    'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. '
+    'Running pwsh or powershell from Bash is blocked the same way.'
 )
 
 

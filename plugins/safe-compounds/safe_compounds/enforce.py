@@ -162,6 +162,24 @@ def detect_powershell_herestring(command):
     return False
 
 
+POWERSHELL_IN_BASH_REASON = (
+    'BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
+    'PowerShell command does, while it has approval rules for bash commands. Rewrite this as bash '
+    'commands, or as a Python script in .tmp/ for anything Windows-specific. To read a User- or '
+    'Machine-scope environment variable, the one PowerShell form allowed is '
+    '`powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable(\'NAME\', \'User\')"`.'
+)
+
+
+def _is_powershell_name(word):
+    """True for every spelling of the PowerShell executables: Windows PowerShell
+    and PowerShell 7, any letter case, with or without .exe."""
+    name = word.lower()
+    if name.endswith('.exe'):
+        name = name[:-4]
+    return name in ('powershell', 'pwsh')
+
+
 def detect_powershell_cmdlet(command):
     for seg in split_segments(command):
         word = first_word(seg.strip())
@@ -779,11 +797,10 @@ def enforce_bash(command):
 
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word == 'powershell':
+        if _is_powershell_name(word):
             from .commands import is_powershell_safe
             if not is_powershell_safe(seg):
-                return ('BLOCKED: powershell command in Bash. Rewrite using bash commands or a Python '
-                        'script in .tmp/. See ~/.claude/CLAUDE.md for guidelines.')
+                return POWERSHELL_IN_BASH_REASON
         if word == 'cmd':
             tokens = shell_tokenize(seg.strip())
             if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
