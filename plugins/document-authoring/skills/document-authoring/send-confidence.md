@@ -31,11 +31,13 @@ Its kind is `reaction`, set by the stager rather than judged from text, and the 
 No judge runs, so the stage scores at once, and the model's auto-send verdict decides whether the reaction goes out or goes to Russell.
 His answer is the outcome, one of three: approving the emoji as proposed counts as sent as-is, choosing a different emoji counts as a full edit labelled `different-emoji` with both emoji recorded, and declining is a discard.
 A reaction the model sent on its own stays out of the fit until Russell undoes it, since he never ruled on it; the undo records a discard, which counts against it.
+Left in place, it counts as kept in the refit's back-test.
 
 ## The model and its weekly refit
 
 Each scored draft carries a `model` block, its score under the live coefficient file; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
-The coefficient file comes from the weekly refit, a plain-code job that fits the model on every resolved draft and ships a new version only when it does as well on the last four weeks' drafts as the live one:
+The coefficient file comes from the weekly refit, a plain-code job that fits the model on every resolved draft.
+It ships a new version only when that version does as well on the last four weeks' drafts as the live one and still passes every past draft the live one passes and Russell kept:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]
