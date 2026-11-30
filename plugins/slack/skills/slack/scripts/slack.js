@@ -289,12 +289,12 @@ async function mutedSet() {
   }
 }
 
-// Resolve <@U...> mentions in message text to readable @Name for previews.
+// Resolve <@U...> mentions in message text to readable @Name, keeping the message's line breaks.
 async function renderText(text) {
   let out = text || '';
   const ids = [...new Set([...out.matchAll(/<@([A-Z0-9]+)>/g)].map(m => m[1]))];
   for (const id of ids) out = out.replaceAll(`<@${id}>`, `@${await userName(id)}`);
-  return clean(out);
+  return out.trim();
 }
 
 // Bot/app posts (the GitHub app, CI, forms) usually carry an empty `text` and put the readable content
