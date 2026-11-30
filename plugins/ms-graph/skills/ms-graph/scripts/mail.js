@@ -412,7 +412,7 @@ const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|\botp\b/i;
 // first. Graph $search ranks by relevance and can't be ordered, so this uses $filter, which can; the
 // ordered property leads the filter, as Graph requires.
 async function recent(client) {
-  const minutes = parseInt(args.minutes, 10) || 15;
+  const minutes = Math.max(parseInt(args.minutes, 10) || 15, 1);
   const since = new Date(Date.now() - minutes * 60000).toISOString().replace(/\.\d+Z$/, 'Z');
   const sent = (await client.api('/me/mailFolders/sentitems').select('id').get()).id;
   const data = await client.api('/me/messages')
@@ -423,14 +423,15 @@ async function recent(client) {
     .get();
   const msgs = data.value || [];
   if (!msgs.length) { console.log(`Nothing arrived in the last ${minutes} minutes, in any folder.`); return; }
-  console.log(`${msgs.length} message(s) from the last ${minutes} minutes, any folder, newest first:`);
+  const capped = data['@odata.nextLink'] ? ' (the newest 50; more arrived)' : '';
+  console.log(`${msgs.length} message(s) from the last ${minutes} minutes${capped}, any folder, newest first:`);
   const folderIds = [...new Set(msgs.map(m => m.parentFolderId))];
   const folders = new Map(await Promise.all(folderIds.map(id => client.api(`/me/mailFolders/${id}`)
     .select('displayName').get().then(f => [id, f.displayName], () => [id, '?']))));
   for (const m of msgs) {
     const at = new Date(m.receivedDateTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
     const tag = CODE_WORDS.test(m.subject || '') ? '[CODE?] ' : '';
-    console.log(`\n--- ${at}  |  ${tag}${m.subject}  [${folders.get(m.parentFolderId)}]`);
+    console.log(`\n--- ${at}  |  ${tag}${m.subject || '(no subject)'}  [${folders.get(m.parentFolderId)}]`);
     console.log(`    from: ${addr(m.from)}`);
     console.log(`    id:   ${m.id}`);
   }

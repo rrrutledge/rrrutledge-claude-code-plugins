@@ -104,8 +104,8 @@ Under `scripts/` (run with `node`):
     angle brackets, e.g. `<abc@mail.gmail.com>`)
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]`
     (writes each attachment to `<dir>`, default cwd, under its sanitized original filename and prints one
-    `Saved <path>` line per file; `--name` keeps only filenames containing the substring; works in All Mail
-    like `--show`, and with `--account=<name>`)
+    `Saved <path>` line per file; `--name` keeps only filenames containing the substring; looked up like
+    `--show`, and works with `--account=<name>`)
   - Envelope-auth headers: `node gmail.js --auth=<message-id>` (JSON with the message's
     `Authentication-Results` and `Received-SPF` values - the SPF/DKIM/DMARC provenance Gmail stamped on
     arrival, which the `From:` line can't give; read by the drainer's security screen; also any
@@ -116,7 +116,7 @@ Under `scripts/` (run with `node`):
   - List drafts: `node gmail.js --list-drafts [--top=30]`
   - Draft reply (never sends): `node gmail.js --reply --message-id=<id> --body-file=reply.md`
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
-    `<id>` is looked up across **All Mail**, and `--reply` then resolves that message's thread and threads
+    `<id>` is looked up by Message-ID (see the identifier note below), and `--reply` then resolves that message's thread and threads
     off the **newest non-draft, non-emoji-reaction message in it**, printing which one it chose (subject,
     sender, send time in Central). A search shows only the messages that match it, so a
     correspondent-filtered `--search` hides later replies (including the user's own); the `<id>` for
@@ -240,8 +240,8 @@ If Google declines to return a refresh token, revoke prior access at
 
 - The load-bearing identifier for a **message** is the **Message-ID header** (`id` in `--json`): pass it
   to `--show`, `--auth`, `--save-attachments`, `--reply`, `--react`, and `--archive`. It's resolved to Gmail's internal id via an
-  `rfc822msgid:` search across All Mail, so it works whether the message is in the inbox, archived, or
-  sent.
+  `rfc822msgid:` search across every label, so it works whether the message is in the inbox, archived,
+  sent, or in Spam or Trash.
 - The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--react` / `--draft-new` print:
   pass it to `--send-draft` and `--delete-draft`.
 - Drafts (`--reply` / `--react` / `--draft-new`) land in **Drafts**. They go out only via `--send-draft` on Russ's
