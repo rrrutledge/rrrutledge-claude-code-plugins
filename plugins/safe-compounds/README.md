@@ -61,14 +61,15 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
-  Any other batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs.
+  A batch file (`.cmd`/`.bat`) outside the scratch case under Enforcement prompts, since `&` chains, `%`-expansion and `call` hide what it runs.
+  This holds in a `trusted_script_dirs` folder too.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
-  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) under `.tmp` or untracked in a
-  git repo (rewrite as a `.tmp/` Python script). Each returns a message pointing at the
-  validatable alternative.
+  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
+  (rewrite as a `.tmp/` Python script).
+  Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),

@@ -1090,43 +1090,18 @@ class TestBatchFiles:
               'if 1==1 del /s /q important', '@echo off')
 
     def test_scratch_batch_file_blocks_with_python_instruction(self):
-        for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd'):
+        for cmd in ('.tmp/x.cmd', '.tmp/run.bat args', '.TMP/RUN.CMD', 'git status && .tmp/x.cmd',
+                    '2>/dev/null .tmp/x.cmd', 'C:/Users/x/Dev/repo/.tmp/x.bat'):
             reason = enforce_bash(cmd) or ''
             assert 'batch file' in reason and '.tmp/<name>.py' in reason, cmd
 
-    def test_untracked_batch_file_in_repo_blocks(self, tmp_path, monkeypatch):
-        import subprocess
-        subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
-        (tmp_path / 'build.cmd').write_text('echo ok & format c: /q\n')
-        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
-        monkeypatch.chdir(tmp_path)
-        assert 'batch file' in (enforce_bash('./build.cmd') or '')
-
-    def test_tracked_or_path_batch_file_prompts(self, tmp_path, monkeypatch):
-        import subprocess
-        subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
-        (tmp_path / 'gradlew.bat').write_text('@echo off\n')
-        subprocess.run(['git', '-C', str(tmp_path), 'add', 'gradlew.bat'], check=True)
-        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
-        monkeypatch.chdir(tmp_path)
+    def test_other_batch_files_prompt(self):
         trusted = get_trusted()
-        for cmd in ('./gradlew.bat build', 'npm.cmd --version', 'C:/tools/x.bat'):
+        for cmd in ('./gradlew.bat build', './build.cmd', 'npm.cmd --version', 'C:/tools/x.bat',
+                    '.tmp/venv/Scripts/activate.bat', '.tmp/clone/gradlew.bat',
+                    'tools/.tmp/../build.bat'):
             assert enforce_bash(cmd) is None, cmd
             assert is_segment_trusted(cmd, trusted) is False, cmd
-
-    def test_ignored_or_tracked_under_tmp_batch_file_prompts(self, tmp_path, monkeypatch):
-        import subprocess
-        repo = tmp_path / '.tmp' / 'clone'
-        (repo / 'node_modules' / '.bin').mkdir(parents=True)
-        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
-        (repo / '.gitignore').write_text('node_modules/\n')
-        (repo / 'node_modules' / '.bin' / 'tsc.cmd').write_text('@echo off\n')
-        (repo / 'gradlew.bat').write_text('@echo off\n')
-        subprocess.run(['git', '-C', str(repo), 'add', 'gradlew.bat'], check=True)
-        monkeypatch.setenv('CLAUDE_CWD', str(repo))
-        monkeypatch.chdir(repo)
-        for cmd in ('./gradlew.bat build', './node_modules/.bin/tsc.cmd'):
-            assert enforce_bash(cmd) is None, cmd
 
     def test_batch_file_contents_never_approve(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
