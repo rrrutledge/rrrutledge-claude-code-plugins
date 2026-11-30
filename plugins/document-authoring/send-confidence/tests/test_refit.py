@@ -44,9 +44,9 @@ def _model(binary_terms, beta, intercept=0.0, *, value_terms=(), values=None, la
             "beta": beta, "clear_binary": list(clear), "support_rows": support_rows or []}
 
 
-def _seed(draft_id, ts, attrs, outcome, judge=sc.JUDGE_MODEL):
+def _seed(draft_id, ts, attrs, outcome, judge=sc.JUDGE_MODEL, sha256=None):
     sc._append_event({"event": "scored", "v": 6, "draft_id": draft_id, "ts": ts.isoformat(),
-                      "channel": "slack", "attributes": attrs, "judge_model": judge})
+                      "sha256": sha256 or draft_id, "channel": "slack", "attributes": attrs, "judge_model": judge})
     sc._append_event({"event": "outcome", "v": 2, "draft_id": draft_id,
                       "ts": (ts + datetime.timedelta(hours=1)).isoformat(), **outcome})
 
@@ -62,6 +62,11 @@ EDITED = {"disposition": "edited", "edit_distance": 0.3}
     ({"disposition": "edited", "edit_distance": 0.04}, 1),
     ({"disposition": "edited", "edit_distance": 0.2}, 0),
     ({"disposition": "edited", "edit_distance": None}, None),
+    ({"disposition": "edited", "edit_distance": 0.4, "material": False}, 1),
+    ({"disposition": "edited", "edit_distance": 0.02, "material": True}, 0),
+    ({"disposition": "sent-as-is", "edit_distance": 0.005, "material": True}, 0),
+    ({"disposition": "sent-as-is", "edit_distance": 0.0, "material": True}, 1),
+    ({"disposition": "edited", "edit_distance": None, "material": False}, None),
     ({"disposition": "discarded", "reason": "the tone was off"}, 0),
     ({"disposition": "discarded", "reason": "Russell replied by phone instead"}, None),
     ({"disposition": "discarded", "reason": None, "moot": True}, None),
@@ -84,6 +89,8 @@ def test_target(outcome, expected):
     ({"disposition": "sent-as-is", "edit_distance": 0.0}, "as-is"),
     ({"disposition": "edited", "edit_distance": 0.04}, "near"),
     ({"disposition": "edited", "edit_distance": 0.3}, "edited"),
+    ({"disposition": "edited", "edit_distance": 0.3, "material": False}, "near"),
+    ({"disposition": "edited", "edit_distance": 0.03, "material": True}, "edited"),
     ({"disposition": "edited", "edit_distance": None}, "unmeasured"),
     ({"disposition": "discarded", "reason": "the tone was off"}, "discard-wording"),
     ({"disposition": "discarded", "reason": None, "source": "sweep"}, "discard-route"),
@@ -186,7 +193,7 @@ def test_gather_skips_v1_routing_discards_and_unattributed_supersessions():
     _seed("d-super-fb", ts, _attrs(), {"disposition": "superseded", "feedback": True})
     sc._append_event({"event": "scored", "v": 1, "draft_id": "d-v1", "ts": ts.isoformat(), "features": {}})
     sc._append_event({"event": "outcome", "draft_id": "d-v1", "ts": ts.isoformat(), **SENT})
-    assert [r["draft_id"] for r in refit.gather()] == ["d-ok", "d-super-fb"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-ok", "d-super-fb"]
 
 
 def test_gather_keeps_only_the_current_judges_drafts():
@@ -196,7 +203,7 @@ def test_gather_keeps_only_the_current_judges_drafts():
     sc._append_event({"event": "scored", "v": 5, "draft_id": "d-unnamed", "ts": ts.isoformat(), "attributes": _attrs()})
     sc._append_event({"event": "outcome", "draft_id": "d-unnamed", "ts": ts.isoformat(), **SENT})
     expected = ["d-now", "d-unnamed"] if sc.JUDGE_MODEL == sc.LEGACY_JUDGE_MODEL else ["d-now"]
-    assert [r["draft_id"] for r in refit.gather()] == expected
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == expected
 
 
 def test_pooled_noise_needs_enough_drafts():
@@ -273,7 +280,7 @@ def test_gather_keeps_one_row_per_draft_body():
                           "ts": (ts + datetime.timedelta(hours=offset)).isoformat(), "attributes": _attrs(),
                           "judge_model": sc.JUDGE_MODEL})
         sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": ts.isoformat(), **SENT})
-    assert [r["draft_id"] for r in refit.gather()] == ["d-first"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-first"]
 
 
 def test_run_ships_a_fit_within_tolerance_and_writes_the_model():
@@ -418,6 +425,128 @@ def test_run_fits_a_corpus_holding_reactions():
     record = refit.run(now=NOW, fit_fn=stub, dry_run=True)
     assert record["n"] == 42 and "skipped" not in record and record["candidate_loss"] is not None
     assert stub.calls and all(n in (record["n_train"], 42) for n, _ in stub.calls)
+
+
+# --- the back-test ---
+
+AUTO_SENT = {"disposition": "auto-sent"}
+UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent reaction", "moot": False}
+
+
+def _passing_model(**overrides):
+    """A model that passes every Slack draft: a sure intercept, and 25 drafts behind its one clear term."""
+    return {**_model([["slack"]], [[0.0]], intercept=6.0, clear=[0], support_rows=[[0]] * 25),
+            "effects": [], "divergences": 0, **overrides}
+
+
+def test_backtest_covers_reactions_from_any_judge_and_the_current_judges_written_drafts():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-auto", ts, _reaction_attrs(), AUTO_SENT)
+    _seed("r-old-judge", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
+    _seed("r-undone", ts, _reaction_attrs(), AUTO_SENT)
+    sc._append_event({"event": "outcome", "draft_id": "r-undone",
+                      "ts": (ts + datetime.timedelta(days=1)).isoformat(), **UNDONE})
+    _seed("w-now", ts, _attrs(), EDITED)
+    _seed("w-old-judge", ts, _attrs(), SENT, judge="claude-older-judge")
+    _seed("w-route", ts, _attrs(), {"disposition": "discarded", "reason": "answered by phone"})
+    drafts = sc.fold_drafts()
+    rows = {r["draft_id"]: r["y"] for r in refit.backtest_rows(drafts)}
+    assert rows == {"r-auto": None, "r-old-judge": 1, "r-undone": 0, "w-now": 0}
+    assert "r-auto" not in [r["draft_id"] for r in refit.gather(drafts)]
+
+
+def test_backtest_takes_the_ruled_on_row_of_a_body():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-first", ts, _reaction_attrs(), AUTO_SENT, sha256="same")
+    _seed("r-second", ts + datetime.timedelta(days=1), _reaction_attrs(), UNDONE, sha256="same")
+    assert [r["draft_id"] for r in refit.backtest_rows(sc.fold_drafts())] == ["r-second"]
+
+
+def test_only_kept_drafts_the_live_model_passes_are_protected():
+    rows = [{"draft_id": draft_id, "attrs": attrs, "y": y, "sha256": draft_id}
+            for draft_id, attrs, y in (("sent", _attrs(), 1), ("auto", _reaction_attrs(), None),
+                                       ("miss", _attrs(), 0),
+                                       ("unpassed", _attrs(channel="email", word_count=300), 1))]
+    candidate = _passing_model(intercept=[0.0])
+    result = refit.backtest(_passing_model(), candidate, rows)
+    assert result["n"] == 4 and result["protected"] == 2
+    assert [d["draft_id"] for d in result["lost"]] == ["sent", "auto"]
+    assert result["lost"][1]["kind"] == "reaction"
+    assert result["lost"][0]["old"]["floor"] > 0.9 and result["lost"][0]["new"] == {"floor": 0.5, "support": 25}
+    assert refit.backtest(None, candidate, rows) == {"n": 4, "protected": 0, "lost": []}
+
+
+def test_pass_counts_split_by_kind_and_cluster():
+    cluster = ["slack", "short", "few_claims"]
+    model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]])
+    rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
+            {"attrs": _reaction_attrs(), "y": None, "sha256": "c"}]
+    counts = refit.pass_counts(model, rows)
+    assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
+    assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
+    assert counts["kinds"]["decline"] == {"passed": 0, "kept": 0}
+    assert counts["clusters"] == {"slack & short & few_claims": {"passed": 1, "kept": 1}}
+
+
+def test_run_holds_back_a_fit_that_loses_a_protected_draft():
+    _seed_history()
+    cluster = ["slack", "short", "few_claims"]
+    _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
+    live = _passing_model(version=3)
+    _write(sc.model_path(), live)
+    record = refit.run(now=NOW, fit_fn=StubFit(0.25, {"lo": 0.2, "hi": 1.5, "clear": True}))
+    assert record["shipped"] is False and "version" not in record
+    assert record["held_back"] == "the back-test lost 8 of 8 protected drafts"
+    assert len(record["backtest"]["lost"]) == 8
+    assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
+    with open(sc.model_path(), encoding="utf-8") as fh:
+        assert json.load(fh) == live
+    assert _clusters()["proposed"][0] == cluster
+
+
+def test_run_ships_a_fit_that_passes_every_protected_draft():
+    _seed_history()
+    _write(sc.model_path(), _passing_model(version=3))
+    _write(os.path.join(refit.model_dir(), "model-v4.json"), {})
+
+    def fit_fn(rows, terms, noise, sampler=None):
+        # The held-out fit predicts near the base rate; the fit on all 30 drafts passes every one.
+        return _passing_model() if len(rows) == 30 else StubFit(0.25)(rows, terms, noise)
+
+    record = refit.run(now=NOW, fit_fn=fit_fn)
+    assert record["shipped"] is True and record["version"] == 5 and "held_back" not in record
+    assert record["backtest"] == {"n": 30, "protected": 8, "lost": []}
+    assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
+    assert os.path.isfile(os.path.join(refit.model_dir(), "model-v5.json"))
+
+
+def test_run_fails_on_an_unreadable_live_model_without_replacing_it():
+    _seed_history()
+    os.makedirs(refit.model_dir(), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        fh.write("{half a model")
+    with pytest.raises(ValueError):
+        refit.run(now=NOW, fit_fn=StubFit(0.25))
+    with open(sc.model_path(), encoding="utf-8") as fh:
+        assert fh.read() == "{half a model"
+
+
+def test_next_version_is_one_above_the_highest_on_disk():
+    assert refit.next_version(None) == 1
+    for name in ("model-v2.json", "model-v4.json", "model-v4-shipped-2026-11-25.json"):
+        _write(os.path.join(refit.model_dir(), name), {})
+    assert refit.next_version({"version": 3}) == 5
+
+
+def test_the_cli_prints_why_a_fit_was_held_back(monkeypatch, capsys):
+    _seed_history()
+    _write(sc.model_path(), _passing_model(version=3))
+    monkeypatch.setattr(refit, "fit", StubFit(0.25))
+    monkeypatch.setattr(sys, "argv", ["refit.py", "--dry-run"])
+    assert refit.main() == 0
+    out = capsys.readouterr().out
+    assert "held back: the back-test lost 8 of 8 protected drafts" in out
+    assert "lost d-00 (thanks-ack): floor" in out
 
 
 def test_run_skips_the_gate_without_both_outcomes_in_training():
