@@ -501,10 +501,12 @@ Sometimes the browser hits a blocker that only a human can resolve. These all fa
 When a site's MFA step sends a one-time code to a mailbox you can read (see **Readable mailboxes** below), this is **not** a user-intervention case - complete it yourself:
 
 1. Note the destination the page names ("We just sent a code to `user@example.com`") and the field waiting for it.
-2. Search that mailbox for the just-sent code - sender/subject naming the site or "verification"/"authorization code"/"one-time passcode" is usually enough; sort by most recent, since the same sender may have older codes from prior attempts.
-   Codes expire in minutes, so search right after the site sends it.
+2. List everything that reached that mailbox since the site sent the code, across every folder, newest first, and read the newest message whose subject reads like a code.
+   Look it up by arrival time: mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it under its own name and domain, so the inbox and a search on the site's name both miss it.
+   The mailbox's skill names the command for this lookup.
+   Codes expire in minutes, so look right after the site sends it.
 3. Enter the code and submit immediately, the same way you'd fill any other field.
-4. If the mailbox search comes up empty after a reasonable wait, or the code is rejected, retry the search once (delivery lag), then escalate per **User Intervention**.
+4. If the arrivals list shows no code after a reasonable wait, or the code is rejected, list arrivals once more (delivery lag), then escalate per **User Intervention**.
 
 A sign-in with several steps (emailed code, then password) is cleared one step at a time.
 Finish every step you can, then escalate only the step that is truly the user's, naming it precisely (for example, the password prompt after the emailed code).
@@ -513,7 +515,7 @@ Finish every step you can, then escalate only the step that is truly the user's,
 
 A mailbox is readable when a skill or tool available in this session can search and show its messages (a mail-reading skill, an email MCP connector, an IMAP/Graph/Gmail API client).
 The user's own instructions (their global or project `CLAUDE.md`, or the project's context files) name which mailboxes exist and how to read each; check them before deciding a code is unreachable.
-Search the destination mailbox the page names and read the newest matching message.
+List the destination mailbox the page names by arrival time, per step 2 of **Email-delivered MFA codes**.
 
 A code sent anywhere else (SMS, an authenticator app, a phone call, a mailbox with no way to read it from this session) is the unreachable case and escalates.
 

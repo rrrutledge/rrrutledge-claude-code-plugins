@@ -99,6 +99,7 @@ Under `scripts/` (run with `node`):
     Gmail's own search syntax - matches headers + body; `--folder` defaults to `all` (All Mail, covering
     both inbox and sent); results newest-first. Use this to check whether a reply was sent to a contact
     before concluding a thread is unresponded.)
+    An emailed sign-in code is found with `--search="newer_than:1h"`, which lists the last hour's arrivals in All Mail, archived ones included, whoever sent them.
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
     angle brackets, e.g. `<abc@mail.gmail.com>`)
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]`
