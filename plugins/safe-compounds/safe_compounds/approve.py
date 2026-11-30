@@ -55,8 +55,8 @@ def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
     keyword introduces, or False when the keyword isn't the segment's leading
-    word. The keyword itself is never judged as a command name, so it can't
-    be learned. None when `word` is not a keyword."""
+    word. The keyword itself is never judged as a command name. None when
+    `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -94,7 +94,7 @@ def is_segment_trusted(seg, trusted):
         # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
-    # Ahead of every name-trust path below, so a learned or configured name is
+    # Ahead of every name-trust path below, so a configured name is
     # judged by the tool's subcommand rules, behind a shell keyword too.
     if word in SHELL_BODY_KEYWORDS:
         body = seg[len(word):].strip()

@@ -10,8 +10,7 @@ Overwriting where cp may write is allowed, as it is for cp. A trusted
 destination dir (~/Downloads plus `trusted_destination_dirs`) is the
 exception: it takes only `unzip -n` (never overwrite), because the command
 doesn't show which files an archive would replace. These checkers outrank a
-learned or configured `unzip`, `tar`, or `zip` entry, so tools/sync_learned.py
-never promotes those names.
+configured `unzip`, `tar`, or `zip` entry.
 """
 import os
 
