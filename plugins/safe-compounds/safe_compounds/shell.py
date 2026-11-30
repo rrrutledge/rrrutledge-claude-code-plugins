@@ -29,6 +29,7 @@ class ShellTokenizer:
         self.pos = 0
         self.in_single = False
         self.in_double = False
+        self.in_ansi = False  # the open single quote is `$'`, which takes escapes
 
     def peek(self, offset=0):
         idx = self.pos + offset
@@ -41,9 +42,10 @@ class ShellTokenizer:
         return self.pos >= len(self.text)
 
     def consume_escape(self):
-        """If positioned on a backslash escape (outside single quotes), consume
-        and return the two-char sequence; otherwise return None."""
-        if not self.in_single and self.peek() == '\\' and self.peek(1):
+        """If positioned on a backslash escape (outside single quotes, or inside
+        `$'...'`), consume and return the two-char sequence; otherwise return
+        None."""
+        if (not self.in_single or self.in_ansi) and self.peek() == '\\' and self.peek(1):
             escaped = self.text[self.pos:self.pos + 2]
             self.advance(2)
             return escaped
@@ -55,6 +57,7 @@ class ShellTokenizer:
         ch = self.peek()
         if ch == "'" and not self.in_double:
             self.in_single = not self.in_single
+            self.in_ansi = self.in_single and self._follows_ansi_dollar()
             return True
         if ch == '"' and not self.in_single:
             self.in_double = not self.in_double
@@ -63,6 +66,15 @@ class ShellTokenizer:
 
     def in_quotes(self):
         return self.in_single or self.in_double
+
+    def _follows_ansi_dollar(self):
+        """True if an unescaped `$` that isn't half of `$$` precedes `pos`."""
+        before = self.text[:self.pos]
+        head = before.rstrip('$')
+        dollars = len(before) - len(head)
+        if (len(head) - len(head.rstrip('\\'))) % 2:
+            dollars -= 1  # the first `$` is escaped
+        return dollars % 2 == 1
 
 
 def shell_tokenize(text):
@@ -142,17 +154,20 @@ def _is_plain_data_argument(before, opener, inner):
 
 
 def rewrite_for_judging(cmd):
-    """Return `cmd` with comments removed and each `&` control operator, which
-    backgrounds the command before it, written as `;`. Quoted, escaped, and
-    `${...}` text is kept as it is, and so are the other operators spelled with
-    `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`, `<&0`, `&>file`).
+    """Return `(text, unsure)`, where `text` is `cmd` with comments removed and
+    each `&` control operator, which backgrounds the command before it, written
+    as `;`. Quoted and escaped text is kept as it is, and so are the other
+    operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`,
+    `<&0`, `&>file`).
 
-    The comment rule is approximate, so the hook judges this reading alongside
-    the command as written."""
+    `unsure` is True when this scan can't tell how bash reads a character, which
+    then stays as written: a `#` right after a parenthesis, pipe, or redirect,
+    and any later `#` or `&` once `[[`, `((`, `${`, or a backtick has appeared."""
     rewritten = list(cmd)
+    unsure = False
+    nested = False  # past a `[[`, `((`, `${`, or backtick
     tok = ShellTokenizer(cmd)
     prev = ' '
-    open_expansions = 0  # depth of `${...}`
     while not tok.at_end():
         escaped = tok.consume_escape()
         if escaped:
@@ -160,23 +175,27 @@ def rewrite_for_judging(cmd):
             if escaped != '\\\n':
                 prev = escaped
             continue
-        if not tok.update_quote_state() and not tok.in_quotes():
-            if tok.peek() == '{' and prev == '$':
-                open_expansions += 1
-            elif tok.peek() == '}' and open_expansions:
-                open_expansions -= 1
-            elif not open_expansions:
-                if tok.peek() == '#' and prev in (' ', '\t', '\n', ';', '&', '|', '('):
+        ch = tok.peek()
+        if not tok.update_quote_state() and not tok.in_single:
+            pair = cmd[tok.pos:tok.pos + 2]
+            if ch == '`' or pair == '${' or (not tok.in_double and pair in ('[[', '((')):
+                nested = True
+            if not tok.in_double:
+                comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
+                background = (ch == '&' and tok.peek(1) not in ('&', '>')
+                              and prev not in ('<', '>', '|', ';', '&'))
+                if (comment or background) and nested or comment and prev in ('(', ')', '|', '<', '>'):
+                    unsure = True
+                elif comment:
                     while not tok.at_end() and tok.peek() != '\n':
                         rewritten[tok.pos] = ''
                         tok.advance()
                     continue
-                if tok.peek() == '&' and tok.peek(1) not in ('&', '>') and prev not in ('<', '>', '|', ';', '&'):
+                elif background:
                     rewritten[tok.pos] = ';'
-        # `$$` is the process id, so a `{` after it opens no expansion.
-        prev = '$$' if prev == tok.peek() == '$' else tok.peek()
+        prev = ch
         tok.advance()
-    return ''.join(rewritten)
+    return ''.join(rewritten), unsure
 
 
 def split_segments(cmd, process_substitution=False):

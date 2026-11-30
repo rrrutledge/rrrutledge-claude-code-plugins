@@ -74,18 +74,20 @@ def handle_bash(command):
 
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
-    # Both readings must pass, so the rewritten one can only add scrutiny.
-    readings = dict.fromkeys((command, rewrite_for_judging(command)))
-    for reading in readings:
-        reason = enforce_bash(reading)
-        if reason:
-            log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
-            deny(reason)
+    judged, unsure = rewrite_for_judging(command)
+    reason = enforce_bash(judged)
+    if reason:
+        log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
+        deny(reason)
+    if unsure:
+        log_debug("DECISION: Defer (unsure how bash reads a `#` or `&`)")
+        defer()
 
-    segments = dict.fromkeys(
-        s for reading in readings for s in split_segments(reading, process_substitution=True))
+    segments = split_segments(judged, process_substitution=True)
     non_empty = [s for s in segments if s.strip()]
     if not non_empty:
+        if command.lstrip().startswith('#'):
+            allow()  # nothing but comments runs nothing
         defer()
 
     trusted = get_trusted()

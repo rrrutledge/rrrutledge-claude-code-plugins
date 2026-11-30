@@ -139,14 +139,12 @@ class TestRewriteForJudging:
         ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
         ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
         ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
-        ("echo ${x:- #} & shutdown /s", "echo ${x:- #} ; shutdown /s"),
         ("echo $$ & shutdown /s", "echo $$ ; shutdown /s"),
-        ("echo $${ & shutdown /s", "echo $${ ; shutdown /s"),
         ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
         ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
     ])
     def test_background_ampersands_and_comments(self, cmd, rewritten):
-        assert rewrite_for_judging(cmd) == rewritten
+        assert rewrite_for_judging(cmd) == (rewritten, False)
 
     @pytest.mark.parametrize("cmd", [
         "ls missing 2>&1",
@@ -156,10 +154,38 @@ class TestRewriteForJudging:
         'curl "https://example.com/?a=1&b=2"',
         "grep 'a & b' file.txt",
         "grep a\\&b file.txt",
-        "git push origin ${x:-&ls} --force",
+        "git commit -m \"fix #12\"",
+        "echo a#b $# \\# '# x'",
+        "echo $'\\' #' && ls",
+        "echo ${HOME} && ls",
     ])
-    def test_other_ampersands_are_kept(self, cmd):
-        assert rewrite_for_judging(cmd) == cmd
+    def test_other_ampersands_and_hashes_are_kept(self, cmd):
+        assert rewrite_for_judging(cmd) == (cmd, False)
+
+    @pytest.mark.parametrize("cmd", [
+        "(ls -a)# it's\nshutdown /s",
+        "cat <(ls)# & shutdown /s",
+        "ls |# x\nwc",
+        "[[ a =~ (#) ]] || shutdown /s",
+        "[[ a =~ x|y ]] # note",
+        "(( 1 & 2 ))",
+        "git push origin ${x:-&ls} --force",
+        "echo ${x:- #} ; shutdown /s",
+        "echo \"${x:-\" #\"}\" ; shutdown /s",
+        "echo \"`echo \" #\"`\" ; shutdown /s",
+    ])
+    def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
+        assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestAnsiQuoting:
+    @pytest.mark.parametrize("cmd, segments", [
+        ("echo $'\\'' ; ls", ["echo $'\\'' ", " ls"]),
+        ("echo $$'\\' ; ls", ["echo $$'\\' ", " ls"]),
+        ("echo \\$'\\' ; ls", ["echo \\$'\\' ", " ls"]),
+    ])
+    def test_escaped_quote_closes_only_where_bash_closes_it(self, cmd, segments):
+        assert split_segments(cmd) == segments
 
 
 class TestFirstWord:

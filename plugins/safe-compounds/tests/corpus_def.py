@@ -28,6 +28,10 @@ CASES = [
     {"id": "background_then_untrusted", "tool": "Bash", "command": "ls & shutdown /s", "expect": "PROMPT"},
     {"id": "comment_quote_then_untrusted", "tool": "Bash", "command": "ls # it's fine\nshutdown /s", "expect": "PROMPT"},
     {"id": "background_comment_quote_then_force_push", "tool": "Bash", "command": "git push & # it's\ngit push --force", "expect": "BLOCK"},
+    {"id": "comment_only", "tool": "Bash", "command": "# nothing to run", "expect": "ALLOW"},
+    {"id": "comment_after_paren_then_untrusted", "tool": "Bash", "command": "(ls -a)# it's\nshutdown /s", "expect": "PROMPT"},
+    {"id": "ansi_quote_then_untrusted", "tool": "Bash", "command": "echo $'\\'' & shutdown /s", "expect": "PROMPT"},
+    {"id": "hash_in_test_pattern_then_untrusted", "tool": "Bash", "command": "[[ a =~ (#) ]] || shutdown /s", "expect": "PROMPT"},
 
     # --- git allowlist (deny-by-default) ------------------------------------
     {"id": "git_status", "tool": "Bash", "command": "git status", "expect": "ALLOW"},

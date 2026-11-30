@@ -58,8 +58,8 @@ enumerate everything dangerous.
 
 ### Decision pipeline (`hook.py`)
 
-For every Bash call, steps 1-3 run on two readings of the command: as written, and as `rewrite_for_judging` returns it (comments removed, each backgrounding `&` written as `;`).
-A block or an untrusted segment in either reading decides the call, so the second reading only adds scrutiny.
+For every Bash call, the steps judge the text `rewrite_for_judging` returns: the command with comments removed and each backgrounding `&` written as `;`.
+It also reports whether it is unsure how bash reads a `#` or `&`, and an unsure command that step 1 leaves unblocked → **PROMPT**.
 
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
    3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
