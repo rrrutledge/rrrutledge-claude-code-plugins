@@ -6,15 +6,20 @@ affirmatively judges it safe. A script we cannot affirmatively clear falls
 through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
-(Inline `python -c` / `node -e` never reach here; enforcement blocks them and
-asks for a .tmp/ file instead, which can be read and checked.)
+A python or node call is approved only when the hook has checked the code it
+runs, or the call runs none (help, version, a syntax check). Code it can't read,
+such as code piped in on stdin, prompts.
+
+(Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
+which can be read and checked; other inline forms such as `node -p` are judged.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
 against a different question, since that script has no filesystem/network
 access of its own - see its docstring.
 """
-import re
+import os
+import shlex
 
 from . import ai, config
 from .log import log_debug
@@ -22,7 +27,7 @@ from .paths import (
     is_in_trusted_script_dir, is_script_missing, is_untracked_in_git_repo, local_script_path,
     read_script_file,
 )
-from .shell import ASSIGNMENT_ONLY, has_unquoted_windows_drive_path, shell_tokenize
+from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path
 from .trust import get_trusted
 
 # When a script is judged DANGEROUS, the orchestrator turns the silent prompt
@@ -85,42 +90,108 @@ def _record_mangled_path_block(filename, seg):
     )
 
 
-def extract_script_content(segment, flag):
-    """Extract the quoted script body following an -e/-c flag, or None."""
-    segment = segment.strip()
-    for pattern in (rf'{flag}\s*"([^"]*(?:\\.[^"]*)*)"', rf"{flag}\s*'([^']*(?:\\.[^']*)*)'"):
-        match = re.search(pattern, segment)
-        if match:
-            return match.group(1)
-    return None
+# What each interpreter's options do, so a call is read the way the interpreter
+# reads it. An option missing from these tables makes the call unknown, which
+# prompts: the hook can't tell whether it takes a value or loads code.
+_INTERPRETER_OPTIONS = {
+    'python': {
+        'no_code': {'--version', '-V', '-VV', '--help', '-h', '-?', '--help-all'},
+        'inline': {'-c'},
+        'module': {'-m'},
+        'flag': {'-u', '-B', '-E', '-s', '-S', '-I', '-O', '-OO', '-q', '-b', '-bb', '-d', '-P', '-R', '-i'},
+        'valued': {'-W', '-X'},
+    },
+    'node': {
+        'no_code': {'--version', '-v', '--help', '-h', '--v8-options'},
+        'inline': {'-e', '--eval', '-p', '--print'},
+        'module': set(),
+        'flag': {
+            '--check', '-c', '--test', '--watch', '--no-warnings', '--no-deprecation',
+            '--enable-source-maps', '--trace-warnings', '--trace-deprecation', '--trace-uncaught',
+            '--throw-deprecation', '--pending-deprecation', '--expose-gc', '--preserve-symlinks',
+            '--experimental-vm-modules', '--experimental-strip-types', '--experimental-transform-types',
+            '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
+        },
+        'valued': {
+            '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
+            '--input-type', '--title', '--max-old-space-size', '--stack-size',
+        },
+    },
+}
+
+# Modules `python -m` may run unread. pytest runs the repo's own tests, the same
+# trust a test script gets; pip goes to the check plain `pip` gets.
+_TRUSTED_PYTHON_MODULES = {'pytest'}
+
+
+def classify_interpreter_call(segment, command):
+    """Read a python or node call the way bash and the interpreter do.
+
+    Returns (kind, value):
+      ('no-code', None)       help, version, or a syntax check: nothing runs.
+      ('inline', code)        code given on the command line.
+      ('file', path)          the script that runs, as bash passes it.
+      ('module', (name, args)) `python -m name args...`.
+      ('test-runner', None)   `node --test` with no files: the repo's own tests.
+      ('installed-tool', path) a dependency's command under node_modules/.bin.
+      ('unknown', None)       code runs that the hook can't name or read, such as
+                              code piped in on stdin, an unrecognized option, or a
+                              command bash may read differently.
+    """
+    language = 'node' if command == 'node' else 'python'
+    options = _INTERPRETER_OPTIONS[language]
+    words = bash_words(segment)
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != command:
+        return 'unknown', None
+    syntax_only = False
+    test_runner = False
+    rest = words[1:]
+    i = 0
+    while i < len(rest):
+        word = rest[i]
+        name, has_value, value = word.partition('=')
+        if word in options['no_code']:
+            return 'no-code', None
+        if word == '--' and language == 'node':
+            i += 1
+            break
+        if word in ('-', '--') or not word.startswith('-'):
+            break
+        if name in options['inline'] or name in options['module']:
+            code = value if has_value else (rest[i + 1] if i + 1 < len(rest) else None)
+            if code is None:
+                return 'unknown', None
+            if name in options['inline']:
+                return 'inline', code
+            return 'module', (code, rest[i + 2:] if not has_value else rest[i + 1:])
+        if word in options['flag']:
+            syntax_only = syntax_only or word in ('--check', '-c')
+            test_runner = test_runner or word == '--test'
+            i += 1
+            continue
+        if name in options['valued']:
+            i += 1 if has_value else 2
+            continue
+        return 'unknown', None
+    positional = rest[i:] if i < len(rest) else []
+    if not positional:
+        if test_runner:
+            return 'test-runner', None
+        return 'unknown', None
+    script = positional[0]
+    if script == '-' or (test_runner and len(positional) > 1):
+        return 'unknown', None
+    if syntax_only:
+        return 'no-code', None
+    if '/node_modules/.bin/' in '/' + script.replace('\\', '/'):
+        return 'installed-tool', script
+    return 'file', script
 
 
 def extract_script_filename(segment, command):
-    """Return the script file passed to node/python, or None for inline (-e/-c)
-    scripts or module (-m) invocations."""
-    tokens = shell_tokenize(segment)
-    if not tokens or tokens[0].replace('.exe', '') != command:
-        return None
-    if '-m' in tokens:
-        return None
-    skip_next = False
-    for token in tokens[1:]:
-        if skip_next:
-            skip_next = False
-            continue
-        if token.startswith('-'):
-            if token in ('-e', '-c'):
-                return None
-            if token in ('-r', '--require', '--loader', '--import'):
-                skip_next = True
-            continue
-        if ('node_modules/.bin/' in token.replace('\\', '/') or
-                'node_modules\\.bin\\' in token):
-            continue
-        if (token.endswith('.js') or token.endswith('.py') or token.endswith('.mjs')
-                or token.endswith('.ts') or '/' in token or '\\' in token):
-            return token
-    return None
+    """Return the script file a node/python call runs, as bash passes it, or None."""
+    kind, value = classify_interpreter_call(segment, command)
+    return value if kind == 'file' else None
 
 
 def _trusted_domains_phrase():
@@ -229,64 +300,61 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-def _check_segment(seg, command, language, inline_flag):
+def _check_python_module(name, args):
+    if name in _TRUSTED_PYTHON_MODULES:
+        return True
+    if name == 'pip':
+        from . import commands
+        return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
+    log_debug(f"python -m {name}: module code is not checked, prompting")
+    return False
+
+
+def _check_segment(seg, command, language):
+    """Approve a python or node call only when the hook has checked the code it
+    runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
-    script = extract_script_content(seg, inline_flag)
-    if script:
-        verdict, reason = ask_ai_about_script(script, language)
+    kind, value = classify_interpreter_call(seg, command)
+    if kind in ('no-code', 'test-runner', 'installed-tool'):
+        return True
+    if kind == 'module':
+        return _check_python_module(*value)
+    if kind == 'inline':
+        verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:
             _record_block(None, language, reason)
         return verdict is True
-    filename = extract_script_filename(seg, command)
-    if filename:
-        content = read_script_file(filename)
-        if content is None and has_unquoted_windows_drive_path(seg):
-            # The mangled name resolves against the cwd, so it must be rejected
-            # before the trusted-dir check: a cwd under .claude/ would otherwise
-            # make the nonexistent path look trusted.
-            _record_mangled_path_block(filename, seg)
-            return False
-        if is_in_trusted_script_dir(filename):
-            log_debug(f"Script in trusted directory, allowing: {filename}")
-            return True
-        if content is None:
-            if is_script_missing(filename):
-                _record_missing_script(filename, language)
-            return False
-        if is_untracked_in_git_repo(filename):
-            _record_untracked_script_block(filename)
-            return False
-        verdict, reason = ask_ai_about_script(content, language, command_line=seg)
-        if verdict is False:
-            _record_block(filename, language, reason)
-        return verdict is True
-    # No script to analyze (e.g. `python --version`): nothing unsafe to run.
-    return True
+    if kind == 'file':
+        return _check_script_file(value, seg, language)
+    log_debug(f"{language} call runs code the hook can't read, prompting")
+    return False
 
 
 def check_node_segment(seg):
-    if '--check' in shell_tokenize(seg):
-        return True  # syntax-only check, never executes code
-    return _check_segment(seg, 'node', 'javascript', '-e')
+    return _check_segment(seg, 'node', 'javascript')
 
 
 def check_python_segment(seg, command):
-    return _check_segment(seg, command, 'python', '-c')
+    return _check_segment(seg, command, 'python')
 
 
 def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
-    tokens = shell_tokenize(seg)
-    if not tokens:
-        return True
-    filename = tokens[0]
-    log_debug(f"Direct {language} script execution: {filename}")
+    words = bash_words(seg)
+    if not words:
+        return False
+    log_debug(f"Direct {language} script execution: {words[0]}")
+    return _check_script_file(words[0], seg, language)
+
+
+def _check_script_file(filename, seg, language):
+    """Judge a script file that is about to run, named as bash passes it."""
     content = read_script_file(filename)
     if content is None and has_unquoted_windows_drive_path(seg):
         _record_mangled_path_block(filename, seg)
         return False
     if is_in_trusted_script_dir(filename):
-        log_debug(f"Direct script in trusted directory, allowing: {filename}")
+        log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
     if content is None:
         if is_script_missing(filename):

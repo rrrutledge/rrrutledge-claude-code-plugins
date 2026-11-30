@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+from .shell import bash_words, first_word
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -77,9 +77,8 @@ def is_segment_trusted(seg, trusted):
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
     if word.lower().endswith('.cmd'):
-        tokens = shell_tokenize(seg)
-        filepath = tokens[0] if tokens else seg.strip()
-        return commands.is_cmd_file_safe(filepath, trusted)
+        words = bash_words(seg)
+        return bool(words) and commands.is_cmd_file_safe(words[0], trusted)
 
     if check_shell_keyword(word, seg, trusted):
         return True

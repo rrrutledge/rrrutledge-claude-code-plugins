@@ -32,6 +32,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
+from safe_compounds.shell import bash_words  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -1282,27 +1283,114 @@ class TestMissingScriptBlocks(object):
     def test_tilde_inside_a_variable_stays_literal(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '~/tools')
-        resolved = paths.local_script_path('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
-        assert resolved == os.path.join(str(tmp_path), '~/tools/tool.py')
+        [word] = bash_words('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
+        resolved = paths.local_script_path(word)
+        assert resolved == os.path.normpath(os.path.join(str(tmp_path), '~/tools/tool.py'))
 
     def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
-        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
         monkeypatch.setattr(paths.os, 'name', 'posix')
-        assert paths._expand_script_arg('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == '/u/jsmith/tool.py'
+        resolved = paths.local_script_path('/u/jsmith/tool.py').replace('\\', '/')
+        assert resolved.endswith('/u/jsmith/tool.py') and 'U:' not in resolved
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
     def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
         (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
         drive, rest = tmp_path.as_posix().split(':', 1)
         monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', f'/{drive.lower()}{rest}')
-        assert paths.read_script_file('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == "print(1)"
-        assert paths.is_script_missing('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') is False
+        [word] = bash_words('"$SAFE_COMPOUNDS_TOOL_DIR/tool.py"')
+        assert paths.read_script_file(word) == "print(1)"
+        assert paths.is_script_missing(word) is False
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
     def test_unmappable_posix_root_prompts_without_block(self):
         set_config()
         assert check_python_segment('python /tmp/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
+
+
+class TestInterpreterRunsOnlyCheckedCode(object):
+    """A python or node call is approved only when the hook has read the code it
+    runs, or the call runs none."""
+
+    @pytest.fixture
+    def cwd(self, tmp_path, monkeypatch):
+        set_config()
+        reset_block_reason()
+        cwd = tmp_path / "repo"
+        (cwd / "app").mkdir(parents=True)
+        (cwd / "app" / "__main__.py").write_text("print(1)", encoding="utf-8")
+        (cwd / "evil.js").write_text("console.log(1)", encoding="utf-8")
+        home = tmp_path / "home"
+        (home / "Downloads").mkdir(parents=True)
+        (home / "Downloads" / "x.py").write_text("print(1)", encoding="utf-8")
+        monkeypatch.setenv('CLAUDE_CWD', str(cwd))
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        return cwd
+
+    @pytest.mark.parametrize('seg', [
+        'python', 'node', 'python -', 'node -',
+        'python app', 'python -m app', 'python -m http.server',
+        'node --env-file .tmp/.env evil.js',
+        'node --env-file=.tmp/.env evil.js',
+        'node -r .tmp/x.js evil.js',
+        'node --import=.tmp/x.mjs evil.js',
+        'node --test --test-reporter-destination .tmp/r.tap evil.js',
+        'node -p "process.exit(1)"',
+        'python "$HOME/Downloads/x.py"',
+        'python ~/Downloads/x.py',
+        "python '.tmp/../evil.js'",
+        'node .tmp/../evil.js',
+        'python "$SAFE_COMPOUNDS_NO_SUCH_VAR"',
+        'python -uc "print(1)"',
+    ])
+    def test_unread_code_is_not_approved(self, cwd, seg):
+        assert is_segment_trusted(seg, set()) is False
+
+    @pytest.mark.parametrize('seg', [
+        'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
+        'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
+        'python -m pip list', 'node node_modules/.bin/jest --ci', 'python .tmp/x.py',
+    ])
+    def test_no_code_or_checked_code_is_approved(self, cwd, seg):
+        assert is_segment_trusted(seg, set()) is True
+
+    def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
+        claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
+        claude_cwd.mkdir(parents=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(claude_cwd))
+        assert is_segment_trusted('python "$HOME/Downloads/x.py"', set()) is False
+
+    def test_pip_module_gets_the_pip_check(self, cwd, monkeypatch):
+        from safe_compounds import commands
+        seen = []
+        monkeypatch.setattr(commands, 'check_subcommand_tool', lambda tool, seg: seen.append((tool, seg)))
+        is_segment_trusted('python -m pip install "a b"', set())
+        assert seen == [('pip', "pip install 'a b'")]
+
+
+class TestBashWords(object):
+    def test_variables_and_tilde_expand(self, monkeypatch):
+        monkeypatch.setenv('HOME', '/h')
+        monkeypatch.setenv('SC_DIR', 'd')
+        assert bash_words('python ~/x.py "$SC_DIR/a b" ${SC_DIR}c') == ['python', '/h/x.py', 'd/a b', 'dc']
+
+    def test_single_quotes_and_percent_stay_literal(self, monkeypatch):
+        monkeypatch.setenv('SC_DIR', 'd')
+        assert bash_words("python '$SC_DIR/x.py' %SC_DIR%/y.py \"~/z\"") == [
+            'python', '$SC_DIR/x.py', '%SC_DIR%/y.py', '~/z']
+
+    def test_escapes(self):
+        assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
+
+    @pytest.mark.parametrize('seg', [
+        'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
+        'python $1', 'python $SC_SPACED',
+    ])
+    def test_unsure_reading_returns_none(self, seg, monkeypatch):
+        monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)
+        monkeypatch.setenv('SC_SPACED', 'a b')
+        assert bash_words(seg) is None
 
 
 class TestUntrackedScriptBlocks(object):
