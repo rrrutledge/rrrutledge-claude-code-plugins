@@ -56,8 +56,8 @@ def is_segment_trusted(seg, trusted):
     if cloud_tool:
         if not commands.check_subcommand_tool(cloud_tool, seg):
             return False
-        # A batch file in the repo or .tmp/ that borrows a tool's name is also
-        # judged by its contents.
+        # A batch file in the working directory that borrows a tool's name must
+        # also pass the batch file check.
         local = commands.local_batch_file(seg)
         return commands.is_cmd_file_safe(local, trusted) if local else True
     wrapped = check_wrapped_cloud_tool(word, seg)

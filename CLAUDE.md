@@ -48,7 +48,7 @@ Everything else falls through to a normal permission prompt. The hook is
 **deny-by-default**: it approves from an allowlist of known-safe forms, not by trying to
 enumerate everything dangerous.
 
-For cloud, container, infrastructure, and database CLIs, which reach live systems, safe means looking: changes and secret or token reads prompt.
+For cloud, container, infrastructure, and database CLIs, which reach live systems, safe means looking, as the `cloud.py` docstring defines it.
 
 ### Three outcomes
 
@@ -83,13 +83,15 @@ Being in this set means the *name* is recognized; it does NOT auto-approve all
 subcommands - each tool with subcommands has its own checker (see below).
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
-Use this only for commands where the command itself (with no subcommand logic) is safe,
-or where a dedicated checker will handle subcommand validation.
+Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
+checker in `commands.py` validates its subcommands; cloud and database CLIs get a spec in
+`cloud.py` (§2).
 
 #### 2. Subcommand-based allows (`commands.py` - `SUBCOMMAND_SPECS`)
 
 Tools like `git`, `gh`, `npm`, `yarn`, `pip`, `pnpm`, `bun`, `schtasks`, `wmic` are
-evaluated by a **declarative spec engine**. Each spec has:
+evaluated by a **declarative spec engine**.
+A spec in `commands.py` has:
 
 - **`trusted`** - set of always-approved subcommands (read-only or reversible writes).
 - **`conditional`** - subcommands approved *unless* a destructive flag is present.
@@ -107,7 +109,8 @@ evaluated by a **declarative spec engine**. Each spec has:
 add it to the `conditional` dict with the blocking flags.
 
 **Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
-The specs decide every call to these tools: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules, with no AI fallback.
+The specs decide every call to these tools, with no AI fallback: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
+Two cases are stricter: a tool run through `xargs` or `find -exec` always prompts, and a batch file in the working directory that borrows a tool's name must also pass the batch file check.
 The `cloud.py` docstring states what these specs approve and describes the spec keys.
 
 #### 3. Argument/path-based allows (`commands.py`)
@@ -144,8 +147,8 @@ If Haiku says SAFE, the approval is **persisted** to
 `~/.claude/safe-compounds-learned.json` under the appropriate category key - so the
 prompt never appears again for that command on this machine.
 
-Same process for unknown top-level command names (not in `TRUSTED_COMMANDS`): Haiku
-is asked whether the CLI tool name is a safe dev/productivity tool.
+Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
+`cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
 
 #### 5. User settings.json allows (`trust.py`)
 
@@ -229,9 +232,9 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
    | A specific `/code-review`-style Workflow you want to always run | `workflow_blanket_names` in `~/.claude/safe-compounds-config.json` |
    | `cp`/`mv`/`ln` writing to a specific dir outside the repo (e.g. `~/Downloads`) | `trusted_destination_dirs` in `~/.claude/safe-compounds-config.json` |
 
-3. **Consider reversibility** - if the operation is reversible (can be undone), it
-   belongs in the allowlist. If it's irreversible or unknowable, it should remain a
-   manual prompt.
+3. **Apply the safety test** in "Core philosophy" - an operation that passes it belongs
+   in the allowlist.
+   An operation that fails it, or is unknowable, remains a manual prompt.
 
 4. **Run tests** and **open a PR** - allowlist changes are promoted via the normal git
    workflow.
@@ -244,7 +247,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 |------|------|
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
-| `plugins/safe-compounds/safe_compounds/commands.py` | All per-tool safety checkers + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`) + `SUBCOMMAND_SPECS` |
 | `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |

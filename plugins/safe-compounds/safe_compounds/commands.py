@@ -729,12 +729,12 @@ CMD_BATCH_SAFE_PATTERNS = [
 
 def local_batch_file(seg):
     """The segment's command when it is a .cmd/.bat file inside the working
-    directory or .tmp/, else None."""
+    directory, else None."""
     tokens = shell_tokenize(seg)
     path = tokens[0] if tokens else ''
     if not path.lower().endswith(('.cmd', '.bat')) or not os.path.isfile(path):
         return None
-    return path if is_path_within_cwd(path) or is_within_any_tmp_dir(path) else None
+    return path if is_path_within_cwd(path) else None
 
 
 def is_cmd_file_safe(filepath, trusted):

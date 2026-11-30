@@ -66,11 +66,9 @@ For each tool call the hook produces one of:
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
-  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking
-  (list, describe, logs, version, help, viewing settings, Terraform preview and
-  validation).
-  Changes, secret or token reads, and server or endpoint overrides prompt, and
-  so does every `psql` call.
+  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking,
+  and every `psql` call prompts; the
+  [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
@@ -174,7 +172,8 @@ tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> P
 Subcommand-shaped tools (git, gh, the package managers, the cloud and database
 CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
-`cloud.py` for a cloud or database CLI), not new code. Tools whose safety isn't
+`cloud.py` for a cloud or database CLI), not new code.
+Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
 `.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.

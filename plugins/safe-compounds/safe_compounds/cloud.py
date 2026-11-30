@@ -2,8 +2,8 @@
 
 These tools reach live systems, so only looking is approved: listing, describing,
 logs, versions, help, viewing settings, and Terraform/OpenTofu preview and
-validation. Everything else prompts, including reads that print a secret or token
-and calls that point the tool at another server.
+validation. Everything else prompts, including reads that print a secret or token,
+calls that point the tool at another server, and every psql call.
 
 Each tool is a spec for the subcommand engine in commands.py, marked `nested`
 because its subcommands run several words deep (`gcloud compute instances list`):
@@ -143,15 +143,13 @@ def _terraform_guard(words, args):
     print sensitive values, and output files outside the working directory and
     .tmp/."""
     flags = {}
-    chdir = ''
     for i, arg in enumerate(args):
         if not arg.startswith('-'):
             continue
         name, eq, value = arg.lstrip('-').partition('=')
         flags.setdefault(name, []).append(value if eq else ''.join(args[i + 1:i + 2]))
-        if name == 'chdir':
-            chdir = value
-    if 'show-sensitive' in flags or ('json' in flags and words[0] == 'show'):
+    chdir = flags.get('chdir', [''])[-1]
+    if'show-sensitive' in flags or ('json' in flags and words[0] == 'show'):
         return False
     if words[0] == 'providers' and {'lock', 'mirror'} & set(args):
         return False
