@@ -9,7 +9,7 @@ a tool at another server, writes a file, or logs credentials prompts because it
 is unlisted.
 
 A tool also prompts when run through `xargs` or `find -exec`, with a variable set
-for it, or as a path-named batch file behind a wrapper.
+for it, or as a batch file.
 
 Each tool is a spec for the subcommand engine in commands.py, marked `nested`
 because its subcommands run several words deep (`gcloud compute instances list`):
@@ -262,10 +262,6 @@ def cloud_tool_name(word):
     return name if name in CLOUD_SPECS else None
 
 
-def is_pathed_batch_file(token):
-    return token.lower().endswith(('.cmd', '.bat')) and ('/' in token or '\\' in token)
-
-
 def _flag_span(token, following, value_flags, bare_flags, attached=None):
     """How many tokens a flag covers, or None when it is unlisted. Handles `-rn 1`,
     `--signal=KILL`, and a value written against a short flag in `attached`
@@ -415,6 +411,6 @@ def _check_run(tokens, unseen):
     name = cloud_tool_name(tokens[i])
     if name is None:
         return _check_run(tokens[i:], unseen)
-    if unseen or is_pathed_batch_file(tokens[i]):
+    if unseen or tokens[i].lower().endswith(('.cmd', '.bat')):
         return False
     return check_nested_tokens(tokens[i:], CLOUD_SPECS[name])

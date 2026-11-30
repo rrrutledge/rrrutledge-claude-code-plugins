@@ -2,9 +2,9 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 from . import commands
-from .cloud import check_wrapped_cloud_tool, cloud_tool_name, is_pathed_batch_file
+from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import first_word, shell_tokenize
+from .shell import first_word
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
@@ -23,10 +23,7 @@ def check_shell_keyword(word, seg, trusted):
                 rest = rest.strip()
         if not rest:
             return True
-        inner = first_word(rest)
-        if cloud_tool_name(inner) or check_wrapped_cloud_tool(rest) is not None:
-            return is_segment_trusted(rest, trusted)
-        return inner in trusted
+        return first_word(rest) in trusted
     return False
 
 
@@ -50,18 +47,21 @@ def is_segment_trusted(seg, trusted):
 
     word = first_word(seg)
 
-    # Ahead of every name-trust path below, so a learned or configured name and a
-    # `.cmd` launcher are both judged by the tool's subcommand rules.
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
+
+    # Ahead of every name-trust path below, so a learned or configured name is
+    # judged by the tool's subcommand rules, behind a shell keyword too.
+    if word in SHELL_BODY_KEYWORDS:
+        body = seg[len(word):].strip()
+        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+            return is_segment_trusted(body, trusted)
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
-        if not commands.check_subcommand_tool(cloud_tool, seg):
-            return False
-        # A batch file named by path must also pass the batch file check, since
-        # any file can borrow a tool's name.
-        path = shell_tokenize(seg)[0]
-        if is_pathed_batch_file(path):
-            return commands.is_cmd_file_safe(path, trusted)
-        return True
+        return commands.check_subcommand_tool(cloud_tool, seg)
     wrapped = check_wrapped_cloud_tool(seg)
     if wrapped is not None:
         return wrapped
@@ -96,10 +96,6 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-    if word.lower().endswith('.cmd'):
-        tokens = shell_tokenize(seg)
-        filepath = tokens[0] if tokens else seg.strip()
-        return commands.is_cmd_file_safe(filepath, trusted)
 
     if check_shell_keyword(word, seg, trusted):
         return True

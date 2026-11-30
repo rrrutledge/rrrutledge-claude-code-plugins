@@ -1,7 +1,7 @@
 import pytest
 
 from safe_compounds import ai
-from safe_compounds.approve import check_shell_keyword, is_segment_trusted
+from safe_compounds.approve import is_segment_trusted
 from safe_compounds.cloud import CLOUD_SPECS
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 
@@ -21,7 +21,6 @@ APPROVED = [
     'gcloud projects get-iam-policy demo',
     'gcloud logging read "severity>=ERROR" --limit 5',
     'gcloud projects delete --help',
-    'gcloud.cmd projects list',
     '/usr/bin/gcloud projects list',
     'xargs -n1 grep -l kubectl',
     'xargs -I{} grep docker {}',
@@ -200,9 +199,13 @@ PROMPTED = [
     'env a.b=1 docker rm -f web',
     'env x-y=1 tofu destroy -auto-approve',
     'timeout 60 ./docker.cmd ps',
+    'gcloud.cmd projects list',
+    'timeout 60 gcloud.cmd projects list',
     'tofu fmt -write=false -write=1',
     'terraform fmt -check -check=0',
     'docker buildx inspect --bootstrap remote-builder',
+    'if tofu destroy',
+    'then docker rm web',
 ]
 
 
@@ -219,17 +222,6 @@ def test_looking_is_approved(command):
 @pytest.mark.parametrize('command', PROMPTED)
 def test_changes_and_secret_reads_prompt(command):
     assert is_segment_trusted(command, TRUSTED) is False
-
-
-@pytest.mark.parametrize('body, expected', [('echo hi\n', True), ('docker rm web\n', False)])
-def test_a_batch_file_with_a_tool_name_is_read(tmp_path, monkeypatch, body, expected):
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / 'docker.cmd').write_text(body, encoding='utf-8')
-    assert is_segment_trusted('./docker.cmd ps', TRUSTED) is expected
-
-
-def test_a_shell_keyword_does_not_trust_the_tool_behind_it():
-    assert check_shell_keyword('if', 'if tofu destroy', TRUSTED) is False
 
 
 def test_cloud_names_are_not_trusted_by_name():

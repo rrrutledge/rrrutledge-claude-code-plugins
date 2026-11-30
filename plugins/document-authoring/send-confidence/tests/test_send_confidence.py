@@ -514,23 +514,33 @@ def test_fold_renames_legacy_factors_and_drops_stylometric():
 
 def test_edited_outcome_labels_with_the_model(monkeypatch):
     monkeypatch.setattr(sc, "label_edits", lambda d, s, k: (
-        ["tone-voice"], [{"label": "tone-voice", "summary": "softened the close"}], None))
+        ["tone-voice"], [{"label": "tone-voice", "material": False, "summary": "softened the close"}], False, None))
     draft_id = _seed_scored("d-label", "Original draft body text here today please now.", NEUTRAL, score=50)
     result = sc.record_outcome(draft_id, "A rather different body text here today.",
                                 discarded=False, edit_nature=[], reason=None)
     assert result["edit_nature"] == ["tone-voice"]
     assert result["changes"][0]["summary"] == "softened the close"
+    assert result["material"] is False
     assert result["label_error"] is None
 
 
-def test_edit_nature_overrides_the_model(monkeypatch):
-    def boom(*a):
-        raise AssertionError("labeller should not run")
-    monkeypatch.setattr(sc, "label_edits", boom)
+def test_edit_nature_overrides_the_labels_but_not_the_judgment(monkeypatch):
+    monkeypatch.setattr(sc, "label_edits", lambda *a: (["tone-voice"], [], True, None))
     draft_id = _seed_scored("d-override", "Original draft body text here today please now.", NEUTRAL, score=50)
     result = sc.record_outcome(draft_id, "A rather different body text here today.",
                                 discarded=False, edit_nature=["factual-correction"], reason=None)
     assert result["edit_nature"] == ["factual-correction"]
+    assert result["material"] is True
+
+
+def test_a_small_change_is_judged_too(monkeypatch):
+    monkeypatch.setattr(sc, "label_edits", lambda *a: (["factual-correction"], [], True, None))
+    body = ("Thanks for the quick reply. The planning meeting is on Tuesday the 4th at 2pm in the usual room, "
+            "and I'll bring the draft agenda plus the notes from last month so we can pick up where we left off.")
+    draft_id = _seed_scored("d-small", body, NEUTRAL, score=50)
+    result = sc.record_outcome(draft_id, body.replace("4th", "5th"), discarded=False, edit_nature=[], reason=None)
+    assert result["disposition"] == "sent-as-is" and result["edit_distance"] > 0
+    assert result["material"] is True
 
 
 def test_labelling_failure_is_reported_not_raised():
@@ -538,18 +548,76 @@ def test_labelling_failure_is_reported_not_raised():
     result = sc.record_outcome(draft_id, "A rather different body text here today.",
                                 discarded=False, edit_nature=[], reason=None)
     assert result["edit_nature"] == []
+    assert "material" not in result
     assert "disabled" in result["label_error"]
 
 
 def test_label_edits_keeps_only_known_labels(monkeypatch):
     monkeypatch.setattr(sc, "_call_model", lambda *a: ({"changes": [
-        {"label": "tone-voice", "summary": "a"}, {"label": "made-up", "summary": "b"},
-        {"label": "tone-voice", "summary": "c"}, {"label": "structural-rewrite", "summary": "d"},
+        {"label": "tone-voice", "material": False, "summary": "a"},
+        {"label": "made-up", "material": True, "summary": "b"},
+        {"label": "tone-voice", "material": False, "summary": "c"},
+        {"label": "structural-rewrite", "material": False, "summary": "d"},
     ]}, None))
-    labels, changes, error = sc.label_edits("x", "y", "key")
+    labels, changes, material, error = sc.label_edits("x", "y", "key")
     assert labels == ["tone-voice", "structural-rewrite"]
     assert len(changes) == 3
+    assert material is True
     assert error is None
+
+
+@pytest.mark.parametrize("changes,expected", [
+    ([{"label": "tone-voice", "material": False}], False),
+    ([{"label": "tone-voice", "material": False}, {"label": "factual-correction", "material": True}], True),
+    ([], None),
+    ([{"label": "tone-voice", "material": False}, {"label": "tone-voice"}], None),
+    ([{"label": "tone-voice", "material": "yes"}], None),
+])
+def test_label_edits_judges_the_whole_send(monkeypatch, changes, expected):
+    monkeypatch.setattr(sc, "_call_model", lambda *a: ({"changes": changes}, None))
+    _, _, material, error = sc.label_edits("x", "y", "key")
+    assert material is expected and (error is None) == (expected is not None)
+
+
+@pytest.mark.parametrize("reply", [{}, {"changes": None}, {"edits": []}])
+def test_label_edits_without_a_change_list_is_unjudged(monkeypatch, reply):
+    monkeypatch.setattr(sc, "_call_model", lambda *a: (reply, None))
+    _, _, material, error = sc.label_edits("x", "y", "key")
+    assert material is None and error
+
+
+def test_judge_past_judges_each_unjudged_changed_draft_once(monkeypatch):
+    import send_confidence_model as scm
+    for draft_id in ("d-past", "d-same", "d-gone"):
+        _seed_scored(draft_id, "Original draft body text here today please now.", NEUTRAL, score=50)
+    sc.record_outcome("d-past", "A rather different body text here today.", discarded=False, edit_nature=[], reason=None)
+    sc.record_outcome("d-same", "Original draft body text here today please now.",
+                      discarded=False, edit_nature=[], reason=None)
+    sc.record_outcome("d-gone", "A rather different body text here today.", discarded=False, edit_nature=[], reason=None)
+    os.remove(os.path.join(sc.drafts_dir(), "d-gone.sent.txt"))
+    before = sc.fold_drafts()["d-past"]["outcome"]
+    assert scm.target(before) == 0
+
+    assert sc.judge_past(dry_run=True) == {"judged": ["d-past"], "material": [], "cosmetic": [], "failed": [],
+                                           "missing": ["d-gone"]}
+    monkeypatch.setattr(sc, "label_edits", lambda d, s, k: (
+        ["tone-voice"], [{"label": "tone-voice", "material": False}], False, None))
+    assert sc.judge_past()["cosmetic"] == ["d-past"]
+    after = sc.fold_drafts()["d-past"]["outcome"]
+    assert after["material"] is False and after["judged_later"] is True
+    assert after["edit_nature"] == before["edit_nature"] and after["edit_distance"] == before["edit_distance"]
+    assert before["ts"] < after["ts"] and after["ts"][:19] == before["ts"][:19]
+    assert scm.target(after) == 1
+
+    monkeypatch.setattr(sc, "label_edits", lambda *a: pytest.fail("a judged draft is never judged again"))
+    assert sc.judge_past()["judged"] == []
+
+
+def test_judge_past_leaves_a_failed_call_for_the_next_run(monkeypatch):
+    _seed_scored("d-fail", "Original draft body text here today please now.", NEUTRAL, score=50)
+    sc.record_outcome("d-fail", "A rather different body text here today.", discarded=False, edit_nature=[], reason=None)
+    assert sc.judge_past()["failed"] == ["d-fail"]
+    assert "material" not in sc.fold_drafts()["d-fail"]["outcome"]
 
 
 # --- outcome: when a learning session spawns ---
@@ -1269,7 +1337,7 @@ def test_email_word_edit_is_labelled_and_briefed_in_rendered_form(monkeypatch):
 
     def label(draft, sent, key):
         seen.update(draft=draft, sent=sent)
-        return ["tone-voice"], [{"label": "tone-voice", "summary": "added a detail"}], None
+        return ["tone-voice"], [{"label": "tone-voice", "summary": "added a detail"}], True, None
     monkeypatch.setattr(sc, "label_edits", label)
     draft_id = _seed_scored("d-rich-edit", MD_DRAFT, NEUTRAL, score=50)
     sent = PLAIN_ALTERNATIVE.replace("May 4 -", "May 4, with a guest keynote -")
@@ -1283,7 +1351,7 @@ def test_email_word_edit_is_labelled_and_briefed_in_rendered_form(monkeypatch):
 
 
 def test_slack_outcome_keeps_its_markup(monkeypatch):
-    monkeypatch.setattr(sc, "label_edits", lambda *a: (["tone-voice"], [], None))
+    monkeypatch.setattr(sc, "label_edits", lambda *a: (["tone-voice"], [], False, None))
     draft_id = _seed_scored("d-slack-raw", "Ship it `today` please, the whole team agrees.", NEUTRAL,
                             score=50, channel="slack")
     result = sc.record_outcome(draft_id, "Ship it today please, the whole team agrees.",
@@ -1363,7 +1431,12 @@ def test_match_pending_window_waiting_unchecked_and_twins():
 
 
 def test_sweep_outcomes_writes_sweep_outcomes_and_a_dry_run_writes_nothing(monkeypatch):
-    monkeypatch.setattr(sc, "label_edits", lambda *a: pytest.fail("the sweep must not call the model"))
+    judged = []
+
+    def label(draft, sent, key):
+        judged.append((draft, sent))
+        return ["structural-rewrite"], [{"label": "structural-rewrite", "material": True}], True, None
+    monkeypatch.setattr(sc, "label_edits", label)
     _seed_pending("sent", "Hi Ana - the listing is live. Does it look good to you?", recipient="ana@example.org")
     _seed_pending("edited", "Hi Bo - here is the agenda for Tuesday and the notes.", recipient="bo@example.org")
     _seed_pending("gone", "Hi Cy - a draft that never went out.", recipient="cy@example.org",
@@ -1386,7 +1459,9 @@ def test_sweep_outcomes_writes_sweep_outcomes_and_a_dry_run_writes_nothing(monke
     assert (sent["disposition"], sent["edit_distance"], sent["source"], sent["sent_ref"]) == \
         ("sent-as-is", 0.0, "sweep", "<sent-1@x>")
     assert edited["disposition"] == "edited" and 0.05 < edited["edit_distance"] < 0.6
-    assert edited["edit_nature"] == [] and edited["learn_reasons"] == []
+    assert judged == [("Hi Bo - here is the agenda for Tuesday and the notes.", "Hi Bo - here is the agenda for Tuesday.")]
+    assert edited["material"] is True and "material" not in sent
+    assert edited["edit_nature"] == ["structural-rewrite"] and edited["learn_reasons"] == []
     assert (gone["disposition"], gone["reason"], gone["source"]) == ("discarded", None, "sweep")
     assert sc.sweep_outcomes(fetch=fetch, now=NOW)["matched"] == []
 
@@ -1450,7 +1525,7 @@ def test_a_reaction_outcome_is_all_or_nothing_and_never_labelled(monkeypatch):
     out = sc.record_outcome(other["draft_id"], sc.reaction_text("tada", "C0123ABCD", "1761700001.000100"),
                             discarded=False, edit_nature=[], reason=None)
     assert (out["disposition"], out["edit_distance"]) == ("edited", 1.0)
-    assert out["edit_nature"] == ["different-emoji"]
+    assert out["edit_nature"] == ["different-emoji"] and "material" not in out
     assert out["reaction_emoji"] == {"proposed": "thumbsup", "sent": "tada"}
 
 

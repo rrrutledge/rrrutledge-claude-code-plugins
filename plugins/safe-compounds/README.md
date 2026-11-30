@@ -65,6 +65,8 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
+  A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
+  This holds in a `trusted_script_dirs` folder too.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
@@ -72,8 +74,9 @@ For each tool call the hook produces one of:
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
-  `bash`/`sh` (rewrite as a `.tmp/` Python script). Each returns a message pointing at the
-  validatable alternative.
+  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
+  (rewrite as a `.tmp/` Python script).
+  Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
@@ -154,7 +157,7 @@ safe_compounds/
   learned.py             machine-local store of AI-approved commands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
-                         spec table) + bespoke checkers (curl/sed/start/cmd/file ops/taskkill)
+                         spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
@@ -174,7 +177,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-`.cmd` parsing, CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-
