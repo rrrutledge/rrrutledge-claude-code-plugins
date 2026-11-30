@@ -19,8 +19,13 @@ import json
 import os
 import re
 import subprocess
+import sys
 
-REPO = "rrrutledge/rrrutledge-claude-code-plugins"
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from safe_compounds.archives import CHECKERS  # noqa: E402
+
+REPO ="rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
 
 # learned-store key -> (path in repo, set name in that file)
@@ -123,7 +128,8 @@ def gh_ok(*args):
 # ---------------------------------------------------------------------- main --
 def main():
     learned = load_learned()
-    exclude = share_exclusions()
+    # A command with its own checker is judged per call, so its bare name stays out of the source.
+    exclude = share_exclusions() | set(CHECKERS)
     plan = {}  # learned-key -> [values]
     if learned.get("commands"):
         vals = [v for v in learned["commands"] if v not in exclude]

@@ -1305,6 +1305,82 @@ class TestSensitiveReadDirsExcluded:
         assert check_cwd_file_command(f'cp "{src}" /dev/null', "cp") is True
 
 
+class TestArchiveTools:
+    @pytest.fixture(autouse=True)
+    def project(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / "cwd"))
+        set_config()
+
+    @pytest.mark.parametrize("command", [
+        "unzip -l /etc/a.zip",
+        "unzip -t /etc/a.zip",
+        "unzip -p /etc/a.zip notes.txt",
+        "unzip -Z1 /etc/a.zip",
+        "unzip -v",
+        "unzip a.zip",
+        "unzip -oq a.zip -d .tmp/out",
+        "unzip -o -d out a.zip -x skip.txt",
+        "unzip -n a.zip -d ~/Downloads/out",
+        "tar -tzf /etc/a.tar.gz",
+        "tar tf /etc/a.tar",
+        "tar --version",
+        "tar -xzf /etc/a.tar.gz",
+        "tar xzf a.tar.gz -C out --strip-components=1",
+        "tar xfC a.tar out",
+        "tar --extract --file a.tar --directory .tmp/out",
+        "tar -czf out.tar.gz -C /etc hosts",
+        "tar -cf - src",
+        "zip -rq out.zip src -x '*.pyc'",
+        "zip --version",
+        "UNZIP.EXE -l a.zip",
+    ])
+    def test_approved(self, command):
+        assert is_segment_trusted(command, get_trusted()) is True
+
+    @pytest.mark.parametrize("command", [
+        "unzip -o a.zip -d /etc",
+        "unzip a.zip -d/etc",
+        "unzip -od /etc a.zip",
+        "unzip -o a.zip -d out -d /etc",
+        "unzip -o a.zip -d ~/Downloads/out",
+        "unzip a.zip -d ~/Downloads/out",
+        "unzip -nf a.zip -d ~/Downloads/out",
+        "unzip a.zip -n -d ~/Downloads/out",
+        "unzip -: a.zip",
+        "unzip -T a.zip",
+        "unzip -Pl a.zip -d /etc",
+        "UNZIP=-: unzip a.zip",
+        "UNZIP.EXE -o a.zip -d /etc",
+        "tar -xf a.tar -C /etc",
+        "tar xfC a.tar /etc",
+        "tar -xf a.tar --directory=/etc",
+        "tar -xf a.tar -C out -C ../..",
+        "tar -xPf a.tar",
+        "tar -xf a.tar --to-command=sh",
+        "tar -tf a.tar --checkpoint-action=exec=sh",
+        "tar -I sh -xf a.tar",
+        "tar -xf a.tar --to-com=sh",
+        "tar -cf /etc/a.tar src",
+        "tar -cf ~/Downloads/a.tar src",
+        "tar -cf a.tar --remove-files src",
+        "tar -rf a.tar src",
+        "tar --delete -f a.tar member",
+        "tar -tf host:/a.tar",
+        "TAR_OPTIONS=-P tar -xf a.tar",
+        "zip -r /etc/a.zip src",
+        "zip -m out.zip notes.txt",
+        "zip -d out.zip member",
+        "zip -T -TT sh out.zip",
+        "zip -x skip /etc/a.zip src",
+        "Tar -xf a.tar -C /etc",
+    ])
+    def test_prompts(self, command):
+        assert is_segment_trusted(command, get_trusted()) is False
+
+    def test_checker_outranks_a_learned_name(self):
+        assert is_segment_trusted("tar -xf a.tar -C /etc", {"tar"}) is False
+
+
 class TestSafeReadLocation:
     def test_system_temp_dir_is_safe(self, tmp_path, monkeypatch):
         monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))

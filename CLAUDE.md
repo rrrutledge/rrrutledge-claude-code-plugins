@@ -125,6 +125,12 @@ Some commands are approved based on their *arguments*, not just their name:
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
+- **`unzip`, `tar`, `zip`** (`archives.py`) - listing and testing an archive is approved anywhere.
+  Unpacking and creating are approved in the destinations listed for `cp` above, and overwriting there is allowed, as it is for `cp`.
+  A trusted destination dir is the exception, covered next.
+  A trusted destination dir takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
+  Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts.
+  These checkers outrank a learned or configured bare name, and `sync_learned.py` keeps those names out of `TRUSTED_COMMANDS`.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
@@ -235,6 +241,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
 | `plugins/safe-compounds/safe_compounds/commands.py` | All per-tool safety checkers + `SUBCOMMAND_SPECS` |
+| `plugins/safe-compounds/safe_compounds/archives.py` | `unzip`/`tar`/`zip` checkers (see §3) |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |
 | `plugins/safe-compounds/safe_compounds/workflow.py` | Classifies Workflow tool calls: `workflow_blanket_names` for saved workflows, AI content check for inline scripts |

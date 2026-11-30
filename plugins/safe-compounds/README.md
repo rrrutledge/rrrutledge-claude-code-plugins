@@ -59,6 +59,7 @@ For each tool call the hook produces one of:
   `curl` to localhost / a configured domain / any GET, package-manager installs,
   CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
+  `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
@@ -150,6 +151,7 @@ safe_compounds/
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
+  archives.py            unzip/tar/zip checkers: which options and destinations pass
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification

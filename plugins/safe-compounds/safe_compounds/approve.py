@@ -1,7 +1,7 @@
 """Bash segment approval: decide whether one command segment uses only trusted
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
-from . import commands
+from . import archives, commands
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import first_word, shell_tokenize
 
@@ -62,6 +62,10 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
+    # Windows resolves TAR.EXE and Tar to the same program, so match any case.
+    archive_tool = word.lower().removesuffix('.exe')
+    if archive_tool in archives.CHECKERS:
+        return archives.CHECKERS[archive_tool](seg)
     if word == 'start':
         return commands.is_start_safe(seg)
     if word == 'powershell':
