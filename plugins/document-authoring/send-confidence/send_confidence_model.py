@@ -174,7 +174,8 @@ def outcome_class(outcome):
     report names outcomes without re-deriving them: pending (no outcome yet), auto-sent,
     discard-route, discard-wording, superseded (replaced with no reading of Russell's feedback),
     unmeasured (any other outcome with no target, such as a send with no measured distance), edited (sent with a
-    material change, or restaged after his feedback), near (sent with cosmetic changes only), as-is."""
+    material change, or restaged after his feedback), near (sent with cosmetic changes only, or, unjudged,
+    within the distance fallback), as-is."""
     if not outcome:
         return "pending"
     disposition = outcome.get("disposition")

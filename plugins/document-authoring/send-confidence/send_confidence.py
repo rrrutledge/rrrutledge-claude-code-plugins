@@ -1469,8 +1469,9 @@ def match_pending(pending, items_by_source, now, signature=""):
 def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
     """Run the sweep over the whole log. Reads every source the pending drafts need once, from
     the day before the oldest pending draft, then writes an outcome for each match and each
-    closed-window miss unless `dry_run`. Returns the match_pending result plus "errors" and
-    "match_rate" (matched over matched plus unsent)."""
+    closed-window miss unless `dry_run`. Returns the match_pending result plus "errors",
+    "match_rate" (matched over matched plus unsent), and "unjudged" (matched changed sends whose
+    labelling call failed)."""
     now = now or datetime.datetime.now().astimezone()
     pending = []
     for draft_id, d in fold_drafts().items():
@@ -1495,10 +1496,13 @@ def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
                 errors[key] = str(e)
 
     result = match_pending(pending, items_by_source, now, _signature_text())
+    result["unjudged"] = []
     if not dry_run:
         for m in result["matched"]:
-            record_outcome(m["draft_id"], m["sent_text"], discarded=False, edit_nature=[], reason=None,
-                           sweep={"edit_distance": m["edit_distance"], "sent_ref": m["sent_ref"]})
+            recorded = record_outcome(m["draft_id"], m["sent_text"], discarded=False, edit_nature=[], reason=None,
+                                      sweep={"edit_distance": m["edit_distance"], "sent_ref": m["sent_ref"]})
+            if recorded["label_error"]:
+                result["unjudged"].append(m["draft_id"])
         for draft_id in result["superseded"]:
             _append_event({**_superseded_event(draft_id, now.isoformat()), "source": "sweep"})
         for draft_id in result["unsent"]:
@@ -1625,9 +1629,11 @@ def cmd_outcome(argv):
     print(f"outcome recorded: {draft_id} -> {result['disposition']}{suffix}")
     if result["edit_nature"]:
         print(f"edit labels: {', '.join(result['edit_nature'])}")
-    if result["label_error"]:
+    if result["label_error"] and not edit_nature:
         print(f"labelling failed ({result['label_error']}); rerun with --edit-nature "
               f"<{'|'.join(EDIT_LABELS)}> to label the edits yourself")
+    elif result["label_error"]:
+        print(f"material judgment failed ({result['label_error']}); `judge-past` retries it")
     if result["miscalibrated"]:
         print(f"miscalibrated: {result['direction']}-confident")
     if result["dispatch"]:
@@ -1650,6 +1656,8 @@ def cmd_sweep(argv):
     print(f"match rate: {'n/a' if rate is None else f'{rate:.0%}'} of settled drafts matched a send")
     for source, error in result["errors"].items():
         print(f"could not read {source}: {error}")
+    if result["unjudged"]:
+        print(f"{len(result['unjudged'])} changed sends left unjudged by a failed labelling call; `judge-past` retries them")
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
@@ -1679,10 +1687,10 @@ def judge_past(*, dry_run=False):
         except OSError:
             missing.append(draft_id)
             continue
+        if scored.get("channel") in EMAIL_CHANNELS:
+            draft_text = rendered_text(draft_text)
         if outcome.get("source") == "sweep":
             draft_text = comparable_text(draft_text, _signature_text())
-        elif scored.get("channel") in EMAIL_CHANNELS:
-            draft_text = rendered_text(draft_text)
         todo.append((draft_id, outcome, draft_text, sent_text))
 
     out = {"judged": [], "material": [], "cosmetic": [], "failed": [], "missing": missing}
