@@ -183,7 +183,7 @@ if (require.main === module) {
     }
     if (args['delete-hold']) {
       const ev = await deleteHold({ event: args.event });
-      console.log(ev ? `${ev.summary || '(no title)'}: hold deleted` : 'That event is already deleted - nothing changed');
+      console.log(ev ? `${ev.summary}: hold deleted` : 'That event is already deleted - nothing changed');
       return;
     }
     const events = await listEvents({ calendar: args.calendar, start: args.start, end: args.end });

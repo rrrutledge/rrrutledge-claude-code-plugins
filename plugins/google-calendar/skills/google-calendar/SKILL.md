@@ -52,7 +52,6 @@ Claude Code installs the script dependencies (`googleapis`, `google-auth-library
   The event id is the one `--create` prints, or the `id` the connector's `list_events` returns.
   For a recurring meeting, pick the scope: an occurrence id clears that one date, and its `recurringEventId` clears the series, except occurrences already edited on their own, which each need their own id.
 - **Delete a hold:** `node google-calendar.js --delete-hold --event=<id>`
-  Google Calendar keeps the deleted event in its Trash for 30 days.
 - **Call it from another script:** `require('<google-calendar>/scripts/google-calendar.js').listEvents({ calendar, start, end })` resolves to the raw `Event` resources overlapping `[start, end)`, recurring events expanded to single instances and ordered by start time.
   Cancelled events are left out.
   `stripMeet({ calendar, event, send })` from the same module resolves to the patched `Event`, or `null` when the event had no conference.
