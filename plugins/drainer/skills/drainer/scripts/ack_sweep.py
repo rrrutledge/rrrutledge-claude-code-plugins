@@ -63,10 +63,10 @@ _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messagi
 # ---------------------------------------------------------------------------- the clock
 
 def us_holidays(year):
-    """The days nobody is expected to answer email for `year`'s US holidays: the holidays most US offices
-    close for, plus the whole week of Christmas and the whole week after it, which holds New Year's Day and
-    can run into January of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is
-    observed the Friday before and one on a Sunday the Monday after."""
+    """The days around `year`'s US holidays when nobody is expected to answer email: the holidays most US
+    offices close for, plus the whole week of Christmas and the whole week after it, which holds New Year's
+    Day and can run into January of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday
+    is observed the Friday before and one on a Sunday the Monday after."""
     def nth(month, weekday, n):
         first = date(year, month, 1)
         return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))

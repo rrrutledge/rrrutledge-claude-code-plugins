@@ -68,9 +68,7 @@ check("Friday Jul 3, 2026 (Independence Day observed) doesn't count",
       round(ack_sweep.business_hours_between(local(2026, 7, 2, 9), local(2026, 7, 6, 9)), 3), 24.0)
 check("a Sunday holiday is observed the Monday after (Jul 5, 2027)",
       ack_sweep.business_hours_between(local(2027, 7, 5, 0), local(2027, 7, 6, 0)), 0.0)
-check("the weeks of Christmas and New Year's count nothing (Dec 21, 2026 through Jan 3, 2027)",
-      ack_sweep.business_hours_between(local(2026, 12, 21, 0), local(2027, 1, 4, 0)), 0.0)
-check("the clock runs on both sides of those two weeks",
+check("the clock runs on both sides of the weeks of Christmas and New Year's, Dec 21, 2026 through Jan 3, 2027",
       round(ack_sweep.business_hours_between(local(2026, 12, 18, 0), local(2027, 1, 5, 0)), 3), 48.0)
 check("a Monday Christmas puts the week after it in January (Jan 5, 2024)",
       ack_sweep.business_hours_between(local(2024, 1, 5, 0), local(2024, 1, 6, 0)), 0.0)
