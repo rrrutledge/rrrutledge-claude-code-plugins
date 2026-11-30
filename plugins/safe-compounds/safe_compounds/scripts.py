@@ -19,8 +19,8 @@ import re
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_script_missing, is_untracked_in_git_repo, read_script_file,
-    resolve_against_cwd,
+    is_in_trusted_script_dir, is_script_missing, is_untracked_in_git_repo, local_script_path,
+    read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, has_unquoted_windows_drive_path, shell_tokenize
 from .trust import get_trusted
@@ -65,7 +65,7 @@ def _record_untracked_script_block(filename):
 
 def _record_missing_script(filename, language):
     global _last_block_reason
-    resolved = resolve_against_cwd(filename)
+    resolved = local_script_path(filename)
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
         'which doesn\'t exist. A relative filename resolves against the current working directory, not '

@@ -330,7 +330,7 @@ def is_untracked_in_git_repo(filename):
     is False: only an uncommitted file inside a repo reads as scratch.
     """
     try:
-        path = _local_script_path(filename)
+        path = local_script_path(filename)
         if not os.path.isfile(path):
             return False
         result = subprocess.run(
@@ -344,11 +344,13 @@ def is_untracked_in_git_repo(filename):
 
 
 def _expand_script_arg(filename):
-    """Expand ~ and variables, then convert a /c/ path, which either may produce."""
-    return convert_msys_path_to_windows(os.path.expandvars(os.path.expanduser(filename)))
+    """Expand ~ and variables, then on Windows convert a /c/ path, which either
+    may produce."""
+    expanded = os.path.expandvars(os.path.expanduser(filename))
+    return convert_msys_path_to_windows(expanded) if os.name == 'nt' else expanded
 
 
-def _local_script_path(filename):
+def local_script_path(filename):
     """Map a script argument to a local path, resolving a relative one against CWD."""
     return _abs_against_cwd(_expand_script_arg(filename))
 
@@ -365,7 +367,7 @@ def is_script_missing(filename):
     if any(c in expanded for c in '$*?[{'):
         return False
     try:
-        os.stat(_local_script_path(filename))
+        os.stat(local_script_path(filename))
     except OSError as e:
         return isinstance(e, (FileNotFoundError, NotADirectoryError))
     return False
@@ -373,11 +375,13 @@ def is_script_missing(filename):
 
 def read_script_file(filename):
     """Return a script file's text, or None when it can't be read."""
+    path = filename
     try:
-        with open(_local_script_path(filename), 'r', encoding='utf-8') as f:
+        path = local_script_path(filename)
+        with open(path, 'r', encoding='utf-8') as f:
             return f.read()
     except Exception as e:
-        log_debug(f"read_script_file failed for {filename!r}: {type(e).__name__}: {e}")
+        log_debug(f"read_script_file failed for {filename!r} -> {path!r}: {type(e).__name__}: {e}")
         return None
 
 

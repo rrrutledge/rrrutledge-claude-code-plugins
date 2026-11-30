@@ -1213,6 +1213,11 @@ class TestMissingScriptBlocks(object):
         monkeypatch.setattr(paths.os, 'stat', refuse)
         assert paths.is_script_missing('tool.py') is False
 
+    def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
+        monkeypatch.setattr(paths.os, 'name', 'posix')
+        assert paths._expand_script_arg('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == '/u/jsmith/tool.py'
+
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
     def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
         (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
