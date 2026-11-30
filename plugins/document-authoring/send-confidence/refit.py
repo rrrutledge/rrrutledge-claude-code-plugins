@@ -34,9 +34,11 @@ One run:
    until then; a failing one is never proposed again.
 5. **Back-test.** A fit that passed the gate is refit on all resolved drafts, and both it and the
    live model re-score every resolved reaction and every resolved written draft the current judge
-   scored, auto-sent reactions included, each draft body once. A draft is protected when the live
-   model passes it and Russell kept it: it went out with no material change, or the model sent it on its own
-   and he left it in place. The new fit ships only when it passes every protected draft.
+   scored, auto-sent reactions included, each draft body once. A draft is kept when it went out
+   with no material change, or a model sent it on its own and Russell left it in place. The new
+   fit ships only when, for each kind of message, it passes at least as many kept drafts as the
+   live model does; drafts with no kind label count together as one kind. The two models may
+   pass different drafts within a kind.
 6. **Ship.** The fit on all resolved drafts is written as the model one version above the highest
    on disk.
 7. **Screen.** Residual cells (every three flags shared by at least SCREEN_MIN_DRAFTS training
@@ -46,9 +48,11 @@ One run:
 
 Every run builds a record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
-held back, the back-test with each protected draft the new fit lost, passing and kept counts per
-kind and cluster under the model live after the run (in a dry run, the one that would be), each
-cluster's verdict, the noise figures, and the new fit's clearly nonzero effects.
+held back, the back-test (the kept drafts each model passes per kind, how many the live model
+passes in all as `protected`, and each of those the new fit fails as `lost`, which a shipped
+fit can have), passing and kept counts per kind and cluster under the model live after the run
+(in a dry run, the one that would be), each cluster's verdict, the noise figures, and the new
+fit's clearly nonzero effects.
 
 CLI:
     python refit.py [--dry-run] [--json]
@@ -81,6 +85,9 @@ TREE_DEPTH = 3
 TREE_MIN_LEAF = 5
 MAX_PROPOSALS = 5
 MAX_SETS = 2000
+# The back-test's group for drafts with no kind label: events from before the attributes block,
+# and drafts the judge left unlabeled.
+NO_KIND = "no kind"
 # Horseshoe settings after Piironen and Vehtari (2017): the prior guess at how many terms carry
 # real signal sets the global scale, and a slab caps how large any one effect can grow.
 EXPECTED_NONZERO = 3
@@ -450,19 +457,30 @@ def verdicts(model, rows):
 
 
 def backtest(live, candidate, rows):
-    """{"n", "protected", "lost"}: the drafts scored, how many are protected (module docstring,
-    step 5), and each protected draft the candidate fails."""
-    protected, lost = 0, []
+    """{"n", "kinds", "protected", "lost"}: the drafts scored; for each kind either model passes
+    a kept draft of (module docstring, step 5), how many each passes; how many kept drafts the
+    live model passes in all; and each of those the candidate fails. All but `n` are empty with
+    no live model."""
+    kinds, protected, lost = {}, 0, []
     if live:
         for r, old, new in zip(rows, verdicts(live, rows), verdicts(candidate, rows)):
-            if not old["auto_send"] or r["y"] == 0:
+            if r["y"] == 0 or not (old["auto_send"] or new["auto_send"]):
                 continue
-            protected += 1
-            if not new["auto_send"]:
-                lost.append({"draft_id": r["draft_id"], "kind": scm._kind_label(r["attrs"]),
+            kind = scm._kind_label(r["attrs"]) or NO_KIND
+            counts = kinds.setdefault(kind, {"live": 0, "new": 0})
+            counts["live"] += old["auto_send"]
+            counts["new"] += new["auto_send"]
+            protected += old["auto_send"]
+            if old["auto_send"] and not new["auto_send"]:
+                lost.append({"draft_id": r["draft_id"], "kind": kind,
                              "old": {"floor": old["floor"], "support": old["support"]},
                              "new": {"floor": new["floor"], "support": new["support"]}})
-    return {"n": len(rows), "protected": protected, "lost": lost}
+    return {"n": len(rows), "kinds": kinds, "protected": protected, "lost": lost}
+
+
+def short_kinds(result):
+    """The kinds a back-test's candidate passes fewer kept drafts of than the live model does."""
+    return sorted(kind for kind, c in result["kinds"].items() if c["new"] < c["live"])
 
 
 def pass_counts(model, rows):
@@ -571,11 +589,13 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         else:
             model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
             record["backtest"] = backtest(live, model, tested)
-            lost = len(record["backtest"]["lost"])
-            if lost:
+            short = short_kinds(record["backtest"])
+            if short:
+                counts = record["backtest"]["kinds"]
                 record["shipped"] = False
-                record["held_back"] = (f"the back-test lost {lost} of {record['backtest']['protected']} "
-                                       "protected drafts")
+                record["held_back"] = ("the back-test passes fewer kept drafts under the new fit than under the "
+                                       "live model: " + ", ".join(
+                                           f"{k} {counts[k]['new']} against {counts[k]['live']}" for k in short))
         # A cluster that passed stays proposed until a fit carrying it ships.
         proposed = [] if record["shipped"] else passed
 
@@ -631,8 +651,11 @@ def main():
         print(f"held-out log loss: new {record['candidate_loss']}, live {record['live_loss']} -> "
               f"{'shipped as v' + str(record['version']) if record['shipped'] else 'kept the live model'}")
         if "backtest" in record:
-            print(f"back-test: {record['backtest']['n']} drafts, {record['backtest']['protected']} protected, "
-                  f"{len(record['backtest']['lost'])} lost")
+            bt = record["backtest"]
+            print(f"back-test: {bt['n']} drafts; the live model passes {bt['protected']} kept drafts, and the new "
+                  f"fit fails {len(bt['lost'])} of those")
+            for kind, c in sorted(bt["kinds"].items()):
+                print(f"  kept {kind} drafts passed: live {c['live']}, new {c['new']}")
         if "held_back" in record:
             print(f"held back: {record['held_back']}")
         for d in record.get("backtest", {}).get("lost", []):
