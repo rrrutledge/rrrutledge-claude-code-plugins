@@ -34,7 +34,7 @@ Cloud and database tools are held to a narrower standard, described under
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
-  Fed by `TRUSTED_COMMANDS` + config + your settings.json + learned.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json, plus learned subcommands.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -127,16 +127,23 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Learned commands
 
-When the AI fallback approves a command or subcommand the hook didn't already
-recognize, it records it in `~/.claude/safe-compounds-learned.json` so future
-runs approve it instantly without re-asking. The store is machine-local; the
-running hook only ever reads its own source, never rewrites it.
+When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...)
+that the hook didn't already recognize, it records it in
+`~/.claude/safe-compounds-learned.json` so future runs approve it instantly
+without re-asking. The store is machine-local; the running hook only ever reads
+its own source, never rewrites it.
+
+A command from a program the hook doesn't recognize is different: the AI judges
+that one command and nothing is remembered, so the next command from the same
+program is judged again.
+Remembering the program's name would approve every form of it, deletes included.
+A program safe in every form is added to `TRUSTED_COMMANDS` by hand in a PR, and
+one safe only in some forms gets its own rules the same way.
+The store's `commands` list, written by earlier versions, is ignored.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a
-`SessionEnd` hook runs `tools/sync_learned.py`, which folds each promotable entry
-(the cloud and database tool names above stay local) into
-the matching allowlist in the source (`TRUSTED_COMMANDS` in `trust.py`, the
-`*_TRUSTED_SUBCOMMANDS` sets in `commands.py`) and opens/updates a single rolling
+`SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned
+subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling
 `safe-compounds-learned` PR via the GitHub API. It needs no local checkout
 (works from the installed plugin), never touches your working tree, and is
 best-effort - if `gh` isn't authed it just leaves the learnings local for next
@@ -156,10 +163,10 @@ hook.py                  entrypoint / orchestrator (decision order)
 safe_compounds/
   shell.py               tokenizing, segment splitting, command-name extraction
   paths.py               cross-platform "is this path inside an allowed area?"
-  trust.py               the trusted command set (base + config + settings + learned)
+  trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
-  learned.py             machine-local store of AI-approved commands
+  learned.py             machine-local store of AI-approved subcommands
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)

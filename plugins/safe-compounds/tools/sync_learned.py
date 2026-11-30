@@ -13,24 +13,21 @@ Design notes:
   it can never disrupt session end; the learnings stay local for next time.
 - It is idempotent: each run rebuilds the branch as main + still-pending entries,
   and prunes entries that have already landed in main from the local store.
+- It promotes subcommand names only. Program names never go into
+  TRUSTED_COMMANDS this way, because a trusted name approves every form of the
+  program; the store's old "commands" list is ignored.
 """
 import base64
 import json
 import os
 import re
 import subprocess
-import sys
-
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from safe_compounds.cloud import cloud_tool_name  # noqa: E402
 
 REPO = "rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
 
 # learned-store key -> (path in repo, set name in that file)
 TARGETS = {
-    "commands": ("plugins/safe-compounds/safe_compounds/trust.py", "TRUSTED_COMMANDS"),
     "NPM_TRUSTED_SUBCOMMANDS": ("plugins/safe-compounds/safe_compounds/commands.py", "NPM_TRUSTED_SUBCOMMANDS"),
     "YARN_TRUSTED_SUBCOMMANDS": ("plugins/safe-compounds/safe_compounds/commands.py", "YARN_TRUSTED_SUBCOMMANDS"),
     "PIP_TRUSTED_SUBCOMMANDS": ("plugins/safe-compounds/safe_compounds/commands.py", "PIP_TRUSTED_SUBCOMMANDS"),
@@ -130,11 +127,6 @@ def main():
     learned = load_learned()
     exclude = share_exclusions()
     plan = {}  # learned-key -> [values]
-    if learned.get("commands"):
-        # A tool with a cloud.py spec is judged by that spec, so promoting its name adds nothing.
-        vals = [v for v in learned["commands"] if v not in exclude and not cloud_tool_name(v)]
-        if vals:
-            plan["commands"] = vals
     for key, vals in (learned.get("subcommands") or {}).items():
         if key in TARGETS:
             vals = [v for v in vals if v not in exclude]
@@ -201,8 +193,6 @@ def _prune_store(learned, pruned_keys):
     """Drop entries that are already in main from the local store."""
     if not pruned_keys:
         return
-    if "commands" in pruned_keys:
-        learned["commands"] = []
     subs = learned.get("subcommands", {})
     for key in pruned_keys:
         if key in subs:

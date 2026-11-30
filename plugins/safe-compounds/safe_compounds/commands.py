@@ -8,7 +8,7 @@ import subprocess
 
 from . import ai, config, curl_judge
 from .cloud import CLOUD_SPECS, check_nested_segment
-from .learned import add_learned_command, add_learned_subcommand, learned_subcommands
+from .learned import add_learned_subcommand, learned_subcommands
 from .log import log_debug
 from .paths import (
     is_path_within_allowed_edits, is_path_within_claude_plugins,
@@ -865,30 +865,34 @@ UNKNOWN_CMD_PATTERN = re.compile(r'^[a-zA-Z][\w.-]*$')
 
 
 def is_unknown_command_safe(command_name, full_segment):
-    """Ask Haiku whether an unrecognized CLI tool is a safe dev tool; remember it."""
+    """Ask Haiku whether this one command from an unrecognized program is safe.
+
+    The verdict covers this exact command and is not remembered. Remembering
+    the program name instead would approve every later use of it: one harmless
+    `net user` would approve `net user someone /delete`. A program safe in
+    every form goes into TRUSTED_COMMANDS, and one safe only in some forms gets
+    its own rules; either is added by hand in a reviewed PR.
+    """
     if not UNKNOWN_CMD_PATTERN.match(command_name):
         return False
     log_debug(f"Unknown command '{command_name}', asking AI")
-    prompt = f"""Is the CLI tool "{command_name}" a safe, common development or productivity tool?
+    prompt = f"""Can this exact shell command run without asking the user first?
 
-The full command being run is:
 ```
 {full_segment}
 ```
 
 Respond with ONLY "SAFE" or "DANGEROUS".
 
-SAFE: Well-known open-source or standard CLI tools for software development, build systems, \
-document processing, media conversion, linting, formatting, testing, deployment, presentation, etc. \
-Examples: webpack, eslint, prettier, tsc, ffmpeg, pandoc, decktape, mocha, jest, esbuild, vite, etc.
+SAFE: the command only reads or shows things (lists, prints, searches, inspects, queries), \
+or every effect it has is easily undone, such as creating a new file or folder.
 
-DANGEROUS: System administration tools that modify OS state, network attack tools, disk management \
-tools, or anything that could cause irreversible system damage. Examples: dd, mkfs, iptables, fdisk, \
-format, etc. Also respond DANGEROUS if you don't recognize the tool at all.
+DANGEROUS: the command deletes, overwrites, uninstalls, or stops anything; changes system, \
+account, network, service, scheduled-task, permission, or environment-variable settings; \
+downloads code or runs other code (a package runner such as npx, a `-c` string, a script); \
+sends data to a remote service; or comes from a program you don't recognize. \
+Respond DANGEROUS when unsure.
 
 Response (SAFE or DANGEROUS):"""
     verdict, _ = ai.call_ai(prompt)
-    if verdict is True:
-        add_learned_command(command_name)
-        return True
-    return False
+    return verdict is True

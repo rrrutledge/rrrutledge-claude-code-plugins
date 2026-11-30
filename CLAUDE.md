@@ -149,8 +149,11 @@ If Haiku says SAFE, the approval is **persisted** to
 `~/.claude/safe-compounds-learned.json` under the appropriate category key - so the
 prompt never appears again for that command on this machine.
 
-Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
-`cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
+An unknown program (outside `TRUSTED_COMMANDS` and the `cloud.py` specs) is judged one command at a time, with nothing remembered (`is_unknown_command_safe`).
+Haiku is asked whether that exact command only reads or has effects that are easily undone, and every later command from the same program is asked about again.
+A remembered program name would approve every form of the program, the way one harmless `net user` once approved `net user someone /delete`.
+A program safe in every form goes into `TRUSTED_COMMANDS`, and one safe only in some forms gets its own rules; either is added by hand in a reviewed PR.
+The store's `commands` list, written by earlier versions, is ignored.
 
 A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
 
@@ -193,11 +196,11 @@ A squash merge makes the tool see the branch's commits as unmerged.
 At **session end** (and on-demand via `/safe-compounds:sync-learned`), learned approvals
 are promoted back to the plugin source via a GitHub PR on a rolling branch
 `safe-compounds-learned`. The sync:
-- Inserts newly learned names into the correct set literals in `trust.py` / `commands.py`.
+- Inserts newly learned subcommand names into the correct set literals in `commands.py`.
 - Excludes anything in `trusted_commands` or `learned_sync_exclude` in the config
   (private/company-specific commands).
-- Excludes the names of tools with `cloud.py` specs, which those specs decide.
-- Promotes only the command and subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
+- Promotes only the subcommand names it has a target set for, so the `curl` judge's remembered endpoint verdicts stay local.
+- Promotes no program names into `TRUSTED_COMMANDS`, since a trusted name approves every form of the program (§4).
 - Is idempotent and best-effort (failures never disrupt session end).
 
 ### Config file
@@ -251,7 +254,7 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | File | Role |
 |------|------|
 | `plugins/safe-compounds/safe_compounds/hook.py` | Entry point - orchestrates the decision pipeline |
-| `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
+| `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + config/settings integration |
 | `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`) + `SUBCOMMAND_SPECS` |
 | `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |

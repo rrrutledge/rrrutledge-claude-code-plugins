@@ -2180,3 +2180,35 @@ class TestCdCompoundBlocking:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         reason = enforce_bash("cd /other/dir")
         assert reason is None
+
+
+class TestUnknownCommandJudge:
+    """The AI judges one command from an unknown program and remembers nothing."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, monkeypatch, tmp_path):
+        set_config()
+        self.store = tmp_path / "learned.json"
+        monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(self.store))
+        monkeypatch.delenv("SAFE_COMPOUNDS_TRUSTED_JSON", raising=False)
+        self.prompts = []
+        self.verdict = (True, None)
+
+        def fake_ai(prompt):
+            self.prompts.append(prompt)
+            return self.verdict
+        monkeypatch.setattr(ai, "call_ai", fake_ai)
+
+    def test_safe_verdict_approves_only_the_command_judged(self):
+        assert is_segment_trusted("frobnicate list", get_trusted()) is True
+        self.verdict = (False, None)
+        assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
+        assert len(self.prompts) == 2
+        assert "frobnicate delete everything" in self.prompts[1]
+        assert not self.store.exists()
+
+    def test_names_in_an_old_learned_store_are_not_trusted(self):
+        self.store.write_text('{"commands": ["frobnicate"]}', encoding="utf-8")
+        assert "frobnicate" not in get_trusted()
+        self.verdict = (None, None)
+        assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
