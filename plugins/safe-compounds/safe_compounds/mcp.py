@@ -4,7 +4,6 @@ Whole servers can be blanket-allowed; otherwise the operation's verb (leading,
 trailing, or anywhere in the name) decides: read-only and reversible-write
 verbs allow, while a destructive or irreversible word anywhere, or no
 recognized verb, falls through to a manual prompt.
-A verb in MCP_LEADING_READONLY_VERBS allows from the first position of a name.
 """
 import re
 
@@ -16,8 +15,6 @@ MCP_READONLY_VERBS = (
     'lookup', 'find', 'show', 'check', 'browse', 'preview', 'inspect',
     'count', 'download', 'status',
 )
-# Elsewhere in a name these describe the object of another verb (accept_suggestion).
-MCP_LEADING_READONLY_VERBS = ('suggest',)
 MCP_REVERSIBLE_WRITE_VERBS = (
     'create', 'add', 'update', 'edit', 'comment', 'transition', 'link',
     'set', 'put', 'post', 'append', 'rename', 'move', 'assign', 'label',
@@ -60,8 +57,6 @@ def classify_mcp_tool(tool_name):
         return False
 
     kind = _verb_kind(name, verb)
-    if kind is None and verb in MCP_LEADING_READONLY_VERBS:
-        kind = 'readonly'
     if kind is None:
         # Noun-first names (recordings_list, meetings_get) carry the verb last.
         trailing = words[-1] if words else name
@@ -75,6 +70,10 @@ def classify_mcp_tool(tool_name):
             if kind:
                 verb = w
                 break
+    # 'suggest' is read-only as a name's first word, when no word is a listed verb.
+    # Later in a name it is the object of another verb.
+    if kind is None and words[:1] == ['suggest']:
+        kind, verb = 'readonly', 'suggest'
 
     if kind == 'destructive':
         log_debug(f"MCP {tool_name}: destructive verb '{verb}', prompting")
