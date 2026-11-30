@@ -81,6 +81,10 @@ CASES = [
     {"id": "git_apply_quoted_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2\"--check\"", "expect": "PROMPT"},
     {"id": "git_clean_flag_in_redirect_target", "tool": "Bash", "command": "git clean -fd >&2-n", "expect": "PROMPT"},
     {"id": "git_apply_carriage_return_flag", "tool": "Bash", "command": "git apply p.diff x\r--check", "expect": "PROMPT"},
+    {"id": "git_apply_home_expansion_flag", "tool": "Bash", "command": "export HOME=--apply && git apply --check ~ p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_form_feed_flag", "tool": "Bash", "command": "git -c $'a.b=\\'' apply p.diff x\f--check", "expect": "PROMPT"},
+    {"id": "git_apply_other_folder", "tool": "Bash", "command": "git -C .claude/worktrees/x apply --check p.diff 2>/dev/null", "expect": "ALLOW"},
+    {"id": "stream_merge_before_crlf", "tool": "Bash", "command": "powershell -NoProfile -Command \"[System.Environment]::GetEnvironmentVariable('PATH')\" 2>&1\r\nls", "expect": "ALLOW"},
 
     # --- gh -----------------------------------------------------------------
     {"id": "gh_pr_list", "tool": "Bash", "command": "gh pr list", "expect": "ALLOW"},

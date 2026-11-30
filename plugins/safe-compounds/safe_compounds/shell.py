@@ -324,10 +324,8 @@ def rewrite_for_judging(cmd):
 
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
     right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
-    backtick, `(`, `[`, or `{`, which open syntax with its own rules; an
-    unquoted carriage return outside a CRLF line ending, which splits words for
-    the tokenizer and not for bash; or a quote left open. A `#` or `&` in doubt
-    stays as written."""
+    backtick, `(`, `[`, or `{`, which open syntax with its own rules; or a quote
+    left open. A `#` or `&` in doubt stays as written."""
     rewritten = list(cmd)
     unsure = False
     nested = False  # past an opener that the `unsure` cases above list
@@ -345,7 +343,6 @@ def rewrite_for_judging(cmd):
         if not tok.in_single and ch in ('$', '`'):
             nested = True
         if not tok.in_quotes():
-            unsure = unsure or (ch == '\r' and tok.peek(1) != '\n')
             nested = nested or ch in ('(', '[', '{')
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
             background = (ch == '&' and tok.peek(1) not in ('&', '>')
