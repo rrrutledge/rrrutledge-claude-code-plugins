@@ -655,30 +655,45 @@ def hung_tab_owners(target_ids: list[str]) -> int:
             print(f"NO OWNER {label} - {why}.")
             continue
         not_closed = f"NOT CLOSED {label} - the close failed or it is the browser's last page."
-        # Never the browser's last page: closing it would exit the browser.
+        # Leave the browser's last page open: closing it would exit the browser.
         if len(open_pages) < 2:
             print(not_closed)
             continue
         try:
             urlopen(f"http://localhost:{port}/json/close/{tid}", timeout=5).read()
         except (URLError, OSError):
-            # Every stuck session runs this on the same tab, so another one
-            # may have closed it first; that session sends the owner message.
+            pass  # a wedged renderer can outlast the request; the tab's absence decides
+        deadline = time.time() + 5
+        while True:
             try:
                 gone = tid not in {x.get("id") for x in json.loads(
                     urlopen(f"http://localhost:{port}/json", timeout=5).read())}
             except (URLError, OSError, json.JSONDecodeError):
                 gone = False
-            print(f"GONE {tid} - the tab is already gone; retry the script." if gone else not_closed)
+            if gone or time.time() >= deadline:
+                break
+            time.sleep(0.5)
+        if not gone:
+            print(not_closed)
             continue
         open_pages.discard(tid)
-        rec.remove()
+        # Every stuck session runs this on the same tab. The one whose unlink
+        # removes the tab's record tells the owner, so the owner hears once.
+        try:
+            rec.path.unlink()
+            first = True
+        except OSError:
+            first = False
         if mine:
             print(f"CLOSED {label} - it was this session's own tab; retry the script.")
             continue
+        if not first:
+            print(f"CLOSED {label} - another session closed it too and is telling its owner; "
+                  f"retry the script.")
+            continue
         closer = (f"the '{asker['name']}' session (started {started(asker)})" if asker
                   else "another Claude session")
-        print(f"CLOSED {label} - it belonged to another session; retry the script, and send it:")
+        print(f"CLOSED {label} - it belonged to another session; send it the message below, then retry the script:")
         print(f"  session: {session['name']} ({session.get('kind', 'unknown')}, "
               f"started {started(session)})")
         print("  message:")

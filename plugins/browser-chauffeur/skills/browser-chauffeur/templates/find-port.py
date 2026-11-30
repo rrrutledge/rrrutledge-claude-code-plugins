@@ -7,8 +7,10 @@ Prints the first available port to stdout. Exits 1 if none in range are free.
 
 import argparse
 import sys
+from pathlib import Path
 
-from chauffeur import is_port_available  # same directory, on sys.path when run
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from chauffeur import is_port_available  # noqa: E402 - one port check, shared
 
 
 def main() -> int:

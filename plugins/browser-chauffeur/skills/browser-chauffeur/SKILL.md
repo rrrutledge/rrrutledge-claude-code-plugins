@@ -249,11 +249,11 @@ Two layers keep this reliable:
 It gives each tab one verdict:
 
 - **`CLOSED`** or **`GONE`** - retry the script.
-  When the closed tab belonged to another session, first send that session the printed message with `SendMessage`, addressed to the printed session name, then retry.
+  When it prints a message for another session, first send that session the message with `SendMessage`, addressed to the printed session name, then retry.
   When `ListAgents` lists more than one session under that name, address the one whose start time matches the printed one by its `[ref]`.
   It goes to a Claude session, so send it without asking the user.
 - **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
-- **`NOT CLOSED`** - the close failed, or the tab is the browser's last page; escalate per **User Intervention**.
+- **`NOT CLOSED`** - escalate per **User Intervention**, passing on the printed line.
 
 Escalate per **User Intervention** too when the retry still times out.
 
