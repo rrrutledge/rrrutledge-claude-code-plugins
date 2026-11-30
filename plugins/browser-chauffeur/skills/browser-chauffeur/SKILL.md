@@ -502,7 +502,7 @@ When a site's MFA step sends a one-time code to a mailbox you can read (see **Re
 
 1. Note the destination the page names ("We just sent a code to `user@example.com`") and the field waiting for it.
 2. List everything that reached that mailbox since the site sent the code, across every folder, newest first, and read the newest message whose subject reads like a code.
-   Look it up by arrival time across every folder: mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it under its own name and domain.
+   Mailbox rules commonly file code mail straight into an archive folder, and a third-party identity vendor often sends it under its own name and domain, so arrival time is the one reliable way to find it.
    The mailbox's skill names the command for this lookup.
    Codes expire in minutes, so look right after the site sends it.
 3. Enter the code and submit immediately, the same way you'd fill any other field.
@@ -513,7 +513,7 @@ Finish every step you can, then escalate only the step that is truly the user's,
 
 #### Readable mailboxes
 
-A mailbox is readable when a skill or tool available in this session can search and show its messages (a mail-reading skill, an email MCP connector, an IMAP/Graph/Gmail API client).
+A mailbox is readable when a skill or tool available in this session can list its recent arrivals across folders and show a message (a mail-reading skill, an email MCP connector, an IMAP/Graph/Gmail API client).
 The user's own instructions (their global or project `CLAUDE.md`, or the project's context files) name which mailboxes exist and how to read each; check them before deciding a code is unreachable.
 List the destination mailbox the page names by arrival time, per step 2 of **Email-delivered MFA codes**.
 

@@ -403,8 +403,8 @@ async function getAttachments(client) {
 }
 
 // Subject words that mark a message as carrying a sign-in code. The match only tags a line; every arrival
-// in the window is printed, since a site can phrase its code mail any way. The preview is left out because
-// ordinary mail (a failed CI pipeline, an ad) mentions "code" in its body often enough to drown the tag.
+// in the window is printed, since a site can phrase its code mail any way. The match reads the subject alone,
+// because ordinary mail (a failed CI pipeline, an ad) mentions "code" in its body often enough to drown the tag.
 // Sign-in alerts ("New sign-in to your account") carry no code, so the words are the code's own names.
 const CODE_WORDS = /pass ?code|one[- ]time|\bcode\b|verif|\botp\b/i;
 
