@@ -82,8 +82,10 @@ subcommands - each tool with subcommands has its own checker (see below).
 
 A name is trusted as written bare (`git`) or as a full path into a folder only an administrator can write; `is_admin_only_program` in `paths.py` holds that folder list and why each one qualifies.
 A path anywhere else prompts, because anything running as the user can drop a file there under any name, so a downloaded binary called `git` would otherwise pass as git.
-Script files and `.cmd` files whose checkers read the file's contents (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) are exempt, since where they sit doesn't decide their safety.
-A bare name runs whatever copy PATH finds first, and a writable folder on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
+Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) and `.cmd` files skip this folder rule and go to their own checkers instead.
+A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
+A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
+The rule judges the program a segment starts with; a trusted wrapper such as `env`, `exec`, `timeout`, or `xargs` still runs whatever program follows it unchecked.
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this only for commands where the command itself (with no subcommand logic) is safe,

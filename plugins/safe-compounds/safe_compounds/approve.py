@@ -6,14 +6,15 @@ import re
 from . import commands
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import command_token, first_word, shell_tokenize
+from .shell import command_token, first_word, shell_tokenize, strip_var_assignment
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until'}
 SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
-# Scripts and .cmd files whose own checkers read the file's contents, so
-# where the file sits doesn't decide whether it's safe. The case rules match
-# the checker dispatch in is_segment_trusted.
+# Script suffixes whose own checkers read the file's contents, so where the
+# file sits doesn't decide whether it's safe. Matched case-sensitively, as the
+# script dispatch in is_segment_trusted does; .cmd is exempted separately,
+# case-insensitively, to match its own dispatch.
 CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 
@@ -30,10 +31,27 @@ def runs_unvetted_copy(seg):
     return not is_admin_only_program(token)
 
 
+def sets_path(seg):
+    """True when a segment sets PATH, inline before a command or through
+    export and its kin. A bare name runs whatever copy PATH finds first, so a
+    PATH the command chooses for itself would turn a trusted name into any
+    file the command points at."""
+    seg = re.sub(r'^(export|declare|typeset|readonly|local)\s+', '', seg.strip())
+    while re.match(r'^\w+\+?=', seg):
+        if re.match(r'^PATH\+?=', seg):
+            return True
+        rest = strip_var_assignment(seg)
+        if rest == seg:
+            break
+        seg = rest
+    return False
+
+
 def check_shell_keyword(word, seg, trusted):
     """Judge a segment led by a shell keyword (if/then/for/...): True for a
     purely structural keyword, otherwise the full verdict on the command the
-    keyword introduces. None when `word` is not a keyword."""
+    keyword introduces, or False when the keyword isn't the segment's leading
+    word. None when `word` is not a keyword."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
     if word in SHELL_BODY_KEYWORDS:
@@ -60,7 +78,7 @@ def is_segment_trusted(seg, trusted):
     # each checker, fixes every current and future positional checker at once.
     seg = commands.strip_safe_redirections(seg)
 
-    if runs_unvetted_copy(seg):
+    if runs_unvetted_copy(seg) or sets_path(seg):
         return False
 
     word = first_word(seg)

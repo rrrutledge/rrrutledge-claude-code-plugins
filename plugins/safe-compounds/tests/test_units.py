@@ -20,6 +20,7 @@ from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, strip_safe_redirections, check_cwd_file_command, _curl_has_write_flag,
+    is_cmd_file_safe,
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
@@ -229,6 +230,7 @@ class TestProgramByPath:
         'C:/Windows/System32/whoami.exe',
         'then /usr/bin/ls',
         'if git status',
+        'export FOO=1',
     ])
     def test_admin_only_or_bare_name_still_approved(self, seg):
         assert is_segment_trusted(seg, get_trusted())
@@ -252,14 +254,31 @@ class TestProgramByPath:
         'then ./ls',
         'if /c/Users/someone/ls',
         'then git push --force',
+        'PATH=/c/Users/someone/Downloads git status',
+        'FOO="a b" PATH=. git status',
+        'export PATH=.:$PATH',
+        'PATH+=:/c/Users/someone/Downloads',
     ])
     def test_user_writable_path_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('line, approved', [
+        ('C:\\Windows\\System32\\whoami.exe', True),
+        ('tools\\git.exe push', False),
+    ])
+    def test_cmd_file_line_reads_backslash_as_separator(self, tmp_path, monkeypatch, line, approved):
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        batch = tmp_path / 'run.cmd'
+        batch.write_text(line + '\n', encoding='utf-8')
+        assert is_cmd_file_safe(str(batch), get_trusted()) is approved
 
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
         assert not runs_unvetted_copy('.tmp/probe.py --flag')
         assert not runs_unvetted_copy('./build.cmd')
         assert runs_unvetted_copy('.tmp/evil.PY')
+
+    def test_windows_powershell_folder_is_admin_only(self):
+        assert not runs_unvetted_copy('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile')
 
 
 class TestStripVarAssignment:

@@ -746,7 +746,10 @@ def is_cmd_file_safe(filepath, trusted):
         if '%' in line:
             from .scripts import ask_ai_about_script
             return ask_ai_about_script(content, 'batch', filepath) is True
-        if not is_segment_trusted(line, batch_trusted):
+        # cmd.exe never treats a backslash as an escape, so it is a path
+        # separator here; the bash-rules check would otherwise drop it and
+        # read `tools\git.exe` as a program named `toolsgit`.
+        if not is_segment_trusted(line.replace('\\', '/'), batch_trusted):
             return False
     return True
 

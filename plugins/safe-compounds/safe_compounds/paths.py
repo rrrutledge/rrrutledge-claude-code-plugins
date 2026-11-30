@@ -406,25 +406,29 @@ def is_in_trusted_script_dir(filename):
 # found there by its full path is the tool its name says it is. Every other
 # folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
 # anything running as the user, so a file there could be named anything.
-# Program Files is admin-only all the way down. A folder at the drive root
-# such as C:/Python314 is not on the list even when its installer locked it,
-# because any user can create a new folder there under a look-alike name. Git
-# Bash's /usr and /mingw64 are admin-only for a system-wide Git install under
-# Program Files; a per-user Git install is an accepted gap. C:/Windows counts only for programs directly in it, System32, or
-# SysWOW64, because some of its deeper folders (Temp, Tasks, spool) let
-# ordinary users write. /usr/local and /opt are left out because Homebrew
-# makes them user-owned.
+# Program Files is admin-only all the way down. A folder at the drive root is
+# left off even when its installer locked it, because any user can create a
+# new folder there under a look-alike name. Git Bash's /usr and /mingw64 are
+# admin-only for a system-wide Git install under Program Files; a per-user Git
+# install is an accepted gap. C:/Windows counts only for programs directly in
+# it, System32, SysWOW64, or Windows PowerShell's own folder, because some of its deeper folders (Temp, Tasks,
+# spool) let ordinary users write. /usr/local and /opt are left out because
+# Homebrew makes them user-owned.
 ADMIN_ONLY_PROGRAM_TREES = re.compile(
     r'^(c:/program files( \(x86\))?|/usr/(bin|sbin|lib|libexec)|/bin|/sbin|/mingw64)/')
-ADMIN_ONLY_PROGRAM_FOLDERS = {'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64'}
+ADMIN_ONLY_PROGRAM_FOLDERS = {
+    'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64',
+    'c:/windows/system32/windowspowershell/v1.0',
+}
 
 
 def is_admin_only_program(path):
     """True if a program path spelled out in a command sits where only an
     administrator can put it. A path built from a variable, a glob, or a
-    brace names no folder until it runs, and a `..` can climb back out
-    through a symlink or junction, so neither ever qualifies. A leading `//`
-    is a network share in Git Bash, not the local root."""
+    brace names no folder until it runs, a quote left in the token means bash
+    would read the path differently, and a `..` can climb back out through a
+    symlink or junction, so none of these ever qualifies. A path starting
+    `//` or `\\\\` names a network share, so it never qualifies either."""
     if (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:)', path)
             or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path)):
         return False
