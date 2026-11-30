@@ -14,6 +14,7 @@ from .paths import (
     is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
+    overlaps_sensitive_read_path,
 )
 from .shell import get_subcommands, shell_tokenize
 
@@ -555,14 +556,53 @@ START_SAFE_EXTENSIONS = {
 CLAUDE_PREFILL_URL = re.compile(r'claude://code/new\?q=[A-Za-z0-9%._~-]*')
 
 
+# start's own switches, read only before the target. Any other token, a /-led
+# path included, is a positional; is_start_safe says which one is the target.
+# A switch taking a value counts only in its //-form: Git Bash rewrites a
+# single-slash word into a path, which start takes as the window title, and
+# the word after it is then what start launches.
+START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', 'normal',
+                  'high', 'realtime', 'abovenormal', 'belownormal'}
+START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
+
+
 def is_start_safe(seg):
-    tokens = shell_tokenize(seg)
-    if len(tokens) < 2:
-        return False
-    args = [t for t in tokens[1:] if not t.startswith('/')]
+    """Judge the one thing start opens. An empty "" first positional is the
+    window title, so the target follows it; anything more is the target's own
+    arguments, which a viewable file never takes, so it prompts."""
+    tokens = shell_tokenize(seg)[1:]
+    positionals = []
+    while tokens:
+        tok = tokens.pop(0)
+        switch = re.fullmatch(r'(//?)(\w+)', tok)
+        name = switch.group(2).lower() if switch and positionals in ([], ['']) else None
+        if name in START_SWITCHES:
+            continue
+        if name in START_SWITCHES_WITH_ARG and switch.group(1) == '//':
+            tokens = tokens[1:]
+            continue
+        positionals.append(tok)
+    if positionals[:1] == ['']:
+        positionals = positionals[1:]
+    return len(positionals) == 1 and is_launch_target_safe(positionals[0])
+
+
+def is_explorer_safe(seg):
+    """explorer opens its one argument with the default handler, as start does;
+    with no argument it opens a window. /select,<path> is judged by its path,
+    since Git Bash can rewrite the switch so the path opens. explorer splits its
+    argument on commas, so a path holding one prompts."""
+    args = shell_tokenize(seg)[1:]
     if not args:
+        return True
+    if len(args) != 1:
         return False
-    target = args[-1].strip('"\'')
+    target = args[0][len('/select,'):] if args[0].lower().startswith('/select,') else args[0]
+    return ',' not in target and is_launch_target_safe(target)
+
+
+def is_launch_target_safe(target):
+    target = target.strip('"\'')
     # A "#fragment" (e.g. deck.html#/keynotes) never changes which file opens,
     # but its "/" would hide the real extension from splitext.
     target = target.split('#', 1)[0]
@@ -735,6 +775,8 @@ def _dest_allowed(path):
 
 
 def _source_allowed(path):
+    if overlaps_sensitive_read_path(path):
+        return False
     return _dest_allowed(path) or is_safe_read_location(path)
 
 
@@ -812,15 +854,10 @@ def is_output_redirection_safe(segment):
     if not match:
         return True
     target = segment[match.start(2):match.end(2)].strip().strip('"\'')
-    if not re.match(r'^([a-zA-Z]:|/|\\)', target):
-        return True
-    if target.startswith('.tmp/') or target.startswith('.tmp\\'):
-        return True
-    if '/.tmp/' in target or '\\.tmp\\' in target or '/.tmp\\' in target or '\\.tmp/' in target:
-        return True
     if target == '/dev/null':
         return True
-    return False
+    # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
+    return is_path_within_cwd(target) or is_within_any_tmp_dir(target)
 
 
 # enforce_bash's own redirect detector (enforce.py: detect_output_redirection)
@@ -863,10 +900,17 @@ def strip_safe_redirections(segment):
 # --------------------------------------------------- unknown commands --------
 UNKNOWN_CMD_PATTERN = re.compile(r'^[a-zA-Z][\w.-]*$')
 
+# Bash reserved words. A learned one would approve whatever command follows
+# it, so these are never asked about or learned.
+SHELL_RESERVED_WORDS = frozenset({
+    'case', 'coproc', 'do', 'done', 'elif', 'else', 'esac', 'fi', 'for', 'function',
+    'if', 'in', 'select', 'then', 'time', 'until', 'while',
+})
+
 
 def is_unknown_command_safe(command_name, full_segment):
     """Ask Haiku whether an unrecognized CLI tool is a safe dev tool; remember it."""
-    if not UNKNOWN_CMD_PATTERN.match(command_name):
+    if not UNKNOWN_CMD_PATTERN.match(command_name) or command_name in SHELL_RESERVED_WORDS:
         return False
     log_debug(f"Unknown command '{command_name}', asking AI")
     prompt = f"""Is the CLI tool "{command_name}" a safe, common development or productivity tool?

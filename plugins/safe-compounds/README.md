@@ -64,7 +64,9 @@ For each tool call the hook produces one of:
   CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
-  and `start` on viewable file types.
+  and `start`/`explorer` opening a viewable file, a folder, or a web URL.
+  A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs; see `wrappers.py`.
+  A shell (`bash -c`, `sh`, ...) and a `case` statement always prompt.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
@@ -73,7 +75,7 @@ For each tool call the hook produces one of:
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
-  expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
+  expansion, `VAR=...` assignment, a `cd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
@@ -167,6 +169,7 @@ safe_compounds/
                          spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
+  wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe

@@ -64,7 +64,7 @@ For every Bash call, the steps judge the text `rewrite_for_judging` returns: the
 `rewrite_for_judging` also reports whether it is unsure how bash reads the command (its docstring lists the cases), and an unsure command that step 1 leaves unblocked → **PROMPT**.
 
 1. `enforce_bash()` - if the *form* is unvalidatable (heredoc, output redirection, `$()`,
-   3+ pipes, loops, `cd /other/dir && cmd`, etc.) → **BLOCK** with rewrite instruction.
+   3+ pipes, loops, a `cd`/`pushd`/`popd` to another folder with more commands after it anywhere in the command, etc.) → **BLOCK** with rewrite instruction.
    It also BLOCKs a shell script run directly or through `bash`/`sh` (shell scripts can't be safety-checked; the message asks for a `.tmp/` Python script), a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder, where Claude writes its own scripts, with the same Python rewrite message, an unbounded `find` from `/`, a drive root, or home, which walks the whole
    disk for hours, and any `sed` in-place flag (`-i`, `--in-place`), which rewrites a file with no undo, and any command naming a saved tool result or chat attachment under `~/.claude`, which Claude Code prompts on regardless, so the block asks for a `.tmp/` script that opens the path itself.
    Running PowerShell from Bash (`pwsh` or `powershell`, any letter case, with or without `.exe`) is BLOCKed with a redirect to bash commands or a `.tmp/` Python script, because the hook can't check what a PowerShell command does.
@@ -90,7 +90,8 @@ A path anywhere else prompts, because anything running as the user can drop a fi
 Script files (`CONTENT_CHECKED_SUFFIXES` in `approve.py`) skip this folder rule and go to their own checkers instead.
 A bare name runs whatever copy PATH finds first, so a segment that sets PATH itself prompts.
 A writable folder already on PATH is an accepted risk: anything that can plant a file there can already edit the shell profile.
-The folder rule judges the program a segment starts with, so a trusted command that runs another program named in its arguments (`env`, `exec`, `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that program unchecked.
+A wrapper, a command that runs another program named in its arguments, is judged by that program instead of its own name (§3).
+`source` still runs its file unchecked.
 
 **To add a new bare command**: add its name to `TRUSTED_COMMANDS` in `trust.py`.
 Use this for a command with no subcommands to judge, or one of the git/gh/npm family whose
@@ -152,6 +153,13 @@ Some commands are approved based on their *arguments*, not just their name:
   A trusted destination dir is the exception: it takes only `unzip -n` (never overwrite), because the command doesn't show which files an archive would replace.
   Each tool has an allowlist of options, so an option that deletes originals, runs another program, or lets an archive write outside the chosen folder prompts, as do a `$` expansion and an `export` of a variable these tools read options from.
   These checkers outrank a learned or configured `unzip`, `tar`, or `zip` entry.
+- **Copy and archive sources** - a source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it (`cp -r ~`), or a glob that could match it (`~/.ss*`).
+- **Wrappers** (`wrappers.py`) - `env`, `timeout`, `xargs`, `exec`, `command`, `nohup`, `nice`, `time`, and `find -exec` are judged by each command they run, found by stepping over the wrapper's own options, through any nesting.
+  An option a wrapper doesn't list prompts, since it can hide where the command starts or move the folder it runs in.
+  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a read-only command (`READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py`) is approved.
+  A shell (`bash`, `sh`, ...) always prompts, even when learned, since it runs a script string or input the hook can't read.
+  A `case` statement prompts, since its arms run commands on the same line.
+- **Paths with `..`** - the Write/Edit check and the redirect check resolve `..` first, so `.tmp/../x` is judged where it lands.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)
@@ -165,6 +173,8 @@ prompt never appears again for that command on this machine.
 
 Same process for unknown top-level command names (outside `TRUSTED_COMMANDS` and the
 `cloud.py` specs): Haiku is asked whether the CLI tool name is a safe dev/productivity tool.
+A bash reserved word (`if`, `then`, `case`, ...; `SHELL_RESERVED_WORDS` in `commands.py`) is never asked about or learned, because a learned one would approve whatever command follows it.
+The tests run with the AI off and the learned store in a temp file (the autouse fixture in `tests/conftest.py`), so no test reads or writes this machine's store.
 
 A PowerShell name (`pwsh` or `powershell`, any letter case, with or without `.exe`) is the exception here and in §5: it is judged by the environment-variable check in step 1 alone, so any other PowerShell command prompts.
 
@@ -268,7 +278,8 @@ are promoted back to the plugin source via a GitHub PR on a rolling branch
 | `plugins/safe-compounds/safe_compounds/trust.py` | `TRUSTED_COMMANDS` + learned/settings integration |
 | `plugins/safe-compounds/safe_compounds/commands.py` | Per-tool safety checkers (cloud and database tools are in `cloud.py`, archive tools in `archives.py`) + `SUBCOMMAND_SPECS` |
 | `plugins/safe-compounds/safe_compounds/archives.py` | `unzip`/`tar`/`zip` checkers (see §3) |
-| `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs, plus the wrapper check (`timeout`, `env`, `xargs`, ...) that applies them |
+| `plugins/safe-compounds/safe_compounds/cloud.py` | Subcommand specs for cloud, container, infrastructure, and database CLIs |
+| `plugins/safe-compounds/safe_compounds/wrappers.py` | Finds each command a wrapper (`timeout`, `env`, `xargs`, `find -exec`, ...) runs, so it is judged on its own |
 | `plugins/safe-compounds/safe_compounds/enforce.py` | Bash form validation + block messages |
 | `plugins/safe-compounds/safe_compounds/learned.py` | Machine-local learned store read/write |
 | `plugins/safe-compounds/safe_compounds/workflow.py` | Classifies Workflow tool calls: `workflow_blanket_names` for saved workflows, AI content check for inline scripts |

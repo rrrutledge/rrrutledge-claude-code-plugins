@@ -316,6 +316,25 @@ def detect_cd_compound(command):
     return None
 
 
+def detect_later_cd(command):
+    """Return the target of a cd, pushd or popd anywhere in a command with
+    more segments after it, unless it names the current working directory.
+    Catches the forms detect_cd_compound's leading match misses: a cd after
+    the first command, inside a group, or joined by `||` or a pipe. Every path
+    check judges relative paths against the working directory, so a cd would
+    make them judge the wrong folder."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    segments = split_segments(command)
+    for seg in segments[:-1]:
+        tokens = shell_tokenize(seg.strip().lstrip('({').strip())
+        if not tokens or tokens[0] not in ('cd', 'pushd', 'popd'):
+            continue
+        target = tokens[1] if len(tokens) > 1 else '~'
+        if os.path.normpath(os.path.expanduser(target)).lower() != os.path.normpath(cwd).lower():
+            return target
+    return None
+
+
 def detect_variable_assignment(command):
     segments = split_segments(command)
     for i, seg in enumerate(segments):
@@ -844,7 +863,7 @@ def enforce_bash(command):
         return ('BLOCKED: Redundant "cd <cwd> &&" prefix detected. The Bash tool already sets the working '
                 'directory to the project root. Remove the cd prefix and run the command directly.')
 
-    cd_target = detect_cd_compound(command)
+    cd_target = detect_cd_compound(command) or detect_later_cd(command)
     if cd_target:
         return (f'BLOCKED: "cd {cd_target}" followed by more commands. The hook cannot validate scripts or '
                 'file operations in another directory - it needs to inspect files relative to the current '

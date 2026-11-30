@@ -3,14 +3,26 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands
-from .cloud import check_wrapped_cloud_tool, cloud_tool_name
+from . import archives, commands, wrappers
+from .cloud import cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
 
 SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
-SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
+# `case` is left out: its arms run commands written on the same line as it,
+# which nothing here reads, so a case statement prompts.
+SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'select', 'in'}
+
+# The commands a wrapper may run when it adds arguments the hook never sees
+# (xargs input, find's file names). Each only reads its file arguments and
+# takes no option that writes, so no unseen argument can make it change a file.
+READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
+    'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'file', 'findstr',
+    'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
+    'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
+    'tail', 'test', 'true', 'wc',
+})
 
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
@@ -61,6 +73,23 @@ def check_shell_keyword(word, seg, trusted):
     return None
 
 
+def is_run_trusted(run, trusted):
+    """Judge one command a wrapper launches as its own segment, after the
+    whole-command block checks. A cloud tool given arguments or variables the
+    hook can't see prompts, and so does any command outside
+    READ_ONLY_FOR_UNSEEN_ARGS given unseen arguments."""
+    from .enforce import enforce_bash
+    text = run.text
+    if enforce_bash(text):
+        return False
+    word = first_word(text)
+    if run.appended and word not in READ_ONLY_FOR_UNSEEN_ARGS:
+        return False
+    if run.env_set and cloud_tool_name(word):
+        return False
+    return is_segment_trusted(text, trusted)
+
+
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations."""
     seg = seg.strip()
@@ -91,17 +120,24 @@ def is_segment_trusted(seg, trusted):
         return False
 
     # Ahead of every name-trust path below, so a learned or configured name is
-    # judged by the tool's subcommand rules, behind a shell keyword too.
+    # judged by the tool's subcommand rules, and a wrapper by what it runs,
+    # behind a shell keyword too.
     if word in SHELL_BODY_KEYWORDS:
         body = seg[len(word):].strip()
-        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+        if cloud_tool_name(first_word(body)) or wrappers.unwrap(shell_tokenize(body)) is not None:
             return is_segment_trusted(body, trusted)
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
         return commands.check_subcommand_tool(cloud_tool, seg)
-    wrapped = check_wrapped_cloud_tool(seg)
-    if wrapped is not None:
-        return wrapped
+    if word.lower() in wrappers.SHELLS:
+        return False
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    if runs is not None:
+        if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
+            return False
+        # A find is judged itself too, once what it runs has passed.
+        if word.lower() != 'find':
+            return True
 
     if word == 'curl':
         return commands.is_curl_safe(seg)
@@ -123,8 +159,11 @@ def is_segment_trusted(seg, trusted):
         return archives.is_archive_command_safe(seg)
     if word == 'export' and archives.sets_option_variable(seg):
         return False
-    if word == 'start':
+    # Windows finds a program whatever its case, so these launchers match any case.
+    if word.lower() == 'start':
         return commands.is_start_safe(seg)
+    if word.lower() == 'explorer':
+        return commands.is_explorer_safe(seg)
     if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':

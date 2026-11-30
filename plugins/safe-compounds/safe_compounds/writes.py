@@ -153,18 +153,15 @@ def decide_write_edit(file_path):
     if is_within_claude_jobs_dir(file_path):
         return 'block', _blocked_dir_reason(file_path, JOBS_DIR_ENTRY)
 
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd()).replace('\\', '/')
-    if not cwd.endswith('/'):
-        cwd += '/'
-    normalized = file_path.replace('\\', '/')
-    if normalized.startswith(cwd):
-        normalized = normalized[len(cwd):]
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
-    if normalized.startswith('.tmp/') or '/.tmp/' in normalized:
+    # Judged on the path with `..` resolved, so `.tmp/../x` is read as the x it
+    # lands on.
+    resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
+    if '.tmp' in os.path.dirname(resolved).split('/'):
         return 'allow', None
 
-    full_norm = file_path.replace('\\', '/')
-    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', full_norm):
+    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
         return 'allow', None
 
     if looks_like_temp_file_by_name(file_path):
