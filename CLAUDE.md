@@ -128,10 +128,10 @@ Some commands are approved based on their *arguments*, not just their name:
   Editing a file that already exists there prompts.
   Creating a file in system temp (the OS temp dir or `/tmp`) that no allow rule above covers is BLOCKed with an instruction to use `.tmp/`.
   Claude Code's own area there, which holds the session scratchpad, is exempt from this block (`_is_system_temp` in `writes.py` defines it).
-- **`start`, `explorer`** - approved when the one thing they open is a viewable file type, a folder, or a web URL.
+- **`start`, `explorer`** - approved when the one thing they open passes `is_launch_target_safe` in `commands.py` (a viewable file type, a folder, a web URL, or a Claude prefill link).
   `start` skips its own switches and an empty `""` title; a second positional is an argument to what it launches, so it prompts.
-- **Wrapper commands** (such as `env` and `timeout`; `WRAPPERS` in `approve.py` is the full list) - judged by the command they launch, found by stepping over their own options.
-  `xargs` appends arguments the hook can't see, so it approves an inner command when that command's name alone makes it trusted.
+- **Wrapper commands** (commands that run another command named in their own arguments; `WRAPPERS` in `approve.py`) - judged by the command they launch, found by stepping over their own options.
+  Under `xargs` the hook approves an inner command trusted by name alone; the `ARGUMENT_JUDGED` comment in `approve.py` gives the reason.
 - **`sed`** - approved for read-only use; `enforce_bash()` BLOCKs an in-place flag before this check runs (see the decision pipeline).
 
 #### 4. AI inspection + learned store (`commands.py` - `_ai_learn`, `learned.py`)

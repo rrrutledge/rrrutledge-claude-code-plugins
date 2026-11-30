@@ -841,11 +841,12 @@ class TestStartSafe:
 
     def test_judges_the_launched_target_not_the_last_argument(self):
         for cmd in ('start ./build.bat a.txt', 'start evil.exe report.docx',
-                    'start /c/x/evil.bat report.docx', 'start //b evil.exe report.pdf'):
+                    'start /c/x/evil.bat report.docx', 'start //b evil.exe report.pdf',
+                    'start /affinity evil.bat report.pdf', 'start page.html //node evil.exe'):
             assert is_start_safe(cmd) is False, cmd
 
     def test_switches_and_title_are_skipped(self):
-        for cmd in ('start //min report.docx', 'start /d C:/x report.docx', 'start "" report.docx'):
+        for cmd in ('start //min report.docx', 'start //d C:/x report.docx','start "" report.docx'):
             assert is_start_safe(cmd) is True, cmd
 
 
@@ -871,7 +872,8 @@ class TestWrappers:
                     'env -iC ls git push --force origin main', 'env --ch ls git push --force origin main',
                     'timeout 60 find / -name x', 'env python -c "print(1)"', 'env "FOO=a b" ls',
                     'env -C /c/Users/x mv junk .bashrc', 'timeout /t 5', 'then git push --force origin main',
-                    'then timeout 5 ./x.cmd'):
+                    'then timeout 5 ./x.cmd', 'env -u {X,./evil.cmd} ls', 'xargs -n {1,./x.cmd} grep foo',
+                    'ENV ./x.cmd', 'Explorer evil.exe'):
             assert is_segment_trusted(cmd, trusted) is False, cmd
 
     def test_wrapped_trusted_command_still_approved(self):

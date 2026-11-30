@@ -31,8 +31,8 @@ def check_shell_keyword(word, seg, trusted):
 # Commands that run another command named in their own arguments. Each maps to
 # (its flags, its options that take a value), spelled exactly, so the parser
 # can step over them to reach the command it launches; that inner command is
-# then judged as its own segment. Any other option - a bundle like -iS, a
-# shortened --split - prompts, since it may change which word is the command.
+# then judged as its own segment. Any other option prompts, since it may
+# change which word is the command.
 # env's -C prompts too: it moves the working directory every path check
 # resolves against.
 WRAPPERS = {
@@ -55,9 +55,9 @@ ARGUMENT_JUDGED = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explore
 
 
 def is_wrapped_command_trusted(word, seg, trusted):
-    """Judge the command a wrapper launches. A wrapper
-    with no command left to run (`env` printing the environment, `command -v`
-    looking a name up) is trusted.
+    """Judge the command a wrapper launches. A wrapper with no command left to
+    run (`env` printing the environment, `command -v` looking a name up) is
+    trusted.
 
     The inner command is passed on as its original text, so checks that read
     quoting and globs see what the shell sees. That needs the wrapper's own
@@ -97,7 +97,7 @@ def is_wrapped_command_trusted(word, seg, trusted):
         if i < len(words) and not re.fullmatch(r'\d+(\.\d+)?[smhd]?', words[i]):
             return False
         i += 1
-    if any(c in w for w in words[:i] for c in '"\'\\$`'):
+    if any(c in w for w in words[:i] if w != '{}' for c in '"\'\\$`{}*?['):
         return False
     if i >= len(words):
         return True
@@ -153,11 +153,12 @@ def is_segment_trusted(seg, trusted):
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
         return commands.check_cwd_file_command(seg, word)
-    if word in WRAPPERS:
-        return is_wrapped_command_trusted(word, seg, trusted)
-    if word == 'start':
+    # Windows finds a program whatever its case, so these launchers match any case.
+    if word.lower() in WRAPPERS:
+        return is_wrapped_command_trusted(word.lower(), seg, trusted)
+    if word.lower() == 'start':
         return commands.is_start_safe(seg)
-    if word == 'explorer':
+    if word.lower() == 'explorer':
         return commands.is_explorer_safe(seg)
     if word == 'powershell':
         return commands.is_powershell_safe(seg)
@@ -177,8 +178,8 @@ def is_segment_trusted(seg, trusted):
         # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
-    if check_shell_keyword(word, seg, trusted):
-        return True
+    if word in SHELL_BODY_KEYWORDS or word in SHELL_STRUCTURE_ONLY:
+        return check_shell_keyword(word, seg, trusted)
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)

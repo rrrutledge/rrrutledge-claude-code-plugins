@@ -550,9 +550,11 @@ START_SAFE_EXTENSIONS = {
 CLAUDE_PREFILL_URL = re.compile(r'claude://code/new\?q=[A-Za-z0-9%._~-]*')
 
 
-# start's own switches. Any other token, a /-led path included, is a
-# positional: the first one is what start launches, and the rest are its
-# arguments.
+# start's own switches, read only before the target. Any other token, a /-led
+# path included, is a positional; is_start_safe says which one is the target.
+# A switch taking a value counts only in its //-form: Git Bash rewrites a
+# single-slash word into a path, which start takes as the window title, and
+# the word after it is then what start launches.
 START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', 'normal',
                   'high', 'realtime', 'abovenormal', 'belownormal'}
 START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
@@ -566,11 +568,11 @@ def is_start_safe(seg):
     positionals = []
     while tokens:
         tok = tokens.pop(0)
-        switch = re.fullmatch(r'//?(\w+)', tok)
-        name = switch.group(1).lower() if switch else None
+        switch = re.fullmatch(r'(//?)(\w+)', tok)
+        name = switch.group(2).lower() if switch and positionals in ([], ['']) else None
         if name in START_SWITCHES:
             continue
-        if name in START_SWITCHES_WITH_ARG:
+        if name in START_SWITCHES_WITH_ARG and switch.group(1) == '//':
             tokens = tokens[1:]
             continue
         positionals.append(tok)
