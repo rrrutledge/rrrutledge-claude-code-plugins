@@ -12,8 +12,8 @@ from .log import log_debug
 from .paths import (
     is_in_trusted_script_dir, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir, read_script_file,
-    resolve_against_cwd,
+    is_safe_read_location, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
+    is_within_claude_jobs_dir, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, get_subcommands, shell_tokenize
 
@@ -724,20 +724,21 @@ CMD_BATCH_SAFE_PATTERNS = [
 
 
 def is_cmd_file_safe(filepath, trusted, command_line):
-    """Approve a batch file when every line passes on its own. A file that uses
-    variables and has a line the line checker can't pass is judged whole by the
-    AI, since block syntax like a lone `)` means nothing one line at a time."""
+    """Approve a batch file when every line passes on its own. A file containing
+    `%` with a line the line checker can't pass is judged whole by the AI, since
+    block syntax like a lone `)` means nothing one line at a time."""
     from .approve import is_segment_trusted
-    from .scripts import ask_ai_about_script, record_missing_script
+    from .scripts import ask_ai_about_script, get_block_reason, record_missing_script, reset_block_reason
     filepath = filepath.strip('"\'')
     if is_in_trusted_script_dir(filepath):
         return True
     content = read_script_file(filepath)
     if content is None:
-        # A bare name (npm.cmd) resolves on PATH, so only a spelled-out path
-        # that points at nothing is known to be missing.
-        has_path = '/' in filepath or '\\' in filepath
-        if has_path and not os.path.exists(resolve_against_cwd(filepath)):
+        # A bare name (npm.cmd) resolves on PATH, and a token that is an
+        # assignment or opens a subshell isn't a path at all.
+        spelled_out = (('/' in filepath or '\\' in filepath) and not filepath.startswith('(')
+                       and filepath.lower().endswith('.cmd'))
+        if spelled_out and is_script_missing(filepath):
             record_missing_script(filepath, 'batch')
         return False
     batch_trusted = trusted | {ASSIGNMENT_ONLY}
@@ -751,14 +752,21 @@ def is_cmd_file_safe(filepath, trusted, command_line):
             continue
         if re.match(r'^call\s+', line, re.IGNORECASE):
             line = line[5:].strip()
-        if '%' in line or not is_segment_trusted(line, batch_trusted):
+        if '%' in line:
+            break
+        if not is_segment_trusted(line, batch_trusted):
+            # A rejected nested script stays rejected: the whole-file AI reads
+            # only this wrapper. Its block reason is about an inner line, so
+            # it is dropped in favor of a plain prompt.
+            if get_block_reason():
+                reset_block_reason()
+                return False
             break
     else:
         return True
-    if '%' not in content:
+    if '%' not in content or is_untracked_in_git_repo(filepath):
         return False
-    verdict, _reason = ask_ai_about_script(content, 'batch', command_line)
-    return verdict is True
+    return ask_ai_about_script(content, 'batch', command_line)[0] is True
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

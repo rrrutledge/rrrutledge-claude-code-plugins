@@ -66,7 +66,7 @@ def record_missing_script(filename, language):
     _last_block_reason = (
         f'BLOCKED: Could not find the {language} script "{filename}" - looked for it at "{resolved}", '
         'which doesn\'t exist, so it could not be read and safety-checked. If an earlier step in this '
-        'command creates it (unzip, download, build, generate), run that step as its own call first, '
+        'command creates it, run that step as its own call first, '
         'then run the script in a second call so it can be read. Otherwise rerun using the script\'s '
         'full absolute path: a bare or relative filename resolves against the current working directory.'
     )

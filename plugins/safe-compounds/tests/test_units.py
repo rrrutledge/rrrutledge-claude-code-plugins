@@ -1233,6 +1233,32 @@ class TestCmdFiles(object):
         assert approved is False
         assert prompts == []
 
+    def test_rejected_nested_script_prompts_without_ai_or_block(self, tmp_path, monkeypatch):
+        nested = (tmp_path / "gone.py").as_posix()
+        body = f'python "{nested}"\necho %X%\n'
+        approved, prompts = self._run(tmp_path, monkeypatch, body)
+        assert approved is False
+        assert prompts == []
+        assert get_block_reason() is None
+
+    def test_untracked_launcher_in_repo_is_not_sent_to_ai(self, tmp_path, monkeypatch):
+        import subprocess
+        subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
+        approved, prompts = self._run(tmp_path, monkeypatch, '"%A%" run\n')
+        assert approved is False
+        assert prompts == []
+
+    def test_prefixed_invocations_do_not_block_as_missing(self, tmp_path):
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        for seg in ('JAVA_HOME="C:/Program Files/Java" ./gradlew.cmd build', '(./tool.cmd'):
+            assert is_segment_trusted(seg, set()) is False, seg
+            assert get_block_reason() is None, seg
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
+    def test_unmappable_posix_root_does_not_block_as_missing(self):
+        assert is_segment_trusted('/tmp/no-such-tool.cmd', set()) is False
+        assert get_block_reason() is None
+
 
 class TestUntrackedScriptBlocks(object):
     """A script inside a git repo that git doesn't track, outside a trusted
