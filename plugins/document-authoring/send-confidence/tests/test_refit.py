@@ -515,6 +515,17 @@ def test_run_ships_a_fit_that_passes_every_protected_draft():
     assert os.path.isfile(os.path.join(refit.model_dir(), "model-v5.json"))
 
 
+def test_run_fails_on_an_unreadable_live_model_without_replacing_it():
+    _seed_history()
+    os.makedirs(refit.model_dir(), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        fh.write("{half a model")
+    with pytest.raises(ValueError):
+        refit.run(now=NOW, fit_fn=StubFit(0.25))
+    with open(sc.model_path(), encoding="utf-8") as fh:
+        assert fh.read() == "{half a model"
+
+
 def test_next_version_is_one_above_the_highest_on_disk():
     assert refit.next_version(None) == 1
     for name in ("model-v2.json", "model-v4.json", "model-v4-shipped-2026-11-25.json"):

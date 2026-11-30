@@ -47,8 +47,9 @@ One run:
 
 Every run appends a record to `refit-runs.jsonl` for the weekly report: the split, both log
 losses, the verdict and why a fit was held back, the back-test with each protected draft the new
-fit lost, the live model's passing and kept counts per kind and cluster, each cluster's verdict,
-the noise figures, and the new fit's clearly nonzero effects.
+fit lost, passing and kept counts per kind and cluster under the model live after the run (in a
+dry run, the one that would be), each cluster's verdict, the noise figures, and the new fit's
+clearly nonzero effects.
 
 CLI:
     python refit.py [--dry-run] [--json]
@@ -158,9 +159,10 @@ def judge_model(scored):
 
 
 def resolved_rows(drafts):
-    """[{"draft_id", "ts", "attrs", "y", "sha256"}] for every resolved draft step 1 of the module
-    docstring admits, oldest first: each one with a target, plus each one whose newest outcome is
-    auto-sent, which Russell hasn't ruled on, so it has no target (`y` is None)."""
+    """[{"draft_id", "ts", "attrs", "y", "sha256"}], oldest first, for every draft that meets the
+    event-version and judge conditions in step 1 of the module docstring: each resolved one (`y`
+    is its target), plus each one whose newest outcome is auto-sent, which Russell hasn't ruled
+    on (`y` is None)."""
     rows = []
     for draft_id, d in drafts.items():
         scored, outcome = d["scored"], d["outcome"]
@@ -495,7 +497,13 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     drafts = sc.fold_drafts()
     rows, tested = gather(drafts), backtest_rows(drafts)
     noise = pooled_noise()
-    live = _read_json(sc.model_path())
+    # A model file that exists but can't be read fails the run, so no fit replaces a model it
+    # wasn't back-tested against.
+    try:
+        with open(sc.model_path(), "r", encoding="utf-8") as fh:
+            live = json.load(fh)
+    except FileNotFoundError:
+        live = None
     live = live if isinstance(live, dict) and live.get("binary_terms") is not None else None
     clusters = _read_json(proposals_path(), {}) or {}
     proposed, rejected = clusters.get("proposed", []), clusters.get("rejected", [])
