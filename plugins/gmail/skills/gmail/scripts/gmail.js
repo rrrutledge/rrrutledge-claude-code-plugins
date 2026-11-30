@@ -42,7 +42,8 @@
 //                 newest-first)
 // Show one:      node gmail.js --show=<message-id>
 //                (<message-id> is the RFC822 Message-ID header, e.g. <abc@mail.gmail.com>; looked up
-//                 across All Mail, so it shows whether the message is still in the inbox or archived;
+//                 across All Mail, so it shows whether the message is still in the inbox or archived,
+//                 then in Spam and Trash when All Mail has no match;
 //                 an "Attachments:" header line names each file attachment when it carries any)
 // Auth headers:  node gmail.js --auth=<message-id>
 //                (emits a JSON object with the message's envelope-authentication headers as Gmail
@@ -265,9 +266,10 @@ async function account() {
 }
 
 // Resolve an RFC822 Message-ID header to Gmail's internal message id (or null). Searches All Mail (every
-// label except Spam/Trash), so it finds a message whether it's in the inbox, archived, or sent.
-async function findMessageId(messageId) {
-  const q = `rfc822msgid:${stripId(messageId)}`;
+// label except Spam/Trash), so it finds a message whether it's in the inbox, archived, or sent; a `scope`
+// of 'in:anywhere' widens it to Spam and Trash.
+async function findMessageId(messageId, scope = '') {
+  const q = `${scope} rfc822msgid:${stripId(messageId)}`.trim();
   const r = await gmail.users.messages.list({ userId: USER_ID, q, maxResults: 5 });
   const msgs = r.data.messages || [];
   return msgs.length ? msgs[0].id : null;
@@ -587,7 +589,9 @@ async function readSentSince(day) {
 }
 
 async function show() {
-  const gid = await findMessageId(args.show);
+  // A message only in Spam or Trash (a sign-in code Gmail filed as spam) is shown too; All Mail goes first
+  // so a live copy wins over a discarded duplicate.
+  const gid = await findMessageId(args.show) || await findMessageId(args.show, 'in:anywhere');
   if (!gid) { console.log('Message not found.'); return; }
   const { parsed } = await getParsed(gid);
   console.log(renderShow(parsed));
