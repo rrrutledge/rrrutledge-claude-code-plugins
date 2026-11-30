@@ -11,19 +11,18 @@ SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
 
 def check_shell_keyword(word, seg, trusted):
     """Handle shell structure keywords (if/then/for/...). Returns True when the
-    keyword is structural or introduces a trusted command; False otherwise."""
+    keyword is structural or introduces a trusted command; False otherwise. The
+    keyword itself is never judged as a command name, so it can't be learned."""
     if word in SHELL_STRUCTURE_ONLY:
         return True
-    if word in SHELL_BODY_KEYWORDS:
-        rest = seg.lstrip()
-        if rest.startswith(word):
-            rest = rest[len(word):]
-            if not rest or rest[0] in (' ', '\t'):
-                rest = rest.strip()
-        if not rest:
-            return True
-        return is_segment_trusted(rest, trusted)
-    return False
+    rest = seg.lstrip()
+    if rest.startswith(word):
+        rest = rest[len(word):]
+        if not rest or rest[0] in (' ', '\t'):
+            rest = rest.strip()
+    if not rest:
+        return True
+    return is_segment_trusted(rest, trusted)
 
 
 def is_segment_trusted(seg, trusted):
@@ -82,8 +81,8 @@ def is_segment_trusted(seg, trusted):
         # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
-    if check_shell_keyword(word, seg, trusted):
-        return True
+    if word in SHELL_STRUCTURE_ONLY or word in SHELL_BODY_KEYWORDS:
+        return check_shell_keyword(word, seg, trusted)
     if word in trusted:
         return True
     return commands.is_unknown_command_safe(word, seg)
