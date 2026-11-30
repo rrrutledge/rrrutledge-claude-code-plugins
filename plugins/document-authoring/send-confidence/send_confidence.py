@@ -283,21 +283,24 @@ Respond with ONLY this JSON, no other text:
 def label_edits(draft_text, sent_text, api_key):
     """One Haiku call labelling each draft-to-sent change. Returns (labels, changes, material,
     error): labels are the distinct labels in first-seen order, and material is True when any
-    change alters what the message says or asks, False when every change is cosmetic, and None
-    when the call failed or a change came back unmarked."""
+    change alters what the message says or asks, False when every change is cosmetic, and None,
+    with the error set, when the call failed, the reply had no change list, or a change came back
+    unmarked."""
     user = json.dumps({"draft": draft_text, "sent": sent_text})
     parsed, error = _call_model(LABEL_SYSTEM, user, api_key, 1024)
     if error:
         return [], [], None, error
-    raw = [c for c in (parsed.get("changes") or []) if isinstance(c, dict)]
+    if not isinstance(parsed.get("changes"), list):
+        return [], [], None, "labeller returned no change list"
+    raw = [c for c in parsed["changes"] if isinstance(c, dict)]
     changes = [c for c in raw if c.get("label") in EDIT_LABELS]
     labels = []
     for c in changes:
         if c["label"] not in labels:
             labels.append(c["label"])
-    marks = [c.get("material") for c in raw]
-    material = None if any(not isinstance(m, bool) for m in marks) else any(marks)
-    return labels, changes, material, None
+    if any(not isinstance(c.get("material"), bool) for c in raw):
+        return labels, changes, None, "labeller left a change unmarked material or cosmetic"
+    return labels, changes, any(c["material"] for c in raw), None
 
 
 def _judge_log_shape(judge):
@@ -1629,7 +1632,7 @@ def cmd_outcome(argv):
     print(f"outcome recorded: {draft_id} -> {result['disposition']}{suffix}")
     if result["edit_nature"]:
         print(f"edit labels: {', '.join(result['edit_nature'])}")
-    if result["label_error"] and not edit_nature:
+    if result["label_error"] and not result["edit_nature"]:
         print(f"labelling failed ({result['label_error']}); rerun with --edit-nature "
               f"<{'|'.join(EDIT_LABELS)}> to label the edits yourself")
     elif result["label_error"]:
@@ -1700,13 +1703,14 @@ def judge_past(*, dry_run=False):
     api_key = _anthropic_api_key()
     with ThreadPoolExecutor(max_workers=4) as pool:
         results = list(pool.map(lambda t: label_edits(t[2], t[3], api_key), todo))
-    for (draft_id, outcome, _, _), (labels, changes, material, error) in zip(todo, results):
-        if error or material is None:
+    for (draft_id, outcome, _, _), (_, changes, material, error) in zip(todo, results):
+        if error:
             out["failed"].append(draft_id)
             continue
-        ts = _parse_ts(outcome.get("ts")) + datetime.timedelta(microseconds=1)
-        _append_event({**outcome, "ts": ts.isoformat(), "material": material, "changes": changes,
-                       "edit_nature": outcome.get("edit_nature") or labels, "judged_later": True})
+        ts = (_parse_ts(outcome["ts"]) + datetime.timedelta(microseconds=1)).isoformat()
+        if outcome["ts"].endswith("Z"):
+            ts = ts.replace("+00:00", "Z")
+        _append_event({**outcome, "ts": ts, "material": material, "changes": changes, "judged_later": True})
         out["judged"].append(draft_id)
         out["material" if material else "cosmetic"].append(draft_id)
     return out

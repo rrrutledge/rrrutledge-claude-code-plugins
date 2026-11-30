@@ -575,7 +575,15 @@ def test_label_edits_keeps_only_known_labels(monkeypatch):
 ])
 def test_label_edits_judges_the_whole_send(monkeypatch, changes, expected):
     monkeypatch.setattr(sc, "_call_model", lambda *a: ({"changes": changes}, None))
-    assert sc.label_edits("x", "y", "key")[2] is expected
+    _, _, material, error = sc.label_edits("x", "y", "key")
+    assert material is expected and (error is None) == (expected is not None)
+
+
+@pytest.mark.parametrize("reply", [{}, {"changes": None}, {"edits": []}])
+def test_label_edits_without_a_change_list_is_unjudged(monkeypatch, reply):
+    monkeypatch.setattr(sc, "_call_model", lambda *a: (reply, None))
+    _, _, material, error = sc.label_edits("x", "y", "key")
+    assert material is None and error
 
 
 def test_judge_past_judges_each_unjudged_changed_draft_once(monkeypatch):
@@ -597,7 +605,7 @@ def test_judge_past_judges_each_unjudged_changed_draft_once(monkeypatch):
     assert sc.judge_past()["cosmetic"] == ["d-past"]
     after = sc.fold_drafts()["d-past"]["outcome"]
     assert after["material"] is False and after["judged_later"] is True
-    assert after["edit_nature"] == ["tone-voice"] and after["edit_distance"] == before["edit_distance"]
+    assert after["edit_nature"] == before["edit_nature"] and after["edit_distance"] == before["edit_distance"]
     assert before["ts"] < after["ts"] and after["ts"][:19] == before["ts"][:19]
     assert scm.target(after) == 1
 
