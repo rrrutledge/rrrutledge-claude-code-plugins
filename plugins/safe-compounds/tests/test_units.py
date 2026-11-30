@@ -1107,12 +1107,13 @@ class TestCheckNodeSegment:
         assert "BLOCKED" in reason
         assert "unquoted" in reason.lower()
 
-    def test_missing_file_without_windows_path_gets_generic_block(self):
+    def test_missing_file_without_windows_path_gets_generic_block(self, tmp_path):
         # A plain missing file (no Windows-path hazard) still denies, with the
         # generic "use the full path" message instead of the mangled-path one.
         set_config()
         reset_block_reason()
-        assert check_node_segment("node /definitely/not/a/real/script.js") is False
+        missing = (tmp_path / "script.js").as_posix()
+        assert check_node_segment(f'node "{missing}"') is False
         reason = get_block_reason()
         assert reason is not None
         assert "BLOCKED" in reason
@@ -1277,6 +1278,58 @@ class TestMissingScriptBlocks(object):
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
         # AI is disabled so the verdict is undecided (falls through to a plain
         # prompt), but the missing-script block must not have fired.
+        assert get_block_reason() is None
+
+    @pytest.mark.parametrize('seg', [
+        'node latin1.js',
+        'python latin1.py',
+        './latin1.py',
+        'python ./app',
+        'node --test tests/',
+        'node --test "tests/*.test.js"',
+        'node "tests/{a,b}.js"',
+        'python "$SAFE_COMPOUNDS_NO_SUCH_VAR/tool.py"',
+    ])
+    def test_unreadable_or_unknown_path_prompts_without_block(self, tmp_path, seg):
+        set_config()
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        for name in ('latin1.js', 'latin1.py'):
+            (tmp_path / name).write_bytes(b'// caf\xe9\n')
+        (tmp_path / "app").mkdir()
+        (tmp_path / "tests").mkdir()
+        assert is_segment_trusted(seg, set()) is False
+        assert get_block_reason() is None
+
+    def test_path_the_os_refuses_to_stat_is_not_missing(self, monkeypatch):
+        def refuse(path):
+            raise PermissionError
+
+        monkeypatch.setattr(paths.os, 'stat', refuse)
+        assert paths.is_script_missing('tool.py') is False
+
+    def test_tilde_inside_a_variable_stays_literal(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '~/tools')
+        resolved = paths.local_script_path('$SAFE_COMPOUNDS_TOOL_DIR/tool.py')
+        assert resolved == os.path.join(str(tmp_path), '~/tools/tool.py')
+
+    def test_one_letter_root_is_left_alone_off_windows(self, monkeypatch):
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', '/u/jsmith')
+        monkeypatch.setattr(paths.os, 'name', 'posix')
+        assert paths._expand_script_arg('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == '/u/jsmith/tool.py'
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash paths exist only on Windows')
+    def test_variable_holding_git_bash_path_finds_the_script(self, tmp_path, monkeypatch):
+        (tmp_path / "tool.py").write_text("print(1)", encoding="utf-8")
+        drive, rest = tmp_path.as_posix().split(':', 1)
+        monkeypatch.setenv('SAFE_COMPOUNDS_TOOL_DIR', f'/{drive.lower()}{rest}')
+        assert paths.read_script_file('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') == "print(1)"
+        assert paths.is_script_missing('$SAFE_COMPOUNDS_TOOL_DIR/tool.py') is False
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
+    def test_unmappable_posix_root_prompts_without_block(self):
+        set_config()
+        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
 
 
