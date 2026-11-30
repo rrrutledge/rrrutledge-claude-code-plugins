@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.22.0] - 2026-11-30
+
+### Added
+- **An isolated browser a session drives alone.**
+  `chauffeur.py --isolated` launches, or reuses, a browser of the calling session's own on a port in 9300-9399 with a new profile, so no other session's tab can stall its connects.
+  The launching session owns every tab in it, the launch page included, so `findTab` returns any of them.
+  `chauffeur.py --close-isolated` closes it and deletes the profile, and any later `chauffeur.py` run does the same for one whose session has ended.
+  `--hung-tabs` and `--close-tab` take `--port` to reach it, and a connect timeout's message passes the port.
+  `SKILL.md` Phase 0 says when to take one over the persistent browser.
+
 ## [1.21.0] - 2026-11-26
 
 ### Changed

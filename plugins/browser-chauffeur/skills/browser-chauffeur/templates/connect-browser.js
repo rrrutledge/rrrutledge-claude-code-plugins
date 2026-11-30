@@ -83,7 +83,7 @@ async function connectBrowser(cdpPort = '9222') {
     finding = `The tabs could not be listed or probed.`;
   } else if (found.hung.length) {
     finding = `Unresponsive tab(s):\n${describe(found.hung)}\nFind each one's owning session with:\n` +
-      `  python "${CHAUFFEUR_PY}" --hung-tabs ${found.hung.map(t => t.id).join(' ')}`;
+      `  python "${CHAUFFEUR_PY}" --port ${cdpPort} --hung-tabs ${found.hung.map(t => t.id).join(' ')}`;
   } else {
     finding = `Every tab open before the connect answered the probe; the stall may come from the tab count or a worker.`;
   }

@@ -63,7 +63,9 @@
 // hand (never recorded), is never returned - findTab yields null so the caller
 // opens its own. So a session can never navigate a tab it doesn't own and
 // clobber another session's work. Only openTab and popup registration ever
-// create ownership; findTab never adopts a tab it finds.
+// create ownership; findTab never adopts a tab it finds. The one exception is an
+// isolated browser (chauffeur.py --isolated): the session that launched it owns
+// every tab in it, so findTab returns any of them to that session.
 //
 // registerTab/unregisterTab remain exported as the lower-level primitives, but
 // prefer openTab/closeTab.
@@ -75,7 +77,10 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { httpJson } = require('./cdp-session');
+
 const TABS_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'tabs');
+const ISOLATED_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'isolated');
 
 // A CDP targetId is hex, so it is always a safe filename component.
 const NAME_RE = /^(unowned|\d+)-([0-9A-Fa-f]+)\.json$/;
@@ -189,6 +194,38 @@ function ownedTabs() {
     }
   }
   return owned;
+}
+
+// The target ids of every tab in an isolated browser this session launched
+// (chauffeur.py --isolated). The whole browser is the session's, so its tabs
+// count as owned with no registry file - the launch page included, which no
+// openTab ever recorded. Read live from each browser's /json, so it holds for a
+// tab however it was opened. A targetId is a random GUID, unique across
+// browsers, so an id found here can only be that isolated browser's tab.
+async function isolatedTargetIds() {
+  const { ownerPid } = ownerInfo();
+  const ids = new Set();
+  let ports;
+  try {
+    ports = fs.readdirSync(ISOLATED_DIR);
+  } catch {
+    return ids;  // no isolated browser has ever run
+  }
+  for (const port of ports) {
+    let state;
+    try {
+      state = JSON.parse(fs.readFileSync(path.join(ISOLATED_DIR, port, 'state.json'), 'utf8'));
+    } catch {
+      continue;
+    }
+    if (!state || state.ownerPid !== ownerPid) continue;
+    try {
+      for (const t of await httpJson(`http://localhost:${state.port}/json`, 3000)) ids.add(t.id);
+    } catch {
+      // browser gone - nothing of it to own
+    }
+  }
+  return ids;
 }
 
 // Resolve a page's CDP targetId (the registry's stable key across processes).
@@ -309,10 +346,11 @@ function trackPopups(context, page) {
 // Perf: resolve targetIds (one CDP session each) only for the predicate matches,
 // and only when this session owns anything at all.
 async function findTab(context, predicate) {
-  const owned = ownedTabs();
-  if (owned.size === 0) return null;
   const candidates = context.pages().filter(predicate);
   if (candidates.length === 0) return null;
+  const owned = ownedTabs();
+  const isolated = await isolatedTargetIds();
+  if (owned.size === 0 && isolated.size === 0) return null;
 
   let best = null;  // { page, mtimeMs }
   for (const page of candidates) {
@@ -322,7 +360,8 @@ async function findTab(context, predicate) {
     } catch {
       continue;
     }
-    const entry = owned.get(targetId);
+    // An isolated tab with no registry file ranks as least recent.
+    const entry = owned.get(targetId) || (isolated.has(targetId) ? { mtimeMs: 0 } : null);
     if (!entry) continue;  // not ours - never adopt
     if (!best || entry.mtimeMs > best.mtimeMs) best = { page, mtimeMs: entry.mtimeMs };
   }

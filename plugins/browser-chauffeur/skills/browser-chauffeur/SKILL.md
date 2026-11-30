@@ -163,6 +163,31 @@ Adjust the path to wherever your skill is mounted.
 
 **Tying tab ownership to a session.** A tab's owner is the Claude session that opened it, identified by `CLAUDE_PID` - the session's own claude process, which Claude Code injects into every tool subprocess. Its key property is that it is the same pid across all of a session's tool calls (each tool call runs in its own short-lived process, so the opening script's `process.pid` would differ call to call), and it lives exactly as long as the session. So a tab is reclaimed precisely when its session ends, with nothing to set up. This works the same for every kind of session - a background (`claude --bg`) session such as a handoff or a drainer worker, or a `claude` you start in a terminal yourself. Only when `CLAUDE_PID` is absent (something ran outside a Claude session) does ownership fall back to the short-lived node script, so that tab is reclaimed shortly after the opening script exits rather than at session end.
 
+**Take an isolated browser instead when the shared one would cost the task more than its logins save.**
+`chauffeur.py --isolated` launches a browser that only this session drives, on its own port (9300-9399) and a new, empty profile, so no other session's tab can stall its connects.
+Choose it when any of these holds:
+
+- **The user signs in for this task anyway** - the site isn't signed in on the persistent profile, or it signs out between tasks, so the persistent profile's logins buy nothing.
+- **The site's session is time-limited** - a bank, a checkout, a payment, a government portal that signs out when idle, where a connect stall of a few minutes fails the task.
+- **The persistent browser keeps stalling** - `connectOverCDP` times out on tabs another session owns (**Resilient Connection**), and the task can't wait for those owners to answer.
+
+Stay on the persistent browser when the task relies on a login it already holds (Outlook, Teams, Trello, Google), or when a sign-in should survive for later tasks.
+
+```bash
+python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --isolated --url <target-url>
+```
+
+- Running it again in the same session reuses that session's isolated browser and prints the same port.
+- Every tab in it is this session's, the launch page included, so `findTab` finds any of them; use the printed `PORT` everywhere the persistent port would go.
+- A subagent shares its orchestrator's `CLAUDE_PID`, so it drives the orchestrator's isolated browser; a separately launched session gets its own.
+- The profile is not signed in to the Windows Microsoft account and has no saved passwords, so the user types each sign-in in that window.
+- The profile has granted no site permissions yet, so a site may raise a browser permission prompt the persistent profile answered long ago.
+  That prompt sits in the browser's own chrome, where CDP can neither read nor screenshot it, and a page screenshot can time out while it is open.
+  When a screenshot or read times out on a page that otherwise loaded, ask the user to answer the prompt in that window, per **User Intervention**.
+- **Close it when the task ends** - once the user no longer needs a staged tab - with `chauffeur.py --close-isolated`, which closes the browser and deletes its profile.
+  The profile holds the session cookies the user signed in with, so close it promptly rather than leaving it for later.
+  When a session ends without closing it, the next `chauffeur.py` run by any session closes it and deletes the profile.
+
 **Save the PORT from the output** - you'll pass it to scripts via `--cdp-port`. The PID and PROFILE_DIR are printed for diagnostics but you don't need to track them - the browser stays running and the profile persists.
 
 If the script reports "Reusing existing browser," CDP is already responding - skip the wait. If it launched a fresh browser, wait 3–5s then verify:
@@ -170,7 +195,7 @@ If the script reports "Reusing existing browser," CDP is already responding - sk
 curl -s http://localhost:<port>/json/version
 ```
 
-**Known quirk - Edge sync dialog:** The "We are now syncing your browsing data" dialog on first launch is rendered in Edge's browser chrome layer, outside the page DOM. Playwright cannot see or dismiss it. It does **not** block script execution - scripts can interact with page elements behind it. Do not waste time trying to close it. This only appears once since the profile persists.
+**Known quirk - Edge sync dialog:** On the persistent profile, the "We are now syncing your browsing data" dialog on first launch is rendered in Edge's browser chrome layer, outside the page DOM. Playwright cannot see or dismiss it. It does **not** block script execution - scripts can interact with page elements behind it. Do not waste time trying to close it. This only appears once since the profile persists.
 
 **Known quirk - Edge welcome popup window:** On the very first launch, Edge may spawn a small "welcome" popup as a separate browser window. This appears as a separate CDP context and may sort before the main maximized window in `browser.contexts()`. The templates handle this by selecting the context that already has a real `http`/`https` page, falling back to `contexts()[0]`. This only happens once per profile.
 
@@ -257,6 +282,8 @@ For `CLOSED` and `YOURS`, follow the step printed with it; the other two need yo
 - **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
 
 Escalate per **User Intervention** too when the owner replies that it can't close the tab, sends no reply within 10 minutes, or the retry still times out.
+A task on a time-limited site moves to an isolated browser (Phase 0, **Take an isolated browser**) rather than wait on another session's tab.
+In an isolated browser every tab is yours, so each verdict there is `YOURS` or `CLOSED`.
 
 **If the error names no hung tab:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
 If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, so the user decides whether to close tabs or reset.
@@ -440,6 +467,7 @@ Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as
    python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --close-owned
    ```
    It closes only tabs owned by this session (matched on its `CLAUDE_PID`) - never another session's, never the user's, never the browser's last page. This is the ideal: sessions clean up after themselves, so the sweep stays the rare backstop it's meant to be. Keep open only the tabs the list above names.
+   A session that took an isolated browser closes it with `chauffeur.py --close-isolated` instead (Phase 0, **Take an isolated browser**).
 
 3. **Leave the browser running.** The persistent browser stays open for future tasks - this is how logins survive across tasks. **NEVER** kill all browser processes (e.g., `taskkill //IM msedge.exe`, `Get-Process msedge | Stop-Process`, `pkill msedge`) - that destroys both the persistent chauffeur browser and the user's personal browser sessions.
    The persistent profile at `~/.claude/browser-chauffeur/profile/` stores the user's logins and sessions, so it stays in place too.
