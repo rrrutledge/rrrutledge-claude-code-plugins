@@ -57,7 +57,8 @@ Then stop and wait.
 ## 4. Act on Russell's answer
 
 He answers for the batch you presented: which entries to send, any edit to a draft, and a done or skipped mark for each by-hand row, and any already-resolved or asks-someone-else row he sends back for an ack.
-Act on exactly the entries that answer names, and only after it:
+That answer is the send instruction under `document-authoring`'s **When a message sends**.
+Act on exactly the entries it names, and only after it:
 
 - **An approved entry** - `python <ack script> send --repo <repo> --key <key> --body-file <body>`, adding `--handles` for a reply that handles the item.
   When Russell edited a draft, write his text to a new body file, run `writing-review` on it and mint it, then send that file with `--scored-body <the original body>` so the outcome records his edit.

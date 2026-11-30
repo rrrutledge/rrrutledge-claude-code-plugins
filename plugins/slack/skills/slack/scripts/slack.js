@@ -60,7 +60,7 @@
 //                 only as "Sending" in the skill's SKILL.md allows.
 //                 With --file=<path>, uploads that local file instead of posting plain text: files.
 //                 getUploadURLExternal, POST the bytes to the returned URL, then files.completeUploadExternal
-//                 with the --body-file text as initial_comment — same gate, same "Sending" rule.
+//                 with the --body-file text as initial_comment - same gate, same "Sending" rule.
 //                 A comma-separated --file=a.png,b.png uploads each file's bytes, then one
 //                 completeUploadExternal call posts the body and every file as a single message.
 //                 --broadcast (thread replies only, not with --file) ticks "Also send to <channel>":

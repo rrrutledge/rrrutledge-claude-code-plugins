@@ -63,6 +63,7 @@ Under `scripts/` (run with `node`):
     Read-only.
   - React: `node slack.js --react --channel=<C> --ts=<ts> --emoji=<name>` - `reactions.add`; emoji name without colons.
     Reversible with `--unreact`.
+    It reaches another person, so run it only as **Sending** below allows.
   - Unreact: `node slack.js --unreact --channel=<C> --ts=<ts> --emoji=<name>` - `reactions.remove`; takes off the reaction `--react` added.
   - Mark read: `node slack.js --mark --channel=<C> --ts=<ts> [--thread-ts=<tts>]` — `conversations.mark`
     up to `<ts>`, or `subscriptions.thread.mark` when `--thread-ts` is given (the conversation/thread's
@@ -72,8 +73,8 @@ Under `scripts/` (run with `node`):
     flow below), then prints the sent message's permalink. Pass `--thread-ts` to reply inside a thread; omit
     it to post a top-level message (a DM, group DM, or channel message). The body is **Slack mrkdwn**: a link
     is `<url|anchor text>` and a mention is `<@U…>`. `--body-file` (never an inline body) is what lets the
-    writing-review gate read and receipt the exact bytes that go out. Run it only as **Sending** below
-    allows.
+    writing-review gate read and receipt the exact bytes that go out.
+    Run it only as **Sending** below allows.
     **Mentions:** a person's mention id is the `fromId` of a message they wrote (printed as `<@U…>` after their name by `--show` and `--history`), or the user id `--find-dm` prints after their name.
     Add `--file=<path>` to attach local files, comma-separated for several (`--file=a.png,b.png`).
     It uploads each file via `files.getUploadURLExternal`, then one `files.completeUploadExternal` call posts

@@ -26,7 +26,7 @@ Staging a draft is automatic, and sending it is a separate act:
 
 - **A message to another person** goes out only as `document-authoring`'s **When a message sends** allows.
 - **A timer site's final submit** goes on Russell's live go-ahead against its saved batch (`engine/browser-gate.md`, "A site that times out").
-- **Every other irreversible final button** waits for Russell, per the global `CLAUDE.md` rule "Stage anything irreversible", apart from the action a provider's AUTO-HANDLE rule names.
+- **Every other irreversible final button** waits for Russell, per the global `CLAUDE.md` rule "Stage anything irreversible"; an item running `engine/auto-handle.md` takes the action its matched AUTO-HANDLE rule names.
 
 Dispatching work to another session (step 3) leaves these rules in force.
 

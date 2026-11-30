@@ -10,9 +10,7 @@ What happens once he sends or discards the draft is `learn-from-send.md`.
 
 This section lists every send that send-confidence releases without Russell, and a new kind is recorded here.
 
-- **A proposed Slack reaction that passes the auto-send test** (**Reactions**, below).
-
-A written draft is measured, and its score releases nothing.
+- **A proposed Slack reaction** that passes the auto-send test (**Reactions**, below).
 
 ## How the gate scores a draft
 
