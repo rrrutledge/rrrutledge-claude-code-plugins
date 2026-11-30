@@ -56,10 +56,12 @@ def is_segment_trusted(seg, trusted):
     if cloud_tool:
         if not commands.check_subcommand_tool(cloud_tool, seg):
             return False
-        # A batch file in the working directory that borrows a tool's name must
-        # also pass the batch file check.
-        local = commands.local_batch_file(seg)
-        return commands.is_cmd_file_safe(local, trusted) if local else True
+        # A batch file named by path must also pass the batch file check, since
+        # any file can borrow a tool's name.
+        path = shell_tokenize(seg)[0]
+        if path.lower().endswith(('.cmd', '.bat')) and ('/' in path or '\\' in path):
+            return commands.is_cmd_file_safe(path, trusted)
+        return True
     wrapped = check_wrapped_cloud_tool(word, seg)
     if wrapped is not None:
         return wrapped

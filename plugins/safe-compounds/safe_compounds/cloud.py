@@ -15,12 +15,12 @@ because its subcommands run several words deep (`gcloud compute instances list`)
   info_flags     - flags that approve the tool when no subcommand is given
   help_depth     - how many subcommand words may precede a trailing --help
   server_flags   - flags that redirect the call or its credentials, so it prompts
-  match          - callable(words) approving paths by pattern
-  guard          - callable(words, args) that can veto an approved path
+  guard         - callable(words, args) that can veto an approved path
 
 An unrecognized flag ends the subcommand path, because the next token may be its
 value. A flag written `--name=value` carries its value and is skipped.
 """
+import itertools
 import os
 import re
 
@@ -67,15 +67,18 @@ AZ_GROUPS = {
 AZ_TRUSTED = (_paths(AZ_GROUPS, ('list', 'show')) - {'keyvault secret show'}) | {'version', 'help'}
 
 # ----------------------------------------------------------------- aws --------
-AWS_TRUSTED = {'help', 's3 ls', 'sts get-caller-identity', 'configure list'}
-# List and describe calls whose response carries a secret or API key.
-AWS_SECRET_READS = {('cognito-idp', 'describe-user-pool-client'), ('appsync', 'list-api-keys')}
-
-
-def _aws_match(words):
-    if len(words) < 2 or tuple(words[:2]) in AWS_SECRET_READS:
-        return False
-    return words[1] == 'help' or words[1].startswith(('list-', 'describe-'))
+# Operations are listed one by one, because many AWS list and describe calls
+# return secrets.
+AWS_TRUSTED = {
+    'help', 's3 ls', 's3api list-buckets', 'sts get-caller-identity', 'configure list',
+    'iam list-users', 'iam list-roles', 'iam list-groups', 'iam list-policies',
+    'logs describe-log-groups', 'logs describe-log-streams', 'rds describe-db-instances',
+    'eks list-clusters', 'ecs list-clusters', 'ecs list-services', 'route53 list-hosted-zones',
+    'cloudformation list-stacks',
+} | _paths(('ec2',), (
+    'describe-instances', 'describe-vpcs', 'describe-subnets', 'describe-security-groups',
+    'describe-regions', 'describe-availability-zones', 'describe-volumes',
+))
 
 
 # -------------------------------------------------------------- docker --------
@@ -111,7 +114,7 @@ def _kubectl_guard(words, args):
     """Veto reads that print credentials (raw API paths, unredacted config, verbose
     logs, a secret that is described or formatted) and `cluster-info dump`, which
     writes files."""
-    if any(a.split('=', 1)[0] == '--raw' or _VERBOSITY_FLAG.match(a) for a in args):
+    if any(a.split('=', 1)[0] in ('--raw', '--flatten') or _VERBOSITY_FLAG.match(a) for a in args):
         return False
     if words[0] == 'cluster-info':
         return 'dump' not in args
@@ -154,8 +157,11 @@ def _terraform_guard(words, args):
     if words[0] == 'providers' and {'lock', 'mirror'} & set(args):
         return False
     if words[0] == 'fmt':
-        written = {a.lstrip('-') for a in args if a.startswith('-')}
-        if not {'check', 'check=true', 'write=false'} & written or {'check=false', 'write=true'} & written:
+        # Flag parsing stops at the first directory or file argument.
+        after = args[args.index('fmt') + 1:]
+        leading = {a.lstrip('-') for a in itertools.takewhile(lambda a: a.startswith('-'), after)}
+        negated = {a.lstrip('-') for a in after} & {'check=false', 'write=true'}
+        if negated or not {'check', 'check=true', 'write=false'} & leading:
             return False
     return all(_writable_plan_target(target, chdir)
                for name in _PLAN_FILE_FLAGS for target in flags.get(name, ()))
@@ -185,7 +191,7 @@ CLOUD_SPECS = {
     'bq': _spec(
         {'ls', 'show', 'head', 'version', 'help'}, info_flags={'--help', '-h'},
         global_opts={'--project_id', '--location', '--format', '--dataset_id'},
-        server_flags={'--api'},
+        server_flags={'--api', '--bigqueryrc'},
     ),
     'az': _spec(
         AZ_TRUSTED, help_depth=8, info_flags={'--version', '--help', '-h'},
@@ -193,7 +199,7 @@ CLOUD_SPECS = {
         global_flags={'--only-show-errors'},
     ),
     'aws': _spec(
-        AWS_TRUSTED, match=_aws_match, info_flags={'--version', '--help'},
+        AWS_TRUSTED, info_flags={'--version', '--help'},
         global_opts={'--profile', '--region', '--output', '--query'},
         global_flags={'--no-cli-pager', '--no-paginate'},
         server_flags={'--endpoint-url'},
@@ -201,7 +207,7 @@ CLOUD_SPECS = {
     'docker': _spec(
         DOCKER_TRUSTED, info_flags={'--version', '-v', '--help', '-h'},
         global_opts={'--context', '-l', '--log-level'} | COMPOSE_OPTS,
-        global_flags={'-D', '--debug'}, server_flags=DOCKER_SERVER_FLAGS,
+        global_flags={'-D', '--debug'}, server_flags=DOCKER_SERVER_FLAGS | {'--config'},
     ),
     'docker-compose': _spec(
         set(COMPOSE_READS) | {'help'}, global_opts=COMPOSE_OPTS,
@@ -229,9 +235,17 @@ def cloud_tool_name(word):
 
 
 def _redirects_call(arg, server_flags):
-    """True for a server flag in `--flag value`, `--flag=value`, or `-Xvalue` form."""
-    return any(arg.split('=', 1)[0] == flag or (len(flag) == 2 and arg.startswith(flag))
-               for flag in server_flags)
+    """True for a server flag in any spelling: a short flag alone, with its value
+    attached, or ending a cluster of valueless flags (`-As`); a long flag
+    abbreviated (`--endpoint`) or written with one dash (`-api`)."""
+    name = arg.split('=', 1)[0]
+    for flag in server_flags:
+        if len(flag) == 2:
+            if re.match(rf'-[ADRiqtw]*{flag[1]}', arg):
+                return True
+        elif name == flag[1:] or (len(name) > 3 and flag.startswith(name)):
+            return True
+    return False
 
 
 def _subcommand_words(args, spec):
@@ -273,26 +287,27 @@ def check_nested_tokens(tokens, spec):
     if not words:
         return False
     approved = any(' '.join(words[:n]) in spec['trusted'] for n in range(1, len(words) + 1))
-    approved = approved or bool(spec.get('match') and spec['match'](words))
     guard = spec.get('guard')
     return approved and (guard is None or guard(words, args))
 
 
 def check_nested_segment(seg, spec):
+    """A segment that sets a variable for the tool prompts, since a variable can
+    point the tool at another server or credential file."""
     tokens = shell_tokenize(seg)
-    while tokens and _ASSIGNMENT.match(tokens[0]):
-        tokens = tokens[1:]
-    return bool(tokens) and check_nested_tokens(tokens, spec)
+    return bool(tokens) and not _ASSIGNMENT.match(tokens[0]) and check_nested_tokens(tokens, spec)
 
 
 # ------------------------------------------------------------ wrappers --------
 # Commands that run the command line that follows them, each mapped to its own
-# flags: (those taking a separate value, those taking none).
+# flags: (those taking a value, those taking none). A flag that changes where the
+# command runs or splits a string into it (`env -C`, `env -S`) is left out.
 WRAPPERS = {
-    'env': ({'-u', '--unset', '-C', '--chdir'}, {'-', '-i', '--ignore-environment'}),
+    'env': ({'-u', '--unset'}, {'-', '-i', '--ignore-environment'}),
     'timeout': ({'-s', '--signal', '-k', '--kill-after'},
                 {'--preserve-status', '--foreground', '-v', '--verbose'}),
-    'xargs': ({'-I', '-d', '--delimiter', '-a', '--arg-file', '-E', '-L', '-n', '-P', '-s'},
+    'xargs': ({'-I', '-d', '--delimiter', '-a', '--arg-file', '-E', '-L', '-n', '-P', '-s',
+               '--max-args', '--max-procs', '--max-chars'},
               {'-0', '--null', '-r', '--no-run-if-empty', '-t', '--verbose', '-o', '-p'}),
     'command': (set(), {'-p'}),
     'exec': ({'-a'}, {'-c', '-l'}),
@@ -303,46 +318,71 @@ WRAPPERS = {
 _FIND_EXEC = ('-exec', '-execdir', '-ok', '-okdir')
 
 
-def _names_cloud_tool(tokens):
-    """True when any word, including one inside a quoted command string, names a tool."""
-    return any(cloud_tool_name(word) for token in tokens for word in re.split(r'[\s=]+', token))
+def _program(token):
+    return _EXECUTABLE_SUFFIX.sub('', re.split(r'[\\/]', token)[-1].lower())
+
+
+def _flag_span(token, value_flags, bare_flags):
+    """How many tokens a wrapper's flag covers, or None when the token is not one
+    of the wrapper's listed flags. Handles `-n1`, `-rn 1`, and `--signal=KILL`."""
+    if token in bare_flags or token == '--':
+        return 1
+    if token in value_flags:
+        return 2
+    if token.startswith('--'):
+        return 1 if '=' in token and token.split('=', 1)[0] in value_flags else None
+    for j in range(1, len(token)):
+        flag = '-' + token[j]
+        if flag in value_flags:
+            return 1 if token[j + 1:] else 2
+        if flag not in bare_flags:
+            return None
+    return 1
 
 
 def check_wrapped_cloud_tool(word, seg):
     """Judge a wrapper (`timeout 60 tofu apply`) by the cloud tool it runs.
     Returns None when the segment runs no tool listed here."""
-    tokens = shell_tokenize(seg)
-    if word != 'find':
-        return _check_wrapper(word, tokens)
-    for i, token in enumerate(tokens):
-        if token in _FIND_EXEC and i + 1 < len(tokens):
+    return _check_run(_program(word), shell_tokenize(seg))
+
+
+def _check_find(tokens):
+    """`find -exec` appends file names, so a cloud tool under it always prompts."""
+    for i, token in enumerate(tokens[:-1]):
+        if token in _FIND_EXEC:
             run = tokens[i + 1:]
-            if cloud_tool_name(run[0]) or _check_wrapper(run[0], run, appended=True) is not None:
+            if cloud_tool_name(run[0]) or _check_run(_program(run[0]), run, appended=True) is not None:
                 return False
     return None
 
 
-def _check_wrapper(word, tokens, appended=False):
+def _check_run(program, tokens, appended=False, altered=False):
     """`appended` marks a command that receives arguments the hook never sees
-    (from `xargs` or `find`), so a cloud tool under it always prompts."""
-    if word not in WRAPPERS:
+    (from `xargs` or `find`) and `altered` one run with extra variables set; a
+    cloud tool under either always prompts."""
+    if program == 'find':
+        return _check_find(tokens)
+    if program not in WRAPPERS:
         return None
     # `command -v gcloud` only reports where a program is.
-    if word == 'command' and any(t in ('-v', '-V') for t in tokens[1:2]):
+    if program == 'command' and any(t in ('-v', '-V') for t in tokens[1:2]):
         return None
-    appended = appended or word == 'xargs'
-    value_flags, bare_flags = WRAPPERS[word]
-    awaiting_duration = word == 'timeout'
+    appended = appended or program == 'xargs'
+    value_flags, bare_flags = WRAPPERS[program]
+    awaiting_duration = program == 'timeout'
     i = 1
     while i < len(tokens):
         token = tokens[i]
-        if token in value_flags:
-            i += 2
-        elif token in bare_flags or token == '--' or _ASSIGNMENT.match(token):
+        if token.startswith('-'):
+            span = _flag_span(token, value_flags, bare_flags)
+            if span is None:
+                # An unlisted flag hides where the command starts.
+                mentioned = any(name in t.lower() for t in tokens[i:] for name in CLOUD_SPECS)
+                return False if mentioned else None
+            i += span
+        elif _ASSIGNMENT.match(token):
+            altered = True
             i += 1
-        elif token.startswith('-'):
-            # An unrecognized flag hides where the command starts.
-            return False if _names_cloud_tool(tokens[i:]) else None
         elif awaiting_duration:
             awaiting_duration = False
             i += 1
@@ -350,9 +390,7 @@ def _check_wrapper(word, tokens, appended=False):
             break
     if i >= len(tokens):
         return None
-    if tokens[i] in WRAPPERS:
-        return _check_wrapper(tokens[i], tokens[i:], appended)
     name = cloud_tool_name(tokens[i])
     if name is None:
-        return None
-    return not appended and check_nested_tokens(tokens[i:], CLOUD_SPECS[name])
+        return _check_run(_program(tokens[i]), tokens[i:], appended, altered)
+    return not (appended or altered) and check_nested_tokens(tokens[i:], CLOUD_SPECS[name])

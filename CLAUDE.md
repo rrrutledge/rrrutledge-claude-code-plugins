@@ -110,7 +110,7 @@ add it to the `conditional` dict with the blocking flags.
 
 **Cloud, container, infrastructure, and database CLIs** have their specs in `cloud.py`, which joins them into `SUBCOMMAND_SPECS`.
 The specs decide every call to these tools, with no AI fallback: a learned or configured name, a `.cmd` or `.exe` spelling, and a wrapper such as `timeout` or `env` all lead to the same rules.
-Two cases are stricter: a tool run through `xargs` or `find -exec` always prompts, and a batch file in the working directory that borrows a tool's name must also pass the batch file check.
+Some forms are stricter: a tool run through `xargs` or `find -exec`, or with a variable set for it, always prompts, and a `.cmd` or `.bat` file named by path must also pass the batch file check.
 The `cloud.py` docstring states what these specs approve and describes the spec keys.
 
 #### 3. Argument/path-based allows (`commands.py`)

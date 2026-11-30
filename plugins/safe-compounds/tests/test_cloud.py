@@ -22,7 +22,11 @@ APPROVED = [
     'gcloud logging read "severity>=ERROR" --limit 5',
     'gcloud projects delete --help',
     'gcloud.cmd projects list',
-    '"C:/Program Files/Google/gcloud.cmd" projects list',
+    '/usr/bin/gcloud projects list',
+    'xargs -n1 grep -l kubectl',
+    'xargs -I{} grep docker {}',
+    'timeout --signal=KILL 60 docker ps',
+    'aws ec2 describe-instances',
     'bq ls',
     'bq --project_id demo show dataset.table',
     'gsutil ls gs://bucket',
@@ -33,7 +37,7 @@ APPROVED = [
     'az keyvault secret list --vault-name v',
     'aws --version',
     'aws s3 ls',
-    'aws --profile dev ec2 describe-instances',
+    'aws --profile dev ec2 describe-vpcs',
     'aws iam list-users',
     'aws sts get-caller-identity',
     'docker --version',
@@ -162,6 +166,24 @@ PROMPTED = [
     'terraform -chdir=/c/Users/me/other plan -out=main.tf',
     'tofu plan -json-into=/etc/x',
     'tofu plan -out=.tmp/../../../somewhere/file',
+    'env AWS_ENDPOINT_URL=https://other.example aws sts get-caller-identity',
+    'env DOCKER_HOST=tcp://other:2375 docker ps',
+    'KUBECONFIG=x.yaml kubectl get pods',
+    "env -S'docker rm -f web'",
+    'env find . -exec docker rm {} +',
+    'env /usr/bin/timeout 5 docker rm web',
+    'timeout 60 find . -exec tofu destroy -auto-approve ;',
+    'env -C /c/Users/me/other terraform plan -out=main.tf',
+    'kubectl get pods -As https://other.example',
+    'aws s3 ls --endpoint=https://other.example',
+    'bq -api=https://other.example ls',
+    'bq --bigqueryrc=x ls',
+    'docker --config=./x compose ps',
+    'aws ec2 describe-vpn-connections',
+    'aws cognito-idp describe-identity-provider --user-pool-id p',
+    'aws lambda list-functions',
+    'kubectl config view --flatten',
+    'tofu fmt main.tf -check',
 ]
 
 
@@ -181,7 +203,7 @@ def test_changes_and_secret_reads_prompt(command):
 
 
 @pytest.mark.parametrize('body, expected', [('echo hi\n', True), ('docker rm web\n', False)])
-def test_a_local_batch_file_with_a_tool_name_is_read(tmp_path, monkeypatch, body, expected):
+def test_a_batch_file_with_a_tool_name_is_read(tmp_path, monkeypatch, body, expected):
     monkeypatch.chdir(tmp_path)
     (tmp_path / 'docker.cmd').write_text(body, encoding='utf-8')
     assert is_segment_trusted('./docker.cmd ps', TRUSTED) is expected
