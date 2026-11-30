@@ -18,8 +18,12 @@ A flag reads the low median of a judged attribute's readings, so it sits on the 
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
-attributes and its word count are missing: they enter at the center, its `short` flag stays 0, and the
-`kind:reaction` term alone carries what sets a reaction apart from a written draft.
+attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
+alike, never drawn from the population, its flags on them stay 0, and the `kind:reaction` term alone
+carries what sets a reaction apart from a written draft.
+A written draft with a judged attribute missing is different: the attribute applies but went
+unmeasured (a failed reading, or no ask to measure claims against), so the fit and the scorer draw it
+from the population.
 """
 
 import itertools
@@ -28,7 +32,8 @@ import random
 import re
 import statistics
 
-# The target: near as-is is at most 5% of characters changed.
+# The target's fallback for a changed draft with no material-or-cosmetic judgment: near as-is is at
+# most 5% of characters changed.
 NEAR_AS_IS_MAX_DISTANCE = 0.05
 
 # A discard where Russell answered some other way - another channel, a reaction, a call, in person -
@@ -87,15 +92,24 @@ def is_routing_discard(outcome):
 
 
 def target(outcome):
-    """1 when the draft went out near as-is, 0 when it was edited past that, discarded for its
-    wording, or restaged after Russell's feedback, None when the outcome leaves the target
-    (routing discards, a draft the worker restaged on its own or whose restage the log can't
+    """1 for a good outcome, 0 for a miss, None when the outcome leaves the target.
+
+    A sent draft is good when it went out unchanged or with cosmetic changes only, and a miss when
+    any change was material: it altered what the message says or asks. An outcome carries that
+    judgment as `material`; one without it (logged before the judgment, or whose judging call
+    failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
+    A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
+    Routing discards, a draft the worker restaged on its own or whose restage the log can't
     attribute, an outcome with no measured distance, and a reaction the model sent on its own,
-    which Russell never ruled on)."""
+    which Russell never ruled on, leave the target."""
     disposition = (outcome or {}).get("disposition")
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
-        return None if distance is None else int(distance <= NEAR_AS_IS_MAX_DISTANCE)
+        if distance is None:
+            return None
+        if distance > 0 and isinstance(outcome.get("material"), bool):
+            return int(not outcome["material"])
+        return int(distance <= NEAR_AS_IS_MAX_DISTANCE)
     if disposition == "discarded":
         return None if is_routing_discard(outcome) else 0
     if disposition == "superseded":
@@ -159,8 +173,9 @@ def outcome_class(outcome):
     """The bucket a draft's newest outcome falls in, by the target and routing rules above, so a
     report names outcomes without re-deriving them: pending (no outcome yet), auto-sent,
     discard-route, discard-wording, superseded (replaced with no reading of Russell's feedback),
-    unmeasured (any other outcome with no target, such as a send with no measured distance), edited (edited past near-as-is, or
-    restaged after his feedback), near, as-is."""
+    unmeasured (any other outcome with no target, such as a send with no measured distance), edited (sent with a
+    material change, or restaged after his feedback), near (sent with cosmetic changes only, or, unjudged,
+    within the distance fallback), as-is."""
     if not outcome:
         return "pending"
     disposition = outcome.get("disposition")
@@ -178,9 +193,15 @@ def outcome_class(outcome):
 
 # --- attributes to terms ---
 
+def textless(attrs):
+    """True for a draft with no text for the judge to read: a reaction."""
+    return _kind_label(attrs) in STAGER_KINDS
+
+
 def readings(attrs, name):
+    """A judged attribute's numeric readings; none for a textless draft, whatever it carries."""
     values = attrs.get(name)
-    if values is None:
+    if values is None or textless(attrs):
         return []
     values = values if isinstance(values, list) else [values]
     return [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -272,12 +293,13 @@ def quantile(values, q):
 
 
 def set_probabilities(attrs, model, seed=0):
-    """The draft's probability of going out near as-is under each coefficient set.
+    """The draft's probability of a good outcome under each coefficient set.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
-    center. A judged value with a noise figure is drawn per set from its posterior given that
-    set's population mean and spread, the readings' mean, and the noise shrunk by the number of
-    readings; with no readings it is drawn from the population alone."""
+    center, as does a judged value that doesn't apply to the draft. A judged value with a noise
+    figure is drawn per set from its posterior given that set's population mean and spread, the
+    readings' mean, and the noise shrunk by the number of readings; with no readings it is drawn
+    from the population alone."""
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -287,7 +309,7 @@ def set_probabilities(attrs, model, seed=0):
     for j, name in enumerate(model["value_terms"]):
         spec = values[name]
         obs, k = observed_value(attrs, name)
-        if name in model.get("latent", {}):
+        if name in model.get("latent", {}) and not textless(attrs):
             latent.append((n_binary + j, spec, obs, k, model["latent"][name]))
         else:
             fixed.append((n_binary + j, 0.0 if obs is None else (obs - spec["center"]) / spec["scale"]))

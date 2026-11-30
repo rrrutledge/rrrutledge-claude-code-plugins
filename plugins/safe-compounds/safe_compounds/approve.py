@@ -72,10 +72,11 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
-    if word.lower().endswith('.cmd'):
-        tokens = shell_tokenize(seg)
-        filepath = tokens[0] if tokens else seg.strip()
-        return commands.is_cmd_file_safe(filepath, trusted)
+    if word.lower().endswith(('.cmd', '.bat')):
+        # A batch file can hide what it runs behind & chains, %-expansion and
+        # call, so it always goes to a manual prompt. A scratch one Claude
+        # wrote is blocked earlier with a rewrite-in-Python message.
+        return False
 
     # A keyword's verdict is final, so a rejected body never reaches the name
     # checks below, where the keyword itself could be approved as a command.
