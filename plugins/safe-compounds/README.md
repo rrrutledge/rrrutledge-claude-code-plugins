@@ -25,8 +25,7 @@ isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
 
-Cloud and database tools are held to a narrower standard, described under
-[What it does](#what-it-does).
+Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
 ## Vocabulary
 
@@ -61,12 +60,19 @@ For each tool call the hook produces one of:
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` to localhost / a configured domain / any GET, package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (also trusting `~/Downloads` as a
+  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
+  `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
+  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
+  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
+  A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
+  Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.
+- **`python`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
@@ -76,17 +82,21 @@ For each tool call the hook produces one of:
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
+  Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
   into `.tmp/`.
+  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
   Known read-only tools whose names carry no verb from the lists in `mcp.py` are
   built in and approved by full name.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
+- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved or BLOCKed by the AI, which reads the prompts it hands to `agent()` on each run, and prompts when the AI can't decide.
+- **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration
 
@@ -112,6 +122,18 @@ Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/
 A script path that still holds a shell variable the hook can't resolve goes to the AI check.
 
 A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
+
+| Key | Purpose |
+|-----|---------|
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR |
+| `curl_domains` | Domains curl may reach with any method |
+| `mcp_blanket_servers` | MCP servers whose every tool is approved |
+| `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
+| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
+| `learned_sync_exclude` | Learned subcommands kept out of the shared PR |
+| `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+
 ### Environment variables
 
 - `SAFE_COMPOUNDS_CONFIG_JSON=<path>` - override the config file location.
@@ -130,7 +152,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...) that the hook didn't already recognize, it records it in `~/.claude/safe-compounds-learned.json` so future runs approve it instantly without re-asking.
 The store is machine-local; the running hook only ever reads its own source, never rewrites it.
 
-A command from a program the hook doesn't recognize is judged on its own and never remembered; the repo's `CLAUDE.md` (§4) says why.
+A command from a program the hook doesn't recognize is judged on its own and never remembered; the docstring of `is_unknown_command_safe` in `commands.py` says why.
 
 Those learnings are promoted to a shared PR **automatically at session end**: a `SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling `safe-compounds-learned` PR via the GitHub API.
 It needs no local checkout (works from the installed plugin), never touches your working tree, and is best-effort - if `gh` isn't authed it just leaves the learnings local for next time.
@@ -142,6 +164,26 @@ local store, so it stays fast.
 Company-specific trust is never shared: the sync skips anything in your
 `trusted_commands` config (that's your private allowlist) and anything you list
 in `learned_sync_exclude`. Put internal tool names in config, not the shared PR.
+
+## Adding a safe command
+
+When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its looking-only standard for cloud and database CLIs.
+One that passes goes where its form belongs:
+
+| Case | Where to add |
+|------|-------------|
+| New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
+| New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
+| Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
+| New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
+| Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
+| Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
+| `curl` to a new domain | `curl_domains` in your config |
+| Private or company command, kept out of the public repo | `trusted_commands` in your config |
+| A saved Workflow you always want to run | `workflow_blanket_names` in your config |
+| A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
+
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ## Architecture
 
@@ -162,13 +204,19 @@ safe_compounds/
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
+  archives.py            unzip/tar/zip checkers: which options and destinations pass
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
+  curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
+  workflow.py            Workflow tool classification
+  worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to promote learnings into a PR
 tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> PR
 ```
+
+Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
 
 Subcommand-shaped tools (git, gh, the package managers, the cloud and database
 CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
@@ -176,7 +224,8 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
-CWD-scoped file ops, `taskkill` (see `procs.py` above)) stay
+CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
+`taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-

@@ -61,9 +61,8 @@
 // Send a draft:  node mail.js --send-draft --message-id=<draftId>
 //                (promotes ONE staged draft - from --reply or --draft-new - to a real send via
 //                 Graph's own send action; transmits exactly what's saved in Drafts, then Graph
-//                 auto-files the sent copy in Sent Items. The only path that emits real mail -
-//                 reserved for Russ's explicit per-message "send it" after he's reviewed this
-//                 exact draft.)
+//                 auto-files the sent copy in Sent Items. Run it only as the document-authoring
+//                 skill's "When a message sends" allows.)
 // Delete one:    node mail.js --delete=<messageId>
 //                (moves the message to Archive - reversible, keeps it searchable, never a permanent purge)
 // Not junk:      node mail.js --not-junk=<messageId>
@@ -702,8 +701,8 @@ async function draftNew(client) {
 async function sendDraft(client) {
   // Promotes ONE staged draft to a real send via Graph's own /send action on the message - it
   // transmits the draft's saved recipients/body exactly as staged, then Graph auto-files the sent
-  // copy in Sent Items and removes it from Drafts. This is the only path that emits real mail -
-  // gated upstream on Russ's explicit per-message instruction after he reviewed this exact draft.
+  // copy in Sent Items and removes it from Drafts. When it may run is the document-authoring
+  // skill's "When a message sends".
   const id = args['message-id'];
   if (!id || id === true) throw new Error('--send-draft requires --message-id (the draft id printed when it was staged)');
   await client.api(`/me/messages/${id}/send`).post({});

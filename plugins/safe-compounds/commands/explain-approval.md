@@ -57,16 +57,12 @@ code change is warranted.
 
 ## 3. Judge safety independently
 
-Don't just report what the hook decided - form your own judgment against the two-part test under
-"Core philosophy" in this repo's root `CLAUDE.md`: **read-only** (can't change anything) or **surely reversible** (the
-effect can be cheaply undone), as that section scopes it for cloud and database tools.
+Don't just report what the hook decided - form your own judgment against the two-part test under "Philosophy" in `plugins/safe-compounds/README.md`: **read-only** (can't change anything) or **surely reversible** (the effect can be cheaply undone), with the looking-only standard the README sets for cloud, container, infrastructure, and database CLIs.
 State plainly whether the command met that bar, regardless of what the hook did.
 
 ## 4. Recommend
 
-- **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the
-  "Typical workflow: adding a new safe command" table in root `CLAUDE.md`, and propose the
-  specific diff.
+- **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the "Adding a safe command" table in `plugins/safe-compounds/README.md`, and propose the specific diff.
 - **If it was a timing/ordering artifact**, say so and explain there's nothing to fix in the
   allowlists - the manual prompt was the hook correctly failing to prove safety at that moment,
   not a missing rule.

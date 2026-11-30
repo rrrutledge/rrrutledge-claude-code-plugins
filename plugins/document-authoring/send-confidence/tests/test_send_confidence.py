@@ -553,7 +553,7 @@ def test_labelling_failure_is_reported_not_raised():
 
 
 def test_label_edits_keeps_only_known_labels(monkeypatch):
-    monkeypatch.setattr(sc, "_call_model", lambda *a: ({"changes": [
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: ({"changes": [
         {"label": "tone-voice", "material": False, "summary": "a"},
         {"label": "made-up", "material": True, "summary": "b"},
         {"label": "tone-voice", "material": False, "summary": "c"},
@@ -566,23 +566,30 @@ def test_label_edits_keeps_only_known_labels(monkeypatch):
     assert error is None
 
 
-@pytest.mark.parametrize("changes,expected", [
-    ([{"label": "tone-voice", "material": False}], False),
-    ([{"label": "tone-voice", "material": False}, {"label": "factual-correction", "material": True}], True),
-    ([], None),
-    ([{"label": "tone-voice", "material": False}, {"label": "tone-voice"}], None),
-    ([{"label": "tone-voice", "material": "yes"}], None),
+CLOSE = ("The planning meeting is on Tuesday at 2pm in the usual room.",
+         "The planning meeting is on Tuesday at 2pm in the usual room.")
+APART = ("The planning meeting is on Tuesday at 2pm.", "Can we move the planning meeting to Friday?")
+
+
+@pytest.mark.parametrize("changes,texts,expected", [
+    ([{"label": "tone-voice", "material": False}], APART, False),
+    ([{"label": "tone-voice", "material": False}, {"label": "factual-correction", "material": True}], APART, True),
+    ([], CLOSE, False),
+    ([], APART, None),
+    ([{"label": "tone-voice", "material": False}, {"label": "tone-voice"}], APART, None),
+    ([{"label": "tone-voice", "material": "yes"}], APART, None),
+    (["reworded the ask"], APART, None),
 ])
-def test_label_edits_judges_the_whole_send(monkeypatch, changes, expected):
-    monkeypatch.setattr(sc, "_call_model", lambda *a: ({"changes": changes}, None))
-    _, _, material, error = sc.label_edits("x", "y", "key")
+def test_label_edits_judges_the_whole_send(monkeypatch, changes, texts, expected):
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: ({"changes": changes}, None))
+    _, _, material, error = sc.label_edits(*texts, "key")
     assert material is expected and (error is None) == (expected is not None)
 
 
 @pytest.mark.parametrize("reply", [{}, {"changes": None}, {"edits": []}])
 def test_label_edits_without_a_change_list_is_unjudged(monkeypatch, reply):
-    monkeypatch.setattr(sc, "_call_model", lambda *a: (reply, None))
-    _, _, material, error = sc.label_edits("x", "y", "key")
+    monkeypatch.setattr(sc, "_call_model", lambda *a, **k: (reply, None))
+    _, _, material, error = sc.label_edits(*CLOSE, "key")
     assert material is None and error
 
 

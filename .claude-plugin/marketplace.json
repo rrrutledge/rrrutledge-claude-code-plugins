@@ -53,7 +53,7 @@
     {
       "name": "gmail",
       "source": "./plugins/gmail",
-      "description": "Read/draft/clear a personal Gmail or Google Workspace mailbox via IMAP using a Google app password — no OAuth app, no Cloud project, no browser. List the inbox, show a message, move mail to Trash, or stage reply/new drafts in Drafts (never sent)."
+      "description": "Read/draft/clear a personal Gmail or Google Workspace mailbox via the Gmail REST API over OAuth. List the inbox, show a message, archive mail, and stage reply/new drafts in the Drafts folder. Composing stages a draft; sending it (--send-draft) takes the go-ahead of document-authoring's send rule."
     },
     {
       "name": "google-docs",

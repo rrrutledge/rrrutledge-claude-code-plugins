@@ -39,7 +39,7 @@ TRUSTED_COMMANDS = {
     'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
     'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'source', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'tee', 'test', 'timeout', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
-    'uname', 'unexpand', 'uniq', 'unzip', 'uptime', 'users',
+    'uname', 'unexpand', 'uniq', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
     'xargs', 'xxd',
     'yarn', 'yes', 'yt-dlp',
