@@ -22,7 +22,13 @@ def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders. The rest of the checks judge a program by its file name, and a
     file anywhere the user can write could carry any name - a downloaded
-    binary called `git` is not git."""
+    binary called `git` is not git.
+
+    This judges only the program a segment starts with, so a trusted command
+    that runs another program named in its arguments (`env`, `exec`,
+    `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that
+    program unchecked; trusting such a wrapper bare would approve
+    `exec ~/Downloads/git`."""
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
         return False
@@ -38,7 +44,9 @@ def sets_path(seg):
     """True when a segment sets PATH, inline before a command or as any
     argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
     finds first, so a PATH the command chooses for itself would turn a
-    trusted name into any file the command points at."""
+    trusted name into any file the command points at. A writable folder
+    already on PATH is an accepted risk: anything that can plant a file there
+    can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True

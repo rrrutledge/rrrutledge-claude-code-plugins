@@ -37,6 +37,6 @@ in the push, so a manual bump you make is never double-bumped.
 ## safe-compounds
 
 Before changing safe-compounds, read [`plugins/safe-compounds/README.md`](plugins/safe-compounds/README.md): its philosophy, the three decisions, configuration, and where to add a new safe command.
-Then read the docstring of each module you touch, which holds that module's full rules and the reasons behind them.
+Then read the docstrings and comments of each module you touch, which hold that module's full rules and the reasons behind them.
 
 Document a safe-compounds behavior in the README or in the docstring of the code that implements it, so the description changes in the same diff as the behavior.
