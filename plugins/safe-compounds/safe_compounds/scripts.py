@@ -19,6 +19,7 @@ against a different question, since that script has no filesystem/network
 access of its own - see its docstring.
 """
 import os
+import pkgutil
 import re
 import shlex
 import sys
@@ -192,26 +193,16 @@ def _pytest_stays_in_repo(args):
     return True
 
 
-def _cwd_shadows_stdlib():
-    """True when a module or package in CWD has a standard library module's
-    name. `python -m` searches CWD first, so that code would run instead."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    suffixes = ('.py', '.pyw', '.pyc', '.pyd', '.so')
-    return any(
-        name.split('.', 1)[0] in sys.stdlib_module_names
-        and (name.endswith(suffixes)
-             or any(os.path.isfile(os.path.join(cwd, name, '__init__' + s)) for s in suffixes))
-        for name in os.listdir(cwd))
-
-
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD,
-    with -q or --quiet the only options, and CWD shadows no standard library
-    module. py_compile compiles each file without running it and writes the
-    file's __pycache__ entry."""
-    if _cwd_shadows_stdlib():
+    with -q or --quiet the only options, and no module or package in CWD has a
+    standard library module's name: `python -m` searches CWD first, so that
+    code would run instead. py_compile compiles each file without running it and
+    writes the file's __pycache__ entry."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    if any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd])):
         return False
-    paths =[local_script_path(a) for a in args if a not in ('-q', '--quiet')]
+    paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
         p is not None and p.endswith('.py') and is_path_within_cwd(p) for p in paths)
 
