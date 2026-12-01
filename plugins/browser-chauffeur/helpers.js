@@ -16,6 +16,7 @@ const { screenshotOnFailure } = require('./skills/browser-chauffeur/templates/sc
 const { cleanupStaleState } = require('./skills/browser-chauffeur/templates/cleanup-stale-state');
 const { verifyAfterMutation } = require('./skills/browser-chauffeur/templates/verify-after-mutation');
 const { openTab, closeTab, findTab, touchTab, registerTab, unregisterTab } = require('./skills/browser-chauffeur/templates/tab-registry');
+const { waitForSiteSlot } = require('./skills/browser-chauffeur/templates/site-pacing');
 const { captureFullPageScreenshot } = require('./skills/browser-chauffeur/templates/fullpage-screenshot');
 const { connectBrowser } = require('./skills/browser-chauffeur/templates/connect-browser');
 const { captureEvidence } = require('./skills/browser-chauffeur/templates/evidence-screenshot');
@@ -90,6 +91,7 @@ module.exports = {
   touchTab,
   registerTab,
   unregisterTab,
+  waitForSiteSlot,
   cancelScriptWatchdog,
   captureFullPageScreenshot,
   captureEvidence,
