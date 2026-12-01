@@ -438,24 +438,90 @@ GH_AI_TRUSTED_PAIRS_BASE = {
 }
 
 
-def _gh_api_safe(tokens):
-    """gh api: read methods are fine; write methods only to reversible endpoints."""
-    api_url = ''
-    method = 'GET'
-    i = 2
-    while i < len(tokens):
-        if tokens[i] in ('--method', '-X') and i + 1 < len(tokens):
-            method = tokens[i + 1].upper()
-            i += 2
-            continue
-        if not tokens[i].startswith('-') and not api_url:
-            api_url = tokens[i]
-        i += 1
-    if method in GH_WRITE_METHODS:
-        if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.search(api_url):
-            return True
-        return any(p.search(api_url) for p in GH_REVERSIBLE_API_PATTERNS)
-    return True
+# Every `gh api` flag: the ones that take a value, by short and long name, then
+# the switches.
+_GH_API_SHORT_VALUE_FLAGS = {
+    'X': '--method', 'f': '--raw-field', 'F': '--field', 'H': '--header',
+    'q': '--jq', 't': '--template', 'p': '--preview',
+}
+_GH_API_LONG_VALUE_FLAGS = set(_GH_API_SHORT_VALUE_FLAGS.values()) | {'--input', '--hostname', '--cache'}
+_GH_API_SHORT_SWITCHES = {'i', 'h'}
+_GH_API_LONG_SWITCHES = {'--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
+_GH_API_FIELD_FLAGS = {'--raw-field', '--field'}
+_GRAPHQL_WRITE = re.compile(r'\b(mutation|subscription)\b')
+
+
+def parse_gh_api(args):
+    """Read the words after `gh api` the way gh does, so `-XDELETE`,
+    `--method=DELETE` and `-iXDELETE` all name the method, and a request with a
+    field or --input and no method is a POST. Returns (method, endpoint, flags),
+    where `flags` lists (long name, value) pairs, or None for a flag or a missing
+    value this can't read."""
+    flags, positionals = [], []
+    words = iter(args)
+    for word in words:
+        if word == '--':
+            positionals.extend(words)
+        elif word.startswith('--'):
+            name, equals, value = word.partition('=')
+            if name in _GH_API_LONG_SWITCHES:
+                continue
+            if name not in _GH_API_LONG_VALUE_FLAGS:
+                return None
+            if not equals:
+                value = next(words, None)
+            if value is None:
+                return None
+            flags.append((name, value))
+        elif word.startswith('-') and len(word) > 1:
+            for index, letter in enumerate(word[1:], 1):
+                if letter in _GH_API_SHORT_SWITCHES:
+                    continue
+                name = _GH_API_SHORT_VALUE_FLAGS.get(letter)
+                if name is None:
+                    return None
+                value = word[index + 1:]
+                value = value.removeprefix('=') if value else next(words, None)
+                if value is None:
+                    return None
+                flags.append((name, value))
+                break
+        else:
+            positionals.append(word)
+    method = next((value.upper() for name, value in reversed(flags) if name == '--method'), None)
+    if method is None:
+        sends_body = any(name in _GH_API_FIELD_FLAGS or name == '--input' for name, _ in flags)
+        method = 'POST' if sends_body else 'GET'
+    return method, positionals[0] if positionals else '', flags
+
+
+def _gh_graphql_reads_only(flags):
+    """True when every query document is written out in the command and none
+    names a mutation or subscription. A document from a file or --input is
+    unread here, so it prompts."""
+    queries = [value.partition('=')[2] for name, value in flags
+               if name in _GH_API_FIELD_FLAGS and value.startswith('query=')]
+    if not queries or any(name == '--input' for name, _ in flags):
+        return False
+    return not any(query.startswith('@') or _GRAPHQL_WRITE.search(query) for query in queries)
+
+
+def _gh_api_safe(args):
+    """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
+    reads and writes alike as a POST, so its query document decides."""
+    parsed = parse_gh_api(args)
+    if parsed is None:
+        return False
+    method, endpoint, flags = parsed
+    if endpoint.strip('/') == 'graphql':
+        return _gh_graphql_reads_only(flags)
+    if method in ('GET', 'HEAD'):
+        return True
+    if method not in GH_WRITE_METHODS:
+        return False
+    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.search(endpoint):
+        return True
+    return any(p.search(endpoint) for p in GH_REVERSIBLE_API_PATTERNS)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -499,7 +565,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens)
+        return _gh_api_safe(tokens[group_idx + 1:])
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
