@@ -65,11 +65,12 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
+  Programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only, even when `trusted_commands` config or settings.json names them; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`) is approved.
   A command given a variable through `env` prompts, under any wrapper.
-  `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
+  `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
   A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
   A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
@@ -79,7 +80,7 @@ For each tool call the hook produces one of:
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
-- **`python`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
@@ -134,7 +135,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR |
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule in `program_forms.py` stays under that rule, per "What it does") |
 | `curl_domains` | Domains curl may reach with any method |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
@@ -179,8 +180,9 @@ One that passes goes where its form belongs:
 
 | Case | Where to add |
 |------|-------------|
-| New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
+| New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
 | A program safe only in some subcommands, without some flags, or with every path in the working directory or a `.tmp` folder | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
+| A program safe only in some forms that a `tool_rules.json` rule can't express | A rule in `CHECKERS` in `program_forms.py` (its module docstring states what a rule must refuse) |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
@@ -213,9 +215,11 @@ safe_compounds/
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
-                         backs the taskkill checker's tab-host and own-descendant proofs,
+                         backs the taskkill checker's tab-host and own-descendant proofs
+                         and the kill rule's own-descendant proof,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
+  program_forms.py       rules for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -236,7 +240,8 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above)) stay
+`taskkill` (see `procs.py` above), and the programs safe in only some forms
+(see `program_forms.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-

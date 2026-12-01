@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands, rules, wrappers
+from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -94,6 +94,7 @@ def has_own_checker(word):
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
         or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
+        or name in program_forms.CHECKERS
         or archives.tool_name(word) or cloud_tool_name(word))
 
 
@@ -159,18 +160,15 @@ def is_segment_trusted(seg, trusted):
     if runs is not None:
         if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
             return False
+        # find's own actions still go to its rule in program_forms.py.
         if program != 'find':
             return True
-    # find's own output actions write a file anywhere.
-    if program == 'find' and any(
-            t in ('-fprint', '-fprint0', '-fprintf', '-fls') for t in shell_tokenize(seg)):
-        return False
 
     if word == 'curl':
         return commands.is_curl_safe(seg)
     if word == 'node':
         return check_node_segment(seg)
-    if word in ('python', 'python3'):
+    if word in ('python', 'python3', 'py'):
         return check_python_segment(seg, word)
     if word.endswith('.py'):
         return check_direct_script_segment(seg, 'python')
@@ -203,6 +201,10 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
+
+    program = program_forms.checked_program(word)
+    if program:
+        return program_forms.is_program_form_safe(program, seg)
 
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
