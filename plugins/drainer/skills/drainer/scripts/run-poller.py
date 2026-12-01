@@ -223,7 +223,7 @@ def record_heartbeat(health):
 #
 # An unrecorded item re-enumerates every cycle. One waiting on the pending list with an unchanged listing
 # takes its verdicts from its entry; every other one that comes back to judging (its listing changed, its
-# entry was dropped while its source failed to list, its un-junk failed) would be triaged and screened all
+# entry was lost or dropped, its un-junk failed) would be triaged and screened all
 # over again. Each real model verdict is persisted here, keyed by item id, so later cycles read it back. An entry
 # is good only while the text the model saw is unchanged (a chat whose unread span grew is a new question)
 # and only for VERDICT_TTL. Only verdicts a model actually returned are stored: the fail-safe default for a
@@ -2263,8 +2263,8 @@ def main():
     # broken deploy that won't self-heal, e.g. a missing dependency), or an auth failure a provider's OWN
     # transport already tried and failed to self-heal (kind="auth-unrecoverable" - see slack-adapter.py),
     # gets an immediate diagnostic session instead.
-    # offered: per source that listed cleanly, the ids it offered as new, which is what keeps an item on
-    # the pending list (see pending.prune).
+    # offered: per source that listed cleanly, the ids it offered as new, which is what keeps that source's
+    # items on the pending list (see feed_pending).
     all_new, seen_by_source, totals, offered = [], {}, {}, {}
     for provider in providers:
         try:
@@ -2342,7 +2342,7 @@ def main():
     if not all_new:
         print("0 new items across all sources. Nothing to dispatch.")
         if not args.dry_run and not args.channel:
-            feed_pending(cfg["runtime_dir"], offered, [], [])
+            feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), [], [])
             if args.once:
                 run_dispatch(cfg, {p.name: p for p in providers}, repo, config_repo)
         return
@@ -2577,7 +2577,7 @@ def main():
     # came back to judging only because its listing changed, so its stored verdicts no longer cover what
     # it says, and it waits off the list (fail-closed) until a cycle can judge it.
     held_unjudged = [it for it in ai_triage if it["_id"] in unjudged]
-    feed_pending(cfg["runtime_dir"], offered, auto + needs, others + correctly_junked + to_rescue + held_unjudged)
+    feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), auto + needs, others + correctly_junked + to_rescue + held_unjudged)
     if args.once:
         run_dispatch(cfg, prov, repo, config_repo)
 
@@ -2623,17 +2623,21 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     return True
 
 
-def feed_pending(runtime_dir, offered, keep, drop):
-    """Bring the pending list in line with this cycle: store every needs-you and auto-handle item, drop
-    the ones this cycle judged as needing no worker, and keep an entry only while a source that listed
-    cleanly this cycle still offers its item as new. So an entry goes once its item is dispatched,
-    archived, or handled by hand, and a source that failed to list or is no longer enabled dispatches
-    nothing until a clean listing puts its items back."""
+def feed_pending(runtime_dir, offered, enabled, keep, drop):
+    """Bring the pending list in line with this cycle: store every needs-you and auto-handle item, and drop
+    the ones this cycle judged as needing no worker.
+
+    A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
+    as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
+    from `enabled` loses all its entries. A source still enabled that failed to list this cycle keeps its
+    entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
+    a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
     removed = sum(pending.remove(runtime_dir, it["_source"], it["_id"]) for it in drop)
     entries = pending.load_all(runtime_dir)
     for source in {e["_source"] for e in entries}:
-        removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
+        if source in offered or source not in enabled:
+            removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
     print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 
