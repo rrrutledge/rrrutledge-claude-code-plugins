@@ -550,22 +550,24 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 }
 
 
-# A path of plain characters, with at least one folder, ending in a name with no
-# extension or .exe. A bare name, a `~`, anything the shell would rewrite, and
-# every script suffix fall outside it.
-TMP_PROGRAM_PATH = re.compile(r'[\w.+@:/\\-]*[/\\][\w+@-]+(\.exe)?')
+# A program written unquoted at the start of a segment: a forward-slash path of
+# plain characters, with at least one folder, ending in a name with no
+# extension or .exe.
+TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
 
 
-def is_tmp_program(path):
-    """True if a program path spelled out in a command has the TMP_PROGRAM_PATH
-    shape and sits in .tmp/ under the cwd or at the root of a session repo.
-    .tmp/ is Claude's scratch, so a program there is trusted, a downloaded one
-    included; is_segment_trusted still judges a name with a checker or rule of
-    its own by that. A `..` never qualifies, since it can climb back out
-    through a symlink or junction."""
-    if not TMP_PROGRAM_PATH.fullmatch(path) or '..' in re.split(r'[/\\]', path):
+def is_tmp_program(seg):
+    """True if a segment starts with a TMP_PROGRAM path into .tmp/ under the
+    cwd or at the root of a session repo. The match reads the segment's own
+    text, so the path the hook judges is the one the shell runs. .tmp/ is
+    Claude's scratch, so a program there is trusted, a downloaded one included;
+    is_segment_trusted still judges a name with a checker or rule of its own by
+    that. A `..` never qualifies, for the reason the is_admin_only_program
+    docstring gives."""
+    match = TMP_PROGRAM.match(seg)
+    if not match or '..' in match[1].split('/'):
         return False
-    local = local_script_path(path)
+    local = local_script_path(match[1])
     if local is None:
         return False
     roots = [os.environ.get('CLAUDE_CWD', os.getcwd()), *_session_repo_roots()]

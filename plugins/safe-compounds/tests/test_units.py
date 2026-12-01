@@ -311,6 +311,13 @@ class TestProgramByPath:
         '! .tmp/x.sh',
         '.tmp/x/run.bat)',
         '.tmp/.\\\n./mytool',
+        '.tmp\\mytool',
+        "'(.tmp/mytool' --flag",
+        '0< .tmp/mytool rm -rf x',
+        '<<< .tmp/mytool git push --force',
+        '>& .tmp/mytool rm -rf x',
+        'find sub -execdir .tmp/cat {} \\;',
+        'xargs .tmp/cat',
     ])
     def test_program_in_tmp_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())

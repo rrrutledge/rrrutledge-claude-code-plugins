@@ -43,7 +43,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_tmp_program(token))
+    return not (is_admin_only_program(token) or is_tmp_program(seg))
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
@@ -102,13 +102,15 @@ def is_run_trusted(run, trusted):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
-    LD_PRELOAD can each run another program), and so does any command outside
-    READ_ONLY_FOR_UNSEEN_ARGS given arguments the hook can't see."""
+    LD_PRELOAD can each run another program). Given arguments the hook can't
+    see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any .tmp/
+    program, whatever its name says it reads (`find -execdir` also resolves its
+    path in another folder)."""
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)
     if run.env_set or enforce_bash(text):
         return False
-    if run.appended and first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS:
+    if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_tmp_program(text)):
         return False
     return is_segment_trusted(text, trusted)
 
@@ -222,7 +224,7 @@ def is_segment_trusted(seg, trusted):
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
     if not own_checker and rules.rule_key(word) in trusted:
         return True
-    if is_tmp_program(command_token(seg)):
+    if is_tmp_program(seg):
         # A name with its own checker that reaches this point is spelled in a
         # way the exact-name dispatch above missed, so it prompts.
         return not own_checker
