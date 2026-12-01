@@ -176,7 +176,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-Once a day `tools/sync_learned.py` turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).
+Once the [daily task](#daily-lessons-pr) is installed, `tools/sync_learned.py` runs each day and turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
 The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand, in the rolling `safe-compounds-learned` PR.
@@ -194,9 +194,9 @@ That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges
 
 ## Daily lessons PR
 
-Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons/<date>`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed (each is deleted from origin once merged), and the rolling `safe-compounds-learned` branch when it is unmerged.
+Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons/<date>`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed, and the rolling `safe-compounds-learned` branch when it is unmerged.
 It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR, and stays open so you can ask it questions.
-The run starts nothing when no lesson branch, proposal, verdict, or question is new.
+The `explain.py` docstring gives the steps.
 
 Install the scheduled task once, from a terminal:
 
@@ -204,7 +204,7 @@ Install the scheduled task once, from a terminal:
 python plugins/safe-compounds/tools/explain.py install-daily --at 18:00
 ```
 
-It registers the Windows task `SafeCompoundsDailyLessons`, which runs `daily` with `pythonw` so no console window opens.
+It registers the Windows task `SafeCompoundsDailyLessons`.
 
 ## Adding a safe command
 

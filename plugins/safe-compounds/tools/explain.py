@@ -356,9 +356,10 @@ def run_sync(day_branch):
 
 
 def fresh_worktree(repo, day_branch):
-    """Re-create the daily worktree on the day branch (from origin's copy when
-    it exists, else from origin/main); return its path."""
-    path = os.path.join(repo, WORKTREE_DIR)
+    """Re-create the day's worktree on the day branch (from origin's copy when
+    it exists, else from origin/main); return its path. Each day has its own
+    path, so the lessons session still open on yesterday's keeps its folder."""
+    path = os.path.join(repo, f'{WORKTREE_DIR}-{day_branch.rsplit("/", 1)[-1]}')
     git(repo, 'worktree', 'remove', '--force', path)
     shutil.rmtree(path, ignore_errors=True)
     git(repo, 'worktree', 'prune')
@@ -401,10 +402,7 @@ def since_last_marker(ledger):
 
 
 def write_daily_brief(repo, date, day_branch, path, merged, conflicting, carried, sync_output, new_entries):
-    by_branch = {}
-    for e in new_entries:
-        if e.get('branch'):
-            by_branch[e['branch']] = e
+    by_branch = {e['branch']: e for e in new_entries if e.get('branch')}
     lines = [
         f'# safe-compounds lessons from {date}',
         '',
@@ -412,7 +410,7 @@ def write_daily_brief(repo, date, day_branch, path, merged, conflicting, carried
         '',
         f'Day branch: `{day_branch}` (pushed to origin)',
         f'Worktree: `{path}`',
-        f'Rolling `safe-compounds-learned` branch (PR #1644) carried onto the day branch: {"yes" if carried else "no"}',
+        f'Rolling `safe-compounds-learned` branch (find its open PR with `gh pr list --head safe-compounds-learned`) carried onto the day branch: {"yes" if carried else "no"}',
         '',
         f'## Lessons merged ({len(merged)})',
     ]

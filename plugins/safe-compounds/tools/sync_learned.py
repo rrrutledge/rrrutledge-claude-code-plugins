@@ -8,8 +8,8 @@ rule proposals. `tools/explain.py daily` runs it once a day, and
 detached process and returns at once.
 
 Each run:
-1. Claims the journal by renaming it, so sessions that end at the same time
-   take separate batches, and picks up the subcommands and program names that
+1. Claims the journal by renaming it, so runs that overlap (the daily run
+   and an on-demand one) take separate batches, and picks up the subcommands and program names that
    earlier versions remembered in the learned store, once.
 2. Groups the commands by program and keeps a program only when the AI judged
    at least one of its commands SAFE, it isn't private (`share_exclusions`),
