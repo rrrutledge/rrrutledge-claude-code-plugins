@@ -1173,6 +1173,26 @@ def test_quoted_send_mention_in_other_command_defers(tmp_path):
     assert gate(tmp_path, 'git commit -m "gate slack.js --send better"')[0] == "DEFER"
 
 
+TEAMS_SEND = "node teams-chat.js send 19:abc@thread.v2 --body-file "
+
+
+@pytest.mark.parametrize("command", [
+    "cp new.md msg.md && " + TEAMS_SEND + "msg.md",
+    TEAMS_SEND + "msg.md && " + TEAMS_SEND + "other.md",
+    TEAMS_SEND + "~/msg.md",
+    TEAMS_SEND + "$F",
+    "bash -c '" + TEAMS_SEND + "msg.md'",
+])
+def test_teams_send_holes_are_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+def test_reviewed_teams_send_on_its_own_passes(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, TEAMS_SEND + "msg.md;")[0] == "DEFER"
+
+
 def test_send_resolves_relative_path_against_payload_cwd(tmp_path):
     sub = tmp_path / "sub"
     sub.mkdir()
