@@ -1,5 +1,5 @@
 """Tests for run-poller.py's judged-verdict cache: an item that comes back to judging
-(its listing changed, or it left the list while its source failed to list) must not be triaged and
+(any of the cases listed above `VerdictCache` in run-poller.py) must not be triaged and
 screened again while its text is unchanged. judge_items() reads a cached verdict back when the item's text is unchanged and the verdict is
 under a day old, and caches only verdicts a model really returned.
 

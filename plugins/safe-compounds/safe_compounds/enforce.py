@@ -20,7 +20,6 @@ import re
 
 from .commands import (
     GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
-    strip_safe_redirections,
 )
 from .log import log_debug
 from .paths import (
@@ -30,8 +29,8 @@ from .paths import (
 from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
-    strip_command_prefixes, strip_var_assignment,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
+    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_segments, strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -167,7 +166,7 @@ def detect_powershell_herestring(command):
 
 
 def detect_powershell_cmdlet(command):
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         word = first_word(seg.strip())
         if word in POWERSHELL_CMDLETS:
             return word, POWERSHELL_CMDLETS[word]
@@ -175,7 +174,7 @@ def detect_powershell_cmdlet(command):
 
 
 def detect_inline_script(command):
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         word = first_word(seg.strip())
         if word in ('python', 'python3', 'py'):
             if '-c' in seg.strip().split():
@@ -188,7 +187,7 @@ def detect_inline_script(command):
 
 def detect_shell_script(command):
     """Return the .sh file a segment runs directly or through bash/sh, else None."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens:
             continue
@@ -209,10 +208,10 @@ def detect_own_batch_file(command):
     under `.tmp` belongs to something unpacked or cloned there (a venv, a
     downloaded tool, a repo) and prompts like any other. A bare name is looked
     up on PATH, so it is never scratch."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
-        while tokens and re.match(r'^(\w+=|\d*[<>])', tokens[0]):
-            tokens = tokens[2:] if re.fullmatch(r'\d*[<>]+&?', tokens[0]) else tokens[1:]
+        while tokens and re.match(r'^\w+=', tokens[0]):
+            tokens = tokens[1:]
         if not tokens or not tokens[0].lower().endswith(('.cmd', '.bat')):
             continue
         path = tokens[0]
@@ -225,18 +224,15 @@ def detect_own_batch_file(command):
 
 
 def detect_output_redirection(command):
+    """True if a redirection writes a file other than /dev/null
+    (`Redirection.writes_file` in shell.py says which do), in the command or
+    in a process substitution inside it. A redirection with no target
+    leaves its segment to the trust check, which prompts on it."""
     for seg in split_segments(command):
-        # Replace quoted spans with a placeholder (not erase them) so a quoted
-        # redirect target like `> "some path.txt"` still matches as a target
-        # instead of vanishing and hiding the redirection.
-        unquoted = re.sub(r'"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'', 'Q', seg)
-        for m in re.finditer(r'(\d*)(>>?)\s*([^\s;&|]+)', unquoted):
-            fd = m.group(1)
-            target = m.group(3).strip().strip('"\'')
-            if fd == '2' and target in ('/dev/null', '&1'):
-                continue
-            if target == '/dev/null' or target.startswith('&'):
-                continue
+        for redirection in find_redirections(seg) or []:
+            if redirection.writes_file() and redirection.word() != '/dev/null':
+                return True
+        if any(detect_output_redirection(body) for body in process_substitution_bodies(seg)):
             return True
     return False
 
@@ -299,7 +295,7 @@ def detect_cd_compound(command):
     Every path check judges relative paths against the working directory, so a
     cd would make them judge the wrong folder."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    segments = [seg for seg in split_segments(command) if seg.strip()]
+    segments = [seg for seg in command_segments(command) if seg.strip()]
     for seg in segments[:-1]:
         text = seg.strip().lstrip('({').strip()
         # A keyword or `builtin` in front still runs the cd. `time` is left to
@@ -335,7 +331,7 @@ def detect_cd_compound(command):
 
 
 def detect_variable_assignment(command):
-    segments = split_segments(command)
+    segments = command_segments(command)
     for i, seg in enumerate(segments):
         seg = seg.strip()
         m = re.match(r'^(\w+)=', seg)
@@ -377,7 +373,7 @@ def detect_positional_expansion(command):
     parameters, so unless the command assigns them with `set --`, bash hands the
     program different text from what is written, and a literal amount arrives
     mangled. A bare `$0` passes: it names the running shell."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
         if words[:1] == ['set'] and '--' in words:
             return None
@@ -448,7 +444,7 @@ def detect_complex_bash(command):
 
 def _subprocess_in_tmp_python(seg, word):
     """Block .tmp/ python scripts that shell out via subprocess."""
-    filename = extract_script_filename(strip_safe_redirections(seg), word)
+    filename = extract_script_filename(seg, word)
     if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
         content = read_script_file(filename)
         if content and re.search(r'(?<!\w)subprocess[.\s]', content):
@@ -514,7 +510,7 @@ def detect_claude_jobs_write(command):
     touch, chmod on any path; cp/mv/ln on the destination). Claude Code always
     shows its own confirmation for `~/.claude` paths, so the hook can't
     suppress it; scratch belongs in `.tmp/` instead."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens:
             continue
@@ -559,7 +555,10 @@ def detect_global_claude_md_read(command):
         word = first_word(seg.strip())
         if word not in _GLOBAL_CLAUDE_MD_READERS:
             continue
-        for t in shell_tokenize(seg.strip())[1:]:
+        # A file opened as input counts as an argument here: `cat 0< FILE` reads FILE too.
+        targets = [w for r in find_redirections(seg) or [] if r.operator in ('<', '<>')
+                   for w in shell_tokenize(r.target)]
+        for t in shell_tokenize(seg.strip())[1:] + targets:
             if t.startswith('-'):
                 continue
             if normalize_path_cross_platform(resolve_against_cwd(_expand_home_spelling(t))) == target:
@@ -590,7 +589,7 @@ def detect_unbounded_wide_find(command):
     orphaned rather than killed and keeps a core pinned long after the
     session ends. A bounded find (a repo path, or any -maxdepth) is left
     alone."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens or tokens[0] != 'find' or '-maxdepth' in tokens:
             continue
@@ -618,7 +617,7 @@ def detect_gh_api_contents_write(command):
     the approve-layer's reversibility check -- there's no version of this
     endpoint call that should go through, only a different way to make the
     same edit."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if len(tokens) < 3 or tokens[0] != 'gh' or tokens[1] != 'api':
             continue
@@ -644,7 +643,7 @@ def detect_raw_trello_write(command):
     read-after-write verification. So it's blocked outright with a pointer to
     that path, the same way a `gh api` Contents write is. A plain GET read to
     api.trello.com is left alone -- lower stakes, and it still auto-approves."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens or tokens[0] != 'curl':
             continue
@@ -669,7 +668,7 @@ def detect_git_worktree_force_remove(command):
     deletes uncommitted and untracked files that no reflog can bring back.
     Finishing the merge makes a plain remove succeed, so it is blocked outright
     with a pointer to that path rather than left to a manual prompt."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens or tokens[0] != 'git':
             continue
@@ -687,7 +686,7 @@ def detect_git_force_push(command):
     never needed here: a new commit on top fixes the same problem and keeps
     the branch's published history intact, so it is blocked outright with a
     pointer to that path rather than left to a manual prompt."""
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens or tokens[0] != 'git':
             continue
@@ -816,7 +815,7 @@ def enforce_bash(command):
                 'can\'t confirm what actually runs. Remove the function definition and call the command '
                 'directly, or move the logic into a .tmp/ script (Python/Node) if it\'s genuinely needed.')
 
-    for seg in split_segments(command):
+    for seg in command_segments(command):
         word = first_word(seg.strip())
         if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
             from .commands import is_powershell_safe
@@ -872,7 +871,7 @@ def enforce_bash(command):
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):
-        return ('BLOCKED: Output redirection (> or >>) detected. Per CLAUDE.md rules, never use output '
+        return ('BLOCKED: Output redirection (a redirection that writes a file) detected. Per CLAUDE.md rules, never use output '
                 'redirection. Use the Write tool to create files instead.')
 
     if detect_input_redirection(command):
