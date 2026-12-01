@@ -18,6 +18,7 @@ inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
 against a different question, since that script has no filesystem/network
 access of its own - see its docstring.
 """
+import glob
 import os
 import pkgutil
 import re
@@ -86,6 +87,15 @@ def _record_missing_script(filename, language):
         'which doesn\'t exist. A relative filename resolves against the current working directory, not '
         'wherever the script actually lives, so it could not be read and safety-checked. Rerun the command '
         'using the script\'s full absolute path instead of a bare or relative filename.'
+    )
+
+
+def _record_ambiguous_script(pattern, count, newest):
+    global _last_block_reason
+    _last_block_reason = (
+        f'BLOCKED: "{pattern}" matches {count} cached copies. bash would run the first of them and pass '
+        'the other paths to it as arguments. Rerun the command with the newest copy in place of the '
+        f'pattern: "{newest}"'
     )
 
 
@@ -387,10 +397,55 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
+# An interpreter followed directly by a path under the plugin cache. No part
+# below the cache folder may start with a dot, so a wildcard can't reach `..`
+# and leave that folder.
+_PLUGIN_CACHE_SCRIPT = re.compile(
+    r'^(\s*(?:python3?|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
+
+
+def _newest_copy(paths):
+    """The path with the highest version number, when `paths` are copies of one
+    script that differ only in the version folder of
+    cache/<marketplace>/<plugin>/<version>/..., else None."""
+    versions, scripts_named = {}, set()
+    for path in paths:
+        parts = path.split('/plugins/cache/', 1)[1].split('/')
+        if len(parts) < 4 or not re.fullmatch(r'\d+(\.\d+)*', parts[2]):
+            return None
+        versions[tuple(map(int, parts[2].split('.')))] = path
+        scripts_named.add((*parts[:2], *parts[3:]))
+    return versions[max(versions)] if len(scripts_named) == 1 else None
+
+
+def _pin_plugin_cache_glob(seg):
+    """Return `seg` with a `*` script path under ~/.claude/plugins/cache replaced
+    by the one file it matches, so the call is judged as bash will run it.
+
+    Skills spell their scripts this way to skip the marketplace and version
+    folders. A path that matches several cached versions of one script records a
+    block naming the newest: bash passes them all, so the first would run with
+    the rest as its arguments. Any other set of matches prompts."""
+    match = _PLUGIN_CACHE_SCRIPT.match(seg)
+    home = bash_words('~')
+    if not match or '*' not in match[2] or not home:
+        return seg
+    base = local_script_path(home[0])
+    found = glob.glob(glob.escape(base) + match[2]) if base else []
+    found = [path.replace('\\', '/') for path in found]
+    if len(found) == 1:
+        return match[1] + shlex.quote(found[0]) + seg[match.end():]
+    newest = _newest_copy(found)
+    if newest:
+        _record_ambiguous_script(f'~{match[2]}', len(found), newest)
+    return seg
+
+
 def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
+    seg = _pin_plugin_cache_glob(seg)
     kind, value = classify_interpreter_call(seg, command)
     if kind in ('no-code', 'test-runner'):
         return True
