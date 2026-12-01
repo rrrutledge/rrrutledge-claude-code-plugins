@@ -33,7 +33,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
-from safe_compounds.shell import bash_words  # noqa: E402
+from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -1229,6 +1229,26 @@ class TestPositionalExpansion:
     ])
     def test_left_alone(self, command):
         assert detect_positional_expansion(command) is None
+
+
+class TestFindUrlWithUnquotedGlob:
+    @pytest.mark.parametrize("segment, word", [
+        ("node s.js --url=https://a.test/x?y=1 --n=2", "--url=https://a.test/x?y=1"),
+        ("node s.js http://[::1]:3000/", "http://[::1]:3000/"),
+        ('node s.js "https://a.test/"x?y', '"https://a.test/"x?y'),
+    ])
+    def test_found(self, segment, word):
+        assert find_url_with_unquoted_glob(segment) == word
+
+    @pytest.mark.parametrize("segment", [
+        'node s.js --url="https://a.test/x?y=1"',
+        "node s.js 'https://a.test/x?y=1'",
+        r"node s.js https://a.test/x\?y=1",
+        "node s.js https://a.test/x *.csv",
+        'node s.js "see https://a.test/x?y=1"',
+    ])
+    def test_not_found(self, segment):
+        assert find_url_with_unquoted_glob(segment) is None
 
 
 class TestCheckNodeSegment:
