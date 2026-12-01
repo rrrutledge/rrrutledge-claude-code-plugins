@@ -39,9 +39,9 @@ from .paths import is_path_within_cwd, is_within_any_tmp_dir
 from .shell import shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
-# slash, a leading dot or tilde, or a leading drive letter (`D:x`). A plain word
-# (`-b:a`, `-ofile`) is a name in the working directory at worst.
-_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]|[A-Za-z]:')
+# slash, or a leading dot or tilde. A plain word (`-b:a`, `-ofile`) is a name in
+# the working directory at worst.
+_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]')
 
 RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
 
@@ -85,30 +85,39 @@ def _path_ok(value):
     return is_path_within_cwd(value) or is_within_any_tmp_dir(value)
 
 
+def _attached_ok(arg):
+    """The value may follow any one-letter flag of a bundle (`-o../x`, `-co../x`,
+    `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`). A bundle ends
+    where a path starts. A drive letter (`-oD:x`) is read right after the first
+    flag letter only, since a stream option such as `-filter:v` ends in one."""
+    bundle = max(re.match(r'-[^/\\.~:]*', arg).end(), 2)
+    attached = [arg[k:] for k in range(2, bundle + 1)]
+    attached += [arg.split(':', 1)[1]] if ':' in arg else []
+    if re.match(r'[A-Za-z]:', arg[2:]) and not _path_ok(arg[2:]):
+        return False
+    return not any((_ATTACHED_PATH.match(v) or re.search(r'[$`%]', v)) and not _path_ok(v) for v in attached)
+
+
 def _paths_inside(args):
     operands = False
     for arg in args:
         if arg == '--' and not operands:
             operands = True
             continue
-        # A word after `--`, or a dash and no flag letter (`-/../x`, which can
-        # also be the value of the flag before it), is a path.
-        if operands or not arg.startswith('-') or not (arg[1:2].isalnum() or arg.startswith('--')):
+        if not arg.startswith('-'):
             if not _path_ok(arg):
                 return False
             continue
+        # A word after `--`, or a dash and no flag letter (`-/../x`, which can
+        # also be the value of the flag before it), is a path, and a program
+        # that ignores `--` still reads its flag.
+        if (operands or not (arg[1:2].isalnum() or arg.startswith('--'))) and not _path_ok(arg):
+            return False
         _, eq, value = arg.partition('=')
         if eq and value and not _path_ok(value):
             return False
-        if not arg.startswith('--'):
-            # The value may follow any one-letter flag of a bundle (`-o../x`,
-            # `-co../x`, `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`).
-            # A bundle ends where a path starts.
-            bundle = re.match(r'-[^/\\.~:]*', arg).end()
-            attached = [arg[k:] for k in range(2, bundle + 1)]
-            attached += [arg.split(':', 1)[1]] if ':' in arg else []
-            if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
-                return False
+        if not arg.startswith('--') and not _attached_ok(arg):
+            return False
     return True
 
 

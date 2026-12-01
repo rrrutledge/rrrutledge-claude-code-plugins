@@ -203,10 +203,10 @@ Two differences between the homes settle most cases:
 - **Where a refusal goes.**
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
-  A write counts because writing to a shell startup or config file changes settings.
+  A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
   For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
-- **What the keys can read.**
-  The keys read a subcommand in first place, a flag by name, and every path argument.
+- **What the `tool_rules.json` keys can read.**
+  Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
 
 ## Architecture
