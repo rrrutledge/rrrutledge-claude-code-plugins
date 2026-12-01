@@ -1166,6 +1166,7 @@ class TestPositionalExpansion:
         ('echo "$0.50"', '$0.50'),
         ('set -e; echo "fee $195.95"', '$195.95'),
         ('set -o pipefail; echo $1', '$1'),
+        ('grep -n "set" -- notes.txt; echo "fee $195.95"', '$195.95'),
     ])
     def test_expanded(self, command, found):
         assert detect_positional_expansion(command) == found
@@ -1179,6 +1180,7 @@ class TestPositionalExpansion:
         'echo $0',
         '( set -- a b; echo "$1" )',
         'command set -- a b; echo "$1"',
+        'set -e -- a b; echo "$1"',
     ])
     def test_left_alone(self, command):
         assert detect_positional_expansion(command) is None

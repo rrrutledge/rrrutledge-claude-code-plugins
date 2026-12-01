@@ -378,7 +378,9 @@ def detect_positional_expansion(command):
     mangled. A bare `$0` passes: it names the running shell."""
     for seg in split_segments(command):
         words = shell_tokenize(seg.strip().lstrip('({'))
-        if ('set', '--') in zip(words, words[1:]):
+        while words and words[0] in SHELL_BODY_KEYWORDS | {'command', 'builtin'}:
+            words = words[1:]
+        if words[:1] == ['set'] and '--' in words:
             return None
     tok = ShellTokenizer(command)
     while not tok.at_end():
@@ -931,7 +933,8 @@ def enforce_bash(command):
     positional = detect_positional_expansion(command)
     if positional:
         return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
-                'parameter. This command has no `set --`, so the program would receive different text. '
-                f'For a literal dollar sign, write \\{positional} or single-quote the argument.')
+                'parameter. This command has no `set --`, so the program would receive different text '
+                f'from what is written. For a literal dollar sign, write \\{positional} or single-quote '
+                'the argument.')
 
     return None
