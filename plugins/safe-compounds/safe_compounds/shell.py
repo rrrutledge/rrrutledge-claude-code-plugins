@@ -179,7 +179,8 @@ def bash_words(segment):
     Applies what bash does before the program sees its arguments: quote removal,
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
-    Text in single quotes and `%NAME%` stay literal, as they do in bash.
+    Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
+    does a `$` right before a closing double quote.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), a value that word
@@ -212,7 +213,7 @@ def bash_words(segment):
             in_word = True
             i += 2
             continue
-        if c == '$':
+        if c == '$' and not (quote == '"' and segment.startswith('"', i + 1)):
             match = _BASH_VARIABLE.match(segment, i)
             if not match:
                 return None

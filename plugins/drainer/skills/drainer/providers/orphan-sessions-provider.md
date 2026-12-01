@@ -4,21 +4,21 @@ A provider for sessions the live-session registry confirms need resuming and are
 It also covers a background session the background service retired for idling (or for low memory) without anyone closing it, found through the service's own job records even after the service drops it from `claude agents` and its registry entry is gone.
 That includes one retired as blocked - waiting on Russell's answer - which `claude agents` keeps listing offline with no process behind it.
 A deliberate end - `/exit`, `/clear`, an executed `claude stop` or `claude rm`, or the `session-mgr:close` self-close - deregisters or stops the session instead, so it is not resumed.
-`find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched.
+`find-orphans.py`'s docstring holds the full detection rules, including the wake backoff for a session Russell keeps leaving untouched, and the skip for a job whose transcript the retention cleanup deleted.
 Implements `../engine/provider.md`'s adapter contract; classify by `../engine/triage.md` - though in practice this source skips AI triage entirely (see below).
 id prefix: `orphan-`.
 
 ## Not like the other sources: no worker, no CLEAR, no draft
 
 Every other provider's needs-you item opens a **fresh** worker session that reads `../engine/worker-core.md` and drafts a reply.
-This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action.
+This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action, followed by the wake note (see "The wake note" below).
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 A retired background session is woken in place instead (see `spawn_bg` in session-mgr's `bg_session.py`).
 Orphans take needs-you worker slots like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once.
 An orphan that ended within the last week goes ahead of every other source; an older one waits behind every other needs-you item (`order_needs` in `run-poller.py`).
 A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
-Russell continues in his own resumed conversation from there - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
+Once the session has acted on the wake note, Russell continues in his own resumed conversation - there is nothing for a worker to read, act on, or clear, because the item is Russell's own interrupted work.
 Because of this, the sections below that a normal provider's worker would use are N/A rather than omitted (per `../engine/provider.md`'s "MUST define" contract) - the sections still exist so it's clear each was considered.
 
 ## AUTH-GLANCE
@@ -30,6 +30,12 @@ The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session l
 
 Every enumerated item is unconditionally `needs-you` - an orphaned session unconditionally needs resuming, no judgment involved.
 Every `orphan-sessions` item is needs-you by rule, with no AI triage call (`run-poller.py`'s pre-triage rules hold the list of sources triaged this way).
+
+## The wake note
+
+Every orphan the drainer wakes gets the orphan wake note (`orphan_wake_note` in session-mgr's `bg_session.py`, built around the same before-you-start section every launch prompt carries) from a later dispatch pass once it is reachable.
+The note ends on the outcomes in `ORPHAN_WAKE_OUTCOMES`; a session still waiting on Russell ends on a `blocked:` line, which makes the service label the turn `blocked` and sends Russell's phone notification.
+The note's delivery window and the hold until Russell answers live in `deliver_wake_notes` in `run-poller.py` and `find-orphans.py`'s docstring.
 
 ## CAPTURE (needs-you)
 

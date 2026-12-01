@@ -28,6 +28,7 @@ def run_hook(payload, cwd_path, learned_path, trusted_path, home_path):
     env["SAFE_COMPOUNDS_TRUSTED_JSON"] = trusted_path
     env["SAFE_COMPOUNDS_CONFIG_JSON"] = os.path.join(FIX, "config.json")
     env["SAFE_COMPOUNDS_LEARNED_JSON"] = learned_path
+    env["SAFE_COMPOUNDS_JOURNAL"] = learned_path + ".journal"
     # os.path.expanduser('~') must resolve to the case's {HOME} fixture dir
     # (not this machine's real home), or checks like is_path_within_claude_drainer
     # compare a {HOME}-rooted case path against the wrong base and never match.

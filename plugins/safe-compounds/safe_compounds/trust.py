@@ -6,7 +6,8 @@ SAFE_COMPOUNDS_TRUSTED_JSON.
 
 A name here approves the command whatever its arguments, unless a checker in
 approve.py runs first, so a program belongs in TRUSTED_COMMANDS only when every
-form of it is read-only or surely reversible. The AI never adds names: its
+form of it is read-only or surely reversible; a program safe in only some forms
+gets a rule in program_forms.py instead. The AI never adds names: its
 verdict on an unknown program covers one command (commands.is_unknown_command_safe).
 """
 import json
@@ -20,29 +21,26 @@ SHELL_BUILTINS = {
 }
 
 TRUSTED_COMMANDS = {
-    'awk',
     'base32', 'base64', 'basename', 'bc',
-    'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'credential', 'cut', 'cygpath',
-    'date', 'decktape', 'df', 'diff', 'dir', 'dirname', 'disown', 'du',
+    'cal', 'cat', 'cd', 'clip', 'cmp', 'column', 'comm', 'cut', 'cygpath',
+    'df', 'diff', 'dir', 'dirname', 'disown', 'du',
     'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
-    'factor', 'fg', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
-    'getconf', 'gh', 'git', 'grep', 'groups', 'grype',
-    'head', 'hexdump', 'hostname',
-    'iconv', 'id', 'identify',
+    'factor', 'fg', 'file', 'findstr', 'fmt', 'fold', 'free',
+    'getconf', 'gh', 'git', 'grep', 'groups',
+    'head', 'hexdump',
+    'id', 'identify',
     'jobs', 'join', 'jq',
-    'kill',
     'less', 'locale', 'logname', 'look', 'ls', 'lsof',
     'md5sum', 'mkdir', 'more',
-    'nc', 'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
+    'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
     'od',
-    'pandoc', 'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
-    'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
-    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'stat', 'strings', 'systeminfo',
-    'tac', 'tail', 'tasklist', 'tee', 'test', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
-    'uname', 'unexpand', 'uniq', 'uptime', 'users',
+    'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
+    'Read', 'readlink', 'realpath', 'rev', 'rmdir',
+    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
+    'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',
+    'uname', 'unexpand', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
-    'xxd',
-    'yarn', 'yes', 'yt-dlp',
+    'yarn', 'yes',
 }
 
 

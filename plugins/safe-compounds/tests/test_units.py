@@ -1598,6 +1598,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest --basetemp=/c/Users/x/Documents',
         'python -m pytest --junitxml=/c/Users/x/out.xml',
         'python -m pytest --pastebin=all',
+        'python -m py_compile', 'python -m py_compile -q', 'python -m py_compile -',
+        'python -m py_compile evil.js',
+        'python -m py_compile ../elsewhere/x.py',
+        'python -m py_compile app/__main__.py "$HOME/Downloads/x.py"',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1608,9 +1612,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
+        'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
+
+    @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])
+    def test_py_compile_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
@@ -1680,10 +1691,14 @@ class TestBashWords(object):
     def test_line_continuation_disappears(self):
         assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
 
+    def test_dollar_before_closing_double_quote_is_literal(self):
+        assert bash_words('node x.js --target="^a$" "b$"c "$"') == [
+            'node', 'x.js', '--target=^a$', 'b$c', '$']
+
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
-        'python "$OLDPWD/x.py"',
+        'python "$OLDPWD/x.py"', 'python "a$$"', 'python $"a"', 'python "a$',
     ])
     def test_unsure_reading_returns_none(self, seg, monkeypatch):
         monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)

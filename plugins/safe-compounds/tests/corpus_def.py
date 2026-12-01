@@ -15,6 +15,8 @@ test_characterization.py. Tests run with AI disabled, the trusted set pinned to
 fixtures/trusted_commands.json, and config from fixtures/config.json
 (curl_domains=["example.org"], mcp_blanket_servers=["myserver"]).
 """
+import json
+import os
 
 CASES = [
     # --- trusted bash -------------------------------------------------------
@@ -101,6 +103,8 @@ CASES = [
     {"id": "gh_repo_flag_pr_create", "tool": "Bash", "command": "gh --repo owner/repo pr create --title x --body y", "expect": "ALLOW"},
     {"id": "gh_R_flag_pr_list", "tool": "Bash", "command": "gh -R owner/repo pr list", "expect": "ALLOW"},
     {"id": "gh_repo_flag_issue_view", "tool": "Bash", "command": "gh --repo owner/repo issue view 5", "expect": "ALLOW"},
+    {"id": "gh_repo_flag_equals_prompts", "tool": "Bash", "command": "gh --repo=owner/repo repo delete owner/repo --yes", "expect": "PROMPT"},
+    {"id": "gh_unknown_flag_before_group_prompts", "tool": "Bash", "command": "gh -C dir secret set X", "expect": "PROMPT"},
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
     # Editing a file's bytes through the Contents API is always the wrong
@@ -131,6 +135,8 @@ CASES = [
 
     # --- package managers ---------------------------------------------------
     {"id": "npm_install", "tool": "Bash", "command": "npm install", "expect": "ALLOW"},
+    {"id": "npm_prefix_install", "tool": "Bash", "command": "npm --prefix plugins/x install", "expect": "ALLOW"},
+    {"id": "npm_prefix_exec_prompts", "tool": "Bash", "command": "npm --prefix plugins/x exec cowsay hi", "expect": "PROMPT"},
     {"id": "yarn_build", "tool": "Bash", "command": "yarn build:all", "expect": "ALLOW"},
     {"id": "pip_list", "tool": "Bash", "command": "pip list", "expect": "ALLOW"},
 
@@ -387,6 +393,17 @@ CASES = [
      "command": 'cat ~/.claude/CLAUDE.md | head -5; mkdir -p /c/Users/russe/.claude/jobs/cd7048a0/tmp',
      "expect": "BLOCK"},
     {"id": "mkdir_tmp_ok", "tool": "Bash", "command": "mkdir -p .tmp/x", "expect": "ALLOW"},
+    # --- programs safe in only some forms (program_forms.py) --------------
+    {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
+    {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},
+    {"id": "rm_same_command_worktree_prompts", "tool": "Bash",
+     "command": "git worktree add ../docs main; rm -rf ../docs", "expect": "PROMPT"},
+    {"id": "tee_home_prompts", "tool": "Bash", "command": "echo x | tee ~/.bashrc", "expect": "PROMPT"},
+    {"id": "awk_system_prompts", "tool": "Bash", "command": "awk 'BEGIN{system(\"id\")}'", "expect": "PROMPT"},
+    {"id": "kill_pid_prompts", "tool": "Bash", "command": "kill -9 1234", "expect": "PROMPT"},
+    {"id": "kill_job_ok", "tool": "Bash", "command": "kill %1", "expect": "ALLOW"},
+    {"id": "claude_skip_permissions_prompts", "tool": "Bash",
+     "command": 'claude -p "x" --dangerously-skip-permissions', "expect": "PROMPT"},
     {"id": "cat_global_claude_md", "tool": "Bash", "command": "cat ~/.claude/CLAUDE.md", "expect": "BLOCK"},
     {"id": "cat_global_claude_md_home_var", "tool": "Bash",
      "command": 'cat "$HOME/.claude/CLAUDE.md" | head', "expect": "BLOCK"},
@@ -402,6 +419,11 @@ CASES = [
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_outside", "tool": "Bash", "command": "python src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "py_compile_in_repo", "tool": "Bash", "command": "python -m py_compile src/run.py",
+     "files": {"src/run.py": "print(1)\n"}, "expect": "ALLOW"},
+    {"id": "py_compile_stdin_prompts", "tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
+    {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
 
     # --- direct script execution (.py/.js as the command) -------------------
     {"id": "direct_py_tmp", "tool": "Bash", "command": ".tmp/run.py",
@@ -501,3 +523,7 @@ CASES = [
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]
+
+# Examples carried by the rules tools/sync_learned.py proposed and a person merged.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
+    CASES += json.load(_f)

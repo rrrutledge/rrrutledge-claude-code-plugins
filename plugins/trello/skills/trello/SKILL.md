@@ -46,8 +46,7 @@ instructions: |-
   )
   ```
 
-  `get_trello_session()` reads TRELLO_API_KEY and TRELLO_TOKEN from the environment or Windows Credential
-  Manager - no credential handling needed in the script.
+  `get_trello_session()` reads TRELLO_API_KEY and TRELLO_TOKEN from the environment - no credential handling needed in the script.
 
   `add_comment(card_id, text, session)` posts a card comment - the dated status comment every advance or nudge writes.
   `add_attachment(card_id, file_path, name, session)` uploads a local file to a card as an attachment called `name`.

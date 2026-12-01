@@ -72,9 +72,11 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     os.makedirs(backup_dir)
     saved = (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
              bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH)
+             bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+             bg_session.NOTES_PATH)
     find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
     bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
+    bg_session.NOTES_PATH = os.path.join(tmp, "wake-notes.json")
     find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
@@ -100,7 +102,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     finally:
         (find_orphans.REGISTRY_PATH, find_orphans.active_session_ids, find_orphans.pid_still_claude,
          bg_session.claude_agents, bg_session.account_config_dirs, bg_session.DEFAULT_CONFIG_DIR,
-         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH) = saved
+         bg_session.WAKES_PATH, find_orphans.STALE_RESPAWNS_PATH, find_orphans.RETIRED_VERDICTS_PATH,
+         bg_session.NOTES_PATH) = saved
         shutil.rmtree(tmp, ignore_errors=True)
 
 
@@ -439,12 +442,45 @@ def test_wake_backoff():
               bg_session.load_wakes())
 
 
+def test_noted_session_left_alone_until_answered():
+    print("test: a session the drainer woke and sent its wake note is left alone while it waits on the "
+          "blocked: line until a new message reaches it; one retired in any other state comes back")
+    sid = new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        pointer = ('<cross-session-message from="uds:x">\n' + bg_session.ORPHAN_WAKE_LEAD
+                   + " Your task instructions are in 'wake.md'.\n</cross-session-message>")
+        write_transcript(sid, [said("one"), said(pointer),
+                               said("<local-command-stdout>x</local-command-stdout>")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
+        bg_session.record_note(sid, 1)
+        check("noted and unanswered -> left alone; the pointer and injected text aren't typed messages",
+              sid not in orphan_ids())
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=8))
+        check("retired done after the note (its turn ended on other work) -> reported", sid in orphan_ids())
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=7, minutes=30))
+        write_transcript(sid, [said("one"), said(pointer), said("done, thanks")])
+        check("blocked but answered since the note -> reported again", sid in orphan_ids())
+
+
+def test_deleted_transcript_drops_cached_orphan():
+    print("test: a job whose transcript was deleted after its verdict was cached is no longer an orphan")
+    sid = new_id()
+    with sandbox([]) as (_, write_transcript, _b):
+        write_transcript(sid, [said("hi")])
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid)
+        check("orphan while its transcript exists", sid in orphan_ids())
+        os.remove(bg_session.transcript_files()[sid])
+        check("gone with its transcript, cached verdict or not", sid not in orphan_ids())
+
+
 def test_backoff_capped():
     print("test: the backoff stops doubling at WAKE_BACKOFF_CAP")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(sid, [said("one")])
-        wakes = {sid: {"woken_at": ago(days=30), "turns": 1, "untouched": 40}}
+        wakes = {sid: {"woken_at": ago(days=30), "typed": 1, "untouched": 40}}
+        check("an entry logged with the older `turns` count still holds",
+              find_orphans.wake_backoff(sid, {sid: {"turns": 3, "untouched": 0}}) == find_orphans.WAKE_BACKOFF_BASE)
         check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
 
 
@@ -598,6 +634,8 @@ if __name__ == "__main__":
     test_registry_entry_judged_by_its_job()
     test_wake_backoff()
     test_backoff_capped()
+    test_noted_session_left_alone_until_answered()
+    test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()
     test_pid_still_claude_false_for_missing_pid()
