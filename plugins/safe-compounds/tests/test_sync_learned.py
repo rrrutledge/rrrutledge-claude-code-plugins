@@ -1,9 +1,7 @@
 """Unit tests for the session-end rule proposer and the per-program rules (no gh/network)."""
 import json
 import os
-import subprocess
 import sys
-import time
 
 import pytest
 
@@ -34,35 +32,25 @@ def env(tmp_path, monkeypatch):
 
 
 # ----------------------------------------------------------------- detach ---
-# Waits, starts a console program of its own as the real run starts `gh`, and
-# writes whether that program joined this process's console and whether that
-# console has a visible window.
-DETACHED_CHILD = """
-import ctypes, os, subprocess, sys, time
-time.sleep(1)
-minimized = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
-pids = "import ctypes; b = (ctypes.c_ulong * 64)(); n = ctypes.windll.kernel32.GetConsoleProcessList(b, 64); print(*b[:n])"
-out = subprocess.run([sys.executable, "-c", pids], capture_output=True, text=True, startupinfo=minimized).stdout
-window = ctypes.windll.kernel32.GetConsoleWindow()
-with open(sys.argv[0] + ".out", "w") as f:
-    f.write(f"{str(os.getpid()) in out.split()} {bool(ctypes.windll.user32.IsWindowVisible(window))}")
-"""
+def test_detach_starts_the_run_through_session_mgr(env, monkeypatch):
+    launcher = sl.background_process()
+    started = []
+    monkeypatch.setattr(launcher, "spawn_background", started.append)
+    monkeypatch.setattr(sl, "background_process", lambda: launcher)
+    sl.detach()
+    assert started == [[sys.executable, os.path.abspath(sl.__file__)]]
 
 
-@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows behavior")
-def test_detached_run_outlives_its_parent_with_one_hidden_console(tmp_path):
-    child = tmp_path / "child.py"
-    child.write_text(DETACHED_CHILD, encoding="utf-8")
-    parent = ("import sys; sys.path.insert(0, sys.argv[1]); import sync_learned as sl; "
-              "sl.__file__ = sys.argv[2]; sl.detach()")
-    subprocess.run([sys.executable, "-c", parent, os.path.join(PLUGIN_DIR, "tools"), str(child)],
-                   check=True, timeout=10)
-    result = tmp_path / "child.py.out"
-    assert not result.exists()
-    deadline = time.time() + 15
-    while not (result.exists() and result.read_text()) and time.time() < deadline:
-        time.sleep(0.2)
-    assert result.read_text() == "True False"
+@pytest.mark.parametrize("versions,newest", [([], None), (["1.9.0", "1.10.1"], "1.10.1")])
+def test_background_process_picks_the_highest_installed_version(tmp_path, monkeypatch, versions, newest):
+    for version in versions:
+        scripts = tmp_path / "session-mgr" / version / "skills" / "resume-sessions" / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "background_process.py").write_text(f"VERSION = '{version}'\n", encoding="utf-8")
+    monkeypatch.setattr(sl, "PLUGIN_DIR", str(tmp_path / "safe-compounds" / "2.0.0"))
+    (tmp_path / "safe-compounds" / "2.0.0").mkdir(parents=True)
+    module = sl.background_process()
+    assert (module and module.VERSION) == newest
 
 
 # ----------------------------------------------------------------- branch ---
