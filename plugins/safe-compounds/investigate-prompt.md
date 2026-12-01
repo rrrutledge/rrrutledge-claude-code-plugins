@@ -2,7 +2,7 @@
 
 The safe-compounds hook gave no verdict on the calls in your brief, so Claude Code asked Russell about each one.
 Find out whether a code change would have let the hook decide, and make that change on a branch.
-Push the branch and stop there; the branch is reviewed in a PR you don't open.
+Push the branch and stop there; Russell reviews it in a PR.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -38,9 +38,9 @@ Pick one:
 
 For an allow or block rule:
 
-1. Make the change as [Adding a safe command](README.md#adding-a-safe-command) says, and document the behavior where the repo's `CLAUDE.md` says.
+1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, or in `enforce.py` for a block rule, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
-3. Commit and push the branch in place of opening a PR.
+3. Commit and push the branch.
    Write the commit, comments, and corpus cases with generic commands and paths, since the repo is public.
 
 ## 5. Record the verdict

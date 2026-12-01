@@ -74,20 +74,30 @@ def _words(text):
         return text.split()
 
 
+HTTP_METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
+DATA_FLAGS = ('-d', '--data', '-F', '--form', '--json')
+# Short options that take a separate value, for the wrappers and the global options shape_key skips.
+VALUE_OPTIONS = {'-C', '-c', '-u', '-g', '-s', '-k', '-R', '-X', '--request', '--method', '-d', '-H', '-F'}
+
+
 def _method(words):
+    """The HTTP method a command names: -X / --method / --request, a bare method
+    word (httpie), or POST implied by a data flag."""
     for i, word in enumerate(words):
-        m = re.match(r'^(?:-X|--method=?)(.*)$', word)
+        m = re.match(r'^(?:-X|--method=?|--request=?)(.*)$', word)
         if m:
             value = m.group(1) or (words[i + 1] if i + 1 < len(words) else '')
             return value.upper()
-    return None
+        if word.upper() in HTTP_METHODS and word.isupper():
+            return word
+    return 'POST' if any(w.startswith(DATA_FLAGS) for w in words) else None
 
 
 def _skip_options(words, i):
     """The index of the first word from `i` that is not an option, nor the value
-    of a short option written apart from it (`-C repo`, `-u root`)."""
+    of an option in VALUE_OPTIONS written apart from it (`-C repo`, `-u root`)."""
     while i < len(words) and words[i].startswith('-'):
-        i += 2 if re.match(r'^-[A-Za-z]$', words[i]) else 1
+        i += 2 if words[i] in VALUE_OPTIONS else 1
     return i
 
 
@@ -119,7 +129,8 @@ def shape_key(entry):
     if tool in ('Write', 'Edit'):
         folder = os.path.dirname(tool_input.get('file_path', '').replace('\\', '/')).lower()
         return f'{tool} {folder}'
-    detail = tool_input.get('name') or tool_input.get('action')
+    detail = {'Workflow': 'name', 'ExitWorktree': 'action'}.get(tool)
+    detail = tool_input.get(detail) if detail else None
     return f'{tool} {detail}' if isinstance(detail, str) else tool
 
 
@@ -136,14 +147,15 @@ def branch_id(shape):
 
 
 def is_settled(shape, ledger, now):
-    """True when the ledger has a verdict for the shape, or a launch still in flight."""
+    """True when the ledger has a verdict for the shape, or a launch still in flight.
+    A `timing` verdict describes one call, so it settles nothing."""
     entries = [e for e in ledger if e.get('shape') == shape]
     if not entries:
         return False
     last = entries[-1]
     if last.get('status') == 'launched':
         return now - last.get('time', 0) < STALE_LAUNCH_SECONDS
-    return last.get('status') != 'launch-failed'
+    return last.get('status') not in ('launch-failed', 'timing')
 
 
 # ------------------------------------------------------------------ launch ---
@@ -237,9 +249,8 @@ def release_lock():
 def claim_queue():
     """A claimed queue file to work on: a leftover claim older than a live lock
     could leave first, else the queue, renamed."""
-    now = time.time()
     leftover = sorted(p for p in glob.glob(f'{glob.escape(queue_path())}.claim-*')
-                      if now - os.path.getmtime(p) > STALE_LOCK_SECONDS)
+                      if time.time() - os.path.getmtime(p) > STALE_LOCK_SECONDS)
     if leftover:
         return leftover[0]
     claimed = f'{queue_path()}.claim-{os.getpid()}'
@@ -267,11 +278,12 @@ def launch_shape(repo, shape, calls):
 def launch_claim(repo, claimed):
     """Launch the new shapes in one claimed file, then remove it, even after a failure."""
     try:
+        ledger = read_lines(ledger_path())
+        investigations = {e.get('session_id') for e in ledger if e.get('session_id')}
         by_shape = {}
         for entry in read_lines(claimed):
-            if isinstance(entry, dict):
+            if entry.get('session_id') not in investigations:
                 by_shape.setdefault(shape_key(entry), []).append(entry)
-        ledger = read_lines(ledger_path())
         now = time.time()
         for shape, calls in by_shape.items():
             if not is_settled(shape, ledger, now):

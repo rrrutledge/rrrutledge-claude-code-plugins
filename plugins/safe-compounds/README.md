@@ -217,7 +217,7 @@ List every subcommand and flag from its `--help` pages and its documentation, ne
 Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
 A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
 
-For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR (an investigation session pushes its branch instead, per [Investigating prompts](#investigating-prompts)).
 
 ### Rule or code
 
@@ -302,7 +302,7 @@ hook must produce (`expect`). `test_characterization.py` runs the hook as a
 subprocess (exactly how the harness invokes it) over the corpus and asserts each
 decision; `test_units.py` covers the parsing/classification helpers. Everything
 is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
-this machine's `~/.claude` files and the AI -, the trusted set pinned (generated from `trust.py` at
+this machine's `~/.claude` files and the AI, with the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs. There's
 no CI; run these locally when you change the hook.
 

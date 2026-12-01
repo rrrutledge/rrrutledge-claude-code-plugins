@@ -78,13 +78,11 @@ def record_defer(reason, segment=None):
         if _is_investigation(session_id):
             return
         tool_input = _call.get('tool_input', {})
-        text = json.dumps(tool_input)
-        if len(text) > _MAX_INPUT_CHARS:
-            command = tool_input.get('command') if isinstance(tool_input, dict) else None
-            tool_input = ({'command': command[:_MAX_INPUT_CHARS], 'truncated': True} if isinstance(command, str)
-                          else {'truncated': text[:_MAX_INPUT_CHARS]})
+        if len(json.dumps(tool_input)) > _MAX_INPUT_CHARS:
+            tool_input = dict({k: v[:_MAX_INPUT_CHARS] if isinstance(v, str) else v
+                               for k, v in tool_input.items()}, truncated=True)
         judge = journal.last()
-        if judge and segment is not None and judge.get('command') != segment[:len(judge.get('command', ''))]:
+        if judge and judge.get('command') != (segment or '')[:journal._MAX_COMMAND_CHARS]:
             judge = None
         entry = {
             'time': int(time.time()),
