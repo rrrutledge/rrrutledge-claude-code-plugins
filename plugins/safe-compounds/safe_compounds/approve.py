@@ -31,8 +31,8 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
     folders and .tmp/ (is_tmp_program). The rest of the checks judge a program
-    by its file name, and a file anywhere the user can write could carry any
-    name - a downloaded binary called `git` is not git.
+    by its file name, and a file elsewhere the user can write could carry any
+    name - a binary called `git` in Downloads is not git.
 
     This judges only the program a segment starts with, so a trusted command
     that runs another program named in its arguments (`env`, `exec`,
@@ -222,6 +222,8 @@ def is_segment_trusted(seg, trusted):
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
     if not own_checker and rules.rule_key(word) in trusted:
         return True
-    # Reached only by a name with no checker or rule, so `.tmp/x/tofu apply`
-    # stays under the cloud rules.
-    return is_tmp_program(command_token(seg)) or commands.is_unknown_command_safe(word, seg)
+    if is_tmp_program(command_token(seg)):
+        # A spelling the exact-name dispatch above missed (`Git`, `x.PY`) has
+        # a checker that never ran, so it prompts.
+        return not own_checker
+    return commands.is_unknown_command_safe(word, seg)

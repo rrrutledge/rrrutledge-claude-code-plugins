@@ -78,7 +78,7 @@ For each tool call the hook produces one of:
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A program in `.tmp/` is approved whatever its name, except that a name with a checker or rule of its own is judged by it (the `is_tmp_program` docstring in `paths.py` says which `.tmp/` folders count).
+  A program in `.tmp/` is approved whatever its name, apart from a batch file (above) and a name with a checker or rule of its own, which is judged by that (the `is_tmp_program` docstring in `paths.py` says which `.tmp/` folders count).
   Any other program path prompts, because a file there could be named anything.
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
@@ -162,7 +162,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Proposed rules
 
-When no rule covers a command - a program the hook doesn't recognize, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
+When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
@@ -206,7 +206,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
+  For a program no rule covers yet, the AI already judges every form run from outside `.tmp/`, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.

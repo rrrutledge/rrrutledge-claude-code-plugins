@@ -531,7 +531,8 @@ def is_in_trusted_script_dir(filename):
 # Folders where only an administrator can add or replace a program, so a file
 # found there by its full path is the tool its name says it is. Every other
 # folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
-# anything running as the user, so a file there could be named anything.
+# anything running as the user, so a file there could be named anything
+# (is_tmp_program states the trust .tmp/ gets all the same).
 # Program Files is admin-only all the way down, apart from the rare installer
 # that opens its own folder to users, which is an accepted gap. A folder at
 # the drive root is left off even when its installer locked it, because any
@@ -561,8 +562,9 @@ def is_tmp_program(path):
     """True if a program path spelled out in a command sits in .tmp/ under the
     cwd or at the root of a session repo. .tmp/ is Claude's scratch, so a
     program there is trusted as a script there is, a downloaded one included.
-    The path has to name one folder (_names_one_folder)."""
-    if not _names_one_folder(path):
+    The path has to name one folder (_names_one_folder). A bare name runs from
+    PATH and a leading ~ points at a home folder, so neither counts."""
+    if path.startswith('~') or not re.search(r'[/\\]', path) or not _names_one_folder(path):
         return False
     local = local_script_path(path)
     if local is None:

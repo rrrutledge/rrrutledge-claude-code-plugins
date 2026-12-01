@@ -230,8 +230,8 @@ class TestFirstWord:
 
 
 class TestProgramByPath:
-    """A trusted name earns approval only when its spelled-out path sits where
-    only an administrator can place a program."""
+    """A program spelled out by path is approved from an admin-only folder or
+    .tmp/ (runs_unvetted_copy)."""
 
     @pytest.mark.parametrize('seg', [
         'ls -la',
@@ -304,8 +304,18 @@ class TestProgramByPath:
         '.tmp/bin/bash -c ls',
         '.tmp/x/run.bat',
         'PATH=.tmp .tmp/mytool',
+        '.tmp/x/Git reset --hard',
+        '.tmp/x/curl.EXE -X DELETE https://example.com',
+        '.tmp/evil.PY',
     ])
     def test_program_in_tmp_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', ['zz-unknown --destroy', '~/Downloads/zz-unknown'])
+    def test_cwd_inside_tmp_lends_no_trust_to_other_programs(self, seg, tmp_path, monkeypatch):
+        (tmp_path / '.git').mkdir()
+        (tmp_path / '.tmp').mkdir()
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / '.tmp'))
         assert not is_segment_trusted(seg, get_trusted())
 
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
