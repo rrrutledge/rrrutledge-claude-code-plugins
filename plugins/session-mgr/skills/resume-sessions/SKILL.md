@@ -54,10 +54,10 @@ instructions: |-
   don't need to re-check this by hand.
 
   Prints a JSON array to stdout: `[{"session_id", "cwd", "started_at"}, ...]`, with `ended_at`
-  and `state` added for a session found through its job record.
-  An entry with `state` `done` also carries `recent`, its last few messages.
-  Resume such an entry when those show it still waiting on Russell, and leave it closed when they show it finished.
-  Every other entry is confirmed - go straight to the launch list (Step 3) for it; Step 2's `last_user_text` exclusion rules are for the fallback scan only (next section) - the registry or the job record already proved it was still open.
+  added for a session found through its job record.
+  Everything in this list is confirmed - go straight to the launch list (Step 3) for these; do
+  not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
+  only, next section) - the registry or the job record already proved they were still open.
 
   Registry entries are self-healing: a resume through `spawn-session.py` drops the old session
   id from the registry, the resumed session registers its new id at `SessionStart`, and a later
@@ -181,8 +181,8 @@ instructions: |-
 
   ## Step 3 - Resume each session in the background
 
-  Merge Step 1 (its confirmed entries, plus each `done` entry you judged still waiting on Russell) and Step 2 (fallback, after exclusions) into one list, de-duplicated by session ID.
-  For each session in that list, run:
+  Merge Step 1 (registry-confirmed) and Step 2 (fallback, after exclusions) into one list,
+  de-duplicated by session ID. For each session in that list, run:
 
   ```bash
   python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py" \

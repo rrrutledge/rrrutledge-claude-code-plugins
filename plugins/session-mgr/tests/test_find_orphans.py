@@ -446,35 +446,6 @@ def by_id(sid):
     return next((o for o in find_orphans.find_confirmed_orphans() if o["session_id"] == sid), None)
 
 
-def wrote(text, message_id=None):
-    """A transcript record of the assistant replying with `text`."""
-    return {"type": "assistant", "message": {"id": message_id, "role": "assistant",
-                                             "content": [{"type": "text", "text": text}]}}
-
-
-def test_done_job_carries_its_excerpt():
-    print("test: a retired done job carries its label and transcript excerpt, minus injected text; "
-          "an untouched wake holds it back like any other")
-    done, held = new_id(), new_id()
-    with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(done, [said("<local-command-stdout>resumed</local-command-stdout>"),
-                                said("order the bedsheets"), wrote("Cart filled.", "m1"), ran("ls"),
-                                wrote("Waiting on you to check out.", "m1"),
-                                said("<task-notification>agent done</task-notification>")])
-        write_transcript(held, [said("review the doc")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, done, updated=ago(hours=1))
-        write_job(bg_session.DEFAULT_CONFIG_DIR, held, updated=ago(hours=1))
-        bg_session.record_wake(held)
-        got = by_id(done) or {}
-        check("done job reported with its label", got.get("state") == "done", got)
-        check("one message's blocks joined, injected text left out", got.get("recent") == [
-            {"from": "user", "text": "order the bedsheets"},
-            {"from": "session", "text": "Cart filled.\n\nWaiting on you to check out."}], got)
-        check("done job woken and left untouched is held by its backoff", by_id(held) is None)
-        cache = find_orphans._load_json(find_orphans.RETIRED_VERDICTS_PATH)
-        check("excerpt cached with the verdict", cache.get(done, {}).get("recent") == got.get("recent"), cache)
-
-
 def test_noted_session_left_alone_until_answered():
     print("test: a session the drainer woke and sent its wake note is left alone while it waits (blocked or "
           "done) until a new message reaches it, but one retired mid-work comes back")
@@ -667,7 +638,6 @@ if __name__ == "__main__":
     test_registry_entry_judged_by_its_job()
     test_wake_backoff()
     test_backoff_capped()
-    test_done_job_carries_its_excerpt()
     test_noted_session_left_alone_until_answered()
     test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()

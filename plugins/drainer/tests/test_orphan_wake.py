@@ -1,19 +1,15 @@
-"""Tests for run-poller's handling of woken orphan sessions: the batched judge call that sorts retired
-sessions labeled done into finished and waiting, and the wake note a woken session receives once reachable.
+"""Tests for the wake note run-poller sends a woken orphan session once it is reachable.
 
-Every test stubs the claude call and the session helpers, so nothing launches claude or touches real
-sessions.
+Every test stubs the session helpers, so nothing launches claude or touches real sessions.
 Run directly:
     python plugins/drainer/tests/test_orphan_wake.py
 """
 import importlib.util
-import json
 import os
 import shutil
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
-from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -34,77 +30,6 @@ def check(name, got, want):
     else:
         print(f"  FAIL {name}\n         got:  {got!r}\n         want: {want!r}")
         failures.append(name)
-
-
-CFG = {"background_config_dir": "", "triage_model": "haiku"}
-
-
-def item(iid, sid="11111111-aaaa"):
-    return {"_id": iid, "_source": "orphan-sessions", "session_id": sid, "name": iid,
-            "recent": [{"from": "user", "text": "order the bedsheets"},
-                       {"from": "session", "text": "Waiting on checkout."}]}
-
-
-def replying(stdout, returncode=0, stderr=""):
-    """A stand-in for run_subprocess_bounded that records the prompt and returns one result."""
-    calls = []
-
-    def fake(args, input=None, **kw):
-        calls.append(input)
-        return SimpleNamespace(stdout=stdout, stderr=stderr, returncode=returncode, timed_out=False)
-    return fake, calls
-
-
-def envelope(result):
-    return json.dumps({"type": "result", "is_error": False, "result": result})
-
-
-saved_run = poller.run_subprocess_bounded
-try:
-    print("judging retired done orphans")
-    a, b, c = item("orphan-a"), item("orphan-b"), item("orphan-c")
-    fake, calls = replying(envelope(json.dumps([
-        {"id": "orphan-a", "verdict": "finished", "needs": ""},
-        {"id": "orphan-b", "verdict": "waiting", "needs": "Check out the cart"},
-        {"id": "orphan-c", "verdict": "maybe"}])))
-    poller.run_subprocess_bounded = fake
-    verdicts, held = poller.judge_orphans([a, b, c], ".", CFG, poller.UsageBreaker())
-    check("one call for the whole batch", len(calls), 1)
-    check("the excerpt reaches the judge", "order the bedsheets" in calls[0], True)
-    check("finished verdict", verdicts.get("orphan-a"), {"verdict": "finished", "needs": ""})
-    check("waiting verdict carries the need", verdicts.get("orphan-b"),
-          {"verdict": "waiting", "needs": "Check out the cart"})
-    check("an unknown verdict defaults to waiting", verdicts.get("orphan-c", {}).get("verdict"), "waiting")
-    check("a working call holds nothing", held, set())
-
-    fake, calls = replying(envelope('Here are [the] results: [{"id": "orphan-a", "verdict": "finished"}]'))
-    poller.run_subprocess_bounded = fake
-    verdicts, held = poller.judge_orphans([a], ".", CFG, poller.UsageBreaker())
-    check("a bracket in leading prose doesn't break parsing", verdicts["orphan-a"]["verdict"], "finished")
-
-    fake, calls = replying(envelope('{"id": "orphan-a", "verdict": "finished"}'))
-    poller.run_subprocess_bounded = fake
-    verdicts, held = poller.judge_orphans([a], ".", CFG, poller.UsageBreaker())
-    check("a lone object is accepted", verdicts["orphan-a"]["verdict"], "finished")
-
-    fake, calls = replying(envelope("I could not decide."))
-    poller.run_subprocess_bounded = fake
-    check("a reply with no JSON holds the batch",
-          poller.judge_orphans([a, b], ".", CFG, poller.UsageBreaker()), ({}, {"orphan-a", "orphan-b"}))
-
-    fake, calls = replying("", returncode=1, stderr="network down")
-    poller.run_subprocess_bounded = fake
-    verdicts, held = poller.judge_orphans([a, b], ".", CFG, poller.UsageBreaker())
-    check("a failed call holds every item", (verdicts, held), ({}, {"orphan-a", "orphan-b"}))
-
-    breaker = poller.UsageBreaker()
-    breaker.tripped = True
-    fake, calls = replying(envelope("[]"))
-    poller.run_subprocess_bounded = fake
-    check("a tripped breaker makes no call and holds all",
-          (poller.judge_orphans([a], ".", CFG, breaker), calls), (({}, {"orphan-a"}), []))
-finally:
-    poller.run_subprocess_bounded = saved_run
 
 
 print("delivering the wake note")

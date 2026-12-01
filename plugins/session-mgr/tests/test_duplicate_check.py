@@ -101,11 +101,16 @@ def test_resume_me_tail_stays_last():
 
 
 def test_orphan_wake_note_carries_the_launch_check():
-    print("test: the orphan wake note opens with the status check, then the same duplicate check a launch gets")
+    print("test: the orphan wake note is the launch prompt's before-you-start section between a wake opening "
+          "and the wake choices, and keeps the status check with nothing to list")
     note = bg_session.orphan_wake_note(AGENTS)
-    check("status check first", note.startswith(bg_session.ORPHAN_WAKE_CHECK), note[:80])
-    check("the launch prompt's duplicate check follows", note.endswith(bg_session.duplicate_check_section(AGENTS)))
-    check("peers listed", "- Send the newsletter (working)" in note, note)
+    shared = bg_session.duplicate_check_section(AGENTS)
+    check("shared section carried whole", bg_session.ORPHAN_WAKE_INTRO + shared + bg_session.ORPHAN_WAKE_OUTCOMES == note)
+    check("shared section has the status check and the peers",
+          bg_session.STATUS_CHECK in shared and "- Send the newsletter (working)" in shared, shared)
+    check("a launch with nothing to list gets nothing", bg_session.duplicate_check_section(None) == "")
+    check("a wake with nothing to list still gets the status check",
+          bg_session.STATUS_CHECK in bg_session.orphan_wake_note(None))
 
 
 def test_cap():

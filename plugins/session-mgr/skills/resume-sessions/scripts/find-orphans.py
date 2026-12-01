@@ -9,13 +9,11 @@ those sessions in two places:
     hours (sooner when memory is low) and labels its last turn done or blocked; either way its
     process is gone, whether or not `claude agents` still lists it. Only a stopped job (an executed
     `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
-    bounded by JOBS_SINCE. A job labeled done is reported with an excerpt of its transcript, for
-    the caller to judge whether it finished or is waiting on Russell. Every label is held back
-    by the wake backoff for a session Russell keeps leaving untouched (wake_backoff). A session the
-    drainer already woke and sent the orphan wake note (bg_session.orphan_wake_note),
-    and that retired again blocked or done, is left alone until Russell types into it. A job whose transcript
-    is gone is skipped, since there is nothing to resume or judge. A registry entry that has a job
-    record is judged by the job record alone.
+    bounded by JOBS_SINCE and held back by the wake backoff for a session Russell keeps leaving
+    untouched (wake_backoff). A session the drainer already woke and sent the orphan wake note
+    (bg_session.orphan_wake_note), and that retired again blocked or done, is left alone until
+    Russell types into it. A job whose transcript is gone is skipped, since there is nothing to
+    resume. A registry entry that has a job record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
 BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. A bridge can also drop while the job record
@@ -30,9 +28,7 @@ Run directly, prints JSON to stdout:
     python find-orphans.py
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it -
-its retirement - and "state", the service's label for its last turn. One labeled done also carries
-"name" and "recent" (its last few messages, each {"from": "user" | "session", "text"}), what a
-judge needs to tell finished from waiting.
+its retirement.
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
@@ -86,17 +82,8 @@ JOB_SETTLE_GRACE = timedelta(minutes=5)
 # nobody answers would be woken, retired after 8 idle hours, and woken again, forever.
 WAKE_BACKOFF_BASE = timedelta(hours=12)
 WAKE_BACKOFF_CAP = timedelta(days=4)
-# The service labels a turn done from the tail of its last message alone, so a session that ended on
-# a status line while still waiting on Russell reads done too. A retired job with this label is
-# reported with a transcript excerpt for the caller to judge, instead of being woken by rule.
-JUDGED_STATES = {"done"}
-# How much of the transcript a judged job carries: its last RECENT_MESSAGES messages, each cut to
-# EXCERPT_CHARS. On a sample of retired done sessions, the last 3 messages were enough for the judge's
-# verdict; 6 keeps a margin.
-RECENT_MESSAGES = 6
-EXCERPT_CHARS = 1500
-# Per retired job, whether it is free of a self-close (and, for a judged job, its excerpt), keyed by
-# the job's updatedAt - so the transcript tails are read once per turn, not on every drainer cycle.
+# Per retired job, whether it is free of a self-close, keyed by the job's updatedAt - so the transcript
+# tails are read once per turn, not on every drainer cycle.
 RETIRED_VERDICTS_PATH = os.path.expanduser("~/.claude/session-mgr/retired-verdicts.json")
 
 
@@ -267,51 +254,13 @@ def wake_backoff(session_id, wakes, turns=None):
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
 
-def recent_messages(path):
-    """The last RECENT_MESSAGES messages in the transcript at `path`, as {"from": "user" | "session",
-    "text"} in order, each cut to EXCERPT_CHARS (a message's opening for a typed one, its ending for the
-    session's own, where its conclusion sits). A transcript writes each block of an assistant message as
-    its own record, so the text blocks sharing a message id are joined."""
-    try:
-        lines = _tail_lines(path, 2000)
-    except OSError:
-        return []
-    recent = []  # [from, text, assistant message id]
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(record, dict):
-            continue
-        typed = bg_session.typed_text(record)
-        if typed:
-            recent.append(["user", typed, None])
-            continue
-        message = record.get("message") or {}
-        if record.get("type") != "assistant" or not isinstance(message.get("content"), list):
-            continue
-        text = "\n\n".join(b["text"].strip() for b in message["content"]
-                           if isinstance(b, dict) and b.get("type") == "text" and (b.get("text") or "").strip())
-        if not text:
-            continue
-        mid = message.get("id")
-        if recent and mid and recent[-1][2] == mid:
-            recent[-1][1] += "\n\n" + text
-        else:
-            recent.append(["session", text, mid])
-    return [{"from": who, "text": text[:EXCERPT_CHARS] if who == "user" else text[-EXCERPT_CHARS:]}
-            for who, text, _ in recent[-RECENT_MESSAGES:]]
-
-
 def retired_job_orphans(jobs, active, now=None):
     """Background sessions the service has stopped running without anyone closing them: every job
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
-    (nothing to resume or judge), any the drainer sent its orphan wake note that Russell hasn't typed into
-    since, and any still inside its wake backoff. A job in JUDGED_STATES also carries its
-    recent_messages, for the caller to judge."""
+    (nothing to resume), any the drainer sent its orphan wake note that Russell hasn't typed into
+    since, and any still inside its wake backoff."""
     now = now or datetime.now(timezone.utc)
     wakes = bg_session.load_wakes()
     notes = {sid: e for sid, e in bg_session.load_notes().items() if isinstance(e, dict)}
@@ -331,7 +280,6 @@ def retired_job_orphans(jobs, active, now=None):
         ended = _parse_time(job.get("updatedAt") or job.get("lastTerminalAt") or job.get("createdAt"))
         if ended is None or ended < JOBS_SINCE or now - ended < JOB_SETTLE_GRACE:
             continue
-        judged = job.get("state") in JUDGED_STATES
         # The transcript can only change when the session runs again, and every run bumps the job's
         # updatedAt - so read it once per updatedAt.
         stamp = job.get("updatedAt")
@@ -342,8 +290,6 @@ def retired_job_orphans(jobs, active, now=None):
                 verdicts[sid] = verdict
         if not verdict.get("resumable"):
             continue
-        if judged and "recent" not in verdict:
-            verdict["recent"] = recent_messages(transcripts[sid])
         if sid in wakes or sid in notes:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
             # Cached as `typed`, so a count cached under `turns` before injected text was left out is redone.
@@ -357,16 +303,12 @@ def retired_job_orphans(jobs, active, now=None):
             if now - ended < wake_backoff(sid, wakes, turns):
                 continue
         seen.add(sid)
-        orphan = {
+        orphans.append({
             "session_id": sid,
             "cwd": job.get("cwd"),
             "started_at": job.get("createdAt"),
             "ended_at": job.get("updatedAt") or ended.isoformat(),
-            "state": job.get("state"),
-        }
-        if judged:
-            orphan.update(name=job.get("name"), recent=verdict["recent"])
-        orphans.append(orphan)
+        })
     if verdicts != cached:
         _save_json(RETIRED_VERDICTS_PATH, verdicts)
     return orphans
