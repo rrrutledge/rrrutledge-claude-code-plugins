@@ -21,7 +21,8 @@ def repo(tmp_path, monkeypatch):
 
 
 APPROVED = [
-    'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm .tmp/*.png',
+    'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
+    'claude mcp list', 'claude doctor', 'claude -p --output-format json "summarize this"',
     'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
     'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
     'xxd x', 'xxd -r hex .tmp/bin',
@@ -32,7 +33,6 @@ APPROVED = [
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     'find . -name "*.py"', 'find . -type f -newer x',
     'kill %1', 'kill -9 %2', 'kill -s TERM %%', 'kill -l',
-    'explorer', 'explorer .', 'explorer .tmp/report.html', 'explorer https://example.com',
     'fsutil fsinfo drives', 'fsutil reparsepoint query x', 'fsutil volume diskfree c:', 'fsutil',
     'snyk test', 'snyk code test', 'snyk container test alpine',
     'snyk test --json-file-output=.tmp/s.json',
@@ -45,6 +45,13 @@ APPROVED = [
 PROMPTED = [
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
     'rm *.log', 'rm', 'rm -rf ../granted/x',
+    'rm .tmp/*.png', 'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*',
+    'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude',
+    'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
+    'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
+    "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",
+    'xxd -ps in ../evil', 'xxd -bits in ../evil',
+    'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
     'tee ~/.bashrc', 'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
     'sort --out=../x x', 'uniq in.txt ../x', 'iconv -o ../x x', 'xxd -r hex ../x',
     'pandoc --lua-filter f.lua in.md', 'pandoc -F evil in.md', 'pandoc -t custom.lua in.md',
@@ -60,7 +67,6 @@ PROMPTED = [
     "awk -i inplace '{print}' x", 'awk -f prog.awk x', 'awk',
     'find . -name x -delete', 'find . -fprint ../x', 'find . -fls ../x',
     'kill 1234', 'kill -9 1234', 'kill',
-    'explorer ../setup.exe', 'explorer a b',
     'fsutil file setzerodata offset=0 length=1 x', 'fsutil behavior set disablelastaccess 1',
     'fsutil.exe file setzerodata offset=0 length=1 x',
     'snyk monitor', 'snyk auth', 'snyk config set api=x', 'snyk container monitor alpine',
@@ -72,7 +78,7 @@ PROMPTED = [
     'claude --settings s.json -p x',
     'date -s "2020-01-01"', 'date --set=2020-01-01', 'date 010100002020',
     'hostname evil', 'hostname -F name.txt',
-    'nc -l 4444', 'source ~/x.sh', 'credential reject',
+    'nc -l 4444', 'credential reject',
 ]
 
 

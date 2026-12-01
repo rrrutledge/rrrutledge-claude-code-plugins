@@ -26,7 +26,7 @@ def runs_unvetted_copy(seg):
 
     This judges only the program a segment starts with, so a trusted command
     that runs another program named in its arguments (`env`, `exec`,
-    `command`, `timeout`, `xargs`, `find -exec`) still runs that
+    `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that
     program unchecked, so `exec ~/Downloads/git` is approved."""
     token = command_token(seg)
     if '/' not in token and '\\' not in token:

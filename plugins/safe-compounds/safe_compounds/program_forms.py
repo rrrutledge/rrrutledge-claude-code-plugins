@@ -11,31 +11,28 @@ Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
 folder, the Claude jobs dir, ~/.claude/plugins, or a settings.json allowed-edit
 path. rm gets the narrower set in _deletable.
-
-`find -exec`, like the other wrappers, still runs its command unchecked; the
-README's "Known gap" covers it.
 """
 import os
 import re
 
-from .commands import START_SAFE_EXTENSIONS, _dest_allowed
+from .commands import _dest_allowed
 from .paths import (
-    convert_msys_path_to_windows, is_path_within_claude_plugins, is_path_within_cwd,
+    is_path_within_claude_plugins, is_path_within_cwd,
     is_path_within_git_worktree, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
     resolve_against_cwd,
 )
-from .shell import shell_tokenize, split_leading_assignments
+from .shell import bash_words, split_leading_assignments
 
 
-def _options(args, valued, long_names=()):
+def _options(args, valued):
     """Split args into ([(name, value)], positionals) the way getopt reads them.
 
     `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
     `--output FILE` or `--output=FILE`. A long option written as an unambiguous
-    prefix of a name in `long_names` is reported under the full name, since GNU
+    prefix of a long name in `valued` is reported under the full name, since GNU
     tools accept `--out` for `--output`. Short options may be clustered (`-rf`).
     Everything after `--` is positional."""
-    long_names = set(long_names) | {n for n in valued if n.startswith('--')}
+    long_names = {n for n in valued if n.startswith('--')}
     opts, positionals = [], []
     i = 0
     while i < len(args):
@@ -88,22 +85,27 @@ def _deletable(path):
             or is_within_any_tmp_dir(path))
 
 
+_RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
+
+
 def _rm_ok(args):
-    """Delete only inside _deletable. The working directory itself (or a
-    folder above it), a `.git` folder, a `.tmp` folder as a whole, and a
-    wildcard at the top of the working directory always prompt: each of those
-    removes far more than one task's own files."""
-    _, targets = _options(args, set(), ('--interactive',))
+    """Delete only inside _deletable. The working directory, the plugins and
+    jobs roots, any folder above one of them, a `.git` folder, and a `.tmp`
+    folder as a whole always prompt: each removes far more than one task's
+    own files. Folder names are matched without case, as Windows matches
+    them. A glob or brace never reaches here (is_program_form_safe)."""
+    _, targets = _options(args, set())
     if not targets:
         return False
     for target in targets:
         if not _deletable(target):
             return False
         resolved = resolve_against_cwd(target)
-        parts = re.split(r'[\\/]+', target.rstrip('/\\'))
-        if path_under(_cwd(), resolved, resolve_cwd=False) or '.git' in parts or parts[-1] == '.tmp':
+        parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
+        roots = [_cwd()] + [os.path.expanduser(r) for r in _RM_PROTECTED_ROOTS]
+        if any(path_under(root, resolved, resolve_cwd=False) for root in roots):
             return False
-        if re.search(r'[*?[]', target) and path_under(_cwd(), os.path.dirname(resolved), resolve_cwd=False):
+        if '.git' in parts or parts[-1] == '.tmp':
             return False
     return True
 
@@ -114,7 +116,7 @@ def _rm_ok(args):
 # the options that take a value ('valued'), and whether positionals after the
 # first are output files ('positional_outputs').
 WRITER_SPECS = {
-    'tee': {'positional_outputs': 0, 'long': {'--append', '--ignore-interrupts', '--output-error'}},
+    'tee': {'positional_outputs': 0},
     'sort': {
         'valued': {'-o', '-T', '-S', '-k', '-t', '--output', '--temporary-directory', '--buffer-size',
                    '--key', '--field-separator', '--compress-program', '--files0-from',
@@ -126,13 +128,17 @@ WRITER_SPECS = {
              'positional_outputs': 1},
     'iconv': {'valued': {'-f', '-t', '-o', '--from-code', '--to-code', '--output'},
               'outputs': {'-o', '--output'}},
-    'xxd': {'valued': {'-c', '-g', '-l', '-o', '-s', '-n'}, 'positional_outputs': 1},
+    # xxd spells long options with one dash (-ps, -bits), which a getopt read
+    # would take for -p plus a valued -s, so no option is read as taking a
+    # value: an option's value then counts as a possible output, which only
+    # adds checks.
+    'xxd': {'positional_outputs': 1},
 }
 
 
 def _writer_ok(command, args):
     spec = WRITER_SPECS[command]
-    opts, positionals = _options(args, spec.get('valued', set()), spec.get('long', ()))
+    opts, positionals = _options(args, spec.get('valued', set()))
     if any(name in spec.get('refuse', ()) for name, _ in opts):
         return False
     if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
@@ -226,13 +232,19 @@ _REGEX_OPENERS = set('(,~!{};&|\n')
 
 
 def _blank_awk_literals(program):
-    """Return the awk program with string and regex literal contents removed,
-    so a `|` or `>` inside "..." or /.../ isn't read as code."""
+    """Return the awk program with comments and string and regex literal
+    contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
+    code, and line continuations joined, so one statement stays on one line."""
+    program = program.replace('\\\n', ' ')
     out = []
     prev = ''
     i = 0
     while i < len(program):
         char = program[i]
+        if char == '#':
+            end = program.find('\n', i)
+            i = len(program) if end < 0 else end
+            continue
         if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
             stops = '"' if char == '"' else '/\n'
             j = i + 1
@@ -285,22 +297,6 @@ def _kill_ok(args):
     return bool(targets) and all(_JOB_SPEC.match(t) for t in targets)
 
 
-# ------------------------------------------------------------ explorer --------
-def _explorer_ok(args):
-    """Open a folder, a URL, or a viewable file, the same set `start` opens.
-    A program or installer prompts."""
-    if not args:
-        return True
-    if len(args) != 1:
-        return False
-    target = re.sub(r'^/(select|e|root),', '', args[0], flags=re.IGNORECASE)
-    if re.match(r'https?://', target):
-        return True
-    if os.path.isdir(convert_msys_path_to_windows(target)):
-        return True
-    return os.path.splitext(target)[1].lower() in START_SAFE_EXTENSIONS
-
-
 # -------------------------------------------------------------- fsutil --------
 _FSUTIL_READ_VERBS = {'diskfree', 'list', 'layout'}
 
@@ -323,13 +319,15 @@ _SNYK_OUTPUTS = {'--json-file-output', '--sarif-file-output'}
 
 def _snyk_ok(args):
     """Approve the scans. `auth` and `config` change the account setup and
-    `monitor` uploads a project snapshot, so they prompt."""
+    `monitor` uploads a project snapshot, so they prompt. The command words
+    must come first: snyk reads `--org test` as an option with a value, so a
+    command after an option can't be told apart from that option's value."""
     opts, positionals = _options(args, set())
     if not all(_writable(value) for name, value in opts if name in _SNYK_OUTPUTS):
         return False
     if not positionals:
         return True
-    return tuple(positionals[:1]) in _SNYK_COMMANDS or tuple(positionals[:2]) in _SNYK_COMMANDS
+    return tuple(args[:1]) in _SNYK_COMMANDS or tuple(args[:2]) in _SNYK_COMMANDS
 
 
 # ------------------------------------------------------- trivy, grype ---------
@@ -342,18 +340,26 @@ _TRIVY_VALUED = {'-o', '-f', '-t', '-s', '-c', '--output', '--format', '--templa
 def _trivy_ok(args):
     """Approve the scans, with any output file in the write areas. `plugin`,
     `module`, `server`, `registry`, and `clean` prompt, as does an output
-    handed to a plugin (`-o plugin=...`)."""
+    handed to a plugin (`-o plugin=...`) and a named config file, which can
+    set the output path. A config file trivy loads from the working directory
+    on its own (trivy.yaml) is an accepted gap."""
     opts, positionals = _options(args, _TRIVY_VALUED)
     for name, value in opts:
+        if name in ('-c', '--config'):
+            return False
         if name in ('-o', '--output') and ('=' in value or not _writable(value)):
             return False
     return not positionals or positionals[0] in _TRIVY_COMMANDS
 
 
 def _grype_ok(args):
-    """Approve the scans, with any output file in the write areas."""
-    opts, _ = _options(args, {'-o', '--output', '--file', '-c', '--config', '--scope', '-s'})
+    """Approve the scans, with any output file in the write areas. A named
+    config file prompts, since it can set the output path; one grype loads
+    from the working directory on its own (.grype.yaml) is an accepted gap."""
+    opts, _ = _options(args, {'-o', '--output', '--file', '-c', '--config'})
     for name, value in opts:
+        if name in ('-c', '--config'):
+            return False
         if name == '--file' and not _writable(value):
             return False
         if name in ('-o', '--output') and '=' in value and not _writable(value.split('=', 1)[1]):
@@ -363,20 +369,32 @@ def _grype_ok(args):
 
 # --------------------------------------------------------------- claude -------
 _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
-                  '--allowedTools', '--allowed-tools', '--settings'}
+                  '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
+                  '--permission-prompt-tool'}
+_CLAUDE_READ_COMMANDS = {('doctor',), ('mcp', 'list'), ('mcp', 'get'), ('plugin', 'list')}
+# Words claude reads as a subcommand, which change its setup or install code.
+_CLAUDE_SUBCOMMANDS = {'mcp', 'plugin', 'plugins', 'config', 'update', 'upgrade', 'install',
+                       'setup-token', 'migrate-installer', 'doctor'}
 
 
 def _claude_ok(args):
-    """Approve a Claude Code call that keeps its permission checks. The skip
-    flags, a granted tool list, a settings file, and any permission mode but
-    `default` or `plan` prompt."""
-    opts, _ = _options(args, {'--permission-mode', '--allowedTools', '--allowed-tools', '--settings'})
+    """Approve a Claude Code call that keeps its permission checks: `--version`
+    and the like, a `-p` prompt, or a read-only subcommand in
+    _CLAUDE_READ_COMMANDS. The skip flags, a granted tool list, a settings,
+    MCP, or plugin source, a prompt tool, any permission mode but `default` or
+    `plan`, and every other subcommand prompt."""
+    opts, positionals = _options(args, _CLAUDE_REFUSE | {'--permission-mode'})
     for name, value in opts:
         if name in _CLAUDE_REFUSE:
             return False
         if name == '--permission-mode' and value not in ('default', 'plan'):
             return False
-    return True
+    if not positionals:
+        return True
+    if tuple(positionals[:1]) in _CLAUDE_READ_COMMANDS or tuple(positionals[:2]) in _CLAUDE_READ_COMMANDS:
+        return True
+    printing = any(name in ('-p', '--print') for name, _ in opts)
+    return printing and positionals[0] not in _CLAUDE_SUBCOMMANDS
 
 
 # --------------------------------------------------------- date, hostname -----
@@ -404,7 +422,6 @@ CHECKERS = {
     'awk': _awk_ok,
     'find': _find_ok,
     'kill': _kill_ok,
-    'explorer': _explorer_ok,
     'fsutil': _fsutil_ok,
     'snyk': _snyk_ok,
     'trivy': _trivy_ok,
@@ -423,5 +440,10 @@ def checked_program(word):
 
 
 def is_program_form_safe(name, seg):
+    """Judge the words bash hands the program. An unquoted glob, brace, or
+    variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
+    expands to paths no rule saw. A bare `{}` word (find's placeholder) is
+    left as it is by bash, so it reads as literal."""
     _, rest = split_leading_assignments(seg)
-    return CHECKERS[name](shell_tokenize(rest)[1:])
+    words = bash_words(re.sub(r'(?<!\S){}(?!\S)', "'{}'", rest))
+    return words is not None and CHECKERS[name](words[1:])
