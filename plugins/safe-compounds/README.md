@@ -70,8 +70,8 @@ For each tool call the hook produces one of:
   A command given a variable through `env` prompts, under any wrapper.
   `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
-  A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `approve.py`).
-  A bash reserved word (`SHELL_RESERVED_WORDS` in `commands.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
+  A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
+  A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.

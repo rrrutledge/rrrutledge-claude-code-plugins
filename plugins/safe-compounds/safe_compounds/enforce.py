@@ -29,7 +29,7 @@ from .paths import (
 from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
-    ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
     strip_var_assignment,
 )
 
@@ -291,9 +291,6 @@ def detect_cd_cwd_prefix(command):
     return os.path.normpath(os.path.expanduser(target)).lower() == os.path.normpath(cwd).lower()
 
 
-CD_WORDS = ('cd', 'pushd', 'popd')
-
-
 def detect_cd_compound(command):
     """Return the target of a cd, pushd or popd anywhere in a command with
     more commands after it, unless it names the current working directory:
@@ -304,8 +301,12 @@ def detect_cd_compound(command):
     segments = [seg for seg in split_segments(command) if seg.strip()]
     for seg in segments[:-1]:
         text = seg.strip().lstrip('({').strip()
-        # A keyword or `builtin` in front still runs the cd; wrappers are read below.
-        text = re.sub(r'^(?:(?:then|do|else|elif|if|while|until|!|builtin)\s+)+', '', text)
+        # A keyword or `builtin` in front still runs the cd. `time` is left to
+        # the wrapper check below, which also steps over its options.
+        words = text.split()
+        while words and (words[0] in SHELL_BODY_KEYWORDS - {'time'} or words[0] == 'builtin'):
+            words = words[1:]
+        text = ' '.join(words)
         # A cd run through a wrapper (`time -p cd`, `\command -- cd`) changes
         # folder too; its target isn't read.
         runs = unwrap(shell_tokenize(text))

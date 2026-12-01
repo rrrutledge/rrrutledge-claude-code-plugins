@@ -915,13 +915,6 @@ def strip_safe_redirections(segment):
 # --------------------------------------------------- unknown commands --------
 UNKNOWN_CMD_PATTERN = re.compile(r'^[a-zA-Z][\w.-]*$')
 
-# Bash reserved words. Trusted by name, from config or settings, one would
-# approve whatever command follows it, so approve.py prompts on these.
-SHELL_RESERVED_WORDS = frozenset({
-    'case', 'coproc', 'do', 'done', 'elif', 'else', 'esac', 'fi', 'for', 'function',
-    'if', 'in', 'select', 'then', 'time', 'until', 'while',
-})
-
 
 def is_unknown_command_safe(command_name, full_segment):
     """Ask Haiku whether this one command from an unrecognized program is safe.

@@ -7,12 +7,10 @@ from . import archives, commands, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
-
-SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
-# `case` is left out: its arms run commands written on the same line as it,
-# which nothing here reads, so a case statement prompts.
-SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'select', 'in'}
+from .shell import (
+    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
+    shell_tokenize, split_leading_assignments,
+)
 
 # The commands a wrapper may run when it adds arguments the hook never sees
 # (xargs input, find's file names). Each only reads its file arguments and
@@ -191,7 +189,7 @@ def is_segment_trusted(seg, trusted):
     if keyword_verdict is not None:
         return keyword_verdict
     # A reserved word trusted by name would approve whatever follows it.
-    if word in commands.SHELL_RESERVED_WORDS:
+    if word in SHELL_RESERVED_WORDS:
         return False
     if word in trusted:
         return True

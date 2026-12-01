@@ -106,6 +106,10 @@ def _unwrap(tokens, appended, env_set):
         if i >= len(tokens) or not _DURATION.fullmatch(tokens[i]):
             return False
         i += 1
+    # Bash expands a brace group into more words, so in the wrapper's own words
+    # it can move where the command starts (`env -u {X,./evil.cmd} ls`).
+    if any(re.search(r'\{[^}]*(,|\.\.)', t) for t in tokens[1:i]):
+        return False
     if i >= len(tokens):
         return False if runs_input else []
     # xargs -I writes each input line wherever the replace string appears, so

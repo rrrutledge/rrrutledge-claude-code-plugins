@@ -51,6 +51,9 @@ def cwd(tmp_path, monkeypatch):
     'env GIT_SSH_COMMAND=evil git fetch',
     'timeout 5 env PATH=.tmp git status',
     'nice env PATH=.tmp git status',
+    'env -u {X,./evil.cmd} ls',
+    'env -u -u ./evil.exe git status',
+    'ENV.EXE git reset --hard',
 ])
 def test_wrapper_judges_what_it_runs(command):
     assert is_segment_trusted(command, TRUSTED) is False
