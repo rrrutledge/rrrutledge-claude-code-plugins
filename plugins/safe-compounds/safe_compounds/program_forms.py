@@ -17,8 +17,7 @@ import re
 
 from .commands import _dest_allowed
 from .paths import (
-    is_path_within_claude_plugins, is_path_within_cwd,
-    is_path_within_git_worktree, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
+    is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
     resolve_against_cwd,
 )
 from .shell import bash_words, split_leading_assignments
@@ -78,11 +77,11 @@ def _cwd():
 # ------------------------------------------------------------------ rm --------
 def _deletable(path):
     """The write areas less the settings.json allowed-edit paths, which can
-    cover whole trees such as every repo under ~/Dev: an edit there can be
-    undone, a deletion can't."""
-    return (is_path_within_cwd(path) or is_path_within_git_worktree(path)
-            or is_path_within_claude_plugins(path) or is_within_claude_jobs_dir(path)
-            or is_within_any_tmp_dir(path))
+    cover whole trees such as every repo under ~/Dev (an edit there can be
+    undone, a deletion can't), and less a worktree the same command adds,
+    since `git worktree add <dir>; rm -rf <dir>` names any folder."""
+    return (is_path_within_cwd(path) or is_path_within_claude_plugins(path)
+            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path))
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
@@ -169,7 +168,7 @@ def _pandoc_ok(args):
     for name, value in opts:
         if name in _PANDOC_REFUSE:
             return False
-        if name in _PANDOC_FORMAT and value.lower().endswith('.lua'):
+        if name in _PANDOC_FORMAT and re.search(r'\.lua([+-]|$)', value.lower()):
             return False
         if name == '--pdf-engine' and re.search(r'[\\/]', value):
             return False
@@ -200,17 +199,19 @@ def _decktape_ok(args):
 
 
 # --------------------------------------------------------------- yt-dlp -------
-_YTDLP_VALUED = {'-o', '-P', '-f', '-a', '--output', '--paths', '--format', '--batch-file',
-                 '--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
-                 '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
-                 '--config-locations', '--plugin-dirs', '--cookies', '--cookies-from-browser',
-                 '--use-postprocessor'}
 # Each runs another program, loads code or options from elsewhere, reads the
-# browser's cookies, or replaces yt-dlp itself.
+# browser's cookies, writes to a path given apart from its option
+# (--print-to-file TEMPLATE FILE), or replaces yt-dlp itself.
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
-                 '--use-postprocessor', '-U', '--update', '--update-to'}
+                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file',
+                 '-U', '--update', '--update-to'}
+_YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
+# yt-dlp accepts a long option shortened to any unambiguous prefix, so the
+# refused names sit in the valued set too: _options maps a prefix only onto a
+# valued name.
+_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
 
 
 def _ytdlp_ok(args):
@@ -219,7 +220,7 @@ def _ytdlp_ok(args):
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
-        if name in ('-o', '--output', '-P', '--paths', '--cookies'):
+        if name in _YTDLP_WRITES:
             path = value.split(':', 1)[1] if re.match(r'^[a-z+]+:', value) else value
             if path != '-' and not _writable(path):
                 return False
@@ -372,9 +373,9 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 _CLAUDE_READ_COMMANDS = {('doctor',), ('mcp', 'list'), ('mcp', 'get'), ('plugin', 'list')}
-# Words claude reads as a subcommand, which change its setup or install code.
-_CLAUDE_SUBCOMMANDS = {'mcp', 'plugin', 'plugins', 'config', 'update', 'upgrade', 'install',
-                       'setup-token', 'migrate-installer', 'doctor'}
+_CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
+                  '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
+                  '--session-id', '--add-dir', '--agents', '--name', '--title'}
 
 
 def _claude_ok(args):
@@ -382,8 +383,10 @@ def _claude_ok(args):
     and the like, a `-p` prompt, or a read-only subcommand in
     _CLAUDE_READ_COMMANDS. The skip flags, a granted tool list, a settings,
     MCP, or plugin source, a prompt tool, any permission mode but `default` or
-    `plan`, and every other subcommand prompt."""
-    opts, positionals = _options(args, _CLAUDE_REFUSE | {'--permission-mode'})
+    `plan`, and every other subcommand prompt. A `-p` prompt that is a single
+    lowercase word reads as a subcommand (`claude -p auth logout`), so it
+    prompts too."""
+    opts, positionals = _options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     for name, value in opts:
         if name in _CLAUDE_REFUSE:
             return False
@@ -394,7 +397,7 @@ def _claude_ok(args):
     if tuple(positionals[:1]) in _CLAUDE_READ_COMMANDS or tuple(positionals[:2]) in _CLAUDE_READ_COMMANDS:
         return True
     printing = any(name in ('-p', '--print') for name, _ in opts)
-    return printing and positionals[0] not in _CLAUDE_SUBCOMMANDS
+    return printing and not re.fullmatch(r'[a-z][a-z-]*', positionals[0])
 
 
 # --------------------------------------------------------- date, hostname -----
@@ -442,8 +445,9 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw. A bare `{}` word (find's placeholder) is
-    left as it is by bash, so it reads as literal."""
+    expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
+    is left as it is by bash, so it reads as literal."""
     _, rest = split_leading_assignments(seg)
-    words = bash_words(re.sub(r'(?<!\S){}(?!\S)', "'{}'", rest))
+    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S){}(?!\S)''',
+                              lambda m: m.group(1) or "'{}'", rest))
     return words is not None and CHECKERS[name](words[1:])

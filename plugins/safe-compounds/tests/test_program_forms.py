@@ -37,7 +37,8 @@ APPROVED = [
     'snyk test', 'snyk code test', 'snyk container test alpine',
     'snyk test --json-file-output=.tmp/s.json',
     'trivy image alpine', 'trivy fs .', 'trivy image -o .tmp/r.json alpine', 'grype alpine',
-    'claude -p "hi"', 'claude --version', 'claude --permission-mode plan -p "hi"',
+    'claude -p "say hi"', 'claude --version', 'claude --permission-mode plan -p "say hi"',
+    'claude -p --model sonnet "say hi"',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
 ]
@@ -51,6 +52,9 @@ PROMPTED = [
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
     "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",
     'xxd -ps in ../evil', 'xxd -bits in ../evil',
+    'git worktree add ../docs main; rm -rf ../docs', 'claude -p auth logout', 'claude -p update', 'pandoc in.md -t evil.lua+smart',
+    'yt-dlp --ffmpeg-location .tmp/evil.exe https://e.com/v', 'yt-dlp --print-to-file title ../x https://e.com/v',
+    'yt-dlp --download-archive ../a.txt https://e.com/v', 'yt-dlp --ffmpeg-loc .tmp/evil.exe https://e.com/v',
     'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
     'tee ~/.bashrc', 'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
     'sort --out=../x x', 'uniq in.txt ../x', 'iconv -o ../x x', 'xxd -r hex ../x',
@@ -89,7 +93,7 @@ def test_safe_form_approved(cmd):
 
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
-    assert is_segment_trusted(cmd, trust.get_trusted()) is False
+    assert is_segment_trusted(cmd.split('; ')[-1], trust.get_trusted()) is False
 
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):

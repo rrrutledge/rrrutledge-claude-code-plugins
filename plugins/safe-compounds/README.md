@@ -64,14 +64,15 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
-  `rm`, `tee`, `awk`, `find`, `kill`, `claude`, and the other programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
+  Programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
-  Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.
+- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
@@ -206,8 +207,7 @@ safe_compounds/
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
-  program_forms.py       rules for programs safe in only some forms (rm, tee, awk,
-                         find, kill, pandoc, claude, ...)
+  program_forms.py       rules for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -228,7 +228,8 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above)) stay
+`taskkill` (see `procs.py` above), and the programs safe in only some forms
+(see `program_forms.py` above)) stay
 as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-
