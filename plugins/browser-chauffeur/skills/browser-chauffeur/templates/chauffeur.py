@@ -611,10 +611,9 @@ def hung_tab_owners(target_ids: list[str]) -> int:
     answer a request to close it can take many minutes - long enough for a
     time-limited site to sign out. Chauffeur tabs are ephemeral and a hung one
     is no use to anyone, so the stuck session closes it at once and then tells
-    the owner. That holds for a tab no running session owns too: such tabs sat
-    hung for hours while the close waited on the user, blocking every session
-    the whole time. Closing goes through the browser's /json/close, which works
-    on a tab whose renderer is wedged.
+    the owner. A tab no running session owns closes the same way: waiting on
+    the user would leave it blocking every session. Closing goes through the
+    browser's /json/close, which works on a tab whose renderer is wedged.
 
     Sweeps first, so a tab whose owning session has ended is already closed by
     the time it is reported. Each tab gets one verdict:

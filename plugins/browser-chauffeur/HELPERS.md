@@ -87,7 +87,7 @@ Waits for the next shared page-load slot on `url`'s site when that site is paced
 `goto`, `reload`, `goBack`, and `goForward` on a tab from `openTab` or `findTab` already call it; await it yourself before a click that loads a new page on a paced site.
 
 - **Parameters**: `url` - the page the next load lands on
-- **Returns**: Promise<number> - the milliseconds waited
+- **Returns**: Promise<void>
 
 ### `captureEvidence(page, target, outPath)`
 

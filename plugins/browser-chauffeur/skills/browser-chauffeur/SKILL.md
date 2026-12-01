@@ -414,11 +414,12 @@ Keep the page count on those sites low:
 
 - **Get data from outside the browser first.**
   Read what an email, an export, or an API already holds, and load the site only for the steps that need it.
-- **Navigate through the helpers' tabs.**
-  `openTab` and `findTab` tabs space their page loads on a paced site, across every session, per `templates/site-pacing.js`.
+- **Pace a click that loads a page.**
   Before a click that loads a new page on a paced site, await `waitForSiteSlot(url)` (`HELPERS.md`).
-- **Close the tab when its step is done.**
-  A tab left on a site after its work, a cleared human check included, goes through `closeTab` per Phase 3 **Tab cleanup**.
+- **Budget the wait in the run's timeout.**
+  A load on a paced site waits its turn behind every session's loads (`templates/site-pacing.js` holds each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
+- **Close your tab once the check is cleared.**
+  After the user clears a human check in a tab you opened, close it per Phase 3 **Tab cleanup** when its work is done.
 
 ---
 

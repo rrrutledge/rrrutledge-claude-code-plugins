@@ -1,11 +1,10 @@
 // Site pacing - spaces out page loads on sites that answer a burst of them with
 // a human-verification check.
 //
-// WHY: every Amazon "I am human" checkpoint seen in November 2026 followed a
-// burst of back-to-back page loads (order-history scraping, the same tracking
-// page reloaded, add-to-cart and checkout steps repeated); none followed a
-// single page view. The check also blocks the session until the user clears it
-// by hand, and the checkpoint tab left behind was the tab most often found hung.
+// WHY: a paced site answers a burst of back-to-back page loads with a human
+// check, while a single page view passes. The check blocks the session until
+// the user clears it by hand, and the checkpoint tab it leaves tends to hang
+// and stall every session's connect.
 //
 // HOW: each paced site has one slot file shared by every Claude session. A
 // navigation to that site reserves the next free slot under a short lock and
@@ -31,71 +30,60 @@ const PACED_SITES = { 'amazon.com': 8000 };
 const PACING_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'pacing');
 const LOCK_STALE_MS = 5000;
 
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
 function pacedSite(url) {
   let host;
   try {
-    host = new URL(url).hostname.toLowerCase();
+    host = new URL(url).hostname;
   } catch {
     return null;
   }
   return Object.keys(PACED_SITES).find(site => host === site || host.endsWith(`.${site}`)) || null;
 }
 
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// Run fn holding a lock directory. A lock older than LOCK_STALE_MS belongs to a
-// process that died inside the few-millisecond critical section, so it is
-// broken. Past the deadline fn runs unlocked: pacing is a courtesy to the site
-// and must never stop a script.
-function withLock(lockDir, fn) {
-  const deadline = Date.now() + LOCK_STALE_MS;
-  for (;;) {
-    try {
-      fs.mkdirSync(lockDir);
-      break;
-    } catch (e) {
-      if (e.code !== 'EEXIST') return fn();
-      try {
-        if (Date.now() - fs.statSync(lockDir).mtimeMs > LOCK_STALE_MS) fs.rmdirSync(lockDir);
-      } catch { /* released meanwhile */ }
-      if (Date.now() > deadline) return fn();
-      sleepSync(20);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    try { fs.rmdirSync(lockDir); } catch { /* already broken as stale */ }
-  }
-}
-
-// Reserve the next load slot for url's site and wait for it. Returns the ms
-// waited; 0 for a site that is not paced.
+// Reserve the next load slot for url's site and wait for it; a site that is
+// not paced returns at once. The slot file is read and advanced under a lock
+// directory. A lock older than LOCK_STALE_MS belongs to a process that died
+// inside the few-millisecond critical section, so it is broken; past that same
+// deadline the reservation runs unlocked, since pacing is a courtesy to the
+// site and must never stop a script.
 async function waitForSiteSlot(url) {
   const site = pacedSite(url);
-  if (!site) return 0;
-  const gap = PACED_SITES[site];
-  let slot = Date.now();
+  if (!site) return;
+  const file = path.join(PACING_DIR, `${site}.json`);
+  const lock = `${file}.lock`;
+  let slot;
   try {
     fs.mkdirSync(PACING_DIR, { recursive: true });
-    const file = path.join(PACING_DIR, `${site}.json`);
-    slot = withLock(`${file}.lock`, () => {
+    const deadline = Date.now() + LOCK_STALE_MS;
+    let locked = false;
+    while (!locked && Date.now() <= deadline) {
+      try {
+        fs.mkdirSync(lock);
+        locked = true;
+      } catch (e) {
+        if (e.code !== 'EEXIST') break;
+        try {
+          if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmdirSync(lock);
+        } catch { /* released meanwhile */ }
+        await sleep(20);
+      }
+    }
+    try {
       let next = 0;
       try {
         next = Number(JSON.parse(fs.readFileSync(file, 'utf8')).next) || 0;
       } catch { /* first load, or unreadable */ }
-      const at = Math.max(Date.now(), next);
-      fs.writeFileSync(file, JSON.stringify({ next: at + gap }));
-      return at;
-    });
+      slot = Math.max(Date.now(), next);
+      fs.writeFileSync(file, JSON.stringify({ next: slot + PACED_SITES[site] }));
+    } finally {
+      if (locked) try { fs.rmdirSync(lock); } catch { /* already broken as stale */ }
+    }
   } catch {
-    return 0;
+    return;
   }
-  const wait = slot - Date.now();
-  if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
-  return Math.max(wait, 0);
+  if (slot > Date.now()) await sleep(slot - Date.now());
 }
 
 const paced = new WeakSet();
@@ -111,7 +99,9 @@ function pacePage(page) {
       return original(...args);
     };
   };
-  wrap('goto', args => args[0]);
+  wrap('goto', args => {
+    try { return new URL(args[0], page.url()).href; } catch { return args[0]; }
+  });
   for (const name of ['reload', 'goBack', 'goForward']) wrap(name, () => page.url());
   return page;
 }
