@@ -67,7 +67,7 @@ Reserve a launched session (a separate background session) for fan-out: many ind
 A browser subagent ends by returning one of two structured results, and it never prompts the user itself.
 
 - **`DONE`** - the task finished.
-  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, a screenshot of the staged state (staged as below).
+  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, the paths of the staged-state screenshots (staged as below).
 - **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA, MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
   Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
   Leave the tab open on the correct page.
@@ -78,7 +78,11 @@ A page still unreachable for everyone after Phase 4's recovery loop, such as an 
 A code emailed to a mailbox under **Readable mailboxes** is fetched, not returned as `HELP_NEEDED` (see **Email-delivered MFA codes**).
 
 **The irreversible final act waits for the user.**
-The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there, and the orchestrator surfaces the staged state.
+The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there.
+Its staged-state screenshots show every filled field: a long form gets one image per section, readable at phone size, with no sticky header or logo covering a field.
+In the same turn it reports the flow staged, the orchestrator sends those screenshots to the user with `SendUserFile` (display `render`), so the user can review every field from a phone, and it sends fresh ones whenever the staged form changes.
+A subagent run by another subagent hands the paths up until a session with `SendUserFile` sends them; a session without the tool opens each file and gives its path.
+The screenshots carry the user's personal details, so `SendUserFile` to the user is their one destination.
 The user then presses the button, or says to press it.
 An inline run stages and waits the same way.
 
