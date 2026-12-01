@@ -5,7 +5,7 @@ import re
 
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
-from .paths import is_admin_only_program
+from .paths import is_admin_only_program, is_tmp_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
@@ -30,9 +30,9 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders. The rest of the checks judge a program by its file name, and a
-    file anywhere the user can write could carry any name - a downloaded
-    binary called `git` is not git.
+    folders and .tmp/ (is_tmp_program). The rest of the checks judge a program
+    by its file name, and a file elsewhere the user can write could carry any
+    name.
 
     This judges only the program a segment starts with, so a trusted command
     that runs another program named in its arguments (`env`, `exec`,
@@ -43,7 +43,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not is_admin_only_program(token)
+    return not (is_admin_only_program(token) or is_tmp_program(seg))
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
@@ -80,7 +80,7 @@ def check_shell_keyword(word, seg, trusted):
 
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
-OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
+OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'py', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
                      'taskkill', 'wt', 'find'}
 
 
@@ -102,13 +102,15 @@ def is_run_trusted(run, trusted):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
-    LD_PRELOAD can each run another program), and so does any command outside
-    READ_ONLY_FOR_UNSEEN_ARGS given arguments the hook can't see."""
+    LD_PRELOAD can each run another program). Given arguments the hook can't
+    see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any .tmp/
+    program, whatever its name says it reads (`find -execdir` also resolves its
+    path in another folder)."""
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)
     if run.env_set or enforce_bash(text):
         return False
-    if run.appended and first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS:
+    if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_tmp_program(text)):
         return False
     return is_segment_trusted(text, trusted)
 
@@ -222,4 +224,8 @@ def is_segment_trusted(seg, trusted):
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
     if not own_checker and rules.rule_key(word) in trusted:
         return True
+    if is_tmp_program(seg):
+        # A name with its own checker that reaches this point is spelled in a
+        # way the exact-name dispatch above missed, so it prompts.
+        return not own_checker
     return commands.is_unknown_command_safe(word, seg)

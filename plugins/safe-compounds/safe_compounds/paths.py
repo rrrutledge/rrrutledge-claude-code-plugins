@@ -531,7 +531,8 @@ def is_in_trusted_script_dir(filename):
 # Folders where only an administrator can add or replace a program, so a file
 # found there by its full path is the tool its name says it is. Every other
 # folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
-# anything running as the user, so a file there could be named anything.
+# anything running as the user, so a file there could be named anything
+# (is_tmp_program states the trust .tmp/ gets all the same).
 # Program Files is admin-only all the way down, apart from the rare installer
 # that opens its own folder to users, which is an accepted gap. A folder at
 # the drive root is left off even when its installer locked it, because any
@@ -547,6 +548,30 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
     'c:/windows', 'c:/windows/system32', 'c:/windows/syswow64',
     'c:/windows/system32/windowspowershell/v1.0',
 }
+
+
+# A program written unquoted at the start of a segment: a forward-slash path of
+# plain characters, with at least one folder, ending in a name with no
+# extension or .exe.
+TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
+
+
+def is_tmp_program(seg):
+    """True if a segment starts with a TMP_PROGRAM path into .tmp/ under the
+    cwd or at the root of a session repo. The match reads the segment's own
+    text, so the path the hook judges is the one the shell runs. .tmp/ is
+    Claude's scratch, so a program there is trusted, a downloaded one included;
+    is_segment_trusted still judges a name with a checker or rule of its own by
+    that. A `..` never qualifies, for the reason the is_admin_only_program
+    docstring gives."""
+    match = TMP_PROGRAM.match(seg)
+    if not match or '..' in match[1].split('/'):
+        return False
+    local = local_script_path(match[1])
+    if local is None:
+        return False
+    roots = [os.environ.get('CLAUDE_CWD', os.getcwd()), *_session_repo_roots()]
+    return any(path_under(local, os.path.join(root, '.tmp'), resolve_cwd=False) for root in roots)
 
 
 def is_admin_only_program(path):
