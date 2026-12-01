@@ -63,8 +63,8 @@ with safe-compounds without granting anything. On any internal error it defers (
 - it must never be the mysterious reason a legitimate stage or PR fails; its job is catching
 the common case of no review at all, and the deny message always spells out the fix.
 A direct send (DIRECT_SEND_VERBS) is the one exception: it posts with no draft for Russell
-to catch, so when the gate can't tie it to the exact file it posts - another command earlier
-in the same Bash call, a body path it can't resolve, a missing file - it denies and says how
+to catch, so when the gate can't tie it to the exact file it posts - another command in the
+same Bash call, a body path it can't resolve, a missing file - it denies and says how
 to write the send so it can be checked. Every stage command in a compound command is gated,
 not just the first.
 """
@@ -175,17 +175,25 @@ _REDIRECTS = {">", ">>", "<", "<<", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>"}
 def command_segments(command):
     """The simple commands in `command`, as one token list each, split wherever the shell
     starts a new command: `;`, `&&`, `||`, `|`, `&`, a newline, or a subshell paren, glued to a
-    word or not. Returns None when the command doesn't parse (an unbalanced quote)."""
+    word or not. A `#` that starts a word comments out the rest of its line, as in bash; one
+    inside a word (`--channel=#general`) is literal. Returns None when the command doesn't
+    parse (an unbalanced quote, or quoting bash accepts and shlex doesn't)."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
-    segments, current = [], []
+    lexer.commenters = ""
+    segments, current, in_comment = [], [], False
     try:
         for tok in lexer:
             if tok and all(c in _SHELL_PUNCTUATION for c in tok) and tok not in _REDIRECTS:
+                if in_comment and "\n" not in tok:
+                    continue
+                in_comment = False
                 if current:
                     segments.append(current)
                 current = []
+            elif in_comment or tok.startswith("#"):
+                in_comment = True
             else:
                 current.append(tok)
     except ValueError:
@@ -195,10 +203,11 @@ def command_segments(command):
     return segments
 
 
-def find_stages(command):
-    """Every stage command in `command`, in order, as {"script", "verb", "args", "tokens",
-    "body_path", "position"}. `script` is None for a browser-chauffeur composer run, and
-    `position` counts the simple commands that run before this one in the same Bash call.
+def find_stages(segments):
+    """Every stage command among a command's `segments`, in order, as {"script", "verb",
+    "args", "tokens", "body_path", "position", "alone"}. `script` is None for a
+    browser-chauffeur composer run, `position` counts the simple commands that run before
+    this one in the same Bash call, and `alone` says it is the call's only command.
 
     Two shapes count as a stage command. A named script (a `STAGE_SCRIPTS` entry)
     carrying its compose verb and body flag is one. A browser-chauffeur
@@ -209,11 +218,26 @@ def find_stages(command):
     run that carries no `--body-file` (a screenshot, a scrape) is not a stage command and
     passes straight through."""
     stages = []
-    for position, tokens in enumerate(command_segments(command) or []):
+    for position, tokens in enumerate(segments):
         stage = _segment_stage(tokens)
         if stage:
-            stages.append({**stage, "tokens": tokens, "position": position})
+            stages.append({**stage, "tokens": tokens, "position": position,
+                           "alone": len(segments) == 1})
     return stages
+
+
+def hidden_direct_send(command, segments):
+    """True when `command` names a direct send the segment parse can't reach: the whole
+    command failed to parse, or the send sits inside a string that a `-c` flag or `eval` runs
+    as a command of its own."""
+    def names_send(text):
+        return any(re.search(rf"(?<![\w.-]){re.escape(script)}\b.*?(?<![\w-])"
+                             rf"{re.escape(verb)}(?![\w-])", text, re.S)
+                   for script, verb in DIRECT_SEND_VERBS)
+    if segments is None:
+        return names_send(command)
+    return any(names_send(tok) for tokens in segments for j, tok in enumerate(tokens)
+               if (j > 0 and tokens[j - 1] == "-c") or tokens[0] == "eval")
 
 
 def _segment_stage(tokens):
@@ -239,12 +263,13 @@ def _segment_stage(tokens):
 def resolve_body_path(raw, cwd):
     """The absolute path the shell hands the stage script for `raw`, or None when the gate
     can't know it: a shell variable, command substitution, or glob the shell expands at run
-    time, stdin (`-`), or on Windows a POSIX path Git Bash maps somewhere the gate can't see.
-    A leading `~` expands to the home directory, and Git Bash's `/c/...` drive form becomes
+    time, stdin (`-`), a leading `~` (bash expands it in `--flag ~/x` but not `--flag=~/x`,
+    and the parsed token no longer says which form it came from), or on Windows a POSIX path
+    Git Bash maps somewhere the gate can't see. Git Bash's `/c/...` drive form becomes
     `C:/...`, matching what node receives after MSYS converts it."""
-    if not raw or raw == "-" or any(c in raw for c in "$`*?["):
+    if not raw or raw == "-" or raw.startswith("~") or any(c in raw for c in "$`*?["):
         return None
-    path = os.path.expanduser(raw)
+    path = raw
     if os.name == "nt" and path.startswith("/"):
         drive = re.match(r"^/([a-zA-Z])(/|$)", path)
         if not drive:
@@ -533,11 +558,12 @@ def defer():
     sys.exit(0)
 
 
-def stage_block_reason(body_path, h):
+def stage_block_reason(body_path, h, direct=False):
+    what = "this command posts a message directly, so it" if direct else "staging this draft"
     return (
-        "Blocked: staging this draft needs a fresh writing-review pass first.\n"
+        f"Blocked: {what} needs a fresh writing-review pass first.\n"
         f"The body file {body_path} has no review receipt (content {h[:12]}...).\n"
-        "Do this, then re-run the stage command unchanged:\n"
+        "Do this, then re-run the command unchanged:\n"
         "  1. Dispatch the writing-review skill on this exact body file - a fresh "
         "subagent that did not write the draft, per the drafting loop's Verify step.\n"
         "  2. When the review loop converges, mint the receipt:\n"
@@ -599,18 +625,22 @@ def unchecked_send_reason(stage, command, body_path):
     """Why the gate can't tie a direct send to the exact text it posts, or None when it can.
 
     A direct send posts with no draft for Russell to catch, so the gate vouches for it only
-    when the file it hashes is the file the send reads, unchanged in between. Anything that
-    runs earlier in the same Bash call - a `cp` onto the body file, a `cd`, a second send, a
-    command substitution - breaks that, as does a body path the gate can't resolve."""
-    if stage["position"] > 0:
-        return ("another command runs before the send in the same Bash call, and it could "
-                "rewrite the body file or change directory")
+    when the file it hashes is the file the send reads, unchanged in between. Any other
+    command in the same Bash call - a `cp` onto the body file before it, a `cd`, a second
+    send, a backgrounded or piped command running alongside it, a command substitution -
+    breaks that, as does a body path the gate can't resolve or a body flag given twice."""
+    if not stage["alone"]:
+        return ("another command runs in the same Bash call, and it could rewrite the body "
+                "file or change directory before the send reads it")
     if any(s in command for s in ("$(", "`", "<(", ">(")):
         return ("the command runs a command substitution, which runs before the send and "
                 "could rewrite the body file")
+    flag = STAGE_SCRIPTS[stage["script"]]["body_flag"]
+    if sum(t == flag or t.startswith(flag + "=") for t in stage["args"]) > 1:
+        return f"{flag} is given more than once, and the send may read a different one"
     if body_path is None:
-        return (f"the body path {stage['body_path']} is a shell variable, glob, or path "
-                "the gate can't resolve to a file")
+        return (f"the body path {stage['body_path']} is a shell variable, `~`, glob, or "
+                "path the gate can't resolve to a file")
     if not os.path.isfile(body_path):
         return f"the body file {body_path} doesn't exist"
     return None
@@ -621,37 +651,44 @@ def unchecked_send_block_reason(why):
         "Blocked: this command posts a message directly, and the gate can't confirm the "
         "exact text it posts has a fresh writing-review receipt.\n"
         f"Why: {why}.\n"
-        "Run the send as its own Bash command, with nothing before it in the same call, and "
-        "pass the body flag a literal path - absolute, or relative to the working directory - "
-        "to the file writing-review passed and you minted. Do any file prep, `cd`, or other "
-        "send in a separate call first."
+        "Run the send as its own Bash command, with nothing else in the same call and no "
+        "`bash -c` or `eval` around it, and pass the body flag once, as a literal path - "
+        "absolute, or relative to the working directory - to the file writing-review passed "
+        "and you minted. Do any file prep, `cd`, or other send in a separate call."
     )
 
 
 def stage_decision(command, cwd):
     """(deny reason, stages) for every stage command in `command`: the reason to deny, or
     None with each gated stage's parsed shape plus its body's text and hash, for logging.
-
-    A direct send (DIRECT_SEND_VERBS) denies whenever the gate can't tie it to the text it
-    posts (see unchecked_send_reason). A draft stage the gate can't read - its body path
-    unresolvable or its file missing - is skipped instead, in keeping with the fail-open
-    stance: a draft that slips past still lands unsent in front of Russell. Any stage whose
-    readable body lacks a fresh receipt denies; a pure reaction body is exempt."""
+    A draft stage whose body the gate can't read is skipped, since it still lands unsent in
+    front of Russell; a direct send in that state denies (unchecked_send_reason)."""
+    segments = command_segments(command)
+    if hidden_direct_send(command, segments):
+        return unchecked_send_block_reason(
+            "the send is inside a `bash -c` or `eval` string, or in a command the gate "
+            "can't parse"), []
     gated = []
-    for stage in find_stages(command):
+    for stage in find_stages(segments or []):
         body_path = resolve_body_path(stage["body_path"], cwd)
-        if (stage["script"], stage["verb"]) in DIRECT_SEND_VERBS:
+        direct = (stage["script"], stage["verb"]) in DIRECT_SEND_VERBS
+        if direct:
             why = unchecked_send_reason(stage, command, body_path)
             if why:
                 return unchecked_send_block_reason(why), []
         elif body_path is None or not os.path.isfile(body_path):
             continue
-        text = normalized_text(body_path)
+        try:
+            text = normalized_text(body_path)
+        except OSError as e:
+            if direct:
+                return unchecked_send_block_reason(f"the body file can't be read ({e})"), []
+            continue
         if not has_prose(text):
             continue
         h = content_hash(text)
         if not has_fresh_receipt(h):
-            return stage_block_reason(body_path, h), []
+            return stage_block_reason(body_path, h, direct), []
         gated.append({**stage, "body_path": body_path, "text": text, "sha256": h})
     return None, gated
 

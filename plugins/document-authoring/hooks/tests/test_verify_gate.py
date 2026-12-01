@@ -1064,24 +1064,12 @@ def gate(tmp_path, command, cwd=None, payload_cwd=None):
     return decision(r.stdout), r.stdout
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
-    h = tmp_path / "home"
-    h.mkdir()
-    monkeypatch.setenv("HOME", str(h))
-    monkeypatch.setenv("USERPROFILE", str(h))
-    return h
-
-
-def test_send_tilde_path_unreviewed_is_blocked(tmp_path, home):
-    write_body(home, "msg.md", "Theo - the fix is live.")
+def test_send_tilde_path_is_blocked(tmp_path):
+    # bash expands `~` in `--body-file ~/x` but not in `--body-file=~/x`, so the gate can't
+    # know which file the send reads.
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
     assert gate(tmp_path, SEND + "~/msg.md")[0] == "DENY"
-
-
-def test_send_tilde_path_reviewed_passes(tmp_path, home):
-    body = write_body(home, "msg.md", "Theo - the fix is live.")
-    run(["mint", str(body)], receipt_dir=str(tmp_path / "receipts"))
-    assert gate(tmp_path, SEND + "~/msg.md")[0] == "DEFER"
+    assert gate(tmp_path, "node slack.js --send --channel=D1 --body-file ~/msg.md")[0] == "DENY"
 
 
 def test_send_variable_path_is_blocked_with_the_fix(tmp_path):
@@ -1140,6 +1128,49 @@ def test_second_send_in_one_command_is_blocked(tmp_path):
 def test_send_self_after_another_command_is_blocked(tmp_path):
     minted_body(tmp_path, "s.md", "A note to myself with words.")
     assert gate(tmp_path, "echo hi\nnode mail.js --send-self --subject=N --body-file=s.md")[0] == "DENY"
+
+
+def test_send_after_commented_line_is_blocked(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, "cp new.md msg.md # prep\n" + SEND + "msg.md")[0] == "DENY"
+
+
+def test_send_to_hash_channel_is_gated(tmp_path):
+    write_body(tmp_path, "msg.md", "Unreviewed text.")
+    assert gate(tmp_path, "node slack.js --send --channel=#general --body-file=msg.md")[0] == "DENY"
+
+
+@pytest.mark.parametrize("joiner", [" & ", " | ", " && "])
+def test_send_with_command_after_it_is_blocked(tmp_path, joiner):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md" + joiner + "cp new.md msg.md")[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'cp new.md msg.md; " + SEND + "msg.md'",
+    "eval '" + SEND + "msg.md'",
+    SEND + "msg.md --thread-ts=$'a\\'b'",
+])
+def test_send_the_parse_cannot_reach_is_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+def test_send_with_body_flag_twice_is_blocked(tmp_path):
+    minted_body(tmp_path, "a.md", "Theo - the fix is live.")
+    write_body(tmp_path, "b.md", "Unreviewed text.")
+    assert gate(tmp_path, SEND + "a.md --body-file=b.md")[0] == "DENY"
+
+
+def test_unreviewed_send_is_told_it_posts(tmp_path):
+    write_body(tmp_path, "msg.md", "Unreviewed text.")
+    verdict, out = gate(tmp_path, SEND + "msg.md")
+    assert verdict == "DENY"
+    assert "posts a message directly" in out
+
+
+def test_quoted_send_mention_in_other_command_defers(tmp_path):
+    assert gate(tmp_path, 'git commit -m "gate slack.js --send better"')[0] == "DEFER"
 
 
 def test_send_resolves_relative_path_against_payload_cwd(tmp_path):
