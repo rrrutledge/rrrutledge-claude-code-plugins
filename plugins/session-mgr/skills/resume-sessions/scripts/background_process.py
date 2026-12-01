@@ -14,11 +14,11 @@ import os
 import subprocess
 
 
-def spawn_background(args, **kwargs):
-    """Start `args` and return its Popen. Standard streams go to nowhere unless `kwargs` names them,
-    so the process holds no handle on the caller's pipes; other keywords go to Popen."""
-    for stream in ("stdin", "stdout", "stderr"):
-        kwargs.setdefault(stream, subprocess.DEVNULL)
+def spawn_background(args, cwd=None):
+    """Start `args` in `cwd` and return its Popen. Standard streams go to nowhere, so the process
+    holds no handle on the caller's pipes."""
+    kwargs = {"cwd": cwd, "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
+              "stderr": subprocess.DEVNULL}
     if os.name != "nt":
         return subprocess.Popen(args, start_new_session=True, **kwargs)
     flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP

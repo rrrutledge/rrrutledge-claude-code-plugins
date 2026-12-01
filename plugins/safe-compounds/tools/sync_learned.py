@@ -712,7 +712,7 @@ def run():
 def background_process():
     """session-mgr's `background_process` module, which starts every plugin's
     background processes: the repo sibling, else the highest installed version.
-    None when session-mgr isn't installed."""
+    None when no installed session-mgr has it."""
     tail = os.path.join("skills", "resume-sessions", "scripts", "background_process.py")
     root = glob.escape(PLUGIN_DIR)
     found = (glob.glob(os.path.join(root, "..", "session-mgr", tail))
@@ -732,7 +732,7 @@ def detach():
     `/safe-compounds:sync-learned`."""
     launcher = background_process()
     if launcher is None:
-        log_debug("sync_learned: session-mgr isn't installed, so no background run started")
+        log_debug("sync_learned: session-mgr is missing or out of date, so no background run started")
         return
     launcher.spawn_background([sys.executable, os.path.abspath(__file__)])
 
