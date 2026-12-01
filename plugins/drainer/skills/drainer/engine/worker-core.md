@@ -58,20 +58,20 @@ Run steps 0-7 across the batch in this shape:
 1. **Check every item before drafting any.**
    Run step 2's situational check on each item first, reading each one's own `triage` and `kind`, so you know which ones are routine and which carry news or an ask to carry out (a `work-then-reply` item takes step 3's work before its draft).
 2. **Draft each kind of message once.**
-   Group the items by the kind of message each needs, draft each kind once, then stage one draft per item, addressed and personalized from that item's own record.
+   Group the items by the kind of message each needs and draft each kind once.
+   Then stage one draft per reply the items need: items in one thread take one reply that answers them all, and items addressed to different people each take their own draft, personalized from that item's own record.
 3. **Handle the exceptions on their own.**
    An item whose check turned up a reply, or anything else that breaks the pattern, gets its own handling within the batch, and the final message leads with those items, ahead of the routine ones.
    When one needs a long piece of work of its own, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
 4. **Report the batch as one table.**
    The final message (step 1) is one table with a row per item: the item and its deep link, what the check found, its staged draft's link, and what Russell needs to do.
-5. **Clear each item on its own.**
-   Each item clears by §2d and its own provider's CLEAR, so a partly finished batch records exactly the items that finished.
+5. **Clear each item on its own**, by §2d's batch rule and your provider's CLEAR.
 
 ## 0. Read first (shared brain)
 - your machine's **`context.md`** - the user's world: who they're tied to, the organizations they run, the systems they act in, where things live, and their standing personal dispositions (which senders and lists they value, how a specific account's mail is handled).
   It holds the personal facts a decision needs; the generic handling rules - how to classify and carry out any queue - are the engine's (`engine/triage.md`, this file, the provider docs), not restated there.
   This is machine config, not part of the engine (see `templates/context.example.md`).
-  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` this item doesn't match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections this item fires, and nothing you'd have to skip. (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
+  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` none of your items match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections your items fire, and nothing you'd have to skip. (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
   Read every other repo-tracked drainer config (`trello-boards.yaml`, `initiatives/<slug>.md`) from that same merged-main config repo, not the working directory (`docs/architecture.md`, "Config comes from merged main, not the checked-out branch").
 - learning from each send lives in the **document-authoring skill**'s `learn-from-send.md` (step 5).
 - your item's data (source-specific - the captured email/message, or the card data + comments).
@@ -234,7 +234,7 @@ What differs source to source is **how soon the bar is met**, because that depen
 
 **Trello is the one exception to clearing early** (`providers/trello-provider.md`, CLEAR).
 
-**In a batch, the bar is met item by item** ("Working a batch"): each item clears when its own scope is accounted for, whatever the rest of the batch is doing.
+**In a batch, the bar is met item by item**: each item clears when its own scope is accounted for, whatever the rest of the batch is doing, so a partly finished batch records exactly the items that finished.
 
 For a source whose adapter implements `clear` (`engine/poller-core.md` step 5 names them), the poller already cleared the item when it spawned you (`engine/poller-core.md` step 6), so your own CLEAR is a harmless no-op: run it anyway if you reach it, but never wait on it.
 For Slack that means the unread marker is already gone and your open session is the only tracker of the span's asks, so the grouping still decides what you must finish or track before you close.

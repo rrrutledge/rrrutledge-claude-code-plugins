@@ -134,7 +134,7 @@ prov["sheet"].subject = None
 rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt"), item("r3", K, "cora")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("no subject -> the lead's title plus (+N more)", launches[0][2].endswith(" (+2 more)"), True)
-long_title = poller._batch_title(prov["sheet"], [item("a")] * 30, "a", os.path.join(rt, "items", "r1.json"))
+long_title = poller._batch_title(None, 29, "a", os.path.join(rt, "items", "r1.json"))
 check("the fallback title keeps its (+N more) within 50 characters",
       (len(long_title) <= 50, long_title.endswith(" (+29 more)")), (True, True))
 
@@ -200,10 +200,17 @@ poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("forwarded", forwarded, ["thread-reply"])
 poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver = real_live, real_route, real_resolver
 
-print("\ndispatch_pass: a batch launch marks every item as a batch's")
+print("\ndispatch_pass: a batch the provider names marks every item as a batch's; an unnamed one marks none")
+prov["sheet"].subject = "Capture Rate check-ins"
 rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-check("lead and swept row both carry batch", [stamped(rt, i, "batch") for i in ("r1", "r2")], [True, True])
+check("named: lead and swept row both carry batch", [stamped(rt, i, "batch") for i in ("r1", "r2")], [True, True])
+prov["sheet"].subject = None
+rt, cfg = setup([item("m1", "sheet|thread", "acme"), item("m2", "sheet|thread", "bolt")])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("unnamed: still one launch holding both",
+      (len(launches), sorted([launches[0][0], *launches[0][1]])), (1, ["m1", "m2"]))
+check("unnamed: no batch mark", [stamped(rt, i, "batch") for i in ("m1", "m2")], [None, None])
 
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))

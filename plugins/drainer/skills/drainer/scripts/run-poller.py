@@ -1027,16 +1027,14 @@ def _worker_title(iid, json_file):
     return _session_title(title, f"drain:{iid}")
 
 
-def _batch_title(provider, items, iid, json_file):
+def _batch_title(subject, more, iid, json_file):
     """A batch worker's session `--name`: the source label in front of the provider's batch_title
-    subject when it gives one, else the lead item's title shortened to leave room for "(+N more)".
-    `items` is the batch as enumerated, lead first; `iid` and `json_file` are the lead's."""
-    label = _item_bits(json_file)[0] or "Item"
-    subject = provider.batch_title(items)
+    `subject` when it gave one, else the lead item's title shortened to leave room for "(+`more` more)".
+    `iid` and `json_file` are the lead item's."""
     if subject:
-        return _session_title(f"{label}: {subject}", f"drain:{iid}")
-    more = f" (+{len(items) - 1} more)"
-    return _worker_title(iid, json_file)[:50 - len(more)].rstrip() + more
+        return _session_title(f"{_item_bits(json_file)[0] or 'Item'}: {subject}", f"drain:{iid}")
+    suffix = f" (+{more} more)"
+    return _worker_title(iid, json_file)[:50 - len(suffix)].rstrip() + suffix
 
 
 def _worker_summary(json_file):
@@ -1321,7 +1319,7 @@ def _spawn_provider_auth_diagnostic(name, error, repo, runtime_dir, worker_model
 
 
 def write_worker_context(item, local_dir, json_file, batch_items=()):
-    """Pre-gate `context.md` to this one item and write the slice the worker reads at step 0.
+    """Pre-gate `context.md` to this worker's items and write the slice the worker reads at step 0.
 
     `context.md` is embedded in every triage call AND read whole by every worker at step 0, where it then
     sits in that worker's context on all of its model calls. `_context_for_batch` already drops any `## `
@@ -2691,7 +2689,8 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None):
 LAUNCH_HOLD = timedelta(minutes=5)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
-# key into one batch, and a live batch worker already holding this many takes no more forwarded items; the
+# key into one batch, and a live worker on a batch its provider named (batch_title) already holding this
+# many takes no more forwarded items; the
 # rest wait pending until it ends, so one session's context stays bounded however many items come due at once.
 BATCH_MAX = 25
 
@@ -2876,7 +2875,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     conv_corrs.setdefault(rec.get("conversationKey"), set()).add(rec.get("correspondent"))
                     if rec.get("batch"):
                         conv_batches.add(rec.get("conversationKey"))
-            # The cap and the correspondent hold below apply to a batch worker's conversation; an ordinary
+            # The cap and the correspondent hold below apply to a batch its provider named; an ordinary
             # conversation's worker takes every follow-up in it.
             if key in conv_batches and conv_loads[key] >= BATCH_MAX:
                 held += 1  # stays pending until the full worker ends; then the next pass launches a new batch
@@ -2884,11 +2883,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 on_demand.append(f"held {it['_id']} - the open worker on its conversation already holds "
                                  f"{BATCH_MAX} items, retry once it ends")
                 return True
-            corr = provider.correspondent(it)
-            if (key in conv_batches and corr not in conv_corrs.get(key, ())
-                    and held_for_correspondent(corr, active_correspondents)):
-                # Another worker, outside this batch, is on this person: a batch member due on two rows at
-                # once waits for that worker to finish, so one worker drafts to them.
+            if key in conv_batches and (corr := provider.correspondent(it)) not in conv_corrs[key] \
+                    and held_for_correspondent(corr, active_correspondents):
+                # An item whose person already has an open worker outside this batch waits for that worker
+                # to finish, so one worker drafts to them.
                 held += 1
                 held_corr += 1
                 on_demand.append(f"held {it['_id']} - an open worker on the same person holds it, retry shortly")
@@ -2901,6 +2899,11 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 pending.remove(runtime_dir, it["_source"], it["_id"])  # recorded seen by the hand-over
                 forwarded += 1
                 conv_loads[key] += 1
+                if key in conv_batches and corr:  # corr is set whenever the key is a batch's
+                    # So a later item this pass from the same person, on another conversation, waits.
+                    conv_corrs[key].add(corr)
+                    active_correspondents.add(corr)
+                    claim("corrs", corr)
                 on_demand.append(f"held behind open worker {holder} on {channel}.")
                 return True
             # The hand-over failed, so this item gets its own worker; its seed names the live session
@@ -3001,8 +3004,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
             # A launch that claims its conversation takes every later pending item sharing the key into
-            # one batch worker, up to BATCH_MAX, so they arrive together in one seed. A flagged item keeps its own worker, and one whose correspondent
-            # already has an open worker waits for it, as either would alone.
+            # one batch worker, up to BATCH_MAX, so they arrive together in one seed. A flagged item keeps
+            # its own worker, and one whose correspondent already has an open worker waits for it, as
+            # either would alone.
             batch = []
             if "conversationKey" in stamp:
                 for other in needs[pos + 1:]:
@@ -3016,19 +3020,21 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                         continue
                     other["_correspondent"] = other_corr
                     batch.append(other)
-            # `batch` marks the conversation as a batch worker's, where forwarding applies the cap and the
-            # correspondent hold.
+            # A batch the provider names (batch_title) is a batch of like items, stamped `batch` so
+            # forwarding into its conversation applies the cap and the correspondent hold.
+            subject = provider.batch_title([it, *batch]) if batch else None
+            named = {"batch": True} if subject else {}
             batch_files = []
             for other in batch:
                 other_json = provider.capture(other, other["_id"], runtime_dir)
-                _stamp_item_fields(other_json, conversationKey=key, batch=True,
+                _stamp_item_fields(other_json, conversationKey=key, **named,
                                    **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
                 batch_files.append((other["_id"], other_json, other))
-            if batch:
-                _stamp_item_fields(json_file, batch=True)
+            if named:
+                _stamp_item_fields(json_file, **named)
             complex_ = any(b["_complexity"] == "complex" for b in [it, *batch])
             model = cfg["worker_model_complex"] if complex_ else cfg["worker_model"]
-            title = _batch_title(provider, [it, *batch], iid, json_file) if batch else _worker_title(iid, json_file)
+            title = _batch_title(subject, len(batch), iid, json_file) if batch else _worker_title(iid, json_file)
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
                                    peers=peers, resume_launcher=launcher_id, batch=batch_files, title=title)
             if not spawned and channel:

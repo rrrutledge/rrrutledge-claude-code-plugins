@@ -196,13 +196,14 @@ Each provider names the conversation (`conversation_key()`), and `run-poller.py`
 A hand-over that fails launches a worker, so the worst case is a duplicate.
 
 **A batch launches as one worker.**
-When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, so a source can key a batch of like items on one conversation.
+When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
 A screen-flagged item gets its own worker, and an item whose correspondent already has an open worker waits for it, as either would alone.
-A later item forwarded to a live batch worker waits on the pending list while its correspondent has an open worker outside the batch, by the same rule as "Hold by correspondent" above, so each person has one worker drafting to them.
-One batch worker holds at most `BATCH_MAX` items; the rest wait on the pending list (the cap's rule is at `BATCH_MAX` in `run-poller.py`).
-For a source whose adapter has no `clear`, a batch worker that ends with some items uncleared leaves each of them to reconcile on its own receipt, which re-queues them for a new, smaller batch; for the others, the orphan-sessions backstop in step 6 applies.
-The worker runs a batch by worker-core's "Working a batch"; the session's title comes from the provider's `batch_title()`.
+The worker runs a batch by worker-core's "Working a batch".
+
+A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
+Forwarding into a named batch's live worker adds two holds, so each person has one worker drafting to them and one session's context stays bounded: a later item waits on the pending list while its correspondent has an open worker outside the batch, by the same rule as "Hold by correspondent" above, and once the worker holds `BATCH_MAX` items (the cap's rule is at `BATCH_MAX` in `run-poller.py`).
+For a source whose adapter has no `clear`, an item a batch worker leaves uncleared comes back on that source's own terms, as a single item does: reconcile re-queues it where the source reports its inbox (see "Reconcile"); for the others, the orphan-sessions backstop in step 6 applies.
 Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
 
 ## On demand: drain one Slack conversation now
