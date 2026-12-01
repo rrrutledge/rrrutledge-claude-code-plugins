@@ -80,7 +80,9 @@ def record_defer(reason, segment=None):
         tool_input = _call.get('tool_input', {})
         text = json.dumps(tool_input)
         if len(text) > _MAX_INPUT_CHARS:
-            tool_input = {'truncated': text[:_MAX_INPUT_CHARS]}
+            command = tool_input.get('command') if isinstance(tool_input, dict) else None
+            tool_input = ({'command': command[:_MAX_INPUT_CHARS], 'truncated': True} if isinstance(command, str)
+                          else {'truncated': text[:_MAX_INPUT_CHARS]})
         judge = journal.last()
         if judge and segment is not None and judge.get('command') != segment[:len(judge.get('command', ''))]:
             judge = None

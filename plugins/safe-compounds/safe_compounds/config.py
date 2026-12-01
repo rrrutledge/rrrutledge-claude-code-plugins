@@ -53,9 +53,9 @@ treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
 
-`auto_explain_repo` is your local checkout of this repo. Setting it turns on an
-investigation session for every call the hook defers to a prompt (prompts.py
-says how); it needs the session-mgr plugin.
+`auto_explain_repo` is your local checkout of this repo. Setting it turns on
+investigations of the calls the hook defers to a prompt (prompts.py says how);
+it needs the session-mgr plugin.
 """
 import json
 import os

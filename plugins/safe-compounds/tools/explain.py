@@ -14,7 +14,7 @@ launch
     writes a brief, and each call as a JSON file, under
     `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on the
     brief through session-mgr's spawn-session.py, and records the launch and the
-    new session's id in the ledger. Every new shape gets its session at once.
+    new session's id in the ledger.
     The lock holds the launcher's pid and is refreshed per shape, so only a
     launcher that has stopped is treated as stale.
 
@@ -83,38 +83,56 @@ def _method(words):
     return None
 
 
+def _skip_options(words, i):
+    """The index of the first word from `i` that is not an option, nor the value
+    of a short option written apart from it (`-C repo`, `-u root`)."""
+    while i < len(words) and words[i].startswith('-'):
+        i += 2 if re.match(r'^-[A-Za-z]$', words[i]) else 1
+    return i
+
+
 def shape_key(entry):
     """The command shape a call belongs to: program, subcommand, and HTTP method
-    for a Bash segment (`glab api POST`), past any leading NAME=value words and
-    wrappers such as `sudo` or `timeout 5`; the tool and folder for Write/Edit;
-    the tool name for any other tool."""
+    for a Bash segment (`glab api POST`, `git log` for `git -C repo log`), past
+    any leading NAME=value words and wrappers such as `sudo -u root` or
+    `timeout 5`; the tool and folder for Write/Edit; the tool name, with a
+    Workflow's name or an ExitWorktree action, for any other tool."""
     tool = entry.get('tool', '')
     tool_input = entry.get('input') or {}
     if tool == 'Bash':
         words = _words(entry.get('segment') or tool_input.get('command', ''))
-        while words and (re.match(r'^[A-Za-z_]\w*=', words[0]) or words[0] in WRAPPERS
-                         or re.match(r'^\d+[smhd]?$', words[0])):
-            words = words[1:]
-        if not words:
+        i = 0
+        while i < len(words) and (re.match(r'^[A-Za-z_]\w*=', words[i]) or words[i] in WRAPPERS
+                                  or re.match(r'^\d+[smhd]?$', words[i])):
+            i = _skip_options(words, i + 1) if words[i] in WRAPPERS else i + 1
+        if i >= len(words):
             return 'Bash'
-        program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[0].replace('\\', '/')).lower())
+        program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[i].replace('\\', '/')).lower())
         parts = [program]
-        if len(words) > 1 and re.match(r'^[A-Za-z][\w:.-]*$', words[1]):
-            parts.append(words[1])
-        method = _method(words[1:])
+        sub = _skip_options(words, i + 1)
+        if sub < len(words) and re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
+            parts.append(words[sub])
+        method = _method(words[i + 1:])
         if method:
             parts.append(method)
         return ' '.join(parts)
     if tool in ('Write', 'Edit'):
-        folder = os.path.dirname(str(tool_input.get('file_path', '')).replace('\\', '/')).lower()
+        folder = os.path.dirname(tool_input.get('file_path', '').replace('\\', '/')).lower()
         return f'{tool} {folder}'
-    return tool
+    detail = tool_input.get('name') or tool_input.get('action')
+    return f'{tool} {detail}' if isinstance(detail, str) else tool
 
 
 def slug(shape):
-    """A file and branch name for a shape: readable words plus a short hash, so two shapes never share one."""
+    """A local file name for a shape: readable words plus a short hash, so two shapes never share one."""
     words = re.sub(r'[^a-z0-9]+', '-', shape.lower()).strip('-')[:48] or 'call'
-    return f"{words}-{hashlib.sha1(shape.encode('utf-8')).hexdigest()[:6]}"
+    return f'{words}-{branch_id(shape)[:6]}'
+
+
+def branch_id(shape):
+    """The lesson branch's name part: a hash alone, since the branch is pushed to a
+    public repo and a shape can hold a private folder or tool name."""
+    return hashlib.sha1(shape.encode('utf-8')).hexdigest()[:10]
 
 
 def is_settled(shape, ledger, now):
@@ -143,21 +161,23 @@ def write_brief(repo, shape, calls):
         '',
         'Follow `plugins/safe-compounds/investigate-prompt.md` in this repo for the calls below.',
         f'Shape (pass it exactly to `explain.py record --shape`): `{shape}`',
-        f'Slug (for the branch name): `{name}`',
+        f'Branch: `safe-compounds-lesson/{branch_id(shape)}`',
         '',
         f'## Calls ({len(calls)})',
     ]
     for i, call in enumerate(calls, 1):
         call_file = os.path.join(folder, f'{name}.call{i}.json')
+        tool_input = call.get('input') or {}
         with open(call_file, 'w', encoding='utf-8') as f:
             json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'),
-                       'tool_input': call.get('input') or {}}, f, indent=2)
+                       'tool_input': tool_input}, f, indent=2)
         judge = call.get('judge')
         verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
         lines += [
             '',
             f'### {i}. {_local_time(call.get("time", 0))} - {call.get("tool")}',
-            f'- Call file (for `explain.py trace`): `{call_file}`',
+            f'- Call file (for `explain.py trace`): `{call_file}`'
+            + (' (input cut short, so a trace replays only its start)' if tool_input.get('truncated') else ''),
             f'- Working directory: `{call.get("cwd")}`',
             f'- Why the hook deferred: {call.get("reason") or "not recorded"}',
             f'- AI judge on the refused segment: {verdict}',
@@ -215,8 +235,11 @@ def release_lock():
 
 
 def claim_queue():
-    """A claimed queue file to work on: a leftover claim first, else the queue, renamed."""
-    leftover = sorted(glob.glob(f'{glob.escape(queue_path())}.claim-*'))
+    """A claimed queue file to work on: a leftover claim older than a live lock
+    could leave first, else the queue, renamed."""
+    now = time.time()
+    leftover = sorted(p for p in glob.glob(f'{glob.escape(queue_path())}.claim-*')
+                      if now - os.path.getmtime(p) > STALE_LOCK_SECONDS)
     if leftover:
         return leftover[0]
     claimed = f'{queue_path()}.claim-{os.getpid()}'
@@ -241,27 +264,39 @@ def launch_shape(repo, shape, calls):
     append(ledger_path(), entry)
 
 
+def launch_claim(repo, claimed):
+    """Launch the new shapes in one claimed file, then remove it, even after a failure."""
+    try:
+        by_shape = {}
+        for entry in read_lines(claimed):
+            if isinstance(entry, dict):
+                by_shape.setdefault(shape_key(entry), []).append(entry)
+        ledger = read_lines(ledger_path())
+        now = time.time()
+        for shape, calls in by_shape.items():
+            if not is_settled(shape, ledger, now):
+                launch_shape(repo, shape, calls)
+    except Exception as e:
+        log_debug(f'explain: dropped a claimed queue after {type(e).__name__}: {e}')
+    finally:
+        os.remove(claimed)
+
+
 def launch():
+    """Work the queue until it is empty, checking once more after releasing the
+    lock, so a call queued while the lock was held isn't left waiting."""
     repo = config.get_config().get('auto_explain_repo')
-    if not repo or not take_lock():
+    if not repo:
         return
     repo = os.path.abspath(os.path.expanduser(repo))
-    try:
-        while True:
-            claimed = claim_queue()
-            if claimed is None:
-                return
-            by_shape = {}
-            for entry in read_lines(claimed):
-                by_shape.setdefault(shape_key(entry), []).append(entry)
-            ledger = read_lines(ledger_path())
-            now = time.time()
-            for shape, calls in by_shape.items():
-                if not is_settled(shape, ledger, now):
-                    launch_shape(repo, shape, calls)
-            os.remove(claimed)
-    finally:
-        release_lock()
+    while take_lock():
+        try:
+            while (claimed := claim_queue()) is not None:
+                launch_claim(repo, claimed)
+        finally:
+            release_lock()
+        if not os.path.exists(queue_path()):
+            return
 
 
 # ------------------------------------------------------------ record/trace ---

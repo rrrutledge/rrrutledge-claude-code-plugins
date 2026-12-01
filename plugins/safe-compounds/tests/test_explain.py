@@ -46,8 +46,11 @@ def bash_entry(command, segment=None):
 @pytest.mark.parametrize('entry, shape', [
     (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST'),
     (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST'),
-    (bash_entry('http --method=put example.com'), 'http PUT'),
+    (bash_entry('http --method=put example.com'), 'http example.com PUT'),
     (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run'),
+    (bash_entry('sudo -u root foo run'), 'foo run'),
+    (bash_entry('git -C some/repo log --oneline'), 'git log'),
+    ({'tool': 'Workflow', 'input': {'name': 'code-review'}}, 'Workflow code-review'),
     (bash_entry('"C:/Program Files/Tool/tool.exe" export --out x'), 'tool export'),
     (bash_entry('foo --verbose'), 'foo'),
     ({'tool': 'Edit', 'input': {'file_path': 'C:\\Users\\x\\Notes\\a.md'}}, 'Edit c:/users/x/notes'),
@@ -78,7 +81,7 @@ def test_record_defer_keeps_a_long_input_as_valid_json(env):
     call('foo ' + 'x' * 10000)
     prompts.record_defer('segment not trusted', 'foo')
     entry = prompts.read_lines(prompts.queue_path())[0]
-    assert len(entry['input']['truncated']) == 4000
+    assert len(entry['input']['command']) == 4000 and entry['input']['truncated']
 
 
 def test_record_defer_skips_an_investigation_sessions_own_calls(env):
