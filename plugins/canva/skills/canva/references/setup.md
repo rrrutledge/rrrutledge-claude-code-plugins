@@ -8,7 +8,7 @@
    On a Canva Teams (non-Enterprise) plan, set the app's "Who can use your app?" to **Public** - Private is Enterprise-only and the choice is permanent once made.
    A Public app left in Draft still works for the owner without Canva's review.
 2. **Save the Client ID and Client Secret** the instant they're generated, per the Secrets policy: leave the page open for the account owner to copy themselves rather than echoing the value in a terminal.
-   Store them as `CANVA_CLIENT_ID` / `CANVA_CLIENT_SECRET` in the PowerShell profile (`$PROFILE`) - never in a repo file or `settings.json`.
+   Store them as `CANVA_CLIENT_ID` / `CANVA_CLIENT_SECRET` with `python ~/Dev/personal-ai-pod/scripts/set-credential.py <NAME>` (writes `HKCU\Environment`), never in a repo file or `settings.json`.
 3. **One-time sign-in** - `node scripts/canva-auth.js`, driven via **browser-chauffeur**: it prints an `AUTH_URL:` line, serves `http://127.0.0.1:8713/callback`, and on consent exchanges the code (PKCE) for tokens and caches them to `~/.claude/canva/oauth-token.json` (machine-local).
    The account owner completes the consent click themselves.
    After this, `canva.js` runs silently - the client auto-refreshes the access token (Canva refresh tokens are single-use; each refresh's new refresh token overwrites the cache immediately).
