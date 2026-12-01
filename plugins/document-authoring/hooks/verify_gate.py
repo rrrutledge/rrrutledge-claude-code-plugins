@@ -243,24 +243,40 @@ def find_stages(segments):
     return stages
 
 
-# A token that hands the rest of its command to another shell or interpreter to run:
-# `bash -c` / `-lc` / `-ec`, `node -e` / `--eval`, `cmd /c`, `pwsh -Command`.
-_RUNS_STRING_FLAG = re.compile(r"^(-[a-z]*c[a-z]*|-e|--eval|//?c|-[Cc]ommand)$")
+# Programs that run text they are handed as a command: shells and interpreters, plus `eval`
+# and `xargs`, which always run their arguments.
+_RUNNERS = {"bash", "sh", "zsh", "dash", "ksh", "pwsh", "powershell", "cmd", "node",
+            "python", "python3", "py", "perl", "ruby"}
+
+# A runner's flag that makes its next argument the command to run: `bash -c` / `-lc`,
+# `node -e` / `-p` / `--eval`, `cmd /c` / `/k`, `pwsh -Command`.
+_RUNS_STRING_FLAG = re.compile(
+    r"^(-[a-z]*c[a-z]*|-e|-p|--eval(=.*)?|--print(=.*)?|//?[ck]|-command)$", re.I | re.S)
 
 
 def hidden_direct_send(command, segments):
     """True when `command` names a direct send the segment parse can't vouch for: the whole
-    command failed to parse, or a segment that runs a string as a command of its own
-    (`eval`, `xargs`, a `-c`-style flag) names one anywhere in its words."""
+    command failed to parse; `eval`, `xargs`, or a runner's command-string flag (`bash -c`)
+    runs text that names one; a runner is handed one as a here-string; or a bare runner reads
+    its commands from a pipe in a call that names one."""
     def names_send(text):
         return any(re.search(rf"(?<![\w.-]){re.escape(script)}\b.*?(?<![\w-])"
-                             rf"{re.escape(verb)}(?![\w-])", text, re.S)
+                             rf"{re.escape(verb)}(?![\w-])", text, re.S | re.I)
                    for script, verb in DIRECT_SEND_VERBS)
     if segments is None:
         return names_send(command)
-    return any(names_send(" ".join(tokens)) for tokens in segments
-               if tokens[0] in ("eval", "xargs")
-               or any(_RUNS_STRING_FLAG.match(t) for t in tokens))
+    for tokens in segments:
+        runner = tokens[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+        if runner in ("eval", "xargs") or (
+                runner in _RUNNERS and any(_RUNS_STRING_FLAG.match(t) for t in tokens[1:])):
+            if names_send(" ".join(tokens)):
+                return True
+        elif runner in _RUNNERS:
+            if "<<<" in tokens and names_send(" ".join(tokens)):
+                return True
+            if all(t.startswith("-") for t in tokens[1:]) and names_send(command):
+                return True
+    return False
 
 
 def _segment_stage(tokens):
@@ -270,7 +286,7 @@ def _segment_stage(tokens):
     send with no literal body value (`--body-file <(...)`, xargs supplying it) still counts,
     with body_path None, so the gate denies it rather than missing it."""
     for i, tok in enumerate(tokens):
-        base = tok.replace("\\", "/").rsplit("/", 1)[-1]
+        base = tok.replace("\\", "/").rsplit("/", 1)[-1].lower()
         spec = STAGE_SCRIPTS.get(base)
         if not spec:
             continue
@@ -767,12 +783,12 @@ def stage_meta(stage, payload):
         meta["recipient"] = extract_flag_value(args, "--channel")
         meta["thread_ref"] = extract_flag_value(args, "--thread-ts")
     elif script == "teams-chat.js":
-        i = args.index(verb)
+        i = next(j for j, a in enumerate(args) if a.split("=", 1)[0] == verb)
         if i + 1 < len(args) and not args[i + 1].startswith("-"):
             meta["recipient"] = args[i + 1]
     elif script == "outlook-mail.js":
         meta["body_format"] = "outlook-json"
-        i = args.index(verb)
+        i = next(j for j, a in enumerate(args) if a.split("=", 1)[0] == verb)
         if verb == "create-reply" and i + 1 < len(args) and not args[i + 1].startswith("-"):
             meta["thread_ref"] = args[i + 1]
         try:

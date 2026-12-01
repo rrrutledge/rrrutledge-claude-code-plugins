@@ -1172,6 +1172,26 @@ def test_send_review_round_two_gaps_are_blocked(tmp_path, command):
     assert gate(tmp_path, command)[0] == "DENY"
 
 
+@pytest.mark.parametrize("command", [
+    'echo "' + SEND + 'new.md" | bash',
+    'bash <<< "' + SEND + 'new.md"',
+    'cmd /C "' + SEND + 'new.md"',
+    "node -p \"require('child_process').execSync('" + SEND + "new.md')\"",
+    "node Slack.JS --send --channel=D1 --body-file=new.md",
+])
+def test_send_review_round_three_gaps_are_blocked(tmp_path, command):
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+@pytest.mark.parametrize("command", [
+    'grep -c "slack.js --send" SKILL.md',
+    'python .tmp/probe.py "slack.js --send"',
+])
+def test_mentioning_a_send_without_running_one_defers(tmp_path, command):
+    assert gate(tmp_path, command)[0] == "DEFER"
+
+
 def test_quoted_hash_word_does_not_hide_a_draft(tmp_path):
     write_body(tmp_path, "new.md", "Unreviewed draft text.")
     cmd = 'node gmail.js --draft-new --to=x --subject "#1 update" --body-file=new.md'
