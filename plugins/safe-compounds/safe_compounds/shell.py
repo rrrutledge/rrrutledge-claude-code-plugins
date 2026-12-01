@@ -132,12 +132,17 @@ SHELL_RESERVED_WORDS = (SHELL_BODY_KEYWORDS | SHELL_STRUCTURE_ONLY
 _COMMAND_PREFIXES = SHELL_BODY_KEYWORDS | {'command', 'builtin'}
 
 
+def strip_command_prefixes(words):
+    """`words` from the command word on, past any `_COMMAND_PREFIXES`."""
+    while words and words[0] in _COMMAND_PREFIXES:
+        words = words[1:]
+    return words
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
     for the segments after it."""
-    words = segment.split()
-    while words and words[0] in _COMMAND_PREFIXES:
-        words = words[1:]
+    words = strip_command_prefixes(segment.split())
     if not words:
         return False
     word = first_word(' '.join(words))
