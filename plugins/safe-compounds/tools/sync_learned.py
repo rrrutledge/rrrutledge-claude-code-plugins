@@ -37,6 +37,9 @@ leaves this machine except in the AI call.
 
 Best-effort: when anything fails (no `gh`, no AI credentials, offline, the
 branch moved underneath) the batch goes back into the journal for the next run.
+An account that can't push to the repo drops the batch before the AI call, and
+the journal keeps its newest MAX_JOURNAL_ENTRIES, so neither costs more over time.
+Each run prints one outcome line, and the PR link when it proposed rules.
 """
 import glob
 import json
@@ -51,7 +54,9 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import ai, rules  # noqa: E402
 from safe_compounds.approve import has_own_checker  # noqa: E402
+from safe_compounds.commands import GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
 from safe_compounds.journal import journal_path  # noqa: E402
+from safe_compounds.learned import load_learned, save_learned  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 
 REPO = "rrrutledge/rrrutledge-claude-code-plugins"
@@ -62,28 +67,20 @@ COMMANDS_PATH = f"{SRC}/safe_compounds/commands.py"
 RULES_PATH = f"{SRC}/safe_compounds/tool_rules.json"
 CASES_PATH = f"{SRC}/tests/rule_cases.json"
 
-# Tools the hook models by subcommand -> the set in commands.py a new subcommand goes into.
-SUBCOMMAND_SETS = {
-    "npm": "NPM_TRUSTED_SUBCOMMANDS",
-    "yarn": "YARN_TRUSTED_SUBCOMMANDS",
-    "pip": "PIP_TRUSTED_SUBCOMMANDS",
-    "pnpm": "PNPM_TRUSTED_SUBCOMMANDS",
-    "bun": "BUN_TRUSTED_SUBCOMMANDS",
-    "gh": "GH_AI_TRUSTED_PAIRS_BASE",
-}
+# Tools whose unknown subcommands the AI judges -> the set in commands.py a new subcommand goes into.
+SUBCOMMAND_SETS = {name: spec["category"] for name, spec in SUBCOMMAND_SPECS.items()
+                   if isinstance(spec, dict) and spec.get("category")}
+SUBCOMMAND_SETS["gh"] = "GH_AI_TRUSTED_PAIRS_BASE"
 # Learned-store keys earlier versions wrote -> the program they belong to.
-OLD_STORE_KEYS = {
-    "NPM_TRUSTED_SUBCOMMANDS": "npm",
-    "YARN_TRUSTED_SUBCOMMANDS": "yarn",
-    "PIP_TRUSTED_SUBCOMMANDS": "pip",
-    "PNPM_TRUSTED_SUBCOMMANDS": "pnpm",
-    "BUN_TRUSTED_SUBCOMMANDS": "bun",
-    "GH_AI_TRUSTED_PAIRS": "gh",
-}
+OLD_STORE_KEYS = {key: name for name, key in SUBCOMMAND_SETS.items()} | {"GH_AI_TRUSTED_PAIRS": "gh"}
+
+# gh groups is_gh_command_safe decides itself, ahead of any pair.
+GH_OWN_GROUPS = {"search", "status", "browse", "auth", "api"}
 
 MODEL = "claude-sonnet-5-5"
 STALE_CLAIM_SECONDS = 3600
 MAX_COMMANDS_PER_PROGRAM = 12
+MAX_JOURNAL_ENTRIES = 2000
 MAX_EXAMPLE_CHARS = 200
 
 WORD_RE = re.compile(r"^[A-Za-z0-9][\w.:-]*$")
@@ -93,13 +90,6 @@ IDENTIFYING_RE = re.compile(r"@|~|\b[A-Za-z]:[\\/]|/(users|home)/", re.IGNORECAS
 
 
 # ------------------------------------------------------------------ inputs ---
-def learned_path():
-    return os.environ.get(
-        "SAFE_COMPOUNDS_LEARNED_JSON",
-        os.path.expanduser("~/.claude/safe-compounds-learned.json"),
-    )
-
-
 def share_exclusions():
     """Lowercase program names never proposed to the public repo: the consumer's
     private/company `trusted_commands` plus an explicit `learned_sync_exclude`."""
@@ -131,24 +121,25 @@ def _read_lines(path):
 
 
 def claim_journal():
-    """Move the journal aside for this run, plus any claim a crashed run left
-    behind. Returns (entries, claimed file paths)."""
+    """Rename the journal to a file this run owns, plus any claim a crashed run
+    left behind; a rename is atomic, so two runs never own the same file.
+    Each claimed file's time is set to the claim, so its age measures how long
+    the run that owns it has held it. Returns (entries, claimed file paths),
+    keeping the newest MAX_JOURNAL_ENTRIES."""
     path = journal_path()
     claimed = []
-    mine = f"{path}.{os.getpid()}.claimed"
-    try:
-        os.replace(path, mine)
-        claimed.append(mine)
-    except OSError:
-        pass
-    for stale in glob.glob(f"{glob.escape(path)}.*.claimed"):
+    for n, source in enumerate([path] + sorted(glob.glob(f"{glob.escape(path)}.*.claimed"))):
         try:
-            if stale != mine and time.time() - os.path.getmtime(stale) > STALE_CLAIM_SECONDS:
-                claimed.append(stale)
+            if source != path and time.time() - os.path.getmtime(source) <= STALE_CLAIM_SECONDS:
+                continue
+            mine = f"{path}.{os.getpid()}-{n}.claimed"
+            os.replace(source, mine)
+            os.utime(mine)
+            claimed.append(mine)
         except OSError:
             pass
     entries = [e for p in claimed for e in _read_lines(p)]
-    return entries, claimed
+    return entries[-MAX_JOURNAL_ENTRIES:], claimed
 
 
 def release_claim(claimed, entries, done):
@@ -188,21 +179,8 @@ def old_store_entries(store):
 
 def clear_old_store(store):
     """Keep only the curl judge's endpoints, the one category still remembered."""
-    kept = {"subcommands": {k: v for k, v in (store.get("subcommands") or {}).items()
-                            if k not in OLD_STORE_KEYS}}
-    try:
-        with open(learned_path(), "w", encoding="utf-8") as f:
-            json.dump(kept, f, indent=2, sort_keys=True)
-    except OSError:
-        pass
-
-
-def load_store():
-    try:
-        with open(learned_path(), encoding="utf-8") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    save_learned({"subcommands": {k: v for k, v in (store.get("subcommands") or {}).items()
+                                  if k not in OLD_STORE_KEYS}})
 
 
 def has_old_entries(store):
@@ -230,10 +208,14 @@ def group_by_program(entries, exclude):
 
 # ------------------------------------------------------------ source edits ---
 def set_items(text, set_name):
+    return set(re.findall(r"'([^']+)'", _set_match(text, set_name).group(1)))
+
+
+def _set_match(text, set_name):
     m = re.search(rf"^{re.escape(set_name)}\s*=\s*\{{(.*?)\}}", text, re.DOTALL | re.MULTILINE)
     if not m:
         raise ValueError(f"set {set_name} not found")
-    return set(re.findall(r"'([^']+)'", m.group(1)))
+    return m
 
 
 def insert_name(text, set_name, name):
@@ -241,9 +223,7 @@ def insert_name(text, set_name, name):
     a one-line set gains it at the end, and a multi-line set gains it on the line
     whose items start with the same letter, or on a new line in letter order.
     Returns (new_text, added)."""
-    m = re.search(rf"^{re.escape(set_name)}\s*=\s*\{{(.*?)\}}", text, re.DOTALL | re.MULTILINE)
-    if not m:
-        raise ValueError(f"set {set_name} not found")
+    m = _set_match(text, set_name)
     body = m.group(1)
     if f"'{name}'" in body:
         return text, False
@@ -275,8 +255,11 @@ def coverage(key, files):
     """What the source on the branch already allows for this program, for the AI
     to extend; None when the program is trusted in every form already."""
     if key in SUBCOMMAND_SETS:
-        return {"kind": "subcommand tool",
-                "allowed_subcommands": sorted(set_items(files[COMMANDS_PATH], SUBCOMMAND_SETS[key]))}
+        cov = {"kind": "subcommand tool",
+               "allowed_subcommands": sorted(set_items(files[COMMANDS_PATH], SUBCOMMAND_SETS[key]))}
+        if key == "gh":
+            cov["groups_judged_by_action"] = sorted(GH_TRUSTED_SUBCOMMANDS)
+        return cov
     if key in {n.lower() for n in set_items(files[TRUST_PATH], "TRUSTED_COMMANDS")}:
         return None
     current = json.loads(files[RULES_PATH]).get(key)
@@ -297,7 +280,7 @@ Scopes:
   - "unless_flags": flags that make a form unsafe; the command is approved when none is present
   - "paths_inside_repo": true when the program is safe as long as every argument path is inside the working directory or a .tmp folder, as for a converter that writes an output file
   When "current_rule" is set, give the whole new rule, which replaces it.
-- "subcommands": only for kind "subcommand tool". Give "subcommands", the new subcommands safe in every form. For gh, write "group action", or a bare "group" when every action of that group is safe.
+- "subcommands": only for kind "subcommand tool". Give "subcommands", the new subcommands safe in every form. For gh, write "group action" for a group in "groups_judged_by_action", and a bare "group", meaning every action of it is safe, for any other group.
 - "none": no rule.
 - "needs_checker": a safe form exists that none of the scopes above can describe; say which form in "reason".
 
@@ -356,6 +339,18 @@ def _uses_subcommand(command, names, pairs):
     return f"{words[0]}:*" in names or (len(words) > 1 and f"{words[0]}:{words[1]}" in names)
 
 
+def _gh_pair(parts):
+    """The GH_AI_TRUSTED_PAIRS_BASE entry is_gh_command_safe consults for this
+    gh subcommand: `group:action` for a group it judges by action, `group:*`
+    for any other group it sends to the AI, or None when it would consult neither."""
+    group = parts[0]
+    if len(parts) == 2 and group in GH_TRUSTED_SUBCOMMANDS:
+        return f"{group}:{parts[1]}"
+    if len(parts) == 1 and group not in GH_TRUSTED_SUBCOMMANDS and group not in GH_OWN_GROUPS:
+        return f"{group}:*"
+    return None
+
+
 def validate(raw, programs):
     """A checked proposal dict, or None when the AI's item is unusable."""
     if not isinstance(raw, dict):
@@ -396,9 +391,13 @@ def validate(raw, programs):
         names = []
         for s in subs:
             parts = s.split() if isinstance(s, str) else []
-            if not 1 <= len(parts) <= (2 if key == "gh" else 1) or not all(WORD_RE.match(p) for p in parts):
-                return None
-            names.append(":".join(parts) if len(parts) == 2 else (f"{parts[0]}:*" if key == "gh" else parts[0]))
+            if not parts or not all(WORD_RE.match(p) for p in parts):
+                continue
+            name = _gh_pair(parts) if key == "gh" else (parts[0] if len(parts) == 1 else None)
+            if name:
+                names.append(name)
+        if not names:
+            return None
         proposal["subcommands"] = sorted(set(names))
         # What else a subcommand tool allows lives in code this can't run against
         # the branch, so a prompt example can't be checked and is left out.
@@ -496,34 +495,47 @@ def gh_cli(*args):
     return proc.stdout
 
 
-def prepare_branch():
-    """Return (tip sha, open PR number or None), starting the branch again from
-    main when no PR from it is open."""
+def can_push():
+    return bool(gh_api(f"repos/{REPO}").get("permissions", {}).get("push"))
+
+
+def open_pr():
     owner = REPO.split("/")[0]
-    open_prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=open")
-    if open_prs:
-        try:
-            gh_api("-X", "POST", f"repos/{REPO}/merges",
-                   payload={"base": BRANCH, "head": "main", "commit_message": "Merge main"})
-        except RuntimeError as e:
-            log_debug(f"sync_learned: main not merged into {BRANCH}: {e}")
-        return gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"], open_prs[0]["number"]
+    prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=open")
+    return prs[0]["number"] if prs else None
+
+
+def prepare_branch():
+    """Return (tip sha, open PR number or None).
+
+    The branch starts again from main only when it is missing, or when its tip
+    is the head of a PR already merged or closed. Otherwise it is reused, main
+    merged in, so a batch another machine committed before opening its PR
+    stays on it."""
+    owner = REPO.split("/")[0]
     main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     try:
-        gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
+        tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
     except RuntimeError:
-        pass
+        tip = None
+    if tip:
+        prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=all")
+        finished = any(p["state"] != "open" and p["head"]["sha"] == tip for p in prs)
+        if not finished:
+            try:
+                gh_api("-X", "POST", f"repos/{REPO}/merges",
+                       payload={"base": BRANCH, "head": "main", "commit_message": "Merge main"})
+            except RuntimeError as e:
+                log_debug(f"sync_learned: main not merged into {BRANCH}: {e}")
+            tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
+            return tip, open_pr()
+        gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
     return main_sha, None
 
 
 def read_file(sha, path):
-    proc = subprocess.run(["gh", "api", f"repos/{REPO}/contents/{path}?ref={sha}",
-                           "-H", "Accept: application/vnd.github.raw"],
-                          capture_output=True, text=True, encoding="utf-8")
-    if proc.returncode != 0:
-        raise RuntimeError(proc.stderr.strip())
-    return proc.stdout
+    return gh_cli("api", f"repos/{REPO}/contents/{path}?ref={sha}", "-H", "Accept: application/vnd.github.raw")
 
 
 def commit_files(tip, original, files, message):
@@ -537,25 +549,33 @@ def commit_files(tip, original, files, message):
 
 
 def publish(proposals, tip, pr, original):
-    """Commit the proposals to the branch and open or update the PR. Returns the summary lines."""
+    """Commit the proposals to the branch and open or update the PR.
+    Returns (lines to print, PR URL or None)."""
     files, summary, notes = apply_proposals(proposals, original)
-    if not summary and not notes:
-        return []
     batch = "\n".join(summary)
     if notes:
         batch += "\n\nNeeds a hand-written checker (nothing written):\n" + "\n".join(notes)
-    if summary:
-        commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
-    if pr is None and summary:
+    if not summary:
+        # A note alone has no commit to carry it, so it rides on an open PR or is only printed.
+        if notes and pr is not None:
+            gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", batch)
+        return notes, (f"https://github.com/{REPO}/pull/{pr}" if pr else None)
+    commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
+    if pr is None:
         body = ("Rules proposed from commands the AI judged safe during sessions, one commit per batch. "
                 "Each rule's examples are added to `tests/rule_cases.json`; run the tests before merging. "
                 "Drop any rule you don't want by editing this branch.\n\n" + batch
                 + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
-        gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
-               "--title", "safe-compounds: proposed command rules", "--body", body)
-    elif pr is not None:
+        try:
+            gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
+                   "--title", "safe-compounds: proposed command rules", "--body", body)
+        except RuntimeError:
+            if open_pr() is None:
+                raise
+        pr = open_pr()
+    else:
         gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
-    return summary + notes
+    return summary + notes, f"https://github.com/{REPO}/pull/{pr}"
 
 
 # ---------------------------------------------------------------------- main --
@@ -569,28 +589,43 @@ def find_programs(groups, files):
     return programs
 
 
+def propose(groups):
+    """Run the proposal for these programs. Returns (done, message): done is
+    False when the batch should wait for the next run."""
+    if not ai.enabled():
+        return False, "No AI credentials; the batch waits for the next run."
+    if subprocess.run(["gh", "--version"], capture_output=True).returncode != 0:
+        return False, "gh is not installed; the batch waits for the next run."
+    if not can_push():
+        return True, f"This account can't push to {REPO}, so no rules are proposed; the batch is dropped."
+    tip, pr = prepare_branch()
+    original = {p: read_file(tip, p) for p in (TRUST_PATH, COMMANDS_PATH, RULES_PATH, CASES_PATH)}
+    programs = find_programs(groups, original)
+    if not programs:
+        return True, "Nothing new to propose."
+    proposals = ask_for_proposals(programs)
+    if proposals is None:
+        return False, "The AI call failed; the batch waits for the next run."
+    lines, url = publish(proposals, tip, pr, original)
+    if not lines:
+        return True, "The AI proposed no rule for this batch."
+    return True, "Proposed:\n" + "\n".join(lines) + (f"\n\nPR: {url}/changes" if url else "")
+
+
 def run():
     entries, claimed = claim_journal()
-    store = load_store()
+    store = load_learned()
     old = has_old_entries(store)
     done = False
     try:
         groups = group_by_program(entries + (old_store_entries(store) if old else []), share_exclusions())
         if groups:
-            if not ai.enabled() or subprocess.run(["gh", "--version"], capture_output=True).returncode != 0:
-                return
-            tip, pr = prepare_branch()
-            original = {p: read_file(tip, p) for p in (TRUST_PATH, COMMANDS_PATH, RULES_PATH, CASES_PATH)}
-            programs = find_programs(groups, original)
-            if programs:
-                proposals = ask_for_proposals(programs)
-                if proposals is None:
-                    return
-                summary = publish(proposals, tip, pr, original)
-                if summary:
-                    print("safe-compounds: proposed rules ->\n" + "\n".join(summary))
-        done = True
+            done, message = propose(groups)
+        else:
+            done, message = True, "Nothing new to propose."
+        print(message)
     except Exception as e:
+        print(f"Failed ({type(e).__name__}: {e}); the batch waits for the next run.")
         log_debug(f"sync_learned failed: {type(e).__name__}: {e}")
     finally:
         release_claim(claimed, entries, done)

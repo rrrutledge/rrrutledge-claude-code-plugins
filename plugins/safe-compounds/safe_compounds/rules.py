@@ -1,9 +1,8 @@
 """Per-program rules for programs that are safe only in some forms.
 
-A program safe in every form goes into TRUSTED_COMMANDS (trust.py), and a new
-subcommand of a tool the hook already models goes into that tool's set in
-commands.py. Every other rule lives in tool_rules.json, keyed by the program's
-lowercase name without `.exe`:
+The README's "Adding a safe command" table says which forms get a rule here.
+The rules live in tool_rules.json, keyed by the program's lowercase name
+without `.exe`:
 
     {"winget": {"subcommands": ["list", "search", "show"]},
      "rg": {"unless_flags": ["--pre"]},
@@ -11,26 +10,34 @@ lowercase name without `.exe`:
 
 A rule may carry any of these keys, and a command passes only when every key
 it carries passes:
-- subcommands: the first word after the program that isn't a flag is one of these.
-- unless_flags: no argument is one of these flags, in its `--flag=value` form,
-  or, for a one-letter flag, with its value attached (`-ofile`).
-- paths_inside_repo: every argument that isn't a flag, and every `--flag=value`
-  value, is inside the working directory or a `.tmp` folder, and none is a URL.
-  A plain word such as `192k` counts as a file name in the working directory,
-  which is harmless.
+- subcommands: the first word after the program is one of these, so a flag's
+  value can never pass for the subcommand.
+- unless_flags: no argument is one of these flags or its `--flag=value` form,
+  and a one-letter flag also matches any single-dash argument containing that
+  letter, which covers a bundle (`-xd`) and an attached value (`-ofile`).
+- paths_inside_repo: every argument that isn't a flag, every `--flag=value`
+  value, and every path attached to a one-letter flag (`-o../x`) is inside
+  the working directory or a `.tmp` folder, and none is a URL.
+  A plain word counts as a file name in the working directory, which is harmless.
 
-A command a rule doesn't pass is not refused: it goes to the AI, which judges
-that one call (commands.is_unknown_command_safe).
+A command a rule doesn't pass goes to the AI, which judges that one call
+(commands.is_unknown_command_safe).
 Rules reach this file through a reviewed PR, which tools/sync_learned.py
 proposes at session end.
 """
 import json
 import os
+import re
 
 from .paths import is_path_within_cwd, is_within_any_tmp_dir
 from .shell import shell_tokenize
 
-RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
+# An attached value that names a place outside the working directory: one with a
+# slash, a leading dot or tilde, or a drive. A plain word (`-b:a`, `-ofile`) is a
+# name in the working directory at worst.
+_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]|[A-Za-z]:[/\\]')
+
+RULES_FILE =os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
 
 _RULES = None
 
@@ -55,7 +62,8 @@ def _has_flag(args, flags):
         for flag in flags:
             if arg == flag or arg.startswith(flag + '='):
                 return True
-            if len(flag) == 2 and flag[0] == '-' and flag[1] != '-' and arg.startswith(flag):
+            if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
+                    and not arg.startswith('--') and flag[1] in arg[1:]):
                 return True
     return False
 
@@ -72,6 +80,10 @@ def _paths_inside(args):
             name, eq, value = arg.partition('=')
             if eq and value and not _path_ok(value):
                 return False
+            attached = arg[2:]
+            if (not eq and not arg.startswith('--') and _ATTACHED_PATH.match(attached)
+                    and not _path_ok(attached)):
+                return False
         elif not _path_ok(arg):
             return False
     return True
@@ -82,8 +94,7 @@ def passes(rule, args):
     if not rule:
         return False
     if 'subcommands' in rule:
-        sub = next((a for a in args if not a.startswith('-')), None)
-        if sub not in rule['subcommands']:
+        if not args or args[0] not in rule['subcommands']:
             return False
     if _has_flag(args, rule.get('unless_flags', [])):
         return False

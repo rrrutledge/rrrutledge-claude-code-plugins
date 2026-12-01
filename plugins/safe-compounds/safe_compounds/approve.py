@@ -74,12 +74,14 @@ OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'power
 
 
 def has_own_checker(word):
-    """True when the hook judges `word` with a checker of its own, so a rule in
-    TRUSTED_COMMANDS or tool_rules.json would never be consulted for it."""
+    """True when the hook judges `word`, in any spelling Windows runs, with a
+    checker of its own. A rule for such a program would let a spelling the
+    checker's exact-name dispatch misses (`GIT.exe`) skip that checker, so the
+    hook never applies one and the session-end step never proposes one."""
     name = word.lower().removesuffix('.exe')
     return bool(
-        name in OWN_CHECKER_NAMES or word in commands.SUBCOMMAND_TOOLS
-        or word in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
+        name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
+        or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or archives.tool_name(word) or cloud_tool_name(word))
 
 
@@ -163,6 +165,10 @@ def is_segment_trusted(seg, trusted):
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
         return keyword_verdict
-    if word in trusted or rules.rule_allows(word, seg):
+    if word in trusted:
         return True
+    if not has_own_checker(word):
+        # Windows runs `Magick.exe` as `magick`, and rules are keyed by that spelling.
+        if rules.rule_key(word) in trusted or rules.rule_allows(word, seg):
+            return True
     return commands.is_unknown_command_safe(word, seg)

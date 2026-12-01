@@ -10,10 +10,8 @@ Schema:
       "subcommands": {"CURL_AI_TRUSTED_ENDPOINTS": ["https://host/path?#digest"]}
     }
 
-Every other key was written by earlier versions, which remembered program names
-and subcommands; the hook ignores them, and tools/sync_learned.py turns them into
-rule proposals once and then removes them (a remembered subcommand approved
-every form of that subcommand, see commands.judge_command).
+Every other key was written by earlier versions; the hook ignores them, and
+tools/sync_learned.py turns them into rule proposals once and then removes them.
 """
 import json
 import os
@@ -37,7 +35,7 @@ def load_learned():
     return data
 
 
-def _save(data):
+def save_learned(data):
     try:
         with open(_path(), 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, sort_keys=True)
@@ -57,6 +55,6 @@ def add_learned_subcommand(category, value):
     if value not in bucket:
         bucket.append(value)
         bucket.sort()
-        _save(data)
+        save_learned(data)
         log_debug(f"Learned subcommand {category}: {value}")
     return True

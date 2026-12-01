@@ -54,7 +54,7 @@ def _vertex_token():
         return None
 
 
-def _build_request(prompt, max_tokens, model=MODEL, effort='low'):
+def _build_request(prompt, max_tokens, model, effort):
     """Build an urllib Request for Vertex or the Anthropic API, or None."""
     vertex_project = os.environ.get('ANTHROPIC_VERTEX_PROJECT_ID')
     vertex_region = os.environ.get('CLOUD_ML_REGION', 'us-east5')

@@ -35,6 +35,12 @@ def env(tmp_path, monkeypatch):
     ({"subcommands": ["list", "search"]}, ["search", "vscode"], True),
     ({"subcommands": ["list", "search"]}, ["install", "vscode"], False),
     ({"subcommands": ["list"]}, [], False),
+    ({"subcommands": ["list"]}, ["--source", "list", "uninstall", "Foo"], False),
+    ({"unless_flags": ["-d"]}, ["-fd", "target"], False),
+    ({"unless_flags": ["-d"]}, ["--dry-run", "target"], True),
+    ({"paths_inside_repo": True}, ["in.pdf", "-o../../outside.txt"], False),
+    ({"paths_inside_repo": True}, ["in.pdf", "-o/etc/target"], False),
+    ({"paths_inside_repo": True}, ["in.pdf", "-o.tmp/out.txt"], True),
     ({"unless_flags": ["--pre"]}, ["foo", "src"], True),
     ({"unless_flags": ["--pre"]}, ["--pre", "x", "foo"], False),
     ({"unless_flags": ["--pre"]}, ["--pre=x", "foo"], False),
@@ -153,13 +159,20 @@ def test_validate_rejects(raw):
     assert sl.validate(raw, PROGRAMS) is None
 
 
-def test_validate_gh_pairs():
-    p = sl.validate({"program": "gh", "scope": "subcommands", "subcommands": ["run watch", "codespace"],
-                     "reason": "r", "allow": ["gh run watch 5", "gh codespace list", "gh pr merge 1"],
+def test_validate_gh_pairs_match_what_the_hook_consults():
+    p = sl.validate({"program": "gh", "scope": "subcommands",
+                     "subcommands": ["pr update-branch", "codespace", "run watch", "pr", "label create", "api"],
+                     "reason": "r", "allow": ["gh pr update-branch", "gh codespace list", "gh pr merge 1"],
                      "prompt": ["gh pr merge 1"]}, PROGRAMS)
-    assert p["subcommands"] == ["codespace:*", "run:watch"]
-    assert p["allow"] == ["gh run watch 5", "gh codespace list"]
+    assert p["subcommands"] == ["codespace:*", "pr:update-branch", "run:watch"]
+    assert p["allow"] == ["gh pr update-branch", "gh codespace list"]
     assert p["prompt"] == []
+
+
+def test_has_own_checker_any_spelling():
+    from safe_compounds.approve import has_own_checker
+    assert has_own_checker("GIT.exe") and has_own_checker("Curl") and has_own_checker("cp")
+    assert not has_own_checker("winget")
 
 
 def test_examples_scrubbed():
@@ -222,8 +235,28 @@ def test_run_without_entries_touches_nothing(env, monkeypatch):
     sl.run()
 
 
-def test_run_puts_batch_back_when_ai_unavailable(env, monkeypatch):
+def test_run_puts_batch_back_when_ai_unavailable(env, monkeypatch, capsys):
     journal.record("winget", "winget list", True)
     monkeypatch.setattr(sl.ai, "enabled", lambda: False)
     sl.run()
     assert [e["program"] for e in sl._read_lines(journal.journal_path())] == ["winget"]
+    assert "No AI credentials" in capsys.readouterr().out
+
+
+def test_run_drops_batch_without_push_access(env, monkeypatch, capsys):
+    journal.record("winget", "winget list", True)
+    monkeypatch.setattr(sl.ai, "enabled", lambda: True)
+    monkeypatch.setattr(sl, "can_push", lambda: False)
+    monkeypatch.setattr(sl, "ask_for_proposals", lambda p: pytest.fail("no AI call without push access"))
+    sl.run()
+    assert not os.path.exists(journal.journal_path())
+    assert "can't push" in capsys.readouterr().out
+
+
+def test_fresh_claim_is_not_taken_as_stale(env):
+    journal.record("foo", "foo a", True)
+    old = os.path.getmtime(journal.journal_path()) - 2 * sl.STALE_CLAIM_SECONDS
+    os.utime(journal.journal_path(), (old, old))
+    _, first = sl.claim_journal()
+    entries, second = sl.claim_journal()
+    assert first and not second and not entries

@@ -33,7 +33,8 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
-  Fed by `TRUSTED_COMMANDS` + config + your settings.json, plus the per-program rules in `tool_rules.json`.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json.
+- **rule** - a `tool_rules.json` entry that approves a program in only some of its forms (`rules.py`).
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -154,16 +155,11 @@ When no rule covers a command - a program the hook doesn't recognize, or a new s
 The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
-Each batch is one commit, and each rule's example commands become test cases in `tests/rule_cases.json`.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
-The script's docstring gives the steps, and what it does when `gh` or the AI is unavailable.
+The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
-A rule takes the widest scope that keeps every form it approves read-only or surely reversible:
-
-- **The whole program** - a name in `TRUSTED_COMMANDS` (`trust.py`).
-- **Some subcommands** - for a tool the hook models by subcommand, its set in `commands.py`; for any other program, a `subcommands` rule in `tool_rules.json`.
-- **Some argument forms** - a `tool_rules.json` rule that approves a command unless it carries certain flags, or only when its paths stay inside the repo or `.tmp/` (the `rules.py` docstring defines each key).
+A rule takes the widest scope that keeps every form it approves read-only or surely reversible, and goes where [Adding a safe command](#adding-a-safe-command) puts that form.
 
 Programs in your `trusted_commands` or `learned_sync_exclude` config are never proposed, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
@@ -176,7 +172,7 @@ One that passes goes where its form belongs:
 | Case | Where to add |
 |------|-------------|
 | New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
-| A program safe only in some subcommands, without some flags, or with paths inside the repo | Its rule in `tool_rules.json` (see `rules.py`) |
+| A program safe only in some subcommands, without some flags, or with every path in the working directory or a `.tmp` folder | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |

@@ -103,15 +103,16 @@ def is_sed_command_safe(seg):
 # ============================================================ subcommand tools
 # git, gh, and the package managers all share one shape: skip leading flags,
 # find the subcommand, check it against an allowlist, and (for most) fall back
-# to an AI judgment of that one call). They are expressed declaratively in
+# to an AI judgment of that one call. They are expressed declaratively in
 # SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
 # doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
 # A spec is a dict with the keys below, except a `nested` spec, whose keys the
 # cloud.py docstring describes:
 #   trusted       - set of always-allowed subcommand names
-#   category      - the set a proposed new subcommand goes into (tools/sync_learned.py);
-#                   None means an unknown subcommand prompts with no AI judgment
+#   category      - the name of the `trusted` set, where tools/sync_learned.py adds a
+#                   proposed subcommand; None makes an unknown subcommand prompt with
+#                   no AI judgment
 #   conditional   - {subcommand: {destructive flags}} -> allow unless a flag is present
 #   specials      - {subcommand: callable(args) -> bool} for one-off rules
 #   cache_clean   - allow "<tool> cache clean"
@@ -129,9 +130,9 @@ _REDIRECT_BARE = re.compile(r'^&?\d*(>>?|<)$|^&>$')
 def judge_command(program, full_segment):
     """Ask the AI whether this one command may run without a prompt.
 
-    The verdict covers this exact command and is never remembered: one harmless
-    `npm exec cowsay hi` must not approve `npm exec <any package>`. It is kept
-    in the journal instead, from which tools/sync_learned.py proposes rules at
+    The verdict covers this exact command: a command's safety can turn on its
+    arguments, so one approved call says nothing about the next. The verdict
+    goes into the journal, from which tools/sync_learned.py proposes rules at
     session end for a person to review.
     """
     prompt = f"""Can this exact shell command run without asking the user first?
@@ -355,7 +356,7 @@ GIT_SPEC = {
 
 # ------------------------------------------------------ package managers ------
 # Flags npm reads before the subcommand that take the next word as their value,
-# so `npm --prefix <dir> install` judges `install`, not the folder.
+# so `npm --prefix <dir> install` judges `install`.
 NPM_GLOBAL_OPTS_WITH_ARG = {'--prefix', '-C', '--workspace', '-w', '--userconfig', '--cache', '--registry'}
 NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'test', 'update'}
 YARN_TRUSTED_SUBCOMMANDS = {
@@ -891,15 +892,8 @@ UNKNOWN_CMD_PATTERN = re.compile(r'^[a-zA-Z][\w.-]*$')
 
 
 def is_unknown_command_safe(command_name, full_segment):
-    """Ask the AI whether this one command from a program no rule covers is safe.
-
-    The verdict covers this exact command (see judge_command). Remembering the
-    program name instead would approve every later use of it: one harmless
-    `net user` would approve `net user someone /delete`. A program safe in
-    every form goes into TRUSTED_COMMANDS, and one safe only in some forms gets
-    a rule in tool_rules.json (rules.py); tools/sync_learned.py proposes either
-    in a PR for review.
-    """
+    """Ask the AI whether this one command from a program no rule covers is safe;
+    judge_command says why the verdict covers only this call."""
     if not UNKNOWN_CMD_PATTERN.match(command_name):
         return False
     log_debug(f"Unknown command '{command_name}', asking AI")
