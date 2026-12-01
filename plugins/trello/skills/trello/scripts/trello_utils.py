@@ -89,7 +89,7 @@ def get_trello_session():
         raise RuntimeError(
             'Trello credentials not found. TRELLO_API_KEY and TRELLO_TOKEN live in the User '
             'environment in the registry (HKCU\\Environment); set each with '
-            '`python ~/Dev/personal-ai-pod/scripts/set-credential.py <NAME>`.'
+            '`python "$HOME/Dev/personal-ai-pod/scripts/set-credential.py" <NAME>`.'
         )
     return api_key, token
 
