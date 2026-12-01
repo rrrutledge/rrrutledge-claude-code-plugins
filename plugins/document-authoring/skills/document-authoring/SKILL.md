@@ -66,3 +66,19 @@ A session sends it in two cases:
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
 - **On a send-confidence release.**
   `send-confidence.md`, **Which sends go out on their own**, lists what goes out without him, autonomous runs included.
+
+### Direct sends
+
+A direct send posts the body file it is handed, as `slack.js --send` and `teams-chat.js send` do.
+**The terminal preview is the review surface for a direct send, and it shows a body that has passed `writing-review`.**
+Before printing it:
+
+1. Put the body in a file in the channel's format, reusing the one a draft was staged from when it fits.
+2. Dispatch `writing-review` on that file and apply its findings until it converges.
+   Mint its receipt unless a fresh receipt for those exact bytes already exists from staging.
+3. Print the exact message text in the terminal, with the name of the conversation it goes to - that is what Russell reads to decide, usually without opening the staged draft.
+
+Two outcomes follow from what he reads there:
+
+- **Looks good:** he says to send it, and you send that exact body.
+- **Wants changes:** he edits the staged draft in the app and sends it there himself, so the send is his.

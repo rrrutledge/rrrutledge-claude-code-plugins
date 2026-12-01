@@ -57,27 +57,23 @@ Under `scripts/` (run with `node`):
   - Read one: `node teams-chat.js messages <convId> [--top 20]` - recent messages newest-first; each has
     `id`, `from`, `time`, `messageType`, `text` (plain), `html`, `deepLink` (per-message Teams link).
   - Send (REAL SEND): `node teams-chat.js send <convId> --body-file <file> [--html]` - posts the file's
-    text to the conversation and prints the new message's `id` and `time`.
+    text to the conversation.
     A plain body goes out as written, line breaks kept.
     `--html` posts the file as raw HTML, which is how a message carries an `<a href="...">` link.
-    A message with an @-mention goes out from the composer, because `send` posts no mention data.
     Run it only as **Sending** below allows.
 
 ## Sending
 
 Whether a message may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
-`send` posts the file it is handed, and the writing-review gate blocks a `--body-file` whose bytes have no fresh receipt.
+`send` is a direct send, so it follows that skill's **Direct sends**.
+Its body file is the one `message-draft`'s `teams` mode staged from, or an `--html` version of it when the message carries links.
 
-**The terminal preview is the review surface for a direct send, and it shows a body that has passed `writing-review`.**
-Before printing it:
+A message with an @-mention, or a reply inside a channel thread, goes out from the composer, because `send` posts no mention data and starts a new post in a channel.
+For any other message, when Russ says to send:
 
-1. Put the message in a file: the one `message-draft`'s `teams` mode staged from, or an `--html` version of it when the message carries links.
-2. Dispatch `writing-review` on that file and apply its findings until it converges.
-   Mint its receipt unless a fresh receipt for those exact bytes already exists from staging.
-3. Print the exact message in the terminal.
-
-When Russ says to send, run `send` on that file with the conversation id from the captured item or `enumerate`.
-When he wants changes, he edits the composer draft and sends it in Teams himself.
+1. Take the conversation id from the captured item or `enumerate`.
+2. Run `send` on the body file.
+3. Clear the matching draft from the composer, as `message-draft`'s composer invariants allow for text already sent, so the message goes out once.
 
 ## Notes
 
@@ -86,5 +82,3 @@ When he wants changes, he edits the composer draft and sends it in Teams himself
   expose no clean aggregator `isRead`) use the new-message-past-read-horizon heuristic.
 - When a conversation has more than one unread message, read its full unread history with
   `messages <convId> --top <unread>` before triaging - the `lastMessage.preview` is only the final message.
-- **Mark-read is browser-driven** (drainer worker). Replies are staged through the
-  `message-draft` skill's `teams` mode (Shift+Enter for newlines; never a bare Enter, which sends).

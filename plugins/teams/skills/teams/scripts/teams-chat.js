@@ -53,6 +53,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const https = require('https');
+const { parseArgs } = require('util');
 
 const CDP = 'http://localhost:9222';
 const REGION = 'amer'; // Russell's geo; the Teams services are region-routed.
@@ -346,24 +347,15 @@ async function cmdMarkUnread(convId, messageId) {
 // `send` takes exactly one conversation id, one --body-file, and optionally --html. Anything else is
 // refused, so the file the writing-review gate receipted is the whole message.
 function parseSendArgs(args) {
-  const ids = [], files = [];
-  let isHtml = false;
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '--html') isHtml = true;
-    else if (a === '--body-file') files.push(args[++i]);
-    else if (a.startsWith('--body-file=')) files.push(a.slice('--body-file='.length));
-    else if (!a.startsWith('--')) ids.push(a);
-    else throw new Error(`send: unknown option ${a}`);
-  }
-  if (ids.length !== 1 || files.length !== 1 || !files[0]) {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true,
+    options: { 'body-file': { type: 'string', multiple: true }, html: { type: 'boolean' } } });
+  const files = values['body-file'] || [];
+  if (positionals.length !== 1 || positionals[0] !== args[0] || files.length !== 1 || !files[0]) {
     throw new Error('usage: send <convId> --body-file <file> [--html] (the message text goes in the file)');
   }
-  return { convId: ids[0], bodyFile: files[0], isHtml };
+  return { convId: positionals[0], bodyFile: files[0], isHtml: !!values.html };
 }
 
-// Posts a real Teams message; when it may run is the document-authoring skill's
-// "When a message sends".
 async function cmdSend({ convId, bodyFile, isHtml }) {
   const text = fs.readFileSync(bodyFile, 'utf8').replace(/\r\n?/g, '\n').trim();
   if (!text) throw new Error(`send: --body-file ${bodyFile} is empty`);

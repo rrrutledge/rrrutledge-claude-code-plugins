@@ -11,7 +11,7 @@ This part covers a draft the stage gate scored - every draft that went through a
 A proposed Slack reaction records its outcome through the script that proposed it instead (`send-confidence.md`, Reactions), and never spawns a learning session, since it has no wording to learn from.
 After Russell sends such a draft (he edited it in the app and clicked Send, or said "sent" or "learn from that") or discards it outright:
 
-1. **Read the actually-sent version from the source** - with a fresh tool call every time, from Teams or Slack by reading the chat (`slack.js --show`), email from the sent item - and write its literal text to a file.
+1. **Read the actually-sent version from the source** - with a fresh tool call every time, from Teams or Slack by reading the chat (`teams-chat.js messages <convId>`, `slack.js --show`), email from the sent item - and write its literal text to a file.
    Never reconstruct that text from anything the session already believes, remembers, or infers, even when a different version seems like the obviously correct one: a plausible guess recorded as the sent text fabricates the diff this whole procedure runs on.
 2. **Record the outcome:**
 
