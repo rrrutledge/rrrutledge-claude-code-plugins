@@ -288,3 +288,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
+- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py`.

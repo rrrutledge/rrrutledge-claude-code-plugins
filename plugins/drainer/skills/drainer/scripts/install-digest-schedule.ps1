@@ -37,21 +37,7 @@ if ($Remove) {
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Install the version-independent launcher to a STABLE path outside the versioned
-# plugin cache, then point the task at it. The launcher resolves whichever drainer
-# version is installed at run time, so routine plugin updates need no re-registration.
-$stableDir = Join-Path $env:USERPROFILE '.claude\drainer'
-$launcher = Join-Path $stableDir 'launch-drainer.py'
-if (-not $DryRun) {
-    if (-not (Test-Path $stableDir)) { New-Item -ItemType Directory -Path $stableDir -Force | Out-Null }
-    Copy-Item -Path (Join-Path $scriptDir 'launch-drainer.py') -Destination $launcher -Force
-}
-
-# Find python.exe with full path (Task Scheduler doesn't inherit user PATH)
-$python = & (Join-Path $scriptDir 'Find-Python.ps1') -Executable 'python'
-
-$action = New-ScheduledTaskAction -Execute $python `
-    -Argument ('"' + $launcher + '" --mode digest --repo "' + $RepoDir + '"')
+$action = & (Join-Path $scriptDir 'New-DrainerTaskAction.ps1') -Mode digest -RepoDir $RepoDir -DryRun:$DryRun
 
 $trigger = New-ScheduledTaskTrigger -Daily -At $At
 
@@ -64,7 +50,7 @@ if ($DryRun) {
     $zone = [TimeZoneInfo]::Local
     $zoneName = if ($zone.IsDaylightSavingTime((Get-Date))) { $zone.DaylightName } else { $zone.StandardName }
     Write-Host "DryRun: nothing copied or registered."
-    Write-Host "Command:       $python"
+    Write-Host "Command:       $($action.Execute)"
     Write-Host "Arguments:     $($action.Arguments)"
     Write-Host "StartBoundary: $($trigger.StartBoundary)"
     Write-Host "Fires daily at $At local time ($zoneName, $($zone.Id))."
@@ -84,5 +70,5 @@ Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Se
     -Description "Drainer EOD digest - launches one interactive digest session once a day at $At." `
     -Force | Out-Null
 
-Write-Host "Registered '$TaskName': python run-digest.py --repo $RepoDir daily at $At."
+Write-Host "Registered '$TaskName': pythonw run-digest.py --repo $RepoDir daily at $At."
 Write-Host "Remove with:  install-digest-schedule.ps1 -RepoDir $RepoDir -Remove"

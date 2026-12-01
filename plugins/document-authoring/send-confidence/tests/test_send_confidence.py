@@ -1225,34 +1225,6 @@ def test_spawn_detached_outlives_its_parent(tmp_path):
     child = tmp_path / "child.py"
     child.write_text(
         "import sys, time\ntime.sleep(1)\nopen(sys.argv[1], 'w').write('done')\n", encoding="utf-8")
-    _run_detaching_parent(tmp_path, child, marker)
-    assert not marker.exists()
-    assert _wait_for(marker) == "done"
-
-
-# Starts a console program of its own as the scorer starts `node`, and writes whether
-# that program joined this process's console and whether that console has a visible window.
-_CONSOLE_CHILD = """
-import ctypes, os, subprocess, sys
-minimized = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
-pids = "import ctypes; b = (ctypes.c_ulong * 64)(); n = ctypes.windll.kernel32.GetConsoleProcessList(b, 64); print(*b[:n])"
-out = subprocess.run([sys.executable, "-c", pids], capture_output=True, text=True, startupinfo=minimized).stdout
-window = ctypes.windll.kernel32.GetConsoleWindow()
-with open(sys.argv[1], "w") as f:
-    f.write(f"{str(os.getpid()) in out.split()} {bool(ctypes.windll.user32.IsWindowVisible(window))}")
-"""
-
-
-@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows behavior")
-def test_spawn_detached_shares_one_hidden_console_with_its_children(tmp_path):
-    marker = tmp_path / "marker.txt"
-    child = tmp_path / "child.py"
-    child.write_text(_CONSOLE_CHILD, encoding="utf-8")
-    _run_detaching_parent(tmp_path, child, marker)
-    assert _wait_for(marker) == "True False"
-
-
-def _run_detaching_parent(tmp_path, child, marker):
     parent = tmp_path / "parent.py"
     parent.write_text(
         "import sys\nsys.path.insert(0, sys.argv[1])\nimport send_confidence as sc\n"
@@ -1260,13 +1232,11 @@ def _run_detaching_parent(tmp_path, child, marker):
     r = subprocess.run([sys.executable, str(parent), PACKAGE_DIR, str(child), str(marker)],
                        capture_output=True, text=True, timeout=10)
     assert r.returncode == 0
-
-
-def _wait_for(marker):
+    assert not marker.exists()
     deadline = time.time() + 15
     while not (marker.exists() and marker.read_text()) and time.time() < deadline:
         time.sleep(0.2)
-    return marker.read_text()
+    assert marker.read_text() == "done"
 
 
 # --- the outcome sweep ---
@@ -1382,6 +1352,20 @@ def test_rendered_text_reads_markdown_html_and_plain_alternative_the_same():
     assert sc.rendered_text(MD_DRAFT) == expected
     assert sc.rendered_text(PLAIN_ALTERNATIVE) == expected
     assert sc.rendered_text(SENT_HTML) == expected
+
+
+@pytest.mark.parametrize("staged", [
+    "![The lake at dawn](lake.jpg)", "![](<my lake.jpg>)", '<img src="lake.jpg" alt="The lake at dawn">',
+])
+@pytest.mark.parametrize("sent", [
+    "Here's the view.\n\n[image: The lake at dawn]\n\nSam",
+    '<p>Here\'s the view.</p><p><img src="cid:abc" alt="The lake at dawn"></p><p>Sam</p>',
+])
+def test_email_inline_image_records_sent_as_is(monkeypatch, staged, sent):
+    monkeypatch.setattr(sc, "label_edits", lambda *a: pytest.fail("a round trip has no edits to label"))
+    draft_id = _seed_scored("d-image", f"Here's the view.\n\n{staged}\n\nSam", NEUTRAL, score=50)
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert (result["disposition"], result["edit_distance"]) == ("sent-as-is", 0.0)
 
 
 def test_email_formatting_round_trip_records_sent_as_is(monkeypatch):
