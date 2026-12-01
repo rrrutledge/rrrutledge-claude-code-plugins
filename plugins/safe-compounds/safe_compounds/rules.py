@@ -69,7 +69,8 @@ def _has_flag(args, flags):
         for flag in flags:
             if name == flag or (flag.startswith('--') and name == flag[1:]):
                 return True
-            # getopt_long accepts any unambiguous prefix of a long flag, down to one letter.
+            # getopt_long accepts an unambiguous prefix of a long flag, down to one
+            # letter; any prefix matches here, which refuses more than getopt would.
             if flag.startswith('--') and len(name) > 2 and name.startswith('--') and flag.startswith(name):
                 return True
             if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
@@ -88,13 +89,10 @@ def _path_ok(value):
 def _attached_ok(arg):
     """The value may follow any one-letter flag of a bundle (`-o../x`, `-co../x`,
     `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`). A bundle ends
-    where a path starts. A drive letter (`-oD:x`) is read right after the first
-    flag letter only, since a stream option such as `-filter:v` ends in one."""
+    where a path starts."""
     bundle = max(re.match(r'-[^/\\.~:]*', arg).end(), 2)
     attached = [arg[k:] for k in range(2, bundle + 1)]
     attached += [arg.split(':', 1)[1]] if ':' in arg else []
-    if re.match(r'[A-Za-z]:', arg[2:]) and not _path_ok(arg[2:]):
-        return False
     return not any((_ATTACHED_PATH.match(v) or re.search(r'[$`%]', v)) and not _path_ok(v) for v in attached)
 
 

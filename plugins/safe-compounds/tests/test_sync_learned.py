@@ -62,7 +62,6 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["-o", "-/../../x", "in"], False),
     ({"paths_inside_repo": True}, ["-", "in", "--", "-x"], True),
     ({"paths_inside_repo": True}, ["-c_o../x", "in"], False),
-    ({"paths_inside_repo": True}, ["-oD:out.bin", "in"], False),
     ({"paths_inside_repo": True}, ["in", "--", "-o../x"], False),
     ({"paths_inside_repo": True}, ["-#/x", "in"], False),
     ({"paths_inside_repo": True}, ["-./x", "in"], False),

@@ -957,8 +957,9 @@ UNKNOWN_CMD_PATTERN = re.compile(r'^[a-zA-Z][\w.-]*$')
 
 
 def is_unknown_command_safe(command_name, full_segment):
-    """Ask the AI whether this one command from a program no rule covers is safe;
-    judge_command says why the verdict covers only this call."""
+    """Ask the AI whether this one command is safe: one from a program no rule
+    covers, or a form its tool_rules.json rule doesn't pass. judge_command says
+    why the verdict covers only this call."""
     if not UNKNOWN_CMD_PATTERN.match(command_name):
         return False
     log_debug(f"Unknown command '{command_name}', asking AI")
