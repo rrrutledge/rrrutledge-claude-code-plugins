@@ -157,6 +157,24 @@ def test_slack_list_drafts_not_gated(tmp_path):
     assert decision(r.stdout) != "DENY"
 
 
+@pytest.mark.parametrize("flag", ["--body-file dm.md", "--body-file=dm.md"])
+def test_teams_send_needs_a_receipt(tmp_path, flag):
+    receipts = str(tmp_path / "receipts")
+    body = write_body(tmp_path, "dm.md", "Theo - can you take a look at the pattern?")
+    command = f"node teams-chat.js send 19:abc@thread.v2 {flag}"
+    r = run([], stdin=bash_payload(command), cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+    run(["mint", str(body)], receipt_dir=receipts)
+    r = run([], stdin=bash_payload(command), cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+
+
+def test_teams_read_not_gated(tmp_path):
+    r = run([], stdin=bash_payload("node teams-chat.js messages 19:abc@thread.v2 --top 20"),
+            cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
+    assert decision(r.stdout) == "DEFER"
+
+
 # --- things that must NOT be gated ---
 
 def test_send_draft_not_gated(tmp_path):
@@ -964,6 +982,16 @@ def test_slack_send_is_a_direct_send_stage(tmp_path):
     assert (s["channel"], s["recipient"], s["thread_ref"], s["stage_kind"]) == ("slack", "C123", "171.5", "send")
     assert wait_for(lambda: sc_events(tmp_path, "scored"))
     assert sc_events(tmp_path, "scored")[0]["stage_kind"] == "send"
+
+
+def test_teams_send_is_a_direct_send_stage(tmp_path):
+    minted_body(tmp_path, "msg.md", "Shipped - the fix is live now.")
+    r = run([], stdin=stage_payload("node teams-chat.js send 19:abc@thread.v2 --body-file msg.md"),
+            cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
+    assert decision(r.stdout) == "DEFER"
+    s = sc_events(tmp_path, "staged")[0]
+    assert (s["channel"], s["recipient"], s["stage_kind"]) == ("teams", "19:abc@thread.v2", "send")
+    assert wait_for(lambda: sc_events(tmp_path, "scored"))
 
 
 def test_outlook_work_reply_reads_recipient_and_scores_the_body(tmp_path):
