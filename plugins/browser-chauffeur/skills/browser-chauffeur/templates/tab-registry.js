@@ -285,10 +285,10 @@ function trackPopups(context, page) {
   if (popupTracked.has(page)) return;
   popupTracked.add(page);
   page.on('popup', async (popup) => {
+    pacePage(popup);
     try {
       const id = await registerTab(context, popup);  // create ownership under this session
       if (id) tabIds.set(popup, id);
-      pacePage(popup);
       trackPopups(context, popup);
     } catch {
       // best-effort

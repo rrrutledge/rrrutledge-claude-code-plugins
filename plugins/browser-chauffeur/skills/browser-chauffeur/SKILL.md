@@ -415,7 +415,7 @@ Keep the page count on those sites low:
 - **Get data from outside the browser first.**
   Read what an email, an export, or an API already holds, and load the site only for the steps that need it.
 - **Pace a click that loads a page.**
-  Before a click that loads a new page on a paced site, await `waitForSiteSlot(url)` (`HELPERS.md`).
+  Call `waitForSiteSlot(url)` per `HELPERS.md`.
 - **Budget the wait in the run's timeout.**
   A load on a paced site waits its turn behind every session's loads (`templates/site-pacing.js` holds each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
 - **Close your tab once the check is cleared.**
