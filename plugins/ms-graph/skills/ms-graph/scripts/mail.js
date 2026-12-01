@@ -630,13 +630,13 @@ async function thread(client) {
 async function sentSince(client) {
   // Every message in Sent Items sent on or after a day, oldest first, with its body as plain text and its
   // quoted original still attached. Read-only; the send-confidence outcome sweep matches staged drafts
-  // against it.
+  // against it. An HTML body is converted by toText, as --show prints it, so an inline image reads
+  // `[image: <alt>]`; Graph's own text conversion leaves a bare `[<alt>]` that reads as typed words.
   const day = String(args['sent-since']);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('--sent-since takes a YYYY-MM-DD day');
   const addrs = (list) => (list || []).map(r => (r.emailAddress?.address || '').toLowerCase()).filter(Boolean);
   const out = [];
   let page = await client.api('/me/mailFolders/sentitems/messages')
-    .header('Prefer', 'outlook.body-content-type="text"')
     .filter(`sentDateTime ge ${day}T00:00:00Z`)
     .orderby('sentDateTime asc')
     .select('id,conversationId,toRecipients,ccRecipients,sentDateTime,body')
@@ -646,11 +646,12 @@ async function sentSince(client) {
     for (const m of page.value || []) {
       out.push({
         id: m.id, conversationId: m.conversationId, to: addrs(m.toRecipients), cc: addrs(m.ccRecipients),
-        sent: m.sentDateTime, text: m.body?.content || '',
+        sent: m.sentDateTime,
+        text: m.body?.contentType === 'html' ? toText(m.body.content) : m.body?.content || '',
       });
     }
     if (!page['@odata.nextLink']) break;
-    page = await client.api(page['@odata.nextLink']).header('Prefer', 'outlook.body-content-type="text"').get();
+    page = await client.api(page['@odata.nextLink']).get();
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} message(s) sent since ${day}, oldest first:`);
@@ -813,7 +814,7 @@ async function deleteRule(client) {
   console.log(`Deleted rule ${rule ? `"${rule.displayName}"` : id}.`);
 }
 
-module.exports = { createDraft };
+module.exports = { createDraft, sentSince };
 
 // --- CLI (only when run directly, so `require` of this file is side-effect-free) ---
 if (require.main === module) {
