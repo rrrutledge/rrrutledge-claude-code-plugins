@@ -1,163 +1,130 @@
-# safe-compounds: explain every prompt without being asked
+# safe-compounds: fewer prompts, and a PR for every prompt that's left
 
 ## Recommendation
 
-Record every permission dialog the moment it appears, with a `PermissionRequest` hook that writes the exact tool call to a local queue and decides nothing.
-A script then does all the mechanical work on that queue: it reads the session transcript to learn whether you approved or denied each call, re-runs the call through the current hook to drop what a merged fix already covers, traces which check refused it, groups calls by command shape, and skips shapes already diagnosed.
-Only what is left reaches a Claude session, one Sonnet session per batch, capped at one running at a time and four a day.
-That session does the two steps that need judgment, safety against the README's Philosophy and the rule that would allow it, and puts every proposed rule in one rolling draft PR.
-Its verdict on each shape goes into a local ledger, so a shape is diagnosed once, not every time it prompts.
+Three changes, one goal: you stop approving safe calls by hand, and you stop running `/safe-compounds:explain-approval` yourself.
 
-You stop screenshotting and running `/safe-compounds:explain-approval`; you review a PR of finished diagnoses instead.
+1. **The hook's AI judge decides by the same standard `explain-approval` uses**, the README's Philosophy.
+   This is the "safe-compounds: improve the AI fallback" plan, `plan/safe-compounds-ai-judge`, and that session owns it.
+2. **When the hook still hands a call to you, it starts the diagnosis itself**, at that moment, from the code already running.
+   A Sonnet session opens a draft PR with the rule that would have allowed it, or records why it stays a prompt.
+3. **Every call the AI judge decided goes into the end-of-day digest**, with one rules PR answering "could code have caught this without the AI?"
 
-## Q1. The signal: which call prompted, and what you answered
+## Why the hook says unsafe when `explain-approval` says safe
 
-**The call: `PermissionRequest`.**
-Claude Code runs this hook event exactly when it is about to show a permission dialog, after `PreToolUse` gave no decision and no settings rule matched.
-Its input carries `session_id`, `transcript_path`, `tool_name`, and `tool_input`, which is the exact call you are being asked about.
-It fires before you act, and it fires only for calls that actually reach a dialog, so it records prompts you had to answer and nothing else.
-A hook that prints nothing leaves the dialog unchanged.
+The two use different standards.
 
-Two other places looked plausible and are worse:
+- **`explain-approval`** judges against the README's Philosophy: a call is fine when it is read-only, or when its effect is surely reversible, and opening a PR or a draft merge request is named as reversible.
+- **The hook's judge** (`judge_command` in `commands.py`) calls a command dangerous when it "publishes, deploys, or sends data to a remote service", when the program is unfamiliar, and when it is unsure.
+  By that standard, every write to a remote API is dangerous, including the reversible ones.
 
-- **`~/.claude/hook-debug.log`** carries no session or call id, logs no defer line for most non-Bash tools, and the test suite writes its fake commands into the same file (the 10:15 and 10:19 AM Central entries on Dec 1 are pytest runs).
-  It can't tell a real prompt from a test, or join a prompt to its answer.
-- **The `permission_prompt` Notification** fires only after a dialog has waited about six seconds and carries no tool name or input.
+The AI-judge plan measured the gap on a month of your real commands: today's judge refuses 74 of 459 commands the Philosophy calls safe.
+With the Philosophy written into its prompt, on Haiku at medium effort, it refuses 4, and still approves none of 96 dangerous ones.
+The `glab api -X POST .../merge_requests` prompt at 10:17 AM Central on Dec 1 is one of the 74.
 
-**The answer: the transcript.**
-No hook fires when you click No: `PermissionDenied` covers only the auto-mode classifier, and `PostToolUse` fires only for calls that ran.
-The session transcript records both outcomes on the call's `tool_result`:
+That change is the biggest cut in prompts, so it ships first; parts 2 and 3 below handle what it leaves.
 
-- **Approved**: an ordinary tool result.
-- **Denied**: an error result reading "The user doesn't want to proceed with this tool use", followed by anything you typed as the reason (confirmed in this repo's transcripts from Nov 30).
-- **No result yet**: the dialog is still open, or the session ended with it open.
+## Part 2: a diagnosis started at the defer
 
-So capture happens at the dialog and the outcome is read later, from the transcript, by the triage script.
-Matching works by tool name plus the exact input, because `PermissionRequest` carries no `tool_use_id`; the transcript's `tool_use` block gives the id that ties the call to its result.
+### The trigger is the hook itself
 
-## Q2. Where the trigger lives and how it launches
+The hook already runs on every call and already knows the moment it gives up: every path that ends in `defer()`.
+At that point it has the whole call, the session id, and why it deferred, so no second hook is needed.
 
-### Capture
+On a defer, the hook:
 
-A `PermissionRequest` entry in safe-compounds' `hooks.json`, with no matcher so every tool is covered, runs a small capture script.
-It appends one line to `~/.claude/safe-compounds-prompts.jsonl` (time, session id, transcript path, cwd, tool name, input cut to 2,000 characters), prints nothing, and exits 0 inside a catch-all.
-A failure anywhere in it leaves the dialog exactly as it would have been: the call is never allowed or blocked by this path.
-It imports nothing from the hook library, so it adds only Python's start-up time to a dialog you were going to wait on anyway.
+1. Appends the call to a local queue (`~/.claude/safe-compounds-prompts.jsonl`) with the reason it deferred: which segment, which check refused it, and the AI verdict and reason when the judge ran.
+2. Starts the launcher as a detached process and exits at once, so the prompt appears as fast as it does now.
 
-It then starts the triage script detached when no triage has started in the last 30 minutes (a stamp file), and returns.
+The defer stays a defer whatever happens: the new code is wrapped so any failure is logged and the call still goes to you, never allowed or blocked by this path.
+Under the test suite the launch is switched off (pytest sets an environment variable), since the tests run the hook thousands of times.
 
-### Triage (script, no tokens)
+Two things the hook can't know at that moment, both accepted:
 
-`tools/explain_queue.py` waits 10 minutes before reading the queue, so a burst of prompts lands in one batch.
-Then, for each queued call:
+- **Whether you approve or deny.** The session starts while the dialog is still open.
+  A PR for a call you denied is a draft you close.
+- **Whether a `settings.json` allow rule approves it after the hook defers.** Those calls never prompt you but still get a diagnosis.
+  The launcher skips a call matching one of your allow rules, which it reads from settings.
 
-1. **Resolve the outcome** from the transcript: approved, denied (with your typed reason), or no result.
-   A call with no result stays queued; after 24 hours it is marked unanswered.
-2. **Replay it** through the installed hook in-process with the AI calls off.
-   A call the current code now allows is dropped, so a merged fix (the `glab api` and `gh api` branches, the AI-judge prompt) quiets this pipeline on its own.
-3. **Trace the refusal**: which segment failed and which check refused it, in the vocabulary `explain-approval`'s step 2 uses (unknown program, subcommand not in its set, a conditional flag, a path outside the allowed folders, an AI verdict and its reason, or `rewrite_for_judging` unsure).
-   This needs the hook to report its refusal reason through a return value or a log sink the replay can read, instead of only the debug log.
-4. **Key by shape**: tool name, program, and first subcommand for Bash (`glab api -X POST`); tool name for MCP and other tools; tool and folder class for Write and Edit.
-5. **Filter**: drop shapes the ledger already holds, and flag a shape whose program names an open safe-compounds PR (`gh pr list`), so the session links it instead of proposing a second fix.
-   Denied shapes go straight to the ledger without a session (Q4).
-   Calls for tools outside the hook's matcher (`WebFetch`, `Skill`, `Read` outside `.claude/`) are counted, not diagnosed, so you can see if one tool dominates.
-6. **Batch and launch**: write up to 8 shapes, most-prompted first, to a brief in the repo's `.tmp/`, with each shape's example calls, counts, outcomes, and trace.
-   Launch with session-mgr's `spawn-session.py --prompt-file <brief> --model sonnet --title "safe-compounds: explain <n> prompts"` when no diagnosis session is running (its `.session` receipt) and fewer than four ran today.
-   Anything over the cap stays queued for the next run.
+### The launcher (script, no tokens)
 
-**Opt-in and dependency.**
-The repo is public and other people install safe-compounds without session-mgr.
-The launch runs only with `"auto_explain": true` in `safe-compounds-config.json`; without it, or when `spawn-session.py` can't be found, triage writes the brief and stops.
+For each queued call it:
 
-## Q3. What the launched session does, and where it reports
+1. **Keys the call by shape**: tool name, program, and first subcommand for Bash (`glab api -X POST`); tool name for MCP and other tools; tool and folder class for Write and Edit.
+2. **Skips the shape** when it is already in flight, already diagnosed (the ledger below), or named in an open safe-compounds PR, so a burst of the same command starts one session.
+3. **Launches** through session-mgr's `spawn-session.py --model sonnet --prompt-file <brief>`, the brief holding the call, its defer reason, and any example calls of the same shape.
+   It launches at once while fewer than 2 diagnosis sessions run and fewer than 12 ran today; a shape over a cap waits for the next defer or the daily run.
 
-The brief points the session at `explain-approval`'s judgment steps, which move into a shared file both paths read: the slash command for a one-off, the batch session for the queue.
-Steps 1 and 2 of today's command (identify the tool, trace the decision path) become the triage script's trace, which the manual command also runs, so a manual explain spends fewer tokens too.
+The launch runs only with `"auto_explain": true` in `safe-compounds-config.json`, because the repo is public and other people install safe-compounds without session-mgr.
 
-For each shape, the session:
+### The session (judgment)
 
-1. **Judges safety** against the two-part test in the README's Philosophy, independent of the hook's own verdict.
-2. **Decides** one of: a rule from the "Adding a safe command" table, a timing artifact with nothing to fix, or stays a prompt (and why it resists proof).
-3. **For a rule**: adds it with a corpus case in `tests/corpus_def.py`, runs the tests, and commits it to the rolling `safe-compounds-explained` branch, one commit per shape, so you can drop one by reverting it.
-   The PR body lists each rule with its reason; like `sync_learned`, it carries generic example commands, never a raw command from the queue, since the queue holds private paths.
-4. **Records every verdict** in the ledger (`~/.claude/safe-compounds-explained.jsonl`): shape, verdict, one-line reason, PR link.
-   The ledger is what keeps a "stays a prompt" shape from being re-diagnosed tomorrow.
+It runs `explain-approval`'s judgment, with the tracing already done by the hook:
 
-Its closing report names the PR and lists the stays-a-prompt verdicts, which you read from the session list on your phone or computer.
-When a batch produces no rule, no PR changes, and the report alone carries the verdicts.
+1. **Judges** the call against the Philosophy, apart from what the hook decided.
+2. **Safe and provable**: writes the rule from the README's "Adding a safe command" table with a corpus case, runs the tests, and opens a draft PR through `git-workflow`, one PR per shape, the way you do now by hand.
+   The PR shows generic example commands, since the queue holds private paths.
+3. **Not safe, or a timing artifact**: no PR; it says why.
+4. **Records the verdict** in the ledger (`~/.claude/safe-compounds-explained.jsonl`): shape, verdict, reason, PR link.
+   The ledger keeps a shape from being diagnosed twice and feeds the digest.
 
-**Why one rolling PR, not a PR per shape.**
-At four batches a day, a PR per shape would be many small PRs a day; one draft PR gives you one place to review, the same way `safe-compounds-learned` works.
-The cost is that a rule you want sooner waits for the rest; you can cherry-pick one into its own PR when that matters.
-This is the open decision below.
+## Part 3: the AI judge's calls in the end-of-day digest
 
-## Q4. Approved and denied prompts
+Every call the AI judge decided is one you never saw, and each is a sign a code rule is missing: a rule is free and certain, while a judge call costs a second and can be wrong.
 
-- **Approved**: you judged it worth running, so it gets the full diagnosis and, when it passes Philosophy, a rule.
-- **Denied**: you said no, so no rule is ever proposed from it.
-  Triage records it in the ledger as "denied, keeps prompting" with any reason you typed, and launches nothing.
-  A shape you approved once and denied once goes to the session marked mixed, and the session leaves it a prompt unless the denial reason shows it was about the agent's choice rather than the command (say, the wrong repo).
-- **Unanswered** (the dialog sat open, or the session ended): diagnosed like an approval but labeled, since you never ruled on it.
+The pieces already exist:
 
-## Q5. Cost per prompt
+- The hook writes each AI verdict to `~/.claude/safe-compounds-journal.jsonl`; the AI-judge plan adds the judge's reason to each entry.
+- `tools/sync_learned.py` turns the journal into rule proposals in one rolling PR, `safe-compounds-learned` (open now as #1644).
 
-- **Capture**: no tokens; one Python start per dialog.
-- **Triage**: no tokens; it runs at most every 30 minutes.
-- **Diagnosis**: one Sonnet session per batch of up to 8 shapes.
-  The brief arrives pre-traced, so the session reads the README, the shared judgment steps, and the source files for its shapes, not the whole hook; expect roughly 100K to 200K tokens per batch, most of it cached reads.
-  At the caps that is at most four sessions a day, and fewer once the backlog drains, because each shape is diagnosed once.
+The change is when it runs and where you see it:
 
-What keeps it cheap, in order of effect:
+1. `sync_learned` runs once a day from the drainer's digest launcher (`run-digest.py`), not at every session end.
+2. The digest gets a fixed section, built by code the way "Sent without you" is: calls the judge approved and refused today, grouped by program, each with its reason, and the rules PR link.
+3. The section also lists today's Part 2 ledger entries: PRs opened, and shapes that stay a prompt with why.
 
-1. **Dedupe by shape plus the ledger**: hundreds of prompts a day collapse to a handful of new shapes.
-   The AI-judge plan counted 2,726 prompted commands in November, from far fewer distinct shapes.
-2. **Replay before launch**: whatever the peer fixes land drops out with no session.
-3. **Denied shapes never launch.**
-4. **The trace is code**, so the session spends tokens only on judgment and the diff.
-5. **Sonnet**, per `handoffs.md`: the brief resolves the investigation, leaving bounded work.
+You review one PR of learned rules a day, and read in one place what the judge decided for you.
 
 ## Every step, classified
 
 | Step | Script or session |
 |---|---|
-| Capture the call at the dialog | Script (capture hook) |
-| Read the outcome from the transcript | Script (triage) |
-| Replay through the current hook, drop what now passes | Script |
-| Trace which check refused it | Script |
-| Shape key, dedupe, ledger filter, open-PR flag | Script |
-| Denied shape into the ledger | Script |
-| Batch, rate-limit, write brief, launch | Script |
-| Judge safety against Philosophy | Session |
-| Choose the mechanism, or say why it stays a prompt | Session |
+| Write the call and its defer reason to the queue | Script (hook) |
+| Start the launcher | Script (hook) |
+| Shape key, in-flight and ledger and open-PR skip, settings allow-rule skip | Script (launcher) |
+| Caps and launch | Script (launcher) |
+| Judge against the Philosophy | Session |
+| Choose the rule, or say why it stays a prompt | Session |
 | Write the rule and its corpus case | Session |
-| Run the tests | Session runs the command; pass or fail decides the next step |
-| Commit to the rolling branch, open or update the draft PR | Script the session calls (the branch and PR mechanics mirror `sync_learned`'s) |
-| Record the verdict in the ledger | Script the session calls with shape, verdict, reason, link |
-| Closing report | Session |
+| Run the tests and act on the result | Session |
+| Open the draft PR | Session, through `git-workflow` |
+| Record the verdict in the ledger | Script the session calls |
+| Propose rules from the day's journal | Script (`sync_learned`, one AI call per batch) |
+| Build the digest section | Script (digest launcher) |
 
-## Where this touches the other safe-compounds work
+## Where this meets the other safe-compounds work
 
-- **"safe-compounds: improve the AI fallback"** (`plan/safe-compounds-ai-judge`): its step 3 records the judge's reason in the journal and the log.
-  The trace in triage step 3 wants that same reason, so the two should share one way of surfacing it; whichever lands second reuses the first.
-  When its new prompt ships, many current prompts stop, and replay drops them here with no session.
-- **"Safe"** (`safe-compounds-gh-api-method`, `safe-compounds-glab-api`): the 10:17 AM Central `glab api -X POST .../merge_requests` prompt on Dec 1 is the kind of shape this pipeline would carry; with those branches open, triage flags `glab` as covered by an open PR, and once they merge, replay drops it.
-- **`sync_learned` and `safe-compounds-learned`**: a different source (AI-judged SAFE commands, never a dialog you answered) but the same target files (`trust.py`, `commands.py`, `tool_rules.json`).
-  Two rolling branches can conflict there; each restarts from main after the other merges, as `prepare_branch` already does.
-  Denied shapes could later also stop `sync_learned` proposing their program, which this plan leaves out.
-- **"safe-compounds: redirect hides the real command"** (`worktree-redirect-hides-command`): changes what the hook judges for a redirection, so it changes traces, not this design.
+- **"safe-compounds: improve the AI fallback"** owns part 1.
+  It is a plan with no build branch yet; I've sent it this plan and asked whether it's approved and who builds it.
+  The only shared piece is the judge's reason: it adds a `reason` field to each journal entry, and parts 2 and 3 read it there.
+- **"Safe"** (`glab api` and `gh api` branches): with those PRs open, the launcher skips `glab api` and `gh api` shapes, and once they merge those calls stop deferring.
+- **`safe-compounds-learned` (#1644)**: part 3 changes only when it runs, and the PRs from part 2 edit the same files (`trust.py`, `commands.py`, `tool_rules.json`), so one may need a rebase after another merges.
+- **"safe-compounds: redirect hides the real command"**: changes what the hook judges for a redirection; no overlap.
+
+## Cost
+
+- **Hook**: a file append and a detached process start, on defers only.
+- **Launcher and digest section**: no tokens.
+- **Diagnosis**: one Sonnet session per new shape, roughly 100K to 200K tokens each, mostly cached reads, at most 12 a day.
+  The shape skip and the ledger mean the count falls as rules land; part 1 cuts the stream before any of this runs.
+- **`sync_learned`**: one AI call a day instead of one per session end.
 
 ## Build order
 
-Three PRs, each usable alone:
-
-1. **Capture and a daily count.**
-   The `PermissionRequest` hook, outcome resolution, and a `--report` mode printing prompts by shape and outcome.
-   No launches; a few days of this shows the real volume before any tokens are spent.
-2. **Trace and the shared judgment steps.**
-   The hook's refusal reason made readable, the replay and trace, and `explain-approval` reading the trace instead of re-deriving it.
-3. **Batch, ledger, launch.**
-   The caps, the opt-in config key, the rolling branch, and the session's prompt file.
+1. Part 1, by the AI-judge session.
+2. Part 2: the defer record and launch in the hook, the launcher, the ledger, and the session's prompt file.
+3. Part 3: `sync_learned` moved into the digest run, and the digest section.
 
 ## Open decision
 
-One rolling draft PR for all proposed rules (recommended), or one draft PR per batch?
+Caps of 2 running and 12 a day: right, or do you want them looser so every new shape gets its PR the same hour?
