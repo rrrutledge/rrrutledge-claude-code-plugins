@@ -384,7 +384,7 @@ GIT_SPEC = {
 # Flags npm reads before the subcommand that take the next word as their value,
 # so `npm --prefix <dir> install` judges `install`.
 NPM_GLOBAL_OPTS_WITH_ARG = {'--prefix', '-C', '--workspace', '-w', '--userconfig', '--cache', '--registry'}
-NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update'}
+NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update', 'view'}
 YARN_TRUSTED_SUBCOMMANDS = {
     'add', 'audit', 'backstage-cli', 'bin', 'build:all', 'build:backend',
     'build:frontend', 'check', 'dedupe', 'dev', 'dlx', 'exec', 'explain',
@@ -393,7 +393,7 @@ YARN_TRUSTED_SUBCOMMANDS = {
     'remove', 'run', 'start', 'start-backend', 'test', 'test:all', 'tsc',
     'unlink', 'upgrade', 'why', 'workspace', 'workspaces',
 }
-PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall'}
+PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall', 'download', 'index'}
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
 SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
@@ -434,7 +434,8 @@ GH_REVERSIBLE_API_PATTERNS = [
 ]
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
-    'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'pr:checkout', 'pr:update-branch', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'release:download', 'repo:set-default', 'run:watch',
 }
 
 
