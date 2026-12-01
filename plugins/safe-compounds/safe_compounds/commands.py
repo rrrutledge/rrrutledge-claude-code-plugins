@@ -17,7 +17,7 @@ from .paths import (
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path,
 )
-from .shell import get_subcommands, shell_tokenize
+from .shell import bash_words, get_subcommands, shell_tokenize, split_options
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -441,12 +441,12 @@ GH_AI_TRUSTED_PAIRS_BASE = {
 # Every `gh api` flag: the ones that take a value, by short and long name, then
 # the switches.
 _GH_API_SHORT_VALUE_FLAGS = {
-    'X': '--method', 'f': '--raw-field', 'F': '--field', 'H': '--header',
-    'q': '--jq', 't': '--template', 'p': '--preview',
+    '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header',
+    '-q': '--jq', '-t': '--template', '-p': '--preview',
 }
-_GH_API_LONG_VALUE_FLAGS = set(_GH_API_SHORT_VALUE_FLAGS.values()) | {'--input', '--hostname', '--cache'}
-_GH_API_SHORT_SWITCHES = {'i', 'h'}
-_GH_API_LONG_SWITCHES = {'--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
+_GH_API_VALUE_FLAGS = (set(_GH_API_SHORT_VALUE_FLAGS) | set(_GH_API_SHORT_VALUE_FLAGS.values())
+                       | {'--input', '--hostname', '--cache'})
+_GH_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
 _GH_API_FIELD_FLAGS = {'--raw-field', '--field'}
 _GRAPHQL_WRITE = re.compile(r'\b(mutation|subscription)\b')
 
@@ -455,50 +455,33 @@ def parse_gh_api(args):
     """Read the words after `gh api` the way gh does, so `-XDELETE`,
     `--method=DELETE` and `-iXDELETE` all name the method, and a request with a
     field or --input and no method is a POST. Returns (method, endpoint, flags),
-    where `flags` lists (long name, value) pairs, or None for a flag or a missing
-    value this can't read."""
-    flags, positionals = [], []
-    words = iter(args)
-    for word in words:
-        if word == '--':
-            positionals.extend(words)
-        elif word.startswith('--'):
-            name, equals, value = word.partition('=')
-            if name in _GH_API_LONG_SWITCHES:
-                continue
-            if name not in _GH_API_LONG_VALUE_FLAGS:
-                return None
-            if not equals:
-                value = next(words, None)
-            if value is None:
-                return None
-            flags.append((name, value))
-        elif word.startswith('-') and len(word) > 1:
-            for index, letter in enumerate(word[1:], 1):
-                if letter in _GH_API_SHORT_SWITCHES:
-                    continue
-                name = _GH_API_SHORT_VALUE_FLAGS.get(letter)
-                if name is None:
-                    return None
-                value = word[index + 1:]
-                value = value.removeprefix('=') if value else next(words, None)
-                if value is None:
-                    return None
-                flags.append((name, value))
-                break
-        else:
-            positionals.append(word)
-    method = next((value.upper() for name, value in reversed(flags) if name == '--method'), None)
-    if method is None:
-        sends_body = any(name in _GH_API_FIELD_FLAGS or name == '--input' for name, _ in flags)
-        method = 'POST' if sends_body else 'GET'
-    return method, positionals[0] if positionals else '', flags
+    where `flags` lists (long name, value) pairs, or None for an unknown flag."""
+    options, positionals = split_options(args, _GH_API_VALUE_FLAGS)
+    if any(name not in _GH_API_VALUE_FLAGS | _GH_API_SWITCHES for name, _ in options):
+        return None
+    flags = [(_GH_API_SHORT_VALUE_FLAGS.get(name, name), value) for name, value in options]
+    given = dict(flags)
+    default = 'POST' if given.keys() & (_GH_API_FIELD_FLAGS | {'--input'}) else 'GET'
+    return given.get('--method', default).upper(), positionals[0] if positionals else '', flags
 
 
-def _gh_graphql_reads_only(flags):
+def _gh_api_path(endpoint):
+    """The endpoint's path alone, so a query string can't pose as part of it and
+    a full github.com URL reads like the short form."""
+    path = endpoint.split('?')[0].split('#')[0]
+    return path.removeprefix('https://api.github.com').strip('/')
+
+
+def _gh_graphql_reads_only(segment):
     """True when every query document is written out in the command and none
-    names a mutation or subscription. A document from a file or --input is
-    unread here, so it prompts."""
+    names a mutation or subscription. The words are read as bash would pass them,
+    so an unset variable or `$'...'` quoting prompts, as does a document from a
+    file or --input."""
+    words = bash_words(segment)
+    parsed = words and parse_gh_api(words[words.index('api') + 1:])
+    if not parsed:
+        return False
+    flags = parsed[2]
     queries = [value.partition('=')[2] for name, value in flags
                if name in _GH_API_FIELD_FLAGS and value.startswith('query=')]
     if not queries or any(name == '--input' for name, _ in flags):
@@ -506,22 +489,23 @@ def _gh_graphql_reads_only(flags):
     return not any(query.startswith('@') or _GRAPHQL_WRITE.search(query) for query in queries)
 
 
-def _gh_api_safe(args):
+def _gh_api_safe(segment, args):
     """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
     reads and writes alike as a POST, so its query document decides."""
     parsed = parse_gh_api(args)
     if parsed is None:
         return False
-    method, endpoint, flags = parsed
-    if endpoint.strip('/') == 'graphql':
-        return _gh_graphql_reads_only(flags)
+    method, endpoint, _ = parsed
+    path = _gh_api_path(endpoint)
+    if path == 'graphql':
+        return _gh_graphql_reads_only(segment)
     if method in ('GET', 'HEAD'):
         return True
     if method not in GH_WRITE_METHODS:
         return False
-    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.search(endpoint):
+    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
         return True
-    return any(p.search(endpoint) for p in GH_REVERSIBLE_API_PATTERNS)
+    return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -565,7 +549,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens[group_idx + 1:])
+        return _gh_api_safe(seg, tokens[group_idx + 1:])
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
