@@ -1,6 +1,6 @@
-"""Live Windows process-ancestry lookup, used to prove a `taskkill /PID` target
-is really "the terminal tab hosting this session" rather than trusting an
-argument value.
+"""Live Windows process-ancestry lookup, used to prove a `taskkill /PID` or
+`kill` target is really this session's own process (or, for taskkill, the
+terminal tab hosting it) rather than trusting an argument value.
 
 Pure ctypes against kernel32's toolhelp snapshot API - no third-party
 dependency (psutil may or may not be installed on a given machine; stdlib
@@ -10,6 +10,8 @@ manual prompt instead of guessing.
 """
 import ctypes
 import os
+import shutil
+import subprocess
 from ctypes import wintypes
 
 TH32CS_SNAPPROCESS = 0x00000002
@@ -172,6 +174,23 @@ def is_absent(pid, snapshot=None):
         return bool(snap) and pid not in snap
     except Exception:
         return False
+
+
+def windows_pid_for_bash_pid(pid):
+    """Return the Windows PID behind a Git Bash process number, as Git Bash's
+    own `ps` reports it (its WINPID column), or None when ps is missing,
+    fails, or doesn't list `pid`. Bash's `kill` takes Git Bash's numbers,
+    which differ from the Windows PIDs the ancestry walk reads."""
+    ps = shutil.which('ps') or r'C:\Program Files\Git\usr\bin\ps.exe'
+    try:
+        out = subprocess.run([ps, '-p', str(pid)], capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return None
+    for line in out.splitlines()[1:]:
+        cols = line.split()
+        if len(cols) >= 4 and cols[0] == str(pid) and cols[3].isdigit():
+            return int(cols[3])
+    return None
 
 
 def is_own_descendant(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
