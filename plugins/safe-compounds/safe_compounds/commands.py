@@ -596,7 +596,7 @@ def _glab_field_ok(flag, field):
     path = value[1:]
     # `.tmp` has to be written in the path: a working directory under a `.tmp`
     # folder would otherwise pass every file in it.
-    scratch = '.tmp' in path.replace('\\', '/').split('/') and is_within_any_tmp_dir(path)
+    scratch = '.tmp' in os.path.normpath(path).split(os.sep)
     text = read_script_file(path) if scratch else None
     if text is None:
         return False
@@ -617,7 +617,8 @@ def is_glab_command_safe(seg):
             return False
         return judge_command('glab', seg)
     words = bash_words(seg)
-    if not words or any('$' in word and not word.startswith('query=') for word in words):
+    if not words or any('$' in word and not (word.startswith('query=') and _GRAPHQL_READ_START.match(word[6:]))
+                        for word in words):
         return False
     parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
     if parsed is None or '://' in parsed[1]:
