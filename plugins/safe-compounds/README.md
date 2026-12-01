@@ -168,7 +168,7 @@ You decide every rule by reviewing that PR: edit the branch to drop one, and mer
 The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
-A rule takes the widest scope that keeps every form it approves read-only or surely reversible, and goes where [Adding a safe command](#adding-a-safe-command) puts that form.
+A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
 
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
@@ -200,12 +200,14 @@ For a change to the source, add a corpus case in `tests/corpus_def.py` for the n
 A program safe in only some forms gets a `tool_rules.json` rule when one approves no form beyond its safe ones; a rule that approves fewer forms than are safe is fine.
 Two differences between the homes settle most cases:
 
-- **Where a refusal goes.** A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
-  A program stays in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
-  A write counts because one file can change settings (`tee -a ~/.bashrc`).
+- **Where a refusal goes.**
+  A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
+  A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
+  A write counts because writing to a shell startup or config file changes settings.
   For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
-- **What the keys can read.** The keys read a subcommand in first place, a flag by name, and every path argument.
-  A program stays in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
+- **What the keys can read.**
+  The keys read a subcommand in first place, a flag by name, and every path argument.
+  A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
 
 ## Architecture
 
@@ -231,7 +233,7 @@ safe_compounds/
                          and the kill rule's own-descendant proof,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
-  program_forms.py       rules for programs safe in only some forms
+  program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -252,7 +254,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above), and the programs safe in only some forms
+`taskkill` (see `procs.py` above), and the programs whose rule lives in code
 (see `program_forms.py` above)) stay
 as small purpose-built checkers.
 

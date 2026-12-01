@@ -21,13 +21,11 @@ it carries passes:
   the working directory or a `.tmp` folder, and none is a URL or holds a
   variable.
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
-  so the text after each letter of a bundle is checked too, `=` or not.
+  so the text after each character of a bundle is checked too, `=` or not.
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
   as paths.
   A plain word counts as a file name in the working directory, which is harmless.
 
-A rule judges the words bash hands the program, so an unquoted glob, brace, or
-variable bash can't read ahead of time never passes.
 A command a rule doesn't pass goes to the AI, which judges that one call
 (commands.is_unknown_command_safe).
 Rules reach this file through a reviewed PR, which tools/sync_learned.py
@@ -38,12 +36,12 @@ import os
 import re
 
 from .paths import is_path_within_cwd, is_within_any_tmp_dir
-from .shell import bash_words, split_leading_assignments
+from .shell import shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
-# slash, or a leading dot or tilde. A plain word (`-b:a`, `-ofile`) is a name in
-# the working directory at worst.
-_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]')
+# slash, a leading dot or tilde, or a leading drive letter (`D:x`). A plain word
+# (`-b:a`, `-ofile`) is a name in the working directory at worst.
+_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]|[A-Za-z]:')
 
 RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
 
@@ -105,7 +103,9 @@ def _paths_inside(args):
         if not arg.startswith('--'):
             # The value may follow any one-letter flag of a bundle (`-o../x`,
             # `-co../x`, `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`).
-            attached = [arg[k:] for k in range(2, len(arg)) if arg[1:k].isalnum()]
+            # A bundle ends where a path starts.
+            bundle = re.match(r'-[^/\\.~:]*', arg).end()
+            attached = [arg[k:] for k in range(2, bundle + 1)]
             attached += [arg.split(':', 1)[1]] if ':' in arg else []
             if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
                 return False
@@ -138,5 +138,4 @@ def rule_allows(word, seg):
     names, rest = split_leading_assignments(seg)
     if rule is None or names:
         return False
-    words = bash_words(rest)
-    return words is not None and passes(rule, words[1:])
+    return passes(rule, shell_tokenize(rest)[1:])

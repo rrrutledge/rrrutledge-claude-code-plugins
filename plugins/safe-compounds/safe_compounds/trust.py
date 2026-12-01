@@ -5,7 +5,7 @@ config, and the settings.json allow list. Tests pin the set exactly via
 SAFE_COMPOUNDS_TRUSTED_JSON.
 
 A name here approves the command whatever its arguments, unless a checker in
-approve.py runs first, so a program belongs in TRUSTED_COMMANDS only when every
+approve.py or the program's rule runs first, so a program belongs in TRUSTED_COMMANDS only when every
 form of it is read-only or surely reversible; a program safe in only some forms
 gets a rule instead, where the README's "Rule or code" section puts it. The AI never adds names: its
 verdict on an unknown program covers one command (commands.is_unknown_command_safe).
