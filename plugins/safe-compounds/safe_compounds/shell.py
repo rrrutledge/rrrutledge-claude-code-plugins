@@ -291,6 +291,28 @@ def has_unquoted_windows_drive_path(segment):
     return False
 
 
+def find_url_with_unquoted_glob(segment):
+    """Return the first word of `segment`, as written, that holds `://` and an
+    unquoted, unescaped `?`, `*`, or `[`, else None."""
+    tok = ShellTokenizer(segment)
+    start, has_glob = 0, False
+    while True:
+        if tok.at_end() or (not tok.in_quotes() and tok.peek() in ' \t\n'):
+            word = segment[start:tok.pos]
+            if has_glob and '://' in word:
+                return word
+            if tok.at_end():
+                return None
+            tok.advance()
+            start, has_glob = tok.pos, False
+            continue
+        if tok.consume_escape():
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes() and tok.peek() in '*?[':
+            has_glob = True
+        tok.advance()
+
+
 def _balanced_group(cmd, start):
     """Given the index just past an opening `(`, return (inner_text, index just
     past the matching `)`), honoring quotes, escapes, and nested parentheses.
