@@ -9,7 +9,7 @@ from .paths import is_admin_only_program, is_tmp_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
-    shell_tokenize, split_leading_assignments, strip_redirections,
+    find_redirections, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 
 # The commands a wrapper may run when it adds arguments the hook never sees
@@ -122,6 +122,10 @@ def is_segment_trusted(seg, trusted):
         return True
 
     if not commands.is_output_redirection_safe(seg):
+        return False
+    # Input the hook never reads (a file, a here-string) is unseen arguments
+    # by another route, so only a command that reads any input as data takes it.
+    if any(r.feeds_input() for r in find_redirections(seg)) and first_word(seg) not in READ_ONLY_FOR_UNSEEN_ARGS:
         return False
 
     # With its write targets judged, every redirection comes out before any

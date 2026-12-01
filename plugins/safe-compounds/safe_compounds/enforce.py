@@ -229,7 +229,7 @@ def detect_output_redirection(command):
     prompts on it."""
     for seg in split_segments(command):
         for redirection in find_redirections(seg) or []:
-            if redirection.writes_file() and redirection.target.strip('"\'') != '/dev/null':
+            if redirection.writes_file() and redirection.word() != '/dev/null':
                 return True
     return False
 
@@ -552,8 +552,9 @@ def detect_global_claude_md_read(command):
         word = first_word(seg.strip())
         if word not in _GLOBAL_CLAUDE_MD_READERS:
             continue
-        # A redirection target counts as an argument here: `cat 0< FILE` reads FILE too.
-        targets = [w for r in find_redirections(seg) or [] for w in shell_tokenize(r.target)]
+        # A file opened as input counts as an argument here: `cat 0< FILE` reads FILE too.
+        targets = [w for r in find_redirections(seg) or [] if r.operator in ('<', '<>')
+                   for w in shell_tokenize(r.target)]
         for t in shell_tokenize(seg.strip())[1:] + targets:
             if t.startswith('-'):
                 continue
@@ -877,7 +878,7 @@ def enforce_bash(command):
                 'run: python .tmp/<name>.py')
 
     if detect_output_redirection(command):
-        return ('BLOCKED: Output redirection (> or >>) detected. Per CLAUDE.md rules, never use output '
+        return ('BLOCKED: Output redirection (a redirection that writes a file) detected. Per CLAUDE.md rules, never use output '
                 'redirection. Use the Write tool to create files instead.')
 
     if detect_input_redirection(command):

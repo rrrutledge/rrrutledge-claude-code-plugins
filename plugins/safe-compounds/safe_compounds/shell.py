@@ -539,6 +539,7 @@ def split_leading_assignments(segment):
 _REDIRECT_OPERATOR = re.compile(r'&>>|&>|<<<|<<-|<<|<>|<&|>&|>>|>\||<|>')
 # Operators that open their target for writing, creating it when missing.
 _WRITING_OPERATORS = frozenset({'>', '>>', '>|', '&>', '&>>', '<>'})
+_INPUT_OPERATORS = frozenset({'<', '<>', '<<<', '<<', '<<-'})
 _WORD_END = frozenset(' \t\n;|&<>()')
 # Groups that stay inside one word, whatever `<`, `>` or blanks they hold,
 # mapped to the character that closes each.
@@ -555,13 +556,25 @@ class Redirection:
     def __init__(self, start, end, operator, target):
         self.start, self.end, self.operator, self.target = start, end, operator, target
 
-    def writes_file(self):
-        """True when it opens a file for writing. `>&` and `<&` copy a stream
-        when given a number or `-`, and bash reads `>&name` as `&>name`."""
-        if self.operator in _WRITING_OPERATORS:
-            return True
+    def word(self):
+        """The target as bash reads it, or None when bash could read it
+        otherwise (bash_words) or split it into several words."""
         words = bash_words(self.target)
-        return self.operator == '>&' and not (words and len(words) == 1 and re.fullmatch(r'\d+-?|-', words[0]))
+        return words[0] if words and len(words) == 1 else None
+
+    def _copies_stream(self):
+        """`>&` and `<&` copy a stream when given a number or `-`."""
+        return bool(re.fullmatch(r'\d+-?|-', self.word() or ''))
+
+    def writes_file(self):
+        """True when it opens a file for writing. Bash reads `>&name` as
+        `&>name`."""
+        return self.operator in _WRITING_OPERATORS or (self.operator == '>&' and not self._copies_stream())
+
+    def feeds_input(self):
+        """True when it hands the program input the hook never reads: a file,
+        a here-string, or a here-document."""
+        return self.operator in _INPUT_OPERATORS or (self.operator == '<&' and not self._copies_stream())
 
 
 def _word_end(segment, i):
@@ -635,7 +648,7 @@ def find_redirections(segment):
             tok.advance()
             continue
         prefix = segment[word_start:start].replace('\\\n', '') if word_start is not None else ''
-        if prefix and re.fullmatch(r'\d+|\{\w+\}', prefix) and not operator.group().startswith('&'):
+        if prefix and re.fullmatch(r'\d+|\{[A-Za-z_]\w*\}', prefix) and not operator.group().startswith('&'):
             start = word_start
         target_start = _TARGET_GAP.match(segment, operator.end()).end()
         target_end = _word_end(segment, target_start)
@@ -680,8 +693,7 @@ def command_token(segment):
     block rules keyed on the program still see it; the trust check prompts on
     it."""
     stripped = strip_redirections(segment)
-    if stripped is not None:
-        segment = stripped
+    segment = segment if stripped is None else stripped
     _, segment = split_leading_assignments(segment)
     if not segment:
         return ASSIGNMENT_ONLY

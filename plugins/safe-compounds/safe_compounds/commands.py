@@ -17,7 +17,7 @@ from .paths import (
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path,
 )
-from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize
+from .shell import find_redirections, get_subcommands, shell_tokenize
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -903,10 +903,9 @@ def is_output_redirection_safe(segment):
     for redirection in found:
         if not redirection.writes_file():
             continue
-        words = bash_words(redirection.target)
-        if not words or len(words) != 1:
+        target = redirection.word()
+        if target is None:
             return False
-        target = words[0]
         if target == '/dev/null':
             continue
         # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.

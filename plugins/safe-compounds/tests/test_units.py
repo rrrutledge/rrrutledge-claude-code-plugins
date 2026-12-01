@@ -240,6 +240,7 @@ class TestFirstWord:
         ('git<<<x status', 'git  status'),
         ('git apply 0< --check p.diff', 'git apply   p.diff'),
         ('ls a2>x b', 'ls a2  b'),
+        ('echo {1}>/dev/null', 'echo {1} '),
         ('cat <(ls) 2>&1', 'cat <(ls)  '),
         ('echo ">" \\> x', 'echo ">" \\> x'),
     ])
