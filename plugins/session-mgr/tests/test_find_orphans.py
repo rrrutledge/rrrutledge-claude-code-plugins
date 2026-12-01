@@ -76,7 +76,7 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
              bg_session.NOTES_PATH)
     find_orphans.RETIRED_VERDICTS_PATH = os.path.join(tmp, "retired-verdicts.json")
     bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
-    bg_session.NOTES_PATH = os.path.join(tmp, "announced.json")
+    bg_session.NOTES_PATH = os.path.join(tmp, "wake-notes.json")
     find_orphans.STALE_RESPAWNS_PATH = os.path.join(tmp, "stale-respawns.json")
     find_orphans.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     find_orphans.active_session_ids = lambda: set(active)
@@ -467,17 +467,16 @@ def test_done_job_carries_its_excerpt():
         bg_session.record_wake(held)
         got = by_id(done) or {}
         check("done job reported with its label", got.get("state") == "done", got)
-        check("request is the first message", got.get("request") == "order the bedsheets", got)
-        check("one message's blocks joined", got.get("recent") == [
+        check("one message's blocks joined, injected text left out", got.get("recent") == [
             {"from": "user", "text": "order the bedsheets"},
             {"from": "session", "text": "Cart filled.\n\nWaiting on you to check out."}], got)
         check("done job woken and left untouched is held by its backoff", by_id(held) is None)
         cache = find_orphans._load_json(find_orphans.RETIRED_VERDICTS_PATH)
-        check("excerpt cached with the verdict", cache.get(done, {}).get("request") == "order the bedsheets", cache)
+        check("excerpt cached with the verdict", cache.get(done, {}).get("recent") == got.get("recent"), cache)
 
 
-def test_announced_session_left_alone_until_answered():
-    print("test: a session the drainer re-announced is left alone, whatever its label, until a new "
+def test_noted_session_left_alone_until_answered():
+    print("test: a session the drainer woke and sent its wake note is left alone, whatever its label, until a new "
           "message reaches it")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
@@ -663,7 +662,7 @@ if __name__ == "__main__":
     test_wake_backoff()
     test_backoff_capped()
     test_done_job_carries_its_excerpt()
-    test_announced_session_left_alone_until_answered()
+    test_noted_session_left_alone_until_answered()
     test_deleted_transcript_drops_cached_orphan()
     test_human_turns_counts_only_typed_messages()
     test_self_close_read_from_tail_of_large_transcript()

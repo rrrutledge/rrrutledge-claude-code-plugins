@@ -611,10 +611,10 @@ REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 # sent it by then, and how many wakes in a row he has left untouched. find-orphans reads it to back
 # off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
 WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
-# Every session the drainer woke and told to re-announce what it is waiting on: guid -> when, and how
-# many messages it had received counting that note. find-orphans reads it to hold the session (see its
+# Every session the drainer woke and sent its wake note: guid -> when, and how many messages it had
+# received counting that note. find-orphans reads it to hold the session (see its
 # docstring).
-NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/announced.json")
+NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/wake-notes.json")
 NOTES_KEEP = datetime.timedelta(days=60)
 
 
@@ -719,7 +719,7 @@ def load_notes():
 
 
 def record_note(session_guid, turns):
-    """Log that the drainer's re-announce note reached `session_guid`, which had then received `turns`
+    """Log that the drainer's wake note reached `session_guid`, which had then received `turns`
     messages counting the note. Entries older than NOTES_KEEP are dropped on the way, since find-orphans
     never reaches back that far. A log that can't be written only means the session may be noted again
     after its next retirement."""

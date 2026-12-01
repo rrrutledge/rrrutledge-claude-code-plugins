@@ -12,7 +12,7 @@ those sessions in two places:
     bounded by JOBS_SINCE. A job labeled done is reported with an excerpt of its transcript, for
     the caller to judge whether it finished or is waiting on Russell. Every label is held back
     by the wake backoff for a session Russell keeps leaving untouched (wake_backoff). A session the
-    drainer already re-announced is left alone until Russell types into it. A job whose transcript
+    drainer already woke and sent its wake note is left alone until Russell types into it. A job whose transcript
     is gone is skipped, since there is nothing to resume or judge. A registry entry that has a job
     record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
@@ -30,8 +30,8 @@ Run directly, prints JSON to stdout:
     [{"session_id": "...", "cwd": "...", "started_at": "2026-07-20T13:04:11.123456"}, ...]
 A session found through its job record also carries "ended_at", when the service last touched it -
 its retirement - and "state", the service's label for its last turn. One labeled done also carries
-"name", "request" (the first message it received) and "recent" (its last few messages, each
-{"from": "user" | "session", "text"}), what a judge needs to tell finished from waiting.
+"name" and "recent" (its last few messages, each {"from": "user" | "session", "text"}), what a
+judge needs to tell finished from waiting.
 
 Shared by two callers:
   - the resume-sessions skill, from its Step 1
@@ -89,8 +89,9 @@ WAKE_BACKOFF_CAP = timedelta(days=4)
 # a status line while still waiting on Russell reads done too. A retired job with this label is
 # reported with a transcript excerpt for the caller to judge, instead of being woken by rule.
 JUDGED_STATES = {"done"}
-# How much of the transcript a judged job carries: the first message, and the last RECENT_MESSAGES
-# messages, each cut to EXCERPT_CHARS.
+# How much of the transcript a judged job carries: its last RECENT_MESSAGES messages, each cut to
+# EXCERPT_CHARS. On the retired done sessions of 2026-11-30, the last 3 alone gave the judge the same
+# verdict as these 6 plus the session's first message; 6 keeps a margin.
 RECENT_MESSAGES = 6
 EXCERPT_CHARS = 1500
 # Per retired job, whether it is free of a self-close (and, for a judged job, its excerpt), keyed by
@@ -265,25 +266,15 @@ def wake_backoff(session_id, wakes, turns=None):
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
 
-def judge_context(path):
-    """`(request, recent)` from the transcript at `path`: the first message the session received, and
-    its last RECENT_MESSAGES messages as {"from": "user" | "session", "text"} in order, each cut to
-    EXCERPT_CHARS (a message's opening for a typed one, its ending for the session's own, where its
-    conclusion sits). A transcript writes each block of an assistant message as its own record, so the
-    text blocks sharing a message id are joined."""
-    request = ""
+def recent_messages(path):
+    """The last RECENT_MESSAGES messages in the transcript at `path`, as {"from": "user" | "session",
+    "text"} in order, each cut to EXCERPT_CHARS (a message's opening for a typed one, its ending for the
+    session's own, where its conclusion sits). A transcript writes each block of an assistant message as
+    its own record, so the text blocks sharing a message id are joined."""
     try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for _, line in zip(range(500), f):
-                try:
-                    request = bg_session.typed_text(json.loads(line)) or ""
-                except (ValueError, TypeError, AttributeError):
-                    continue
-                if request:
-                    break
         lines = _tail_lines(path, 2000)
     except OSError:
-        return request[:EXCERPT_CHARS], []
+        return []
     recent = []  # [from, text, assistant message id]
     for line in lines:
         try:
@@ -308,9 +299,8 @@ def judge_context(path):
             recent[-1][1] += "\n\n" + text
         else:
             recent.append(["session", text, mid])
-    return request[:EXCERPT_CHARS], [
-        {"from": who, "text": text[:EXCERPT_CHARS] if who == "user" else text[-EXCERPT_CHARS:]}
-        for who, text, _ in recent[-RECENT_MESSAGES:]]
+    return [{"from": who, "text": text[:EXCERPT_CHARS] if who == "user" else text[-EXCERPT_CHARS:]}
+            for who, text, _ in recent[-RECENT_MESSAGES:]]
 
 
 def retired_job_orphans(jobs, active, now=None):
@@ -318,9 +308,9 @@ def retired_job_orphans(jobs, active, now=None):
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
-    (nothing to resume or judge), any the drainer re-announced that Russell hasn't typed into
+    (nothing to resume or judge), any the drainer sent its wake note that Russell hasn't typed into
     since, and any still inside its wake backoff. A job in JUDGED_STATES also carries its
-    judge_context, for the caller to judge."""
+    recent_messages, for the caller to judge."""
     now = now or datetime.now(timezone.utc)
     wakes, notes = bg_session.load_wakes(), bg_session.load_notes()
     # The retention cleanup can delete a transcript after its verdict was cached, so presence is
@@ -350,8 +340,8 @@ def retired_job_orphans(jobs, active, now=None):
                 verdicts[sid] = verdict
         if not verdict.get("resumable"):
             continue
-        if judged and "request" not in verdict:
-            verdict["request"], verdict["recent"] = judge_context(transcripts[sid])
+        if judged and "recent" not in verdict:
+            verdict["recent"] = recent_messages(transcripts[sid])
         if sid in wakes or sid in notes:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
             # Cached as `typed`, so a count cached under `turns` before injected text was left out is redone.
@@ -371,7 +361,7 @@ def retired_job_orphans(jobs, active, now=None):
             "state": job.get("state"),
         }
         if judged:
-            orphan.update(name=job.get("name"), request=verdict["request"], recent=verdict["recent"])
+            orphan.update(name=job.get("name"), recent=verdict["recent"])
         orphans.append(orphan)
     if verdicts != cached:
         _save_json(RETIRED_VERDICTS_PATH, verdicts)

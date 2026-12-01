@@ -21,7 +21,7 @@ AI is invoked for exactly four judgments, plus the judgment-free sessions in ite
 3. **The per-item worker session** - each needs-you (or auto-handle) item opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule and self-clears without surfacing to the user).
 4. **One orphan-judge call per cycle** - every new retired session the service labeled `done` goes into a single batched `claude -p` call that decides whether it finished or is still waiting on Russell (`providers/orphan-sessions-provider.md`).
 5. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
-   A delivery call of the same kind carries the re-announce note to a woken session the orphan judge found waiting.
+   A delivery call of the same kind carries the wake note to every orphan session the drainer wakes.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
 6. **Mechanical sessions the code fully briefs** - the Teams mark-read batch worker (step 5) and the diagnostic sessions the poller launches when a source or the session scan fails in a way that won't heal on its own (a deploy error, an auth failure its transport couldn't refresh, a failed `claude agents` scan).
    Each gets a code-written prompt and makes no triage judgment; the diagnostic sessions are visible to Russell in the Claude app, so a broken source can reach him before the daily digest does.

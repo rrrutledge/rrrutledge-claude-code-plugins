@@ -103,7 +103,7 @@ class Provider(ProviderBase):
             }
             # A retired job's label, and for one labeled done the transcript excerpt the poller's
             # orphan judge reads (judge_orphans in run-poller.py).
-            for key in ("state", "name", "request", "recent"):
+            for key in ("state", "name", "recent"):
                 if key in o:
                     item[key] = o[key]
             items.append(item)
