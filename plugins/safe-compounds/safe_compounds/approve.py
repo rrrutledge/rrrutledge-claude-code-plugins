@@ -6,7 +6,7 @@ import re
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_tmp_program
-from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
+from .scripts import check_direct_script_segment, check_node_segment, check_python_segment, unquoted_url_block
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
     shell_tokenize, split_leading_assignments,
@@ -113,6 +113,18 @@ def is_run_trusted(run, trusted):
     if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_tmp_program(text)):
         return False
     return is_segment_trusted(text, trusted)
+
+
+def find_unquoted_url_block(segments):
+    """The `unquoted_url_block` message for the first script call among the
+    command's own segments that earns one, else None."""
+    for seg in segments:
+        word = first_word(seg)
+        if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
+            block = unquoted_url_block(seg)
+            if block:
+                return block
+    return None
 
 
 def is_segment_trusted(seg, trusted):

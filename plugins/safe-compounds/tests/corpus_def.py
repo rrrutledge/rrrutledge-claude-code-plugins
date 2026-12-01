@@ -477,6 +477,9 @@ CASES = [
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "BLOCK"},
     {"id": "pyfile_file_glob_prompts", "tool": "Bash", "command": "python .tmp/run.py *.csv",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "pyfile_wrapper_quoted_url_prompts", "tool": "Bash",
+     "command": 'timeout 60 python .tmp/run.py "https://example.com/a?b=1"',
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
 
     # --- direct script execution (.py/.js as the command) -------------------
     {"id": "direct_py_tmp", "tool": "Bash", "command": ".tmp/run.py",

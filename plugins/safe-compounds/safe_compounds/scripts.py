@@ -10,7 +10,7 @@ A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read,
 such as code piped in on stdin, prompts.
 A call it can't read that holds a URL with an unquoted wildcard is BLOCKed
-instead (`_record_unquoted_url_block`).
+instead (`unquoted_url_block`).
 
 (Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
 which can be read and checked; other inline forms such as `node -p` are judged.)
@@ -114,17 +114,21 @@ def _record_mangled_path_block(filename, seg):
     )
 
 
-def _record_unquoted_url_block(seg):
-    """Ask for quotes when a script call the hook can't read holds a URL with an
-    unquoted wildcard. Quoted, the URL reaches the program as written and the
-    hook can read the word."""
-    global _last_block_reason
-    word = find_url_with_unquoted_glob(seg)
-    if word:
-        _last_block_reason = (
-            f'BLOCKED: could not safety-check this call. Bash reads an unquoted "?", "*" or "[" as a '
-            f'filename wildcard, and {word} has one. Put quotes around that whole argument and rerun.'
-        )
+def unquoted_url_block(segment):
+    """A message asking for quotes when a script call holds a URL with an
+    unquoted wildcard, else None. Quoted, the URL reaches the program as written
+    and the hook can read the word.
+
+    `segment` is the call as the command wrote it: a wrapper's rebuilt inner
+    command (`wrappers.join`) drops the quotes around such a word."""
+    word = find_url_with_unquoted_glob(segment)
+    if not word:
+        return None
+    return (
+        'BLOCKED: could not safety-check this call. Bash reads an unquoted "?", "*" or "[" as a '
+        f'filename wildcard, and {word} has one. Put quotes around the entire URL, including '
+        'anything after an "&", and rerun.'
+    )
 
 
 _PYTHON_X_OPTIONS = {
@@ -482,7 +486,6 @@ def _check_segment(seg, command, language):
     if kind == 'file':
         return _check_script_file(value, seg, language)
     log_debug(f"{language} call runs code the hook can't read")
-    _record_unquoted_url_block(seg)
     return False
 
 
@@ -498,7 +501,6 @@ def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
     words = command_words(seg)
     if not words:
-        _record_unquoted_url_block(seg)
         return False
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)

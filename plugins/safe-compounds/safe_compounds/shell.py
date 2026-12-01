@@ -294,23 +294,20 @@ def has_unquoted_windows_drive_path(segment):
 def find_url_with_unquoted_glob(segment):
     """Return the first word of `segment`, as written, that holds `://` and an
     unquoted, unescaped `?`, `*`, or `[`, else None."""
-    tok = ShellTokenizer(segment)
+    tok = ShellTokenizer(segment + ' ')  # the space ends the last word
     start, has_glob = 0, False
-    while True:
-        if tok.at_end() or (not tok.in_quotes() and tok.peek() in ' \t\n'):
-            word = segment[start:tok.pos]
-            if has_glob and '://' in word:
-                return word
-            if tok.at_end():
-                return None
-            tok.advance()
-            start, has_glob = tok.pos, False
-            continue
+    while not tok.at_end():
         if tok.consume_escape():
             continue
-        if not tok.update_quote_state() and not tok.in_quotes() and tok.peek() in '*?[':
-            has_glob = True
+        if not tok.update_quote_state() and not tok.in_quotes():
+            if tok.peek() in ' \t\n':
+                if has_glob and '://' in segment[start:tok.pos]:
+                    return segment[start:tok.pos]
+                start, has_glob = tok.pos + 1, False
+            elif tok.peek() in '*?[':
+                has_glob = True
         tok.advance()
+    return None
 
 
 def _balanced_group(cmd, start):
