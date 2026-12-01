@@ -863,7 +863,7 @@ class ProviderBase:
         collide; the ack ledger stores this form, so it stays fixed. None (the default) means the source
         has no conversation to key on, so its items always dispatch on their own.
         Pending needs-you items sharing a key in one dispatch pass launch together as one batch worker,
-        so a source can also key a batch of like items (the same reminder to many people) on it."""
+        so a source can also key a batch of like items on it."""
         return None
 
     def batch_title(self, items):

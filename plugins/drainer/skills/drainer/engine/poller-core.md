@@ -18,7 +18,7 @@ AI is invoked for exactly three judgments, plus the judgment-free sessions in it
    It is kept separate precisely so a classification call carrying four other dimensions can't crowd out the guardrail - the same attention-dilution that drove triage to one-call-per-item.
    Same cache pattern (first alone, rest concurrent) on the background account.
    What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
-3. **The per-item worker session** - each needs-you (or auto-handle) item opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule and self-clears without surfacing to the user).
+3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule and self-clears without surfacing to the user).
 4. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
    A delivery call of the same kind carries the wake note to every orphan session the drainer wakes.
@@ -194,14 +194,14 @@ When the conversation's worker closed paused, waiting on other work, the item wa
 When the conversation's worker handed its work to another session, the item waits unrecorded on the pending list while that session runs, since that session is no drainer worker to hand the item to.
 Each provider names the conversation (`conversation_key()`), and `run-poller.py` does the routing and the hand-over (`route_to_live_worker` and the functions it calls); the mechanics are documented there.
 A hand-over that fails launches a worker, so the worst case is a duplicate.
-An item whose correspondent has an open worker outside this conversation waits on the pending list, by the same rule as "Hold by correspondent" above, so one person never gets two workers drafting to them.
 
 **A batch launches as one worker.**
-When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, so a source can key a batch of like items (the same reminder going to many people) on one conversation.
+When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, so a source can key a batch of like items on one conversation.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
 A screen-flagged item gets its own worker, and an item whose correspondent already has an open worker waits for it, as either would alone.
-One worker holds at most `BATCH_MAX` items (in `run-poller.py`): the launch takes that many, a live worker already holding that many takes no more forwarded items, and the rest wait on the pending list until it ends, when the next pass launches them as a new batch.
-A batch worker that ends with some items uncleared leaves each of them to reconcile on its own receipt, which re-queues them for a new, smaller batch.
+A later item forwarded to a live batch worker waits on the pending list while its correspondent has an open worker outside the batch, by the same rule as "Hold by correspondent" above, so each person has one worker drafting to them.
+One batch worker holds at most `BATCH_MAX` items; the rest wait on the pending list (the cap's rule is at `BATCH_MAX` in `run-poller.py`).
+For a source whose adapter has no `clear`, a batch worker that ends with some items uncleared leaves each of them to reconcile on its own receipt, which re-queues them for a new, smaller batch; for the others, the orphan-sessions backstop in step 6 applies.
 The worker runs a batch by worker-core's "Working a batch"; the session's title comes from the provider's `batch_title()`.
 Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
 

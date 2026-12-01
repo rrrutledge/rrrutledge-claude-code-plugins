@@ -1456,7 +1456,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
         elif kind == "work-then-reply" and not batch:
             # Triage read an ask the pod can carry out; say so in the seed so the worker does the ask
             # before it drafts, instead of drafting a promise to do it (worker-core step 3). A batch
-            # worker reads each item's own `kind` in worker-core's batch section instead.
+            # worker reads each item's own `kind` per worker-core's "Working a batch".
             f.write(
                 "Triage read an ask in this item (`kind` is `work-then-reply`). Per worker-core step 3, "
                 "carry the ask out yourself first, staging only its irreversible final button for Russell, "
@@ -2690,9 +2690,9 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None):
 # lives in LAUNCH_HOLDS_FILE so the keeper's passes and an on-demand run share it.
 LAUNCH_HOLD = timedelta(minutes=5)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
-# The most items one worker holds. A launch sweeps at most this many items sharing its conversation key
-# into one batch, and a live holder already holding this many takes no more forwarded items; the rest
-# wait pending until it ends, so one session's context stays bounded however many items come due at once.
+# The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
+# key into one batch, and a live batch worker already holding this many takes no more forwarded items; the
+# rest wait pending until it ends, so one session's context stays bounded however many items come due at once.
 BATCH_MAX = 25
 
 
@@ -2844,10 +2844,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     dispatched, auto_dispatched, held, held_corr, spawn_archived = 0, 0, 0, 0, 0
     forwarded, held_conv, held_paused, held_cap, batched = 0, 0, 0, 0, 0
-    # How many items each conversation's live workers hold, and whom they are from, read once on the pass's
-    # first forward. Every item of a conversation's worker carries its key, so this is that worker's load
-    # for the BATCH_MAX cap and the correspondents it already has open.
-    conv_loads = conv_corrs = None
+    # How many items each conversation's live workers hold, whom they are from, and which conversations a
+    # batch worker holds, read once on the pass's first forward. Every item of a conversation's worker
+    # carries its key, so this is that worker's load for the BATCH_MAX cap and the correspondents it has.
+    conv_loads = conv_corrs = conv_batches = None
 
     def recorded(it, triage_label):
         _seen_record(runtime_dir, it["_source"], it["_id"], triage_label)
@@ -2856,7 +2856,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     def routed(it, provider, key):
         """Apply conversation_route to one item: True when the item is held or handed to its
         conversation's live worker (the caller moves on), False when it dispatches as usual."""
-        nonlocal forwarded, held, held_corr, held_conv, held_paused, held_cap, conv_loads, conv_corrs
+        nonlocal forwarded, held, held_corr, held_conv, held_paused, held_cap, conv_loads, conv_corrs, conv_batches
         route = conversation_route(key, open_convs, claimed_convs, bool(it.get("_screen")))
         if route == "hold":
             held += 1  # stays pending: the next pass forwards it to the worker that claimed its conversation
@@ -2870,21 +2870,25 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             return True
         if route == "forward":
             if conv_loads is None:
-                conv_loads, conv_corrs = Counter(), {}
+                conv_loads, conv_corrs, conv_batches = Counter(), {}, set()
                 for _, rec in _worker_items(runtime_dir, live):
                     conv_loads[rec.get("conversationKey")] += 1
                     conv_corrs.setdefault(rec.get("conversationKey"), set()).add(rec.get("correspondent"))
-            if conv_loads[key] >= BATCH_MAX:
+                    if rec.get("batch"):
+                        conv_batches.add(rec.get("conversationKey"))
+            # The cap and the correspondent hold below apply to a batch worker's conversation; an ordinary
+            # conversation's worker takes every follow-up in it.
+            if key in conv_batches and conv_loads[key] >= BATCH_MAX:
                 held += 1  # stays pending until the full worker ends; then the next pass launches a new batch
                 held_cap += 1
                 on_demand.append(f"held {it['_id']} - the open worker on its conversation already holds "
                                  f"{BATCH_MAX} items, retry once it ends")
                 return True
             corr = provider.correspondent(it)
-            if (corr not in conv_corrs.get(key, ())
+            if (key in conv_batches and corr not in conv_corrs.get(key, ())
                     and held_for_correspondent(corr, active_correspondents)):
-                # Another worker, outside this conversation, is on this person: a batch member due on two
-                # rows at once waits for that one to finish rather than two workers drafting to them.
+                # Another worker, outside this batch, is on this person: a batch member due on two rows at
+                # once waits for that worker to finish, so one worker drafts to them.
                 held += 1
                 held_corr += 1
                 on_demand.append(f"held {it['_id']} - an open worker on the same person holds it, retry shortly")
@@ -2937,7 +2941,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     slots = open_slots(waiting, total, auto_dispatched, cfg)
     swept = set()  # items an earlier launch this pass took into its batch
     for pos, it in enumerate(needs):
-        if it["_id"] in swept:
+        if (it["_source"], it["_id"]) in swept:
             continue
         provider = prov[it["_source"]]
         iid = it["_id"]
@@ -2997,8 +3001,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
             # A launch that claims its conversation takes every later pending item sharing the key into
-            # one batch worker, up to BATCH_MAX, so they arrive together instead of as forwarded notes
-            # after the launch hold. A flagged item keeps its own worker, and one whose correspondent
+            # one batch worker, up to BATCH_MAX, so they arrive together in one seed. A flagged item keeps its own worker, and one whose correspondent
             # already has an open worker waits for it, as either would alone.
             batch = []
             if "conversationKey" in stamp:
@@ -3013,12 +3016,16 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                         continue
                     other["_correspondent"] = other_corr
                     batch.append(other)
+            # `batch` marks the conversation as a batch worker's, where forwarding applies the cap and the
+            # correspondent hold.
             batch_files = []
             for other in batch:
                 other_json = provider.capture(other, other["_id"], runtime_dir)
-                _stamp_item_fields(other_json, conversationKey=key,
+                _stamp_item_fields(other_json, conversationKey=key, batch=True,
                                    **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
                 batch_files.append((other["_id"], other_json, other))
+            if batch:
+                _stamp_item_fields(json_file, batch=True)
             complex_ = any(b["_complexity"] == "complex" for b in [it, *batch])
             model = cfg["worker_model_complex"] if complex_ else cfg["worker_model"]
             title = _batch_title(provider, [it, *batch], iid, json_file) if batch else _worker_title(iid, json_file)
@@ -3038,7 +3045,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     claim("convs", key)
                 # Each swept item is recorded and archived as its own launch is, under the one worker.
                 for other in batch:
-                    swept.add(other["_id"])
+                    swept.add((other["_source"], other["_id"]))
                     recorded(other, "needs-you")
                     if provider.clear(other):
                         spawn_archived += 1

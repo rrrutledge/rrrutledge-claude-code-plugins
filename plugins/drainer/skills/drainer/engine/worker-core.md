@@ -1,4 +1,4 @@
-# drainer worker-core - the procedure EVERY worker follows (one item, one session)
+# drainer worker-core - the procedure EVERY worker follows (one item or one batch, one session)
 
 Shared by all drainer sources (email, Teams, Slack, Trello outreach, …) on any machine.
 A source's worker prompt should point here and supply only its **source-specific bits** (where the item data is, and how to ADVANCE it).
@@ -52,11 +52,11 @@ This file is the **needs-you** flow (steps 0-7).
 An `auto-handle` item runs autonomously instead and follows `engine/auto-handle.md`, which its seed prompt names directly and which names the parts of this file it uses.
 
 ## Working a batch
-A seed that lists several captured items is a batch: needs-you items the poller launched together because they share a conversation key, typically the same kind of message going to many people (poller-core, "One conversation, one worker").
+A seed that lists several captured items is a batch: needs-you items the poller launched together because they share a conversation key (poller-core, "One conversation, one worker").
 Run steps 0-7 across the batch in this shape:
 
 1. **Check every item before drafting any.**
-   Run step 2's situational check on each item first, so you know which ones are routine and which carry news.
+   Run step 2's situational check on each item first, reading each one's own `triage` and `kind`, so you know which ones are routine and which carry news or an ask to carry out (a `work-then-reply` item takes step 3's work before its draft).
 2. **Draft each kind of message once.**
    Group the items by the kind of message each needs, draft each kind once, then stage one draft per item, addressed and personalized from that item's own record.
 3. **Handle the exceptions on their own.**
@@ -64,8 +64,8 @@ Run steps 0-7 across the batch in this shape:
    When one needs a long piece of work of its own, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
 4. **Report the batch as one table.**
    The final message (step 1) is one table with a row per item: the item and its deep link, what the check found, its staged draft's link, and what Russell needs to do.
-5. **Clear each item as its send is confirmed.**
-   Run each item's own CLEAR as Russell confirms that item went out, so a partly sent batch records exactly the items that went out and the rest come back for a new batch.
+5. **Clear each item on its own.**
+   Each item clears by §2d and its own provider's CLEAR, so a partly finished batch records exactly the items that finished.
 
 ## 0. Read first (shared brain)
 - your machine's **`context.md`** - the user's world: who they're tied to, the organizations they run, the systems they act in, where things live, and their standing personal dispositions (which senders and lists they value, how a specific account's mail is handled).
@@ -234,6 +234,8 @@ What differs source to source is **how soon the bar is met**, because that depen
 
 **Trello is the one exception to clearing early** (`providers/trello-provider.md`, CLEAR).
 
+**In a batch, the bar is met item by item** ("Working a batch"): each item clears when its own scope is accounted for, whatever the rest of the batch is doing.
+
 For a source whose adapter implements `clear` (`engine/poller-core.md` step 5 names them), the poller already cleared the item when it spawned you (`engine/poller-core.md` step 6), so your own CLEAR is a harmless no-op: run it anyway if you reach it, but never wait on it.
 For Slack that means the unread marker is already gone and your open session is the only tracker of the span's asks, so the grouping still decides what you must finish or track before you close.
 
@@ -265,7 +267,7 @@ A page staged for his final press that expires before he reaches it, and an item
 
 ## 3. Do the action (you do the work WITH the user)
 
-**One session carries one deliverable - the item it was seeded on.
+**One session carries one deliverable - the item it was seeded on, or the batch its seed lists.
 Everything else dispatches.**
 Your whole context is re-read on every model call, so a second task that drags its skills into this session (browser-chauffeur ~14K tokens, the message-rules/document-authoring stack ~21K, ship-plugin) is then re-read on every remaining round.
 The session seeded on a recruiter email must not also ship an unrelated plugin PR.

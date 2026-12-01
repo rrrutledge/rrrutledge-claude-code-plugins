@@ -102,9 +102,9 @@ def hold(rt_, iid, guid, rec):
         json.dump(rec, f)
 
 
-def stamped_key(rt_, iid):
+def stamped(rt_, iid, field):
     with open(os.path.join(rt_, "items", f"{iid}.json"), encoding="utf-8") as f:
-        return json.load(f).get("conversationKey")
+        return json.load(f).get(field)
 
 
 K = "sheet|batch|Capture Rate|Contacted"
@@ -120,7 +120,7 @@ check("three workers, three slots", n, 3)
 check("every row is recorded seen", sorted(seen.get("sheet", {})), ["other", "r1", "r2", "r3", "solo"])
 check("nothing stays pending", pending.load_all(rt), [])
 check("each swept row carries the key, so later passes find its worker",
-      [stamped_key(rt, i) for i in batch[1]], [K, K])
+      [stamped(rt, i, "conversationKey") for i in batch[1]], [K, K])
 check("each swept row's correspondent is held",
       sorted(poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["corrs"]),
       ["acme", "bolt", "cora", "dyna", "eon"])
@@ -159,9 +159,9 @@ check("the 3 over the cap stay pending, held behind the launch", len(pending.loa
 print("\ndispatch_pass: a live holder at BATCH_MAX takes no more forwarded items")
 rt, cfg = setup([item("late", K, "zed")])
 for i in range(poller.BATCH_MAX):
-    hold(rt, f"h{i}", "guid-batch", {"conversationKey": K, "correspondent": f"co{i}"})
+    hold(rt, f"h{i}", "guid-batch", {"conversationKey": K, "correspondent": f"co{i}", "batch": True})
 agents_scan = [{"id": "guid-batch", "sessionId": "guid-batch", "pid": 9, "kind": "background", "status": "busy"}]
-real_live, real_route = poller.live_session_ids, poller.route_to_live_worker
+real_live, real_route, real_resolver = poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver
 poller.live_session_ids = lambda agents: {"guid-batch"}
 poller.holder_resolver = lambda: lambda guid: [(guid, 0)]
 forwarded = []
@@ -173,23 +173,55 @@ os.remove(os.path.join(rt, "items", "h0.json"))
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("below the cap it forwards", forwarded, ["late"])
 
-print("\ndispatch_pass: a forward waits while its correspondent has an open worker outside the conversation")
+print("\ndispatch_pass: an ordinary conversation's worker takes every follow-up, past BATCH_MAX")
+rt, cfg = setup([item("dm-26", K, "zed")])
+for i in range(poller.BATCH_MAX):
+    hold(rt, f"m{i}", "guid-batch", {"conversationKey": K, "correspondent": "zed"})
+forwarded.clear()
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("forwarded", forwarded, ["dm-26"])
+
+print("\ndispatch_pass: a forward to a batch waits while its correspondent has an open worker outside it")
 rt, cfg = setup([item("acme-cr", K, "acme"), item("bolt-cr", K, "co1")])
-hold(rt, "h1", "guid-batch", {"conversationKey": K, "correspondent": "co1"})
+hold(rt, "h1", "guid-batch", {"conversationKey": K, "correspondent": "co1", "batch": True})
 hold(rt, "acme-f", "guid-other", {"conversationKey": "sheet|foundation", "correspondent": "acme"})
 poller.live_session_ids = lambda agents: {"guid-batch", "guid-other"}
 forwarded.clear()
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("Acme waits for its Foundation worker; the holder's own correspondent still forwards",
       (forwarded, ids(pending.load_all(rt))), (["bolt-cr"], ["acme-cr"]))
-poller.live_session_ids, poller.route_to_live_worker = real_live, real_route
+
+print("\ndispatch_pass: a forward to an ordinary conversation ignores the correspondent's other workers")
+rt, cfg = setup([item("thread-reply", "sheet|thread", "acme")])
+hold(rt, "t1", "guid-batch", {"conversationKey": "sheet|thread", "correspondent": "bolt"})
+hold(rt, "acme-b", "guid-other", {"conversationKey": K, "correspondent": "acme", "batch": True})
+forwarded.clear()
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("forwarded", forwarded, ["thread-reply"])
+poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver = real_live, real_route, real_resolver
+
+print("\ndispatch_pass: a batch launch marks every item as a batch's")
+rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt")])
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("lead and swept row both carry batch", [stamped(rt, i, "batch") for i in ("r1", "r2")], [True, True])
 
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))
 real = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(real)
 real.spawn_bg = lambda *a, **k: "abc12345"
-real.write_receipt = lambda anchor, short_id: open(anchor + ".session", "w").write(short_id) and short_id
+def fake_receipt(anchor, short_id):
+    with open(anchor + ".session", "w", encoding="utf-8") as f:
+        f.write(short_id)
+    return short_id
+
+
+def read(path):
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+real.write_receipt = fake_receipt
 with tempfile.TemporaryDirectory() as tmp:
     rt = os.path.join(tmp, "rt")
     files = [Provider().capture(item(i), i, rt) for i in ("r1", "r2", "r3")]
@@ -200,7 +232,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("says it is a batch of 3", "handling a batch of 3 items" in seed, True)
     check("lists every captured path", all(f"`{p}`" in seed for p in files), True)
     check("points at worker-core's batch section", '"Working a batch"' in seed, True)
-    receipts = [open(os.path.join(rt, "seeds", f"{i}.prompt.txt.session")).read() for i in ("r1", "r2", "r3")]
+    receipts = [read(os.path.join(rt, "seeds", f"{i}.prompt.txt.session")) for i in ("r1", "r2", "r3")]
     check("every item's receipt names the one worker", receipts, ["abc12345"] * 3)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
