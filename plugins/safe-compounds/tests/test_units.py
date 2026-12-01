@@ -1209,6 +1209,31 @@ class TestCheckNodeSegment:
         assert "full absolute path" in reason
 
 
+class TestPluginCacheGlobBlock:
+    def _judge(self, tmp_path, monkeypatch, copies):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        for copy in copies:
+            script = tmp_path / '.claude' / 'plugins' / 'cache' / copy / 'run.py'
+            script.parent.mkdir(parents=True)
+            script.write_text('print(1)\n')
+        set_config()
+        reset_block_reason()
+        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        return get_block_reason()
+
+    def test_block_names_the_newest_version_by_number(self, tmp_path, monkeypatch):
+        reason = self._judge(tmp_path, monkeypatch, ('mp/p/1.9.0', 'mp/p/1.10.0', 'mp/p/1.2.3'))
+        assert 'matches 3 cached copies' in reason
+        assert '/mp/p/1.10.0/run.py"' in reason
+
+    @pytest.mark.parametrize('copies', [
+        ('aa-mp/p/2.0.0', 'zz-mp/p/1.0.0'),
+        ('mp/p/1.0.0', 'mp/p/unknown'),
+    ])
+    def test_no_single_newest_copy_prompts(self, tmp_path, monkeypatch, copies):
+        assert self._judge(tmp_path, monkeypatch, copies) is None
+
+
 class TestShellScriptBlocked:
     def test_shell_script_forms_block_with_python_instruction(self):
         for cmd in ('.tmp/x.sh args', './x.sh', 'bash .tmp/x.sh', 'sh x.sh', 'bash -x x.sh a b',
