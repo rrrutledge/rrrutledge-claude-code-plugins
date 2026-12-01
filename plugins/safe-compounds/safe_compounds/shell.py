@@ -133,10 +133,12 @@ def split_options(args, valued):
             for j, char in enumerate(arg[1:], 1):
                 name = '-' + char
                 if name in valued:
-                    value = arg[j + 1:].removeprefix('=')
+                    value = arg[j + 1:]
                     if not value:
                         value = args[i] if i < len(args) else ''
                         i += 1
+                    elif len(value) > 1:
+                        value = value.removeprefix('=')  # a bare `-o=` names the value `=`
                     opts.append((name, value))
                     break
                 opts.append((name, ''))

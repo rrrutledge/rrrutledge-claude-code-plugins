@@ -171,8 +171,8 @@ _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloade
                  '-U', '--update', '--update-to'}
 _YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
-# refused names sit in the valued set too: _options maps a prefix only onto a
-# valued name.
+# refused names sit in the valued set too: split_options maps a prefix only onto
+# a valued name.
 _YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
 
 
