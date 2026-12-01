@@ -36,7 +36,7 @@ says so or the text is clearly a tool-call description rather than a shell comma
 Read the source for that branch and follow the real logic - don't guess from the docstrings
 alone, since behavior can drift from the comments:
 
-- **Bash** - `shell.py` (`rewrite_for_judging`, which produces the text the later checks judge, and whose unsure result causes a prompt when nothing blocks), then `enforce.py` (`enforce_bash`, form validation that BLOCKs unvalidatable shapes: heredocs, redirection, `$()`, 3+ pipes, loops, cross-repo `cd &&`), then `shell.py` (`split_segments`) to break it into compound segments, then `approve.py` (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, learned/settings integration) and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool; the cloud and database specs live in `cloud.py`).
+- **Bash** - `shell.py` (`rewrite_for_judging`, which produces the text the later checks judge, and whose unsure result causes a prompt when nothing blocks), then `enforce.py` (`enforce_bash`, form validation that BLOCKs unvalidatable shapes: heredocs, redirection, `$()`, 3+ pipes, loops, cross-repo `cd &&`), then `shell.py` (`split_segments`) to break it into compound segments, then `approve.py` (`is_segment_trusted`) against `trust.py` (`TRUSTED_COMMANDS`, config/settings integration) and `commands.py` (`SUBCOMMAND_SPECS` - trusted/conditional/specials per tool; the cloud and database specs live in `cloud.py`).
 - **Write/Edit** - `writes.py` (`decide_write_edit`).
 - **mcp__* ** - `mcp.py` (`classify_mcp_tool`).
 - **Workflow** - `workflow.py` (`classify_workflow_tool` - blanket-trusted saved names vs. an
