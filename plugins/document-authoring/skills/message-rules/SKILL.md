@@ -487,6 +487,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Plain words, short sentences.
   When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
   The exception is parallel verdicts on items from the same list: a verdict on each of two items someone sent is one idea, so they share one sentence joined by "and".
+  A thing called off and what replaces it are likewise one idea, so a short answer states both in one sentence joined by "and".
   A question whose trailing clause adds a second point of the same decision for the reader to settle also splits, into two short questions.
   **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas and for that two-point question.
 - **Banned words in a drafted message.**
