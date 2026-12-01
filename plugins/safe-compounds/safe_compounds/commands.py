@@ -11,7 +11,7 @@ from . import ai, config, curl_judge
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
-from .standard import VERDICT_FORMAT, standard
+from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
     is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
@@ -135,19 +135,13 @@ def judge_command(program, full_segment):
     The verdict covers this exact command: a command's safety can turn on its
     arguments, so one approved call says nothing about the next. The verdict
     goes into the journal with the judge's one-line reason, from which
-    tools/sync_learned.py proposes rules for a person to review.
-
-    The judge applies the README's Philosophy (standard.py) at medium effort:
-    at low effort Haiku sometimes argues itself to SAFE after answering
-    DANGEROUS, and thinking before the verdict word removes that for about 0.3s.
+    tools/sync_learned.py proposes rules for a person to review. The judge
+    applies the README's Philosophy as standard.py states it.
     """
     prompt = judge_prompt(full_segment, os.environ.get('CLAUDE_CWD', os.getcwd()))
     verdict, reason = ai.call_ai(prompt, effort=JUDGE_EFFORT)
     journal.record(program, full_segment, verdict, reason)
     return verdict is True
-
-
-JUDGE_EFFORT = 'medium'
 
 
 def judge_prompt(segment, cwd):

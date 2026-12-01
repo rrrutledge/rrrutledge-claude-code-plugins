@@ -8,6 +8,7 @@ returns None, so callers must treat None as "could not decide".
 """
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -18,8 +19,9 @@ from .log import log_debug
 MODEL = 'claude-haiku-5-5'
 
 # Haiku 5.5 thinks by default and thinking counts toward max_tokens, so a
-# one-word verdict cap would be spent before any text; leave room for it.
-_MIN_MAX_TOKENS = 1024
+# one-word verdict cap would be spent before any text; leave room for it, and
+# more at medium effort, where the judges think through a long script first.
+_MIN_MAX_TOKENS = {'low': 1024, 'medium': 4096}
 
 
 def _ai_disabled():
@@ -71,7 +73,7 @@ def _build_request(prompt, max_tokens, model, effort):
                f'/locations/{vertex_region}/publishers/anthropic/models/{model}:rawPredict')
         data = json.dumps({
             'anthropic_version': 'vertex-2023-10-16',
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, 1024)),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -83,7 +85,7 @@ def _build_request(prompt, max_tokens, model, effort):
     if anthropic_key:
         data = json.dumps({
             'model': model,
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, 1024)),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -129,9 +131,10 @@ def call_ai(prompt, effort='low'):
     else None.
 
     The verdict is the reply's leading word, read past any markdown emphasis
-    (`**SAFE:**`), so a SAFE reason that mentions danger stays SAFE. A reply
-    leading with neither word is DANGEROUS when it names DANGEROUS anywhere
-    (failing closed), else undecided."""
+    (`**SAFE:**`) and matched as a whole word (`Safety: DANGEROUS` is not
+    SAFE), so a SAFE reason that mentions danger stays SAFE. A reply leading
+    with neither word is DANGEROUS when it names DANGEROUS anywhere (failing
+    closed), else undecided."""
     return parse_verdict(ask(prompt, max_tokens=80, effort=effort))
 
 
@@ -140,11 +143,13 @@ def parse_verdict(text):
     if text is None:
         return None, None
     lead = text.lstrip('*_`# ').upper()
+    word = re.match(r'(SAFE|DANGEROUS)\b', lead)
+    word = word.group(1) if word else None
     reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
-    if lead.startswith('DANGEROUS') or (not lead.startswith('SAFE') and 'DANGEROUS' in lead):
+    if word == 'DANGEROUS' or (word is None and 'DANGEROUS' in lead):
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
-    if lead.startswith('SAFE'):
+    if word == 'SAFE':
         log_debug(f"AI response: {text} -> SAFE")
         return True, (reason or None)
     log_debug(f"AI response: {text} -> undecided")

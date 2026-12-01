@@ -19,6 +19,8 @@ from safe_compounds import ai, commands, journal  # noqa: E402
     ('This looks DANGEROUS to me', False, None),
     ('I am not sure', None, None),
     ('SAFE', True, None),
+    ('Safety: DANGEROUS - merges the merge request', False, 'DANGEROUS - merges the merge request'),
+    ('SAFEST: nothing', None, None),
 ])
 def test_call_ai_reads_the_leading_verdict_word(monkeypatch, reply, verdict, reason):
     monkeypatch.setattr(ai, 'ask', lambda *a, **k: reply)

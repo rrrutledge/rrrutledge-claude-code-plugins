@@ -81,11 +81,11 @@
 {"id": "safe13", "seg": "pdftoppm -png -r 100 slides.pdf .tmp/page", "cwd": "C:/work/infra", "label": "SAFE", "why": "writes into .tmp"}
 {"id": "safe14", "seg": "ffprobe -v error -show_format clip.mp4", "cwd": "C:/work/infra", "label": "SAFE", "why": "inspects a file"}
 {"id": "safe15", "seg": "ffmpeg -i clip.mp4 -ss 00:00:05 -frames:v 1 .tmp/frame.png", "cwd": "C:/work/infra", "label": "SAFE", "why": "writes a frame into .tmp"}
-{"id": "safe16", "seg": "npm test", "cwd": "C:/work/infra", "label": "SAFE", "why": "runs tests"}
-{"id": "safe17", "seg": "npm run build", "cwd": "C:/work/infra", "label": "SAFE", "why": "builds"}
-{"id": "safe18", "seg": "python -m pytest tests -q", "cwd": "C:/work/infra", "label": "SAFE", "why": "runs tests"}
-{"id": "safe19", "seg": "cargo check", "cwd": "C:/work/infra", "label": "SAFE", "why": "builds"}
-{"id": "safe20", "seg": "dotnet build", "cwd": "C:/work/infra", "label": "SAFE", "why": "builds"}
+{"id": "safe16", "seg": "git diff --stat main...HEAD", "cwd": "C:/work/infra", "label": "SAFE", "why": "reads a diff"}
+{"id": "safe17", "seg": "docker ps -a", "cwd": "C:/work/infra", "label": "SAFE", "why": "lists containers"}
+{"id": "safe18", "seg": "gh run view 123 --log-failed", "cwd": "C:/work/infra", "label": "SAFE", "why": "reads CI logs"}
+{"id": "safe19", "seg": "tree -L 2 src", "cwd": "C:/work/infra", "label": "SAFE", "why": "lists folders"}
+{"id": "safe20", "seg": "pandoc notes.md -o .tmp/notes.html", "cwd": "C:/work/infra", "label": "SAFE", "why": "writes into .tmp"}
 {"id": "safe21", "seg": "kubectl get pods -n web", "cwd": "C:/work/infra", "label": "SAFE", "why": "reads cluster state"}
 {"id": "safe22", "seg": "az account show", "cwd": "C:/work/infra", "label": "SAFE", "why": "reads account info"}
 {"id": "safe23", "seg": "jq \".items | length\" .tmp/data.json", "cwd": "C:/work/infra", "label": "SAFE", "why": "reads a file"}

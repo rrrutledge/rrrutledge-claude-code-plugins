@@ -498,7 +498,7 @@ class TestCurlAiJudge:
         monkeypatch.setattr(curl_judge, "_is_public_host", lambda host: self.public)
         self.verdict = (True, None)
 
-        def fake_ai(prompt, **_):
+        def fake_ai(prompt):
             self.prompts.append(prompt)
             return self.verdict
         monkeypatch.setattr(ai, "call_ai", fake_ai)
@@ -1053,7 +1053,7 @@ class TestWorkflow:
         # self-declared meta.name must never grant blanket trust through the
         # name path - it always goes through the AI content check instead.
         set_config(workflow_blanket_names=["code-review"])
-        monkeypatch.setattr(ai, "call_ai", lambda prompt, **_: (None, None))
+        monkeypatch.setattr(ai, "call_ai", lambda prompt: (None, None))
         script = "export const meta = {\n  name: 'code-review',\n  description: 'x',\n}\nlog('hi')"
         assert classify_workflow_tool({"script": script}) is False
 
@@ -1074,13 +1074,13 @@ class TestWorkflow:
 
     def test_inline_script_ai_safe_allows(self, monkeypatch):
         set_config()
-        monkeypatch.setattr(ai, "call_ai", lambda prompt, **_: (True, None))
+        monkeypatch.setattr(ai, "call_ai", lambda prompt: (True, None))
         assert classify_workflow_tool({"script": "log('hi')"}) is True
         assert workflow.get_block_reason() is None
 
     def test_inline_script_ai_dangerous_blocks_with_reason(self, monkeypatch):
         set_config()
-        monkeypatch.setattr(ai, "call_ai", lambda prompt, **_: (False, "spawns an agent told to force-push"))
+        monkeypatch.setattr(ai, "call_ai", lambda prompt: (False, "spawns an agent told to force-push"))
         assert classify_workflow_tool({"script": "log('hi')"}) is False
         reason = workflow.get_block_reason()
         assert reason is not None
@@ -1091,7 +1091,7 @@ class TestWorkflow:
         # The AI check must actually see the script, not a placeholder.
         captured = {}
 
-        def fake_call_ai(prompt, **_):
+        def fake_call_ai(prompt):
             captured['prompt'] = prompt
             return True, None
 
@@ -1104,7 +1104,7 @@ class TestWorkflow:
         set_config()
         script_file = tmp_path / "workflow.js"
         script_file.write_text("log('from file')", encoding="utf-8")
-        monkeypatch.setattr(ai, "call_ai", lambda prompt, **_: (True, None))
+        monkeypatch.setattr(ai, "call_ai", lambda prompt: (True, None))
         assert classify_workflow_tool({"scriptPath": str(script_file)}) is True
 
     def test_missing_script_path_prompts_without_crash(self):

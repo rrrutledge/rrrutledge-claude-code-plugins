@@ -1,8 +1,8 @@
 """Propose command rules from the commands the AI judged, in one rolling PR for review.
 
 During a session the hook asks the AI about each command no rule covers, lets
-that verdict decide only that one call, and appends the command and verdict to
-the journal (safe_compounds/journal.py). This script turns the journal into
+that verdict decide only that one call, and appends the command, the verdict,
+and the judge's reason to the journal (safe_compounds/journal.py). This script turns the journal into
 rule proposals. It runs at session end, wired as a SessionEnd hook with
 `--detach`, which starts it as a detached process and returns at once so
 closing a session never waits on it; `/safe-compounds:sync-learned` runs it

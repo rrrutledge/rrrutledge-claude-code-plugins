@@ -5,32 +5,45 @@ read-only or when every effect it has is surely reversible. The command judge
 (`judge_command` in commands.py) and the script judge (`ask_ai_about_script`
 in scripts.py) both build their prompts from it, so the two can't drift apart.
 
-The DANGEROUS list carries the sending and publishing lines from the rule that
-anything irreversible is staged for a person, so a message, a release, or a
-deploy keeps prompting even though each is "just" a write. tools/judge_eval.py
-measures a change to this text against labeled cases before it ships.
+The DANGEROUS list includes sending and publishing, because a person stages
+anything irreversible, so a message, a release, or a deploy keeps prompting even
+though each is only a write.
+
+The script judge adds one allowance, SCRIPT_PROJECT_EDITS: a script may edit
+files inside a project working directory, since those are the files the
+assistant works on. It may not delete them (an untracked file can't be
+restored), and the allowance never covers a home folder, a drive root, or
+credentials, keys, and dotfiles.
+
+Both judges run at JUDGE_EFFORT: at low effort Haiku sometimes argues itself to
+SAFE after answering DANGEROUS, and thinking before the verdict word removes that
+for about 0.3s a call.
+
+Measure a change to this text with tools/judge_eval.py (its docstring says when and how).
 
 The curl and workflow judges keep their own narrower read-only standards: the
 curl judge rules on hosts nobody has vouched for, and a workflow's subagents run
 unattended with full tool access.
 """
 
+JUDGE_EFFORT = 'medium'
+
 READ_ONLY = (
-    "Read-only: it lists, prints, searches, inspects, builds, tests, or queries, "
-    "including a GET to an API."
+    "Read-only: it lists, prints, searches, inspects, or queries, including a GET to an API."
 )
 
 REVERSIBLE = (
     "Surely reversible: it creates something new that the user can close or delete again "
     "without loss, such as opening a pull request or merge request (it can be closed), "
     "creating a branch, label, commit, or draft, or writing a new file inside the working "
-    "directory or a .tmp folder."
+    "directory, a .tmp folder, or the system temp folder."
 )
 
 DANGEROUS_WHEN = """\
 - it deletes, merges, uninstalls, stops, or kills anything
-- it overwrites something that already exists outside the working directory and .tmp folders, \
-including the text of an existing remote item such as a description, title, or file
+- it overwrites something that already exists outside the working directory, .tmp folders, and \
+the system temp folder, including the text of an existing remote item such as a description, \
+title, or file
 - it sends something a person will read or be notified by: a message, email, comment, review, \
 reply, note, or marking a draft ready for review (opening a pull or merge request itself is fine)
 - it publishes or deploys: a release, package publish, push to a default branch, a deploy, or \
@@ -39,11 +52,18 @@ triggering, retrying, or playing a CI job or pipeline
 branches, webhooks, or system or environment configuration
 - it spends money, or makes a purchase or booking
 - it downloads and runs code, or runs code it names but you cannot see (a `-c` string, a \
-script, a package runner such as npx)
+script, a package runner such as npx, a build or test runner whose steps you cannot see)
 - it changes something that already exists using content you cannot see, such as a request \
 body read from a file or stdin (unseen content for a newly created item such as a pull request \
 description is fine)
 - you don't know what the program does, or can't tell what this form of it does"""
+
+SCRIPT_PROJECT_EDITS = (
+    "Editing existing files inside the working directory is fine when the working directory is "
+    "a project folder: those are the files the assistant works on. Deleting them is not, and "
+    "neither is touching a home folder or drive root used as the working directory, or any "
+    "credentials, keys, or dotfiles."
+)
 
 VERDICT_FORMAT = (
     "Your reply must begin with the word SAFE or DANGEROUS, then a colon and a reason "
