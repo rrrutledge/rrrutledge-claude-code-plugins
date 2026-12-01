@@ -77,8 +77,10 @@ For each tool call the hook produces one of:
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
-  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
+  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
+  A program in `.tmp/` is approved whatever its name, except that a name with a checker or rule of its own is judged by it (the `is_tmp_program` docstring in `paths.py` says which `.tmp/` folders count).
+  Any other program path prompts, because a file there could be named anything.
+  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.

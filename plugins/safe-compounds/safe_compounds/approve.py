@@ -5,7 +5,7 @@ import re
 
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
-from .paths import is_admin_only_program
+from .paths import is_admin_only_program, is_tmp_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
@@ -30,9 +30,9 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders. The rest of the checks judge a program by its file name, and a
-    file anywhere the user can write could carry any name - a downloaded
-    binary called `git` is not git.
+    folders and .tmp/ (is_tmp_program). The rest of the checks judge a program
+    by its file name, and a file anywhere the user can write could carry any
+    name - a downloaded binary called `git` is not git.
 
     This judges only the program a segment starts with, so a trusted command
     that runs another program named in its arguments (`env`, `exec`,
@@ -43,7 +43,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not is_admin_only_program(token)
+    return not (is_admin_only_program(token) or is_tmp_program(token))
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
@@ -222,4 +222,6 @@ def is_segment_trusted(seg, trusted):
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
     if not own_checker and rules.rule_key(word) in trusted:
         return True
-    return commands.is_unknown_command_safe(word, seg)
+    # Reached only by a name with no checker or rule, so `.tmp/x/tofu apply`
+    # stays under the cloud rules.
+    return is_tmp_program(command_token(seg)) or commands.is_unknown_command_safe(word, seg)

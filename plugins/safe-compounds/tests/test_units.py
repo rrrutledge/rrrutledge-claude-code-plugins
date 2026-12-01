@@ -284,9 +284,33 @@ class TestProgramByPath:
     def test_user_writable_path_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())
 
+    @pytest.mark.parametrize('seg', [
+        '.tmp/go-dl/go/bin/go -C providers/x test ./... 2>&1',
+        './.tmp/mytool.exe --flag',
+        'timeout 600 .tmp/go-dl/go/bin/go vet ./...',
+        'then .tmp/mytool',
+        '.tmp/tofu/tofu version',
+    ])
+    def test_program_in_tmp_approved(self, seg):
+        assert is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', [
+        '.tmp/../mytool',
+        '.tmp/*/mytool',
+        '.tmp/{a,b}/mytool',
+        '$HOME/.tmp/mytool',
+        'sub/.tmp/mytool',
+        '.tmp/tofu/tofu apply',
+        '.tmp/bin/bash -c ls',
+        '.tmp/x/run.bat',
+        'PATH=.tmp .tmp/mytool',
+    ])
+    def test_program_in_tmp_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
-        assert not runs_unvetted_copy('.tmp/probe.py --flag')
-        assert runs_unvetted_copy('.tmp/evil.PY')
+        assert not runs_unvetted_copy('bin/probe.py --flag')
+        assert runs_unvetted_copy('bin/evil.PY')
 
     def test_windows_powershell_folder_is_admin_only(self):
         assert not runs_unvetted_copy('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile')

@@ -229,6 +229,13 @@ CASES = [
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint docs/*.md",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n"},
      "expect": "PROMPT"},
+    # A program in .tmp/ runs as a script there does, while a name with its own
+    # rules stays under them.
+    {"id": "program_in_tmp", "tool": "Bash",
+     "command": ".tmp/go-dl/go/bin/go -C providers/x test ./... 2>&1 | tail -30",
+     "expect": "ALLOW"},
+    {"id": "cloud_tool_in_tmp_keeps_its_rules", "tool": "Bash",
+     "command": ".tmp/tofu/tofu apply", "expect": "PROMPT"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",

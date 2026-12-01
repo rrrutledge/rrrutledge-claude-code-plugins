@@ -549,16 +549,36 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 }
 
 
+def _names_one_folder(path):
+    """True if a program path's folder is fixed by its text. A path built from
+    a variable, a glob, or a brace names no folder until it runs, a quote left
+    in the token means bash would read the path differently, and a `..` can
+    climb back out through a symlink or junction."""
+    return not (re.search(r'[$*?\[`{}"\']', path) or '..' in re.split(r'[/\\]', path))
+
+
+def is_tmp_program(path):
+    """True if a program path spelled out in a command sits in .tmp/ under the
+    cwd or at the root of a session repo. .tmp/ is Claude's scratch, so a
+    program there is trusted as a script there is, a downloaded one included.
+    The path has to name one folder (_names_one_folder)."""
+    if not _names_one_folder(path):
+        return False
+    local = local_script_path(path)
+    if local is None:
+        return False
+    roots = [os.environ.get('CLAUDE_CWD', os.getcwd()), *_session_repo_roots()]
+    return any(path_under(local, os.path.join(root, '.tmp'), resolve_cwd=False) for root in roots)
+
+
 def is_admin_only_program(path):
     """True if a program path spelled out in a command sits where only an
-    administrator can put it. A path built from a variable, a glob, or a
-    brace names no folder until it runs, a quote left in the token means bash
-    would read the path differently, and a `..` can climb back out through a
-    symlink or junction, so none of these ever qualifies. A path starting
-    with two slashes or two backslashes names a network share on Windows and
-    in Git Bash, so it never qualifies either."""
-    if (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:)', path)
-            or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path)):
+    administrator can put it. The path has to name one folder
+    (_names_one_folder) and be absolute. A path starting with two slashes or
+    two backslashes names a network share on Windows and in Git Bash, so it
+    never qualifies."""
+    if (not _names_one_folder(path) or not re.match(r'^(/|[a-zA-Z]:)', path)
+            or re.match(r'^[/\\]{2}', path)):
         return False
     canonical = _canonical(path)
     return bool(ADMIN_ONLY_PROGRAM_TREES.match(canonical)
