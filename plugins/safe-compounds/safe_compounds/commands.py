@@ -570,12 +570,13 @@ def is_gh_command_safe(seg):
 
 
 # ---------------------------------------------------------------- glab --------
-# The `glab api` flags read here. --input, --form, --placeholder and --header
-# stay unlisted, so they prompt: each can put text in a request, or change how
-# it is read, in a way the checks below don't see.
+# The `glab api` flags read here. The rest stay unlisted, so they prompt:
+# --input, --form, --placeholder and --header can put text in a request, or
+# change how it is read, in a way the checks below don't see, and --hostname
+# sends it to another server.
 _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
-                         | {'--hostname', '--output'})
+                         | {'--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 # The merge request collection, with no query string to carry more parameters.
 _GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
@@ -593,7 +594,10 @@ def _glab_field_ok(flag, field):
     if flag != '--field' or not value.startswith('@'):
         return name != 'description'
     path = value[1:]
-    text = read_script_file(path) if is_within_any_tmp_dir(path) else None
+    # `.tmp` has to be written in the path: a working directory under a `.tmp`
+    # folder would otherwise pass every file in it.
+    scratch = '.tmp' in path.replace('\\', '/').split('/') and is_within_any_tmp_dir(path)
+    text = read_script_file(path) if scratch else None
     if text is None:
         return False
     return name != 'description' or not any(line.lstrip().startswith('/') for line in text.splitlines())
@@ -605,14 +609,18 @@ def is_glab_command_safe(seg):
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
-    with such a word quoted, so a word starting with `$` prompts too."""
-    if shell_tokenize(seg)[1:2] != ['api']:
+    with such a word quoted, so a `$` outside a GraphQL query prompts too. So
+    does `api` behind a leading flag, which nothing here reads."""
+    tokens = shell_tokenize(seg)
+    if tokens[1:2] != ['api']:
+        if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
+            return False
         return judge_command('glab', seg)
     words = bash_words(seg)
-    if not words or any(word.startswith('$') for word in words):
+    if not words or any('$' in word and not word.startswith('query=') for word in words):
         return False
     parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
-    if parsed is None:
+    if parsed is None or '://' in parsed[1]:
         return False
     method, endpoint, flags = parsed
     if endpoint.strip('/') == 'graphql':
