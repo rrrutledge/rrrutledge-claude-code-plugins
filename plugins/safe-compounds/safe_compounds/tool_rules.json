@@ -1,1 +1,36 @@
-{}
+{
+  "docx2pdf": {
+    "paths_inside_repo": true
+  },
+  "gofmt": {
+    "unless_flags": [
+      "-w"
+    ]
+  },
+  "heif-convert": {
+    "paths_inside_repo": true
+  },
+  "pdfimages": {
+    "paths_inside_repo": true
+  },
+  "pdftohtml": {
+    "paths_inside_repo": true
+  },
+  "pdftoppm": {
+    "paths_inside_repo": true
+  },
+  "pdftotext": {
+    "paths_inside_repo": true
+  },
+  "pdfunite": {
+    "paths_inside_repo": true
+  },
+  "rg": {
+    "unless_flags": [
+      "--hostname-bin",
+      "--pre",
+      "--search-zip",
+      "-z"
+    ]
+  }
+}

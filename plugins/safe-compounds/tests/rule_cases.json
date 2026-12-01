@@ -1,1 +1,182 @@
-[]
+[
+ {
+  "id": "rule_compgen_allow_1",
+  "tool": "Bash",
+  "command": "compgen -e",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_compgen_allow_2",
+  "tool": "Bash",
+  "command": "compgen -c",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_docx2pdf_allow_1",
+  "tool": "Bash",
+  "command": "docx2pdf in.docx out/report.pdf",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_docx2pdf_prompt_1",
+  "tool": "Bash",
+  "command": "docx2pdf in.docx ../outside.pdf",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ffprobe_allow_1",
+  "tool": "Bash",
+  "command": "ffprobe in.mp4",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ffprobe_allow_2",
+  "tool": "Bash",
+  "command": "ffprobe -show_format in.mp4",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gofmt_allow_1",
+  "tool": "Bash",
+  "command": "gofmt main.go",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gofmt_allow_2",
+  "tool": "Bash",
+  "command": "gofmt -l .",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gofmt_prompt_1",
+  "tool": "Bash",
+  "command": "gofmt -w main.go",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_heif_convert_allow_1",
+  "tool": "Bash",
+  "command": "heif-convert in.heic out/pic.jpg",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_heif_convert_prompt_1",
+  "tool": "Bash",
+  "command": "heif-convert in.heic ../outside.jpg",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdfimages_allow_1",
+  "tool": "Bash",
+  "command": "pdfimages -png in.pdf out/img",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pdfimages_prompt_1",
+  "tool": "Bash",
+  "command": "pdfimages -png in.pdf ../outside/img",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdftohtml_allow_1",
+  "tool": "Bash",
+  "command": "pdftohtml in.pdf out/page",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pdftohtml_prompt_1",
+  "tool": "Bash",
+  "command": "pdftohtml in.pdf ../outside/page",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdftoppm_allow_1",
+  "tool": "Bash",
+  "command": "pdftoppm -png in.pdf out/page",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pdftoppm_prompt_1",
+  "tool": "Bash",
+  "command": "pdftoppm -png in.pdf ../outside/page",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdftotext_allow_1",
+  "tool": "Bash",
+  "command": "pdftotext in.pdf out/text.txt",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pdftotext_prompt_1",
+  "tool": "Bash",
+  "command": "pdftotext in.pdf ../outside.txt",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_pdfunite_allow_1",
+  "tool": "Bash",
+  "command": "pdfunite a.pdf b.pdf out/merged.pdf",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pdfunite_prompt_1",
+  "tool": "Bash",
+  "command": "pdfunite a.pdf b.pdf ../outside.pdf",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_rg_allow_1",
+  "tool": "Bash",
+  "command": "rg pattern src",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_rg_allow_2",
+  "tool": "Bash",
+  "command": "rg -n pattern .",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_rg_prompt_1",
+  "tool": "Bash",
+  "command": "rg --pre cmd pattern .",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_gh_allow_1",
+  "tool": "Bash",
+  "command": "gh run watch",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_2",
+  "tool": "Bash",
+  "command": "gh release download",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_3",
+  "tool": "Bash",
+  "command": "gh repo set-default",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_npm_allow_1",
+  "tool": "Bash",
+  "command": "npm view pkg",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pip_allow_1",
+  "tool": "Bash",
+  "command": "pip index versions pkg",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_pip_allow_2",
+  "tool": "Bash",
+  "command": "pip download pkg",
+  "expect": "ALLOW"
+ }
+]
