@@ -557,9 +557,10 @@ def ship(number, repo_arg, admin):
     for name in touched:
         print(f'version: {name} {plugin_version(repo, base, name) or "unknown"}')
     print('live: after a restart of Claude Code or /reload-plugins')
-    for name, scope, status in rows:
-        if name in touched and scope in ('local', 'project') and status == 'ok':
-            print(f'note: {name} is {scope}-scoped, so it takes effect only in that project')
+    updated = {(name, scope) for name, scope, status in rows if status == 'ok'}
+    for name in touched:
+        if (name, 'user') not in updated and updated & {(name, 'local'), (name, 'project')}:
+            print(f'note: {name} updated only for individual projects, so it takes effect only in those')
     return 1 if conclusion != 'success' or off_base or any(s.startswith('ERR') for _, _, s in rows) else 0
 
 
