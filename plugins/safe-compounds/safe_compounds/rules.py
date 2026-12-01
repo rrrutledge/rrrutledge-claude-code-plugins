@@ -1,6 +1,7 @@
 """Per-program rules for programs that are safe only in some forms.
 
-The README's "Adding a safe command" table says which forms get a rule here.
+The README's "Rule or code" section says which programs get a rule here and
+which get one in program_forms.py instead.
 The rules live in tool_rules.json, keyed by the program's lowercase name
 without `.exe`:
 
@@ -19,6 +20,10 @@ it carries passes:
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a `.tmp` folder, and none is a URL or holds a
   variable.
+  A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
+  so the text after each character of a bundle is checked too, `=` or not.
+  A word after `--`, and a dash with no flag letter after it (`-/../x`), count
+  as paths.
   A plain word counts as a file name in the working directory, which is harmless.
 
 A command a rule doesn't pass goes to the AI, which judges that one call
@@ -64,8 +69,9 @@ def _has_flag(args, flags):
         for flag in flags:
             if name == flag or (flag.startswith('--') and name == flag[1:]):
                 return True
-            # getopt_long accepts any unambiguous prefix of a long flag.
-            if flag.startswith('--') and len(name) > 3 and name.startswith('--') and flag.startswith(name):
+            # getopt_long accepts an unambiguous prefix of a long flag, down to one
+            # letter; any prefix matches here, which refuses more than getopt would.
+            if flag.startswith('--') and len(name) > 2 and name.startswith('--') and flag.startswith(name):
                 return True
             if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
                     and not arg.startswith('--') and flag[1] in arg[1:]):
@@ -80,19 +86,35 @@ def _path_ok(value):
     return is_path_within_cwd(value) or is_within_any_tmp_dir(value)
 
 
+def _attached_ok(arg):
+    """The value may follow any one-letter flag of a bundle (`-o../x`, `-co../x`,
+    `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`). A bundle ends
+    where a path starts."""
+    bundle = max(re.match(r'-[^/\\.~:]*', arg).end(), 2)
+    attached = [arg[k:] for k in range(2, bundle + 1)]
+    attached += [arg.split(':', 1)[1]] if ':' in arg else []
+    return not any((_ATTACHED_PATH.match(v) or re.search(r'[$`%]', v)) and not _path_ok(v) for v in attached)
+
+
 def _paths_inside(args):
+    operands = False
     for arg in args:
-        if arg.startswith('-'):
-            name, eq, value = arg.partition('=')
-            if eq and value and not _path_ok(value):
+        if arg == '--' and not operands:
+            operands = True
+            continue
+        if not arg.startswith('-'):
+            if not _path_ok(arg):
                 return False
-            if not eq and not arg.startswith('--'):
-                # The value may follow a one-letter flag (`-o../x`) or a
-                # multi-letter one after a colon (`-out:C:/x`).
-                attached = [arg[2:]] + ([arg.split(':', 1)[1]] if ':' in arg else [])
-                if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
-                    return False
-        elif not _path_ok(arg):
+            continue
+        # A word after `--`, or a dash and no flag letter (`-/../x`, which can
+        # also be the value of the flag before it), is a path, and a program
+        # that ignores `--` still reads its flag.
+        if (operands or not (arg[1:2].isalnum() or arg.startswith('--'))) and not _path_ok(arg):
+            return False
+        _, eq, value = arg.partition('=')
+        if eq and value and not _path_ok(value):
+            return False
+        if not arg.startswith('--') and not _attached_ok(arg):
             return False
     return True
 
@@ -109,6 +131,10 @@ def passes(rule, args):
     if rule.get('paths_inside_repo') and not _paths_inside(args):
         return False
     return True
+
+
+def has_rule(word):
+    return rule_key(word) in load_rules()
 
 
 def rule_allows(word, seg):
