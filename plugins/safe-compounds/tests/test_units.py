@@ -1598,6 +1598,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest --basetemp=/c/Users/x/Documents',
         'python -m pytest --junitxml=/c/Users/x/out.xml',
         'python -m pytest --pastebin=all',
+        'python -m py_compile', 'python -m py_compile -q', 'python -m py_compile -',
+        'python -m py_compile evil.js',
+        'python -m py_compile ../elsewhere/x.py',
+        'python -m py_compile app/__main__.py "$HOME/Downloads/x.py"',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1608,6 +1612,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
+        'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
