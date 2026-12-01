@@ -8,9 +8,8 @@ known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read,
-such as code piped in on stdin, prompts.
-`approve.find_unquoted_url_block` says which of those calls are BLOCKed with a
-request to quote a URL.
+such as code piped in on stdin, prompts, except where
+`approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
 
 (Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
 which can be read and checked; other inline forms such as `node -p` are judged.)

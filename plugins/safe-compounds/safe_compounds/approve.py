@@ -118,11 +118,12 @@ def is_run_trusted(run, trusted):
 def find_unquoted_url_block(segments):
     """A message asking for quotes when a script call among `segments` holds a
     URL with an unquoted wildcard, else None. Quoted, the URL reaches the
-    program as written and the hook can read the word.
+    program as written and the hook can read the argument that holds it.
 
     A call counts when its segment, as the command wrote it, starts with the
     interpreter or script. A wrapper's rebuilt inner command (`wrappers.join`)
-    drops the quotes around such a word, so it can't show them missing."""
+    drops the quotes around such an argument, so the rebuilt text can't show
+    whether the command quoted it."""
     for seg in segments:
         word = first_word(seg)
         if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
