@@ -553,7 +553,7 @@ def open_pr():
 
 def keep_aside(tip):
     """Give the branch's commits a branch name of their own, so BRANCH can start
-    again from main with nothing lost."""
+    again from main with nothing lost. Returns that name."""
     name = f"{BRANCH}-conflicted-{tip[:12]}"
     try:
         gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{name}", "sha": tip})
@@ -562,10 +562,12 @@ def keep_aside(tip):
         if "already exists" not in str(e):
             raise
     log_debug(f"sync_learned: {BRANCH} conflicts with main and has no open PR; its commits are kept on {name}")
+    return name
 
 
 def prepare_branch():
-    """Return (tip sha, open PR number or None).
+    """Return (tip sha, open PR number or None, name its old commits were set
+    aside under or None).
 
     The branch starts again from main when it is missing, when its tip is the
     head of a PR already merged or closed, or when it has no open PR and main
@@ -577,6 +579,7 @@ def prepare_branch():
         tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
     except RuntimeError:
         tip = None
+    aside = None
     if tip:
         prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=all")
         finished = any(p["state"] != "open" and p["head"]["sha"] == tip for p in prs)
@@ -591,12 +594,15 @@ def prepare_branch():
                 conflicted = "HTTP 409" in str(e)
             if pr is not None or not conflicted:
                 tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
-                return tip, pr
-            keep_aside(tip)
+                return tip, pr, None
+            aside = keep_aside(tip)
+            # Another machine's commit since the first read is on neither branch yet.
+            if gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"] != tip:
+                raise RuntimeError(f"{BRANCH} moved while it was being set aside")
         gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
     main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
-    return main_sha, None
+    return main_sha, None, aside
 
 
 def read_file(sha, path):
@@ -613,7 +619,7 @@ def commit_files(tip, original, files, message):
     gh_api("-X", "PATCH", f"repos/{REPO}/git/refs/heads/{BRANCH}", payload={"sha": commit["sha"], "force": False})
 
 
-def publish(proposals, tip, pr, original):
+def publish(proposals, tip, pr, aside, original):
     """Commit the proposals to the branch and open or update the PR.
     Returns (lines to print, PR URL or None)."""
     files, summary, notes = apply_proposals(proposals, original)
@@ -632,6 +638,8 @@ def publish(proposals, tip, pr, original):
     body = ("Rules proposed from commands the AI judged safe during sessions, one commit per batch. "
             "Each rule's examples are added to `tests/rule_cases.json`; run the tests before merging. "
             "Drop any rule you don't want by editing this branch.\n\n" + (batch or "See the commits.")
+            + (f"\n\nEarlier commits that conflicted with main, with no open PR, are kept on `{aside}`."
+               if aside else "")
             + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
     try:
         url = gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
@@ -664,7 +672,7 @@ def propose(groups, exclude):
         return False, "gh is not installed; the batch waits for the next run."
     if not can_push():
         return True, f"This account can't push to {REPO}, so no rules are proposed; the batch is dropped."
-    tip, pr = prepare_branch()
+    tip, pr, aside = prepare_branch()
     original = {p: read_file(tip, p) for p in (TRUST_PATH, COMMANDS_PATH, RULES_PATH, CASES_PATH)}
     programs = find_programs(groups, original)
     if not programs:
@@ -672,7 +680,7 @@ def propose(groups, exclude):
     proposals = ask_for_proposals(programs, exclude)
     if proposals is None:
         return False, "The AI call failed; the batch waits for the next run."
-    lines, url = publish(proposals, tip, pr, original)
+    lines, url = publish(proposals, tip, pr, aside, original)
     if not lines:
         return True, "The AI proposed no rule for this batch."
     return True, "Proposed:\n" + "\n".join(lines) + (f"\n\nPR: {url}/changes" if url else "")

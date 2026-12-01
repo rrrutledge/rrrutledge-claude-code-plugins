@@ -29,6 +29,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
     monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(tmp_path / "config.json"))
     monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
+    monkeypatch.setattr(sl, "log_debug", lambda message: None)
     return tmp_path
 
 
@@ -109,8 +110,23 @@ def test_conflicted_branch_without_a_pr_is_set_aside_and_restarted(env, monkeypa
     if already_aside:
         repo.refs[ASIDE] = OLD
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == ("main-sha", None)
+    assert sl.prepare_branch() == ("main-sha", None, ASIDE)
     assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha", ASIDE: OLD}
+
+
+def test_branch_that_moves_while_set_aside_is_left_alone(env, monkeypatch):
+    repo = FakeRepo(OLD, merge_error=CONFLICT)
+
+    def gh_api(*args, payload=None):
+        out = repo.gh_api(*args, payload=payload)
+        if payload and payload.get("ref") == f"refs/heads/{ASIDE}":
+            repo.refs[sl.BRANCH] = "other-machine-sha"
+        return out
+
+    monkeypatch.setattr(sl, "gh_api", gh_api)
+    with pytest.raises(RuntimeError, match="moved"):
+        sl.prepare_branch()
+    assert repo.refs[sl.BRANCH] == "other-machine-sha"
 
 
 @pytest.mark.parametrize("prs,merge_error,tip,pr", [
@@ -121,7 +137,7 @@ def test_conflicted_branch_without_a_pr_is_set_aside_and_restarted(env, monkeypa
 def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip, pr):
     repo = FakeRepo(OLD, prs, merge_error)
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == (tip, pr)
+    assert sl.prepare_branch() == (tip, pr, None)
     assert set(repo.refs) == {"main", sl.BRANCH}
 
 
@@ -132,7 +148,7 @@ def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip, pr):
 def test_branch_starts_from_main(env, monkeypatch, branch_sha, prs):
     repo = FakeRepo(branch_sha, prs)
     monkeypatch.setattr(sl, "gh_api", repo.gh_api)
-    assert sl.prepare_branch() == ("main-sha", None)
+    assert sl.prepare_branch() == ("main-sha", None, None)
     assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha"}
 
 

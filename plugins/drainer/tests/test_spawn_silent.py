@@ -40,7 +40,6 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
     spawned = []
 
     def stand_in(args, **kw):
-        subprocess.Popen = real_popen
         spawned.append(real_popen([sys.executable, child], **kw))
         return spawned[0]
 
