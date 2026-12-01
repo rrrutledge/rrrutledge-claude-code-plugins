@@ -119,6 +119,7 @@ Write "see the [incident report](URL)", never a bare `https://…` in prose.
 
 **Name the specific thing, not the category.**
 "token cost" not "cost", "the deploy" not "it".
+A noun that comes in kinds takes the word saying which kind when the point depends on it, even where a neighboring sentence implies it.
 **Check:** can you point at what each noun refers to without reading around it?
 
 **Say it plainly.**
