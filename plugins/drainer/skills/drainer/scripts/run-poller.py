@@ -1541,7 +1541,7 @@ def spawn_resume(session_id, cwd, repo):
 # Every orphan the drainer wakes, whatever its label, then gets a wake note once it is reachable, since a
 # plain wake hands the session no prompt and it would carry on from stale context. The note is session-mgr's
 # orphan_wake_note (bg_session), built from the same duplicate check every launch prompt carries, written to a file
-# at wake time; the session is sent WAKE_POINTER to it.
+# at wake time; the session is sent a pointer to it, led by WAKE_MARK.
 
 ORPHAN_JUDGE_INSTRUCTIONS = (
     "You are the drainer's check on Claude Code background sessions that ended without being closed. Each "
@@ -1559,8 +1559,9 @@ ORPHAN_JUDGE_INSTRUCTIONS = (
     '[{"id": "...", "verdict": "finished|waiting", "needs": "<for waiting, what it needs from Russell in '
     'one short line; else empty>"}], as raw JSON starting with [.')
 
-WAKE_POINTER = "The drainer woke this session. Before doing anything else, read {path} and follow it."
-WAKE_MARK = WAKE_POINTER.split(".")[0]  # its opening words, found in a transcript the pointer reached
+# The lead of the pointer a woken session is sent (prompt_seed, the launch seed's own pointer), and the words
+# its transcript shows once the pointer reached it. session-mgr owns it, so its message count can leave it out.
+WAKE_MARK = getattr(bg_session, "ORPHAN_WAKE_LEAD", "The drainer woke this session.")
 wake_note = getattr(bg_session, "orphan_wake_note", None)  # None on a session-mgr from before wake notes
 
 # Woken sessions still owed the wake note: short id -> the orphan's guid, the item id, the note's file, when
@@ -1570,8 +1571,10 @@ WAKE_NOTES_OWED_FILE = "orphan-wake-notes-owed.json"
 WAKE_NOTE_TTL = timedelta(minutes=30)
 # One send (up to 90s) per pass keeps the dispatch lock under DISPATCH_LOCK_WAIT for an on-demand run.
 WAKE_NOTE_SENDS_PER_PASS = 1
-# Sessions per judge call: each carries up to about 10KB of transcript excerpt.
+# Sessions per judge call: each carries up to about 10KB of transcript excerpt. At most ORPHAN_JUDGE_CALLS
+# calls a cycle, so a large backlog spreads over cycles instead of outrunning the feed's time limit.
 ORPHAN_JUDGE_BATCH = 10
+ORPHAN_JUDGE_CALLS = 3
 record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
 
 
@@ -1579,9 +1582,11 @@ def judge_orphans(items, repo, cfg, breaker):
     """Judge every retired `done` orphan in `items`, ORPHAN_JUDGE_BATCH per `claude -p` call, so a large backlog
     never outgrows one prompt. Returns (verdicts, unavailable_ids): verdicts maps an item id to
     {"verdict": "finished" | "waiting", "needs": str}. A failed call, a refusal (which trips `breaker`), or a
-    reply with no JSON verdicts puts that call's items in unavailable_ids, held for a later cycle."""
-    verdicts, unavailable = {}, set()
-    for start in range(0, len(items), ORPHAN_JUDGE_BATCH):
+    reply with no JSON verdicts puts that call's items in unavailable_ids, held for a later cycle, and so do
+    the items past ORPHAN_JUDGE_CALLS calls."""
+    cap = ORPHAN_JUDGE_BATCH * ORPHAN_JUDGE_CALLS
+    verdicts, unavailable = {}, {it["_id"] for it in items[cap:]}
+    for start in range(0, min(len(items), cap), ORPHAN_JUDGE_BATCH):
         got, held = _judge_orphan_batch(items[start:start + ORPHAN_JUDGE_BATCH], repo, cfg, breaker)
         verdicts.update(got)
         unavailable |= held
@@ -1656,10 +1661,18 @@ def _notes_in_transcript(session_guid):
         return 0
 
 
-def owe_wake_note(runtime_dir, short_id, it, agents):
+def wake_baseline(session_id):
+    """`(guid, pointers, typed)` for the session a wake of `session_id` resumes, read before the wake: an
+    orphan continued earlier under a new id resumes the newest (latest_session), and the counts are what its
+    transcript holds now, so the note's arrival and any later reply show as increases."""
+    resumed = getattr(bg_session, "latest_session", lambda guid: guid)(session_id)
+    return resumed, _notes_in_transcript(resumed), bg_session.human_turns(resumed)
+
+
+def owe_wake_note(runtime_dir, short_id, it, agents, baseline):
     """Write the wake note for the session just woken as `short_id` for item `it`, with the duplicate check
-    built from `agents` (this pass's `claude agents` scan), and record that it is owed. Does nothing on a
-    session-mgr that predates wake notes."""
+    built from `agents` (this pass's `claude agents` scan), and record that it is owed, with `baseline`
+    (wake_baseline). Does nothing on a session-mgr that predates wake notes."""
     if wake_note is None:
         return
     note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
@@ -1667,50 +1680,52 @@ def owe_wake_note(runtime_dir, short_id, it, agents):
     with open(note_file, "w", encoding="utf-8") as f:
         f.write(wake_note(agents))
     owed = _load_wake_notes_owed(runtime_dir)
-    # The session spawn_bg actually resumed: an orphan continued earlier under a new id resumes the newest.
-    resumed = getattr(bg_session, "latest_session", lambda guid: guid)(it["session_id"])
+    resumed, notes, typed = baseline
     owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
-                      "woken_at": datetime.now(timezone.utc).isoformat(),
-                      "notes": _notes_in_transcript(resumed),
-                      "typed": bg_session.human_turns(resumed)}
+                      "woken_at": datetime.now(timezone.utc).isoformat(), "notes": notes, "typed": typed}
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
 
 
 def deliver_wake_notes(runtime_dir, repo, agents, now=None):
-    """Send WAKE_POINTER to the woken sessions still owed their wake note that are reachable now, at most
+    """Send the wake-note pointer to the woken sessions still owed their wake note that are reachable now, at most
     WAKE_NOTE_SENDS_PER_PASS per pass, since each send is a `claude -p` call made under the dispatch lock.
     An entry is settled once the note shows up in the session's transcript, so a send whose confirmation
     was lost is never repeated. Each landing is logged with session-mgr (record_note), with the session's
-    message count as of the note, which find-orphans reads to hold the session. A note that
-    hasn't landed within WAKE_NOTE_TTL is given up on; the wake backoff spaces out the next try."""
+    typed-message count as of the wake, which find-orphans reads to hold the session. A note that
+    hasn't landed within WAKE_NOTE_TTL is given up on; the wake backoff spaces out the next try. An entry
+    that isn't a complete record is dropped."""
     owed = _load_wake_notes_owed(runtime_dir)
     if not owed:
         return
     now = now or datetime.now(timezone.utc)
     kept, sends = {}, 0
     for short_id, entry in owed.items():
+        if not (isinstance(entry, dict) and {"session_id", "item", "note_file"} <= entry.keys()):
+            continue
         agent = live_agent(short_id, agents) if agents else None
         guid = (agent or {}).get("sessionId") or entry["session_id"]
-        if _notes_in_transcript(guid) > entry.get("notes", 0):
-            # The count as of the note itself, so a reply Russell sent before this pass still lifts the hold.
-            turns = min(bg_session.human_turns(guid), entry.get("typed", 0) + 1)
-            for sid in {guid, entry["session_id"]}:
-                record_note(sid, turns)
-            print(f"wake note: {entry['item']} - delivered to woken session {short_id}.")
-            continue
         try:
             expired = now - datetime.fromisoformat(entry["woken_at"]) >= WAKE_NOTE_TTL
         except (KeyError, TypeError, ValueError):
             expired = True
+        landed = _notes_in_transcript(guid) > entry.get("notes", 0)
+        if landed:
+            # The pointer isn't a typed message, so a reply Russell sent before this pass still lifts the hold.
+            for sid in {guid, entry["session_id"]}:
+                record_note(sid, entry.get("typed", 0))
+            print(f"wake note: {entry['item']} - delivered to woken session {short_id}.")
+            continue  # its file stays, since the session may not have opened it yet
         if expired:
             print(f"wake note: {entry['item']} - woken session {short_id} never took the note; given up.")
+            with contextlib.suppress(OSError):
+                os.remove(entry["note_file"])
             continue
         # A confirmed send is given until the TTL to show up in the transcript before it is sent again.
         address = (session_address(short_id, agents)
                    if agents and not entry.get("sent") and sends < WAKE_NOTE_SENDS_PER_PASS else None)
         if address:
             sends += 1
-            pointer = WAKE_POINTER.format(path=entry["note_file"].replace("\\", "/"))
+            pointer = prompt_seed(entry["note_file"].replace("\\", "/"), lead=WAKE_MARK)
             entry["sent"] = send_note(address, pointer, repo)  # settled by the transcript check later
         kept[short_id] = entry
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), kept)
@@ -3017,11 +3032,15 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if it["_source"] == "orphan-sessions":
             # A failed resume stays unrecorded and pending, so the same orphan, whose id changes only when
             # it ends again, is tried again next pass.
+            baseline = wake_baseline(it["session_id"])
             short_id = spawn_resume(it["session_id"], it["cwd"], repo)
             if not short_id:
                 slots -= 1
                 continue
-            owe_wake_note(runtime_dir, short_id, it, agents)  # sent by a later pass, once the session is reachable
+            try:  # the note goes out from a later pass, once the session is reachable
+                owe_wake_note(runtime_dir, short_id, it, agents, baseline)
+            except Exception as e:  # the session is awake either way, so it is still recorded seen below
+                print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
             model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,

@@ -313,7 +313,8 @@ def retired_job_orphans(jobs, active, now=None):
     since, and any still inside its wake backoff. A job in JUDGED_STATES also carries its
     recent_messages, for the caller to judge."""
     now = now or datetime.now(timezone.utc)
-    wakes, notes = bg_session.load_wakes(), bg_session.load_notes()
+    wakes = bg_session.load_wakes()
+    notes = {sid: e for sid, e in bg_session.load_notes().items() if isinstance(e, dict)}
     # The retention cleanup can delete a transcript after its verdict was cached, so presence is
     # checked every run, from one listing.
     transcripts = bg_session.transcript_files()
