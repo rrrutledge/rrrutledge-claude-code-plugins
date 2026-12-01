@@ -58,8 +58,8 @@ Under `scripts/` (run with `node`):
     `id`, `from`, `time`, `messageType`, `text` (plain), `html`, `deepLink` (per-message Teams link).
   - Send (REAL SEND): `node teams-chat.js send <convId> --body-file <file> [--html]` - posts the file's
     text to the conversation.
-    A plain body goes out as written, line breaks kept.
-    `--html` posts the file as raw HTML, which is how a message carries an `<a href="...">` link.
+    A plain body keeps its line breaks.
+    `--html` posts the file as raw HTML, so its line breaks are `<br>` tags.
     Run it only as **Sending** below allows.
 
 ## Sending
@@ -68,7 +68,7 @@ Whether a message may go out is `document-authoring:document-authoring`'s **When
 `send` is a direct send, so it follows that skill's **Direct sends**.
 Its body file is the one `message-draft`'s `teams` mode staged from, or an `--html` version of it when the message carries links.
 
-A message with an @-mention, or a reply inside a channel thread, goes out from the composer, because `send` posts no mention data and starts a new post in a channel.
+Russ sends a message with an @-mention, or a reply inside a channel thread, from the composer himself, because `send` posts no mention data and starts a new post in a channel.
 For any other message, when Russ says to send:
 
 1. Take the conversation id from the captured item or `enumerate`.

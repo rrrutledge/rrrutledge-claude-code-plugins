@@ -74,8 +74,7 @@ A direct send posts the body file it is handed, as `slack.js --send` and `teams-
 Before printing it:
 
 1. Put the body in a file in the channel's format, reusing the one a draft was staged from when it fits.
-2. Dispatch `writing-review` on that file and apply its findings until it converges.
-   Mint its receipt unless a fresh receipt for those exact bytes already exists from staging.
+2. Run the drafting loop's **Verify** step on that file; a fresh receipt for those exact bytes from staging satisfies it.
 3. Print the exact message text in the terminal, with the name of the conversation it goes to - that is what Russell reads to decide, usually without opening the staged draft.
 
 Two outcomes follow from what he reads there:
