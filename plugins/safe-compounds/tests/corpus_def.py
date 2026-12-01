@@ -135,6 +135,29 @@ CASES = [
     {"id": "gh_unknown_flag_before_group_prompts", "tool": "Bash", "command": "gh -C dir secret set X", "expect": "PROMPT"},
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
+
+    # --- glab api -----------------------------------------------------------
+    {"id": "glab_api_get", "tool": "Bash", "command": "glab api \"projects/o%2Fr/merge_requests/3/notes?per_page=100\" --paginate", "expect": "ALLOW"},
+    {"id": "glab_api_open_mr", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests -f source_branch=x -f target_branch=main -f \"title=Draft: Manage DreamHost's API\" -F description=@.tmp/mr-body.md -F remove_source_branch=true | jq -r .web_url", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
+    {"id": "glab_api_open_mr_implied_post", "tool": "Bash", "command": "glab api projects/:fullpath/merge_requests -f source_branch=x -f target_branch=main -f title=t", "expect": "ALLOW"},
+    {"id": "glab_api_quick_action_file", "tool": "Bash", "command": "glab api projects/1/merge_requests -F description=@.tmp/mr-body.md", "files": {".tmp/mr-body.md": "Body\n/merge\n"}, "expect": "PROMPT"},
+    {"id": "glab_api_quick_action_inline", "tool": "Bash", "command": "glab api projects/1/merge_requests -f 'description=Body\n/merge'", "expect": "PROMPT"},
+    {"id": "glab_api_quick_action_ansi_quoted", "tool": "Bash", "command": "glab api projects/1/merge_requests -f description=$'Body\\n/merge'", "expect": "PROMPT"},
+    {"id": "glab_api_variable_in_endpoint", "tool": "Bash", "command": "glab api projects/1${SAFE_COMPOUNDS_NO_SUCH_VAR}", "expect": "PROMPT"},
+    {"id": "glab_api_brace_list", "tool": "Bash", "command": "glab api {-XDELETE,projects/1}", "expect": "PROMPT"},
+    {"id": "glab_api_wrapped_inline_description", "tool": "Bash", "command": "timeout 60 glab api projects/1/merge_requests -f description=$'Body\\n/merge'", "expect": "PROMPT"},
+    {"id": "glab_api_disguised_field_name", "tool": "Bash", "command": "glab api projects/1/merge_requests -f descri$'ption'=/merge", "expect": "PROMPT"},
+    {"id": "glab_api_description_file_outside_tmp", "tool": "Bash", "command": "glab api projects/1/merge_requests -F description=@body.md", "files": {"body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_api_get_sends_file_outside_tmp", "tool": "Bash", "command": "glab api -X GET search -F search=@body.md", "files": {"body.md": "x"}, "expect": "PROMPT"},
+    {"id": "glab_api_missing_description_file", "tool": "Bash", "command": "glab api projects/1/merge_requests -F description=@.tmp/none.md", "expect": "PROMPT"},
+    {"id": "glab_api_mr_query_string", "tool": "Bash", "command": "glab api -X POST \"projects/1/merge_requests?description=%2Fmerge\"", "expect": "PROMPT"},
+    {"id": "glab_api_other_write", "tool": "Bash", "command": "glab api -X PUT projects/1/merge_requests/5/merge", "expect": "PROMPT"},
+    {"id": "glab_api_delete_attached", "tool": "Bash", "command": "glab api -XDELETE projects/1", "expect": "PROMPT"},
+    {"id": "glab_api_input", "tool": "Bash", "command": "glab api projects/1/merge_requests --input body.json", "expect": "PROMPT"},
+    {"id": "glab_api_form", "tool": "Bash", "command": "glab api projects/1/merge_requests --form description=x", "expect": "PROMPT"},
+    {"id": "glab_api_graphql_query", "tool": "Bash", "command": "glab api graphql -f query='{ currentUser { username } }'", "expect": "ALLOW"},
+    {"id": "glab_api_graphql_mutation", "tool": "Bash", "command": "glab api graphql -f query='mutation { destroyNote(input: {id: 1}) { errors } }'", "expect": "PROMPT"},
+    {"id": "glab_non_api_goes_to_ai", "tool": "Bash", "command": "glab variable update NAME", "expect": "PROMPT"},
     # Editing a file's bytes through the Contents API is always the wrong
     # mechanism per CLAUDE.md ("clone, don't API") -- blocked outright with a
     # rewrite hint rather than left to the reversibility-based approve layer.
