@@ -861,7 +861,17 @@ class ProviderBase:
         launching a second worker on it, so one conversation has one live worker, and the ack sweep keys
         its ledger on it. `<source>|<conversation>`, namespaced by provider so two sources' ids never
         collide; the ack ledger stores this form, so it stays fixed. None (the default) means the source
-        has no conversation to key on, so its items always dispatch on their own."""
+        has no conversation to key on, so its items always dispatch on their own.
+        Pending needs-you items sharing a key in one dispatch pass launch together as one batch worker,
+        so a source can also key a batch of like items on it."""
+        return None
+
+    def batch_title(self, items):
+        """The subject part of a batch worker's session title, given the batch's items as enumerated,
+        lead first; called only for a launch holding more than one item. The poller puts the source label
+        in front, as it does for one item's subject. A subject also marks the conversation as a named batch,
+        which forwarding caps (see BATCH_MAX in run-poller.py). None (the default) titles the launch by its
+        lead item's title plus "(+N more)"."""
         return None
 
     def stable_id(self, item):

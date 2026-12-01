@@ -12,7 +12,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_var_assignment,
+    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -20,7 +20,7 @@ from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
-    is_taskkill_safe, strip_safe_redirections, check_cwd_file_command, _curl_has_write_flag,
+    is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
@@ -228,6 +228,34 @@ class TestFirstWord:
     def test_leading_redirection(self):
         assert first_word("2>/dev/null grep x") == "grep"
 
+    @pytest.mark.parametrize('seg', [
+        '0< ls rm -rf x', '< ls rm -rf x', '<<< ls rm -rf x', '>& ls rm -rf x', '2> /dev/null rm x',
+        '&> out rm x', '<ls rm x', '0<ls 1>&2 rm x', 'A=1 0< ls B=2 rm x', '{fd}< ls rm x',
+        '<"a b" rm x', "<<< 'a b' rm x", '0< <(ls) rm x',
+    ])
+    def test_redirection_target_is_not_the_command(self, seg):
+        assert first_word(seg) == 'rm'
+
+    @pytest.mark.parametrize('seg, words', [
+        ('git<<<x status', 'git  status'),
+        ('git apply 0< --check p.diff', 'git apply   p.diff'),
+        ('ls a2>x b', 'ls a2  b'),
+        ('echo {1}>/dev/null', 'echo {1} '),
+        ('cat <(ls) 2>&1', 'cat <(ls)  '),
+        ('echo ">" \\> x', 'echo ">" \\> x'),
+    ])
+    def test_strip_redirections_leaves_bash_words(self, seg, words):
+        assert strip_redirections(seg) == words
+
+    def test_redirection_without_target_is_unreadable(self):
+        assert strip_redirections('ls >') is None
+        assert first_word('ls >') == 'ls'
+        assert not is_segment_trusted('ls >', get_trusted())
+
+    def test_parameter_expansion_is_one_word(self):
+        seg = 'git apply --check ${x:-< --apply} p.diff'
+        assert strip_redirections(seg) == seg
+
 
 class TestProgramByPath:
     """A program spelled out by path is approved from an admin-only folder or
@@ -313,9 +341,9 @@ class TestProgramByPath:
         '.tmp/.\\\n./mytool',
         '.tmp\\mytool',
         "'(.tmp/mytool' --flag",
-        '0< .tmp/mytool rm -rf x',
+        '0< .tmp/mytool zz-unknown --destroy',
         '<<< .tmp/mytool git push --force',
-        '>& .tmp/mytool rm -rf x',
+        '>& .tmp/mytool zz-unknown --destroy',
         'find sub -execdir .tmp/cat {} \\;',
         'xargs .tmp/cat',
     ])
@@ -910,24 +938,24 @@ class TestOutputRedirectionSafe:
         assert is_output_redirection_safe('cmd 2>/dev/null') is True
 
 
-class TestStripSafeRedirections:
+class TestStripRedirections:
     def test_stderr_merge_suffix(self):
-        assert strip_safe_redirections('start report.docx 2>&1').strip() == 'start report.docx'
+        assert strip_redirections('start report.docx 2>&1').strip() == 'start report.docx'
 
     def test_stderr_merge_before_pipe(self):
         # split_segments() already separates "| head -2" into its own segment;
         # this is the "start ... 2>&1" segment as approve.py sees it.
-        assert strip_safe_redirections('start report.docx 2>&1 ').strip() == 'start report.docx'
+        assert strip_redirections('start report.docx 2>&1 ').strip() == 'start report.docx'
 
     def test_devnull_merge(self):
-        assert strip_safe_redirections('cmd >/dev/null 2>&1').strip() == 'cmd'
+        assert strip_redirections('cmd >/dev/null 2>&1').strip() == 'cmd'
 
     def test_no_redirect_unchanged(self):
-        assert strip_safe_redirections('start report.docx') == 'start report.docx'
+        assert strip_redirections('start report.docx') == 'start report.docx'
 
     def test_preserves_quoted_spaces(self):
         seg = 'start "" "C:/some dir/My File.docx" 2>&1'
-        assert strip_safe_redirections(seg).strip() == 'start "" "C:/some dir/My File.docx"'
+        assert strip_redirections(seg).strip() == 'start "" "C:/some dir/My File.docx"'
 
 
 class TestStartSafe:
@@ -937,10 +965,10 @@ class TestStartSafe:
     def test_stderr_merge_does_not_defeat_target_check(self):
         # Regression: a trailing "2>&1" used to become the last token, so
         # is_start_safe read it as the launch target and rejected the command.
-        assert is_start_safe(strip_safe_redirections('start report.docx 2>&1')) is True
+        assert is_start_safe(strip_redirections('start report.docx 2>&1')) is True
 
     def test_unsafe_extension_still_rejected_with_redirect(self):
-        assert is_start_safe(strip_safe_redirections('start evil.exe 2>&1')) is False
+        assert is_start_safe(strip_redirections('start evil.exe 2>&1')) is False
 
     def test_url_fragment_does_not_hide_extension(self):
         assert is_start_safe('start "" "C:\\x\\deck.html#/keynotes"') is True
