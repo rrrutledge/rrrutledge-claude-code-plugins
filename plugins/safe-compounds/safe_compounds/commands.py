@@ -570,21 +570,16 @@ def is_gh_command_safe(seg):
 
 
 # ---------------------------------------------------------------- glab --------
-# The `glab api` flags read here. --input, --form and --placeholder stay
-# unlisted, so they prompt: each can put text in a request that the command
-# doesn't show.
-_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header'}
+# The `glab api` flags read here. --input, --form, --placeholder and --header
+# stay unlisted, so they prompt: each can put text in a request, or change how
+# it is read, in a way the checks below don't see.
+_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--hostname', '--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 # The merge request collection, with no query string to carry more parameters.
 _GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
-
-
-def parse_glab_api(args):
-    """_parse_api_call with glab's flags."""
-    return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
 
 
 def _glab_field_ok(flag, field):
@@ -604,27 +599,27 @@ def _glab_field_ok(flag, field):
     return name != 'description' or not any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _glab_api_safe(segment):
-    """glab api: reads are fine, and so is opening a merge request, which can be
-    closed. Every other write prompts. The words are read as bash would pass
-    them, so text bash fills in (a variable, a brace list, `$'...'`) prompts."""
-    words = bash_words(segment)
-    parsed = words and parse_glab_api(words[2:])
-    if not parsed:
+def is_glab_command_safe(seg):
+    """`glab api` reads are fine, and so is opening a merge request, which can be
+    closed. Its other writes prompt, and the AI judges every other glab command.
+
+    The `api` words are read as bash would pass them, so text bash fills in (a
+    variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
+    with such a word quoted, so a word starting with `$` prompts too."""
+    if shell_tokenize(seg)[1:2] != ['api']:
+        return judge_command('glab', seg)
+    words = bash_words(seg)
+    if not words or any(word.startswith('$') for word in words):
+        return False
+    parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
+    if parsed is None:
         return False
     method, endpoint, flags = parsed
     if endpoint.strip('/') == 'graphql':
-        return _graphql_reads_only(flags)
-    if method not in ('GET', 'HEAD') and not (method == 'POST' and _GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)):
-        return False
-    return all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
-
-
-def is_glab_command_safe(seg):
-    """`glab api` is judged here; the AI judges every other glab command."""
-    if shell_tokenize(seg)[1:2] != ['api']:
-        return judge_command('glab', seg)
-    return _glab_api_safe(seg)
+        allowed = _graphql_reads_only(flags)
+    else:
+        allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+    return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 
 # Read-only WMI verbs; everything else (call/delete/set/create/assoc) mutates.
