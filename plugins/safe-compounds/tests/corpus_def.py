@@ -96,6 +96,8 @@ CASES = [
     {"id": "redirect_continued_target_hides_rm", "tool": "Bash", "command": "0< \\\ncat rm -rf ~/Documents", "expect": "PROMPT"},
     {"id": "redirect_continued_target_hides_force_push", "tool": "Bash", "command": "0< \\\nls git push --force", "expect": "BLOCK"},
     {"id": "quoted_descriptor_copy_is_no_write", "tool": "Bash", "command": "echo hi >&\"2\"", "expect": "ALLOW"},
+    {"id": "global_claude_md_as_redirect_target_blocks", "tool": "Bash", "command": "cat 0<~/.claude/CLAUDE.md", "expect": "BLOCK"},
+    {"id": "plugin_cache_as_redirect_target_blocks", "tool": "Bash", "command": "ls 0< ~/.claude/plugins/cache/x/y.txt", "expect": "BLOCK"},
     {"id": "clobber_redirect_outside_cwd_blocks", "tool": "Bash", "command": "echo hi >| /etc/passwd", "expect": "BLOCK"},
     {"id": "redirect_between_args_hides_flag", "tool": "Bash", "command": "git apply 0< --check p.diff", "expect": "PROMPT"},
     {"id": "git_apply_carriage_return_flag", "tool": "Bash", "command": "git apply p.diff x\r--check", "expect": "PROMPT"},

@@ -248,7 +248,12 @@ class TestFirstWord:
 
     def test_redirection_without_target_is_unreadable(self):
         assert strip_redirections('ls >') is None
-        assert first_word('ls >') == ''
+        assert first_word('ls >') == 'ls'
+        assert not is_segment_trusted('ls >', get_trusted())
+
+    def test_parameter_expansion_is_one_word(self):
+        seg = 'git apply --check ${x:-< --apply} p.diff'
+        assert strip_redirections(seg) == seg
 
 
 class TestProgramByPath:

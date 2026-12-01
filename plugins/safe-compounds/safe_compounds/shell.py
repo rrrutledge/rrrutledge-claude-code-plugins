@@ -291,9 +291,9 @@ def has_unquoted_windows_drive_path(segment):
     return False
 
 
-def _balanced_group(cmd, start):
-    """Given the index just past an opening `(`, return (inner_text, index just
-    past the matching `)`), honoring quotes, escapes, and nested parentheses.
+def _balanced_group(cmd, start, opener='(', closer=')'):
+    """Given the index just past an `opener`, return (inner_text, index just
+    past the matching `closer`), honoring quotes, escapes, and nesting.
     Returns (None, start) when the group never closes."""
     depth = 1
     inner = ShellTokenizer(cmd[start:])
@@ -304,9 +304,9 @@ def _balanced_group(cmd, start):
             inner.advance()
             continue
         if not inner.in_quotes():
-            if inner.peek() == '(':
+            if inner.peek() == opener:
                 depth += 1
-            elif inner.peek() == ')':
+            elif inner.peek() == closer:
                 depth -= 1
                 if depth == 0:
                     return cmd[start:start + inner.pos], start + inner.pos + 1
@@ -540,6 +540,9 @@ _REDIRECT_OPERATOR = re.compile(r'&>>|&>|<<<|<<-|<<|<>|<&|>&|>>|>\||<|>')
 # Operators that open their target for writing, creating it when missing.
 _WRITING_OPERATORS = frozenset({'>', '>>', '>|', '&>', '&>>', '<>'})
 _WORD_END = frozenset(' \t\n;|&<>()')
+# Groups that stay inside one word, whatever `<`, `>` or blanks they hold,
+# mapped to the character that closes each.
+_WORD_GROUPS = {'$(': ')', '<(': ')', '>(': ')', '${': '}'}
 # Blanks and line continuations, which bash drops, between an operator and its target.
 _TARGET_GAP = re.compile(r'(?:[ \t]|\\\n)*')
 
@@ -563,7 +566,7 @@ class Redirection:
 
 def _word_end(segment, i):
     """Index just past the shell word starting at `i`, keeping quoted text,
-    escapes, and `$(...)`, `<(...)` and `>(...)` groups inside it."""
+    escapes, and each `_WORD_GROUPS` group inside it."""
     tok = ShellTokenizer(segment)
     tok.pos = i
     while not tok.at_end():
@@ -574,8 +577,8 @@ def _word_end(segment, i):
             continue
         if not tok.in_quotes():
             two = segment[tok.pos:tok.pos + 2]
-            if two in ('$(', '<(', '>('):
-                _, end = _balanced_group(segment, tok.pos + 2)
+            if two in _WORD_GROUPS:
+                _, end = _balanced_group(segment, tok.pos + 2, two[1], _WORD_GROUPS[two])
                 tok.pos = end if end > tok.pos + 2 else len(segment)
                 continue
             if tok.peek() in _WORD_END or _is_line_end_cr(segment, tok.pos):
@@ -624,7 +627,7 @@ def find_redirections(segment):
         two = segment[start:start + 2]
         operator = _REDIRECT_OPERATOR.match(segment, start) if two not in ('<(', '>(') else None
         if not operator:
-            if two in ('$(', '<(', '>('):
+            if two in _WORD_GROUPS:
                 word_start = start if word_start is None else word_start
                 tok.pos = _word_end(segment, start)
                 continue
@@ -673,10 +676,12 @@ def command_segments(cmd):
 def command_token(segment):
     """Return the executable as written in a segment - a bare name or the
     path spelled out - ignoring env-var assignments and redirections before
-    it, or '' when a redirection can't be read."""
-    segment = strip_redirections(segment)
-    if segment is None:
-        return ''
+    it. A segment whose redirections can't be read is read as written, so the
+    block rules keyed on the program still see it; the trust check prompts on
+    it."""
+    stripped = strip_redirections(segment)
+    if stripped is not None:
+        segment = stripped
     _, segment = split_leading_assignments(segment)
     if not segment:
         return ASSIGNMENT_ONLY

@@ -469,7 +469,7 @@ def detect_plugin_cache_reference(command):
     source. So route around the cache entirely instead of hitting that
     prompt -- or reading the wrong copy -- on every such command against an
     installed plugin."""
-    for seg in command_segments(command):
+    for seg in split_segments(command):
         word = first_word(seg.strip())
         if word and word not in _PLUGIN_CACHE_INTERPRETER_EXEMPT and PLUGIN_CACHE_PATTERN.search(seg):
             return True
@@ -548,11 +548,13 @@ def detect_global_claude_md_read(command):
     own `~/.claude` confirmation. Project CLAUDE.md files and other files
     under ~/.claude are left alone."""
     target = normalize_path_cross_platform('~/.claude/CLAUDE.md')
-    for seg in command_segments(command):
+    for seg in split_segments(command):
         word = first_word(seg.strip())
         if word not in _GLOBAL_CLAUDE_MD_READERS:
             continue
-        for t in shell_tokenize(seg.strip())[1:]:
+        # A redirection target counts as an argument here: `cat 0< FILE` reads FILE too.
+        targets = [w for r in find_redirections(seg) or [] for w in shell_tokenize(r.target)]
+        for t in shell_tokenize(seg.strip())[1:] + targets:
             if t.startswith('-'):
                 continue
             if normalize_path_cross_platform(resolve_against_cwd(_expand_home_spelling(t))) == target:
