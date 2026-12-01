@@ -1,11 +1,10 @@
-"""Rules for programs that are safe in only some of their forms.
+"""Rules in code for programs that are safe in only some of their forms.
 
-A name in trust.TRUSTED_COMMANDS is approved whatever its arguments, so a
-program that can also delete, overwrite files outside the project, run another
-program, or change system settings gets a rule here instead. Each rule approves
-only the forms it reads as read-only or surely reversible; every other form
-prompts. approve.py runs these rules before the trusted-name check, so a name
-added back through config or settings.json is still judged here.
+The README's "Rule or code" section says which programs get a rule here and
+which get one in tool_rules.json (rules.py).
+Each rule approves only the forms it reads as read-only or surely reversible;
+every other form prompts. approve.py runs these rules before the trusted-name
+check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
