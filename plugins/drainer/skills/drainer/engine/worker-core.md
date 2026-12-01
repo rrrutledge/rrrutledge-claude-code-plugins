@@ -1,4 +1,4 @@
-# drainer worker-core - the procedure EVERY worker follows (one item, one session)
+# drainer worker-core - the procedure EVERY worker follows (one item or one batch, one session)
 
 Shared by all drainer sources (email, Teams, Slack, Trello outreach, …) on any machine.
 A source's worker prompt should point here and supply only its **source-specific bits** (where the item data is, and how to ADVANCE it).
@@ -11,7 +11,7 @@ The Bash hook blocks any command that touches the installed plugin cache (`~/.cl
 When a listed path still sits under the cache, find where that plugin's source repo is checked out on this machine and use the same `plugins/<plugin>/skills/<skill>/...` path inside it, spelled out in full: run plugin scripts, read plugin source, and make any plugin edit there.
 The cache is overwritten on every plugin update, so an edit to a plugin lands in the checkout through a handoff (§3) or a lesson (§7), as a PR.
 
-You are working ONE item to completion in your own context.
+You are working ONE item to completion in your own context, or one batch of items sharing a conversation when your seed lists several (see "Working a batch").
 Read the shared brain → situational-check → DO the action → contact the person in the user's voice → learn from the send → advance the item.
 
 **You and Russell are one unit working this item - reason about "us," not "you" vs. "him."**
@@ -51,11 +51,28 @@ Russell's red lines - the actions a flag guards against - are in `context.md`.
 This file is the **needs-you** flow (steps 0-7).
 An `auto-handle` item runs autonomously instead and follows `engine/auto-handle.md`, which its seed prompt names directly and which names the parts of this file it uses.
 
+## Working a batch
+A seed that lists several captured items is a batch: needs-you items the poller launched together because they share a conversation key (poller-core, "One conversation, one worker").
+Run steps 0-7 across the batch in this shape:
+
+1. **Check every item before drafting any.**
+   Run step 2's situational check on each item first, reading each one's own `triage` and `kind`, so you know which ones are routine and which carry news or an ask to carry out (a `work-then-reply` item takes step 3's work before its draft).
+2. **Draft each kind of message once.**
+   Group the items by the kind of message each needs and draft each kind once.
+   Then stage one draft per reply the items need: items in one thread take one reply that answers them all, and items addressed to different people each take their own draft, personalized from that item's own record.
+3. **Handle the exceptions on their own.**
+   An item whose check turned up a newer message on its thread, from the contact or from Russell, or anything else that breaks the pattern, gets its own handling within the batch, and the final message leads with those items, ahead of the routine ones.
+   When one item's work meets §3's handoff test, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
+4. **Report the batch as one table.**
+   The final message (step 1) is one table with a row per item: the item and its deep link, what the check found, its staged draft's link, and what Russell needs to do.
+5. **Clear each item on its own**, by §2d's batch rule and your provider's CLEAR.
+
 ## 0. Read first (shared brain)
 - your machine's **`context.md`** - the user's world: who they're tied to, the organizations they run, the systems they act in, where things live, and their standing personal dispositions (which senders and lists they value, how a specific account's mail is handled).
   It holds the personal facts a decision needs; the generic handling rules - how to classify and carry out any queue - are the engine's (`engine/triage.md`, this file, the provider docs), not restated there.
   This is machine config, not part of the engine (see `templates/context.example.md`).
-  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` this item doesn't match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections this item fires, and nothing you'd have to skip. (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
+  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` none of your items match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections your items fire, and nothing you'd have to skip.
+  (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
   Read every other repo-tracked drainer config (`trello-boards.yaml`, `initiatives/<slug>.md`) from that same merged-main config repo, not the working directory (`docs/architecture.md`, "Config comes from merged main, not the checked-out branch").
 - learning from each send lives in the **document-authoring skill**'s `learn-from-send.md` (step 5).
 - your item's data (source-specific - the captured email/message, or the card data + comments).
@@ -218,6 +235,8 @@ What differs source to source is **how soon the bar is met**, because that depen
 
 **Trello is the one exception to clearing early** (`providers/trello-provider.md`, CLEAR).
 
+**In a batch, the bar is met item by item**: each item clears when its own scope is accounted for, whatever the rest of the batch is doing, so a partly finished batch records exactly the items that finished.
+
 For a source whose adapter implements `clear` (`engine/poller-core.md` step 5 names them), the poller already cleared the item when it spawned you (`engine/poller-core.md` step 6), so your own CLEAR is a harmless no-op: run it anyway if you reach it, but never wait on it.
 For Slack that means the unread marker is already gone and your open session is the only tracker of the span's asks, so the grouping still decides what you must finish or track before you close.
 
@@ -249,7 +268,7 @@ A page staged for his final press that expires before he reaches it, and an item
 
 ## 3. Do the action (you do the work WITH the user)
 
-**One session carries one deliverable - the item it was seeded on.
+**One session carries one deliverable - the item it was seeded on, or the batch its seed lists.
 Everything else dispatches.**
 Your whole context is re-read on every model call, so a second task that drags its skills into this session (browser-chauffeur ~14K tokens, the message-rules/document-authoring stack ~21K, ship-plugin) is then re-read on every remaining round.
 The session seeded on a recruiter email must not also ship an unrelated plugin PR.
