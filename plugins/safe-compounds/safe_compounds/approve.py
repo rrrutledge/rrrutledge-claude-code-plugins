@@ -6,10 +6,10 @@ import re
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_tmp_program
-from .scripts import check_direct_script_segment, check_node_segment, check_python_segment, unquoted_url_block
+from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
-    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
-    shell_tokenize, split_leading_assignments,
+    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    first_word, shell_tokenize, split_leading_assignments,
 )
 
 # The commands a wrapper may run when it adds arguments the hook never sees
@@ -116,14 +116,23 @@ def is_run_trusted(run, trusted):
 
 
 def find_unquoted_url_block(segments):
-    """The `unquoted_url_block` message for the first script call among the
-    command's own segments that earns one, else None."""
+    """A message asking for quotes when a script call among `segments` holds a
+    URL with an unquoted wildcard, else None. Quoted, the URL reaches the
+    program as written and the hook can read the word.
+
+    A call counts when its segment, as the command wrote it, starts with the
+    interpreter or script. A wrapper's rebuilt inner command (`wrappers.join`)
+    drops the quotes around such a word, so it can't show them missing."""
     for seg in segments:
         word = first_word(seg)
         if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
-            block = unquoted_url_block(seg)
-            if block:
-                return block
+            url = find_url_with_unquoted_glob(seg)
+            if url:
+                return (
+                    'BLOCKED: could not safety-check this call. Bash reads an unquoted "?", "*" or "[" as a '
+                    f'filename wildcard, and {url} has one. Put quotes around the entire URL, including '
+                    'anything after an "&", and rerun.'
+                )
     return None
 
 
