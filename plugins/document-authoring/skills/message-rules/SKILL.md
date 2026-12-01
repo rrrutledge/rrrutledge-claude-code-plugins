@@ -38,7 +38,7 @@ This section adds the message-specific mechanics on top of it.
 
 Anchor by format:
 - **Confluence**: `<a href="URL">descriptive text</a>` inside the sentence.
-- **Teams**: anchor via the link dialog (Ctrl+K).
+- **Teams**: anchor via the link dialog (Ctrl+K) in the composer, and with `<a href="URL">descriptive text</a>` in a `send --html` body file.
 - **Slack**: anchor with mrkdwn `<URL|descriptive text>`.
 - **Word / email / Markdown / PRs**: anchor to natural words.
   Email is always rich text: a staged email body is Markdown the stage script renders to HTML, so anchor with `[text](URL)` and use any other Markdown formatting the message needs.
@@ -290,8 +290,8 @@ A single clear sentence ending in a question is usually the whole message — re
   They want the result, not the story of what was wrong, how you found it, which options you ruled out and why - even when a ruled-out option was genuinely worth investigating - background color on whatever you researched, or a closing "so this means…" they can draw themselves.
   When you're answering a question rather than proposing an action, the explanation itself is the whole reply: skip the "I looked into it / I dug into it" preamble and open on the finding, unless they asked you to check something (see **Leave out the internal mechanics** in Core voice).
   When the question hands you a framework, checklist, or taxonomy and asks which of it applies, answer from the actual situation - say plainly that most of it doesn't apply and name only the few things that are real - rather than working through the supplied categories one by one as if each existed.
-  End a completed-action report on the result itself; the reader infers anything the action already implies.
-  Don't append a question of any kind ("sound right?", "OK to book it that way?") about the next step of work that's routinely theirs to carry out - that closing belongs to the domain-expert case where you're genuinely putting a decision to them, not to a plain answer that already stands.
+  **Leave the reader's next step to them:** end a completed-action report on the result itself, since they infer anything the action already implies, and when the step is routinely theirs, cut any request that they take it, however softly worded, and any question about it (this applies **No helper tail** in `authoring-rules`; **Close with "let me know"** in Core voice drops an implied ask the same way).
+  A question about that step stays in the domain-expert case, where you're genuinely putting a decision to them, an unverified fix keeps its request to retry (see **Confirming a root cause or closing out an inquiry with an outside party** under **Asks**), and a deliverable handed over for their reaction closes as **Handing off a finished deliverable** sets.
   **Exception - the completed task changed how the recipient themselves is represented (their bio, quote, or wording):** close with a direct confirming question ("Looks good?") anyway. Its accuracy is inherently their call, the same domain-expert case as above, not a routine report being relayed to them.
   Give a plan as one plain line and a decision on your own side as a bare fact - the timing mechanics behind the plan and the parenthetical justifying the decision both come out.
   When that plan hangs on an appointment of your own, name its timing roughly ("early next week"), since the exact date is detail the recipient doesn't need.

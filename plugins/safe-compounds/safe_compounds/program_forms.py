@@ -458,8 +458,9 @@ CHECKERS = {
 
 
 def checked_program(word):
-    """The CHECKERS key for a command word (`fsutil.exe` -> `fsutil`), or None."""
-    name = word[:-4] if word.lower().endswith('.exe') else word
+    """The CHECKERS key for a command word in any spelling Windows runs
+    (`FSUTIL.exe` -> `fsutil`), or None."""
+    name = word.lower().removesuffix('.exe')
     return name if name in CHECKERS else None
 
 
@@ -467,8 +468,10 @@ def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
     expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
-    is left as it is by bash, so it reads as literal."""
+    is left as it is by bash, and a lone `;` inside one segment can only be
+    find's escaped terminator (the segment splitter cut at every real one), so
+    both read as literal."""
     _, rest = split_leading_assignments(seg)
-    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S){}(?!\S)''',
-                              lambda m: m.group(1) or "'{}'", rest))
+    words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest))
     return words is not None and CHECKERS[name](words[1:])
