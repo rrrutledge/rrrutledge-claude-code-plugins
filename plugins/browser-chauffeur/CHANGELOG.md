@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.23.0] - 2026-12-01
+
+### Added
+- **Page loads on Amazon are paced across sessions.**
+  A tab from `openTab` or `findTab` waits for a shared slot before each `goto`, `reload`, `goBack`, or `goForward` to a paced site, so loads from every session together stay at least 8 s apart on amazon.com.
+  `waitForSiteSlot(url)` paces a click that loads a page.
+  SKILL.md **Sites that answer bursts with a human check** covers keeping the page count low on such sites.
+
+### Changed
+- **A hung tab nobody owns closes too.**
+  `--hung-tabs` closes a named tab that no running Claude session owns, the same as an owned one, so the user is no longer asked to close it.
+
 ## [1.22.0] - 2026-11-30
 
 ### Changed

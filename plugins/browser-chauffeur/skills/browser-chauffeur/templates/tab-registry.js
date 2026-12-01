@@ -74,6 +74,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pacePage } = require('./site-pacing');
 
 const TABS_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'tabs');
 
@@ -287,6 +288,7 @@ function trackPopups(context, page) {
     try {
       const id = await registerTab(context, popup);  // create ownership under this session
       if (id) tabIds.set(popup, id);
+      pacePage(popup);
       trackPopups(context, popup);
     } catch {
       // best-effort
@@ -330,13 +332,13 @@ async function findTab(context, predicate) {
 
   await touchTab(context, best.page);
   trackPopups(context, best.page);
-  return best.page;
+  return pacePage(best.page);
 }
 
 // Open a new tab, record it, and (optionally) navigate to url. Returns the page.
 // Use this instead of context.newPage() so recording can't be skipped.
 async function openTab(context, url) {
-  const page = await context.newPage();
+  const page = pacePage(await context.newPage());
   const tabId = await registerTab(context, page);
   tabIds.set(page, tabId);
   trackPopups(context, page);

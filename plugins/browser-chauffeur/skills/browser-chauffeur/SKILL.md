@@ -243,7 +243,7 @@ Two layers keep this reliable:
 
 2. **Backstop - fail fast and name the hung tab.**
    Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a wedged tab produces a `connectOverCDP did not complete within ...ms` error instead of a hang.
-   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes each one a Claude session owns.
+   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
@@ -252,7 +252,6 @@ It gives each tab one verdict:
   A printed message goes to the named session through `SendMessage`.
   When `ListAgents` lists more than one session under that name, address the one whose start time matches the printed one by its `[ref]`.
   It goes to a Claude session, so send it without asking the user.
-- **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
 - **`NOT CLOSED`** - escalate per **User Intervention**, passing on the printed line.
 
 Escalate per **User Intervention** too when the retry still times out.
@@ -407,6 +406,19 @@ For each step in the desired flow:
 ### Lazy-loaded content (scroll-and-stabilize)
 
 Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as the user scrolls. A "Continue" button may be absent or disabled until the full lesson content has rendered. Call the `scrollAndStabilize(frame)` helper from `templates/scroll-stabilize.js` before looking for the advance button.
+
+### Sites that answer bursts with a human check
+
+Some sites put up a human check after a run of back-to-back page loads, and only the user can clear it.
+Keep the page count on those sites low:
+
+- **Get data from outside the browser first.**
+  Read what an email, an export, or an API already holds, and load the site only for the steps that need it.
+- **Navigate through the helpers' tabs.**
+  `openTab` and `findTab` tabs space their page loads on a paced site, across every session, per `templates/site-pacing.js`.
+  Before a click that loads a new page on a paced site, await `waitForSiteSlot(url)` (`HELPERS.md`).
+- **Close the tab when its step is done.**
+  A tab left on a site after its work, a cleared human check included, goes through `closeTab` per Phase 3 **Tab cleanup**.
 
 ---
 

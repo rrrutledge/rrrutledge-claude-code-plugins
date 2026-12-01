@@ -605,24 +605,25 @@ def page_ids(port: int) -> set[str] | None:
 
 
 def hung_tab_owners(target_ids: list[str]) -> int:
-    """Close each hung tab a connect timeout named that a Claude session owns.
+    """Close each hung tab a connect timeout named, and name its owner.
 
     A hung tab stalls every session's connect, and waiting for its owner to
     answer a request to close it can take many minutes - long enough for a
     time-limited site to sign out. Chauffeur tabs are ephemeral and a hung one
-    is no use to its owner anyway, so the stuck session closes it at once and
-    then tells the owner. Closing goes through the browser's /json/close, which
-    works on a tab whose renderer is wedged.
+    is no use to anyone, so the stuck session closes it at once and then tells
+    the owner. That holds for a tab no running session owns too: such tabs sat
+    hung for hours while the close waited on the user, blocking every session
+    the whole time. Closing goes through the browser's /json/close, which works
+    on a tab whose renderer is wedged.
 
     Sweeps first, so a tab whose owning session has ended is already closed by
     the time it is reported. Each tab gets one verdict:
       GONE           - the target is already gone
-      CLOSED         - recorded to a running Claude session (this one or
-                       another) and closed now; for another session the report
-                       carries its name and the message to send it
-      NO OWNER       - no running Claude session is recorded for it, so it may
-                       be the user's own tab and is left open
-      NOT CLOSED     - owned, but the close failed or it is the last page
+      CLOSED         - closed now; when another running Claude session owned
+                       it, the report carries that session's name and the
+                       message to send it
+      NOT CLOSED     - the close failed, it is the browser's last page, or the
+                       tab holding a named frame could not be found
     An iframe target is reported through the page that holds it. The next step
     for each verdict: SKILL.md Resilient Connection.
     """
@@ -654,29 +655,31 @@ def hung_tab_owners(target_ids: list[str]) -> int:
             continue
         reported.add(tid)
         label = f'"{t.get("title") or "(untitled)"}" ({t.get("url", "")}, target {tid})'
-        rec = recs.get(tid) if t.get("type") == "page" else None
+        if t.get("type") != "page":
+            print(f"NOT CLOSED {label} - the tab holding this frame could not be found.")
+            continue
+        rec = recs.get(tid)
         mine = rec is not None and rec.owner_pid == me
         session = None if rec is None or mine else claude_session(rec.owner_pid)
-        if not mine and session is None:
-            why = ("no running Claude session owns this tab" if t.get("type") == "page"
-                   else "the tab holding this frame could not be found")
-            print(f"NO OWNER {label} - {why}.")
-            continue
         not_closed = f"NOT CLOSED {label} - the close failed or it is the browser's last page."
-        # Every stuck session runs this on the same tab. Claiming the tab's
-        # record by rename picks exactly one of them to close it and tell the
-        # owner; the rename fails for the rest.
-        claim = rec.path.with_name(f"{rec.path.name}.claim-{os.getpid()}")
-        try:
-            os.rename(rec.path, claim)
-        except OSError:
-            print(f"GONE {tid} - another session is closing it; retry the script.")
-            continue
+        # Every stuck session runs this on the same tab. Claiming an owned
+        # tab's record by rename picks exactly one of them to close it and tell
+        # the owner; the rename fails for the rest. A tab nobody owns has no
+        # one to tell, so a second close of it is harmless and needs no claim.
+        claim = None
+        if rec is not None:
+            claim = rec.path.with_name(f"{rec.path.name}.claim-{os.getpid()}")
+            try:
+                os.rename(rec.path, claim)
+            except OSError:
+                print(f"GONE {tid} - another session is closing it; retry the script.")
+                continue
         # Leave the browser's last page open, counted just now since other
         # sessions close tabs too: closing it would exit the browser.
         pages = page_ids(port)
         if pages is None or len(pages) < 2:
-            claim.rename(rec.path)
+            if claim:
+                claim.rename(rec.path)
             print(not_closed)
             continue
         try:
@@ -689,12 +692,17 @@ def hung_tab_owners(target_ids: list[str]) -> int:
                 break
             time.sleep(0.5)
         if pages is None or tid in pages:
-            claim.rename(rec.path)
+            if claim:
+                claim.rename(rec.path)
             print(not_closed)
             continue
-        claim.unlink()
+        if claim:
+            claim.unlink()
         if mine:
             print(f"CLOSED {label} - it was this session's own tab; retry the script.")
+            continue
+        if session is None:
+            print(f"CLOSED {label} - no running Claude session owned it; retry the script.")
             continue
         closer = (f"the '{asker['name']}' session (started {started(asker)})" if asker
                   else "another Claude session")
@@ -815,8 +823,8 @@ def main() -> int:
     p.add_argument("--close-owned", action="store_true",
                    help="Close all tabs owned by this session (its CLAUDE_PID) and exit")
     p.add_argument("--hung-tabs", nargs="+", metavar="TARGET_ID",
-                   help="Close each tab a connect timeout named that a Claude session owns, "
-                        "report the message for its owner, and exit")
+                   help="Close each tab a connect timeout named, report the message "
+                        "for its owner, and exit")
     args = p.parse_args()
 
     if args.close_owned:
