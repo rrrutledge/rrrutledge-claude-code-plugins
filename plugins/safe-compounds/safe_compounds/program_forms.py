@@ -350,17 +350,19 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 # Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
-# Approved in any form (they only read or print; `auto-mode critique` calls the model, as `-p` does):
+# Approved in any form (their --help lists no flag that writes or follows, and `auto-mode critique`
+# calls the model, as `-p` does):
 _CLAUDE_READ_COMMANDS = {
     ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
     ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
     ('mcp', 'list'), ('mcp', 'get'),
     ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
 }
-# Approved only with the flag that turns them into a preview, and none of the flags that act anyway:
+# Approved only with the flag that turns them into a preview, and no flag but those their --help lists as
+# selecting what to preview, so `--yes`, `--push`, `--force` and any flag not seen prompt:
 _CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
 _CLAUDE_PREVIEW_FLAG = '--dry-run'
-_CLAUDE_PREVIEW_FORBIDDEN = {'--yes', '-y', '--push', '--force', '-f'}
+_CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--remote'}
 # Approved unless the flag that makes them write is present:
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
@@ -420,7 +422,7 @@ def _claude_ok(args):
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return (_CLAUDE_PREVIEW_FLAG, '') in opts and not names & _CLAUDE_PREVIEW_FORBIDDEN
+        return (_CLAUDE_PREVIEW_FLAG, '') in opts and names <= _CLAUDE_PREVIEW_FLAGS
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
