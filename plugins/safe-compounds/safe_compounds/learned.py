@@ -7,9 +7,12 @@ plain JSON file outside the plugin, one per machine, never synced.
 
 Schema:
     {
-      "commands":    ["webpack", ...],          # top-level CLI tools
       "subcommands": {"NPM_TRUSTED_SUBCOMMANDS": ["foo"], "GH_AI_TRUSTED_PAIRS": ["pr:merge"]}
     }
+
+A "commands" list of program names, written by earlier versions, is left in
+place and ignored: a remembered name approved every form of that program
+(see commands.is_unknown_command_safe).
 """
 import json
 import os
@@ -29,7 +32,6 @@ def load_learned():
             data = json.load(f)
     except Exception:
         data = {}
-    data.setdefault('commands', [])
     data.setdefault('subcommands', {})
     return data
 
@@ -44,22 +46,8 @@ def _save(data):
         return False
 
 
-def learned_commands():
-    return set(load_learned().get('commands', []))
-
-
 def learned_subcommands(category):
     return set(load_learned().get('subcommands', {}).get(category, []))
-
-
-def add_learned_command(name):
-    data = load_learned()
-    if name not in data['commands']:
-        data['commands'].append(name)
-        data['commands'].sort()
-        _save(data)
-        log_debug(f"Learned safe command: {name}")
-    return True
 
 
 def add_learned_subcommand(category, value):

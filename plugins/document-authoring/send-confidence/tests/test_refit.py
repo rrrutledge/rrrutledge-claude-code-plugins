@@ -429,6 +429,8 @@ def test_run_fits_a_corpus_holding_reactions():
 
 # --- the back-test ---
 
+HELD_BACK = ("in the back-test the new fit passes fewer kept drafts than the live model for "
+             "thanks-ack 0 against 8")
 AUTO_SENT = {"disposition": "auto-sent"}
 UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent reaction", "moot": False}
 
@@ -462,18 +464,35 @@ def test_backtest_takes_the_ruled_on_row_of_a_body():
     assert [r["draft_id"] for r in refit.backtest_rows(sc.fold_drafts())] == ["r-second"]
 
 
-def test_only_kept_drafts_the_live_model_passes_are_protected():
-    rows = [{"draft_id": draft_id, "attrs": attrs, "y": y, "sha256": draft_id}
-            for draft_id, attrs, y in (("sent", _attrs(), 1), ("auto", _reaction_attrs(), None),
-                                       ("miss", _attrs(), 0),
-                                       ("unpassed", _attrs(channel="email", word_count=300), 1))]
+def _tested(*rows):
+    return [{"draft_id": draft_id, "attrs": attrs, "y": y, "sha256": draft_id} for draft_id, attrs, y in rows]
+
+
+def test_backtest_counts_the_kept_drafts_each_model_passes_per_kind():
+    rows = _tested(("sent", _attrs(), 1), ("auto", _reaction_attrs(), None), ("miss", _attrs(), 0),
+                   ("unpassed", _attrs(channel="email", word_count=300), 1))
     candidate = _passing_model(intercept=[0.0])
     result = refit.backtest(_passing_model(), candidate, rows)
     assert result["n"] == 4 and result["protected"] == 2
+    assert result["kinds"] == {"thanks-ack": {"live": 1, "new": 0}, "reaction": {"live": 1, "new": 0}}
     assert [d["draft_id"] for d in result["lost"]] == ["sent", "auto"]
     assert result["lost"][1]["kind"] == "reaction"
     assert result["lost"][0]["old"]["floor"] > 0.9 and result["lost"][0]["new"] == {"floor": 0.5, "support": 25}
-    assert refit.backtest(None, candidate, rows) == {"n": 4, "protected": 0, "lost": []}
+    assert refit.backtest(None, candidate, rows) == {"n": 4, "kinds": {}, "protected": 0, "lost": []}
+
+
+def _channel_model(passes):
+    """A model that passes exactly the drafts on `passes`, "slack" or "email"."""
+    sign = 1 if passes == "slack" else -1
+    return _passing_model(intercept=[6.0 if sign < 0 else -6.0], beta=[[12.0 * sign]],
+                          support_rows=[[0]] * 25, support_flags=[scm.flags(_attrs(channel="email"))] * 25)
+
+
+def test_drafts_with_no_kind_label_count_together():
+    rows = _tested(("bare", _attrs(kind=None), 1), ("empty", _attrs(kind={"label": None}), 1))
+    result = refit.backtest(_passing_model(), _passing_model(intercept=[0.0]), rows)
+    assert result["kinds"] == {"unlabeled": {"live": 2, "new": 0}}
+    assert [d["kind"] for d in result["lost"]] == ["unlabeled", "unlabeled"]
 
 
 def test_pass_counts_split_by_kind_and_cluster():
@@ -488,7 +507,7 @@ def test_pass_counts_split_by_kind_and_cluster():
     assert counts["clusters"] == {"slack & short & few_claims": {"passed": 1, "kept": 1}}
 
 
-def test_run_holds_back_a_fit_that_loses_a_protected_draft():
+def test_run_holds_back_a_fit_that_passes_fewer_kept_drafts_of_a_kind():
     _seed_history()
     cluster = ["slack", "short", "few_claims"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
@@ -496,7 +515,7 @@ def test_run_holds_back_a_fit_that_loses_a_protected_draft():
     _write(sc.model_path(), live)
     record = refit.run(now=NOW, fit_fn=StubFit(0.25, {"lo": 0.2, "hi": 1.5, "clear": True}))
     assert record["shipped"] is False and "version" not in record
-    assert record["held_back"] == "the back-test lost 8 of 8 protected drafts"
+    assert record["held_back"] == HELD_BACK
     assert len(record["backtest"]["lost"]) == 8
     assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
     with open(sc.model_path(), encoding="utf-8") as fh:
@@ -504,7 +523,39 @@ def test_run_holds_back_a_fit_that_loses_a_protected_draft():
     assert _clusters()["proposed"][0] == cluster
 
 
-def test_run_ships_a_fit_that_passes_every_protected_draft():
+def test_run_ships_a_fit_that_trades_one_kept_draft_for_another():
+    for i in range(30):
+        # The live model passes the Slack drafts, the new fit the email ones, as many of them kept.
+        _seed(f"d-{i:02d}", NOW - datetime.timedelta(days=60 - i * 2),
+              _attrs(channel="slack" if i % 8 < 4 else "email"), SENT if i % 4 == 0 else EDITED)
+    _write(sc.model_path(), {**_channel_model("slack"), "version": 3})
+
+    def fit_fn(rows, terms, noise, sampler=None):
+        return _channel_model("email") if len(rows) == 30 else StubFit(0.25)(rows, terms, noise)
+
+    record = refit.run(now=NOW, fit_fn=fit_fn)
+    assert record["shipped"] is True and record["version"] == 4 and "held_back" not in record
+    assert record["backtest"]["kinds"] == {"thanks-ack": {"live": 4, "new": 4}}
+    assert [d["draft_id"] for d in record["backtest"]["lost"]] == ["d-00", "d-08", "d-16", "d-24"]
+
+
+def test_run_never_covers_one_kinds_loss_with_anothers_gain():
+    for i in range(30):
+        # The live model passes the Slack drafts, all thanks-acks; the new fit passes the email nudges.
+        attrs = _attrs() if i % 8 < 4 else _attrs(channel="email", kind={"label": "nudge"})
+        _seed(f"d-{i:02d}", NOW - datetime.timedelta(days=60 - i * 2), attrs, SENT if i % 4 == 0 else EDITED)
+    _write(sc.model_path(), {**_channel_model("slack"), "version": 3})
+
+    def fit_fn(rows, terms, noise, sampler=None):
+        return _channel_model("email") if len(rows) == 30 else StubFit(0.25)(rows, terms, noise)
+
+    record = refit.run(now=NOW, fit_fn=fit_fn)
+    assert record["shipped"] is False
+    assert record["backtest"]["kinds"] == {"thanks-ack": {"live": 4, "new": 0}, "nudge": {"live": 0, "new": 4}}
+    assert record["held_back"] == HELD_BACK.replace("0 against 8", "0 against 4")
+
+
+def test_run_ships_a_fit_that_passes_every_kept_draft():
     _seed_history()
     _write(sc.model_path(), _passing_model(version=3))
     _write(os.path.join(refit.model_dir(), "model-v4.json"), {})
@@ -515,7 +566,8 @@ def test_run_ships_a_fit_that_passes_every_protected_draft():
 
     record = refit.run(now=NOW, fit_fn=fit_fn)
     assert record["shipped"] is True and record["version"] == 5 and "held_back" not in record
-    assert record["backtest"] == {"n": 30, "protected": 8, "lost": []}
+    assert record["backtest"] == {"n": 30, "kinds": {"thanks-ack": {"live": 8, "new": 8}}, "protected": 8,
+                                  "lost": []}
     assert record["passes"]["kinds"]["thanks-ack"] == {"passed": 30, "kept": 8}
     assert os.path.isfile(os.path.join(refit.model_dir(), "model-v5.json"))
 
@@ -545,7 +597,9 @@ def test_the_cli_prints_why_a_fit_was_held_back(monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["refit.py", "--dry-run"])
     assert refit.main() == 0
     out = capsys.readouterr().out
-    assert "held back: the back-test lost 8 of 8 protected drafts" in out
+    assert "the live model passes 8 kept drafts, and the new fit fails 8 of those" in out
+    assert "kept thanks-ack drafts passed: live 8, new 0" in out
+    assert f"held back: {HELD_BACK}" in out
     assert "lost d-00 (thanks-ack): floor" in out
 
 
