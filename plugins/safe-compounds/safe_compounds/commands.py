@@ -604,6 +604,10 @@ def is_explorer_safe(seg):
 
 def is_launch_target_safe(target):
     target = target.strip('"\'')
+    # Git Bash's start hands its line to cmd, which reads these as pipes,
+    # redirects, and escapes, so the target could run something else.
+    if re.search(r'[|<>^]', target):
+        return False
     # A "#fragment" (e.g. deck.html#/keynotes) never changes which file opens,
     # but its "/" would hide the real extension from splitext.
     target = target.split('#', 1)[0]

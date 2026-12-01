@@ -243,6 +243,8 @@ def test_xargs_file_prompts():
     ('start page.html //node evil.exe', False),
     ('start //min report.docx', True),
     ('start "" report.docx', True),
+    ('start "report.pdf|calc"', False),
+    ('start "a.pdf^&calc"', False),
 ])
 def test_start_judges_what_it_launches(command, approved):
     assert is_start_safe(command) is approved
