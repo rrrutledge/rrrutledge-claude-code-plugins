@@ -627,6 +627,18 @@ async function thread(client) {
   for (const m of out) console.log(`${m.sent?.slice(0, 16)}  ${m.isDraft ? '[DRAFT] ' : ''}${m.from}`);
 }
 
+// Graph's text conversion writes an inline image as a bare `[<alt>]` or `[cid:<id>]`, which reads as
+// typed words. The HTML body names the images, so each one's text form becomes `[image: <label>]`,
+// as --show prints it.
+async function markImages(client, id, text) {
+  if (!text.includes('[')) return text;
+  const html = (await client.api(`/me/messages/${id}`).select('body').get()).body?.content;
+  for (const [marker, label] of toText(html).matchAll(/\[image: ([^\]]*)\]/g)) {
+    text = text.split(`[${label}]`).join(marker).split(`[cid:${label}]`).join(marker);
+  }
+  return text;
+}
+
 async function sentSince(client) {
   // Every message in Sent Items sent on or after a day, oldest first, with its body as plain text and its
   // quoted original still attached. Read-only; the send-confidence outcome sweep matches staged drafts
@@ -646,7 +658,7 @@ async function sentSince(client) {
     for (const m of page.value || []) {
       out.push({
         id: m.id, conversationId: m.conversationId, to: addrs(m.toRecipients), cc: addrs(m.ccRecipients),
-        sent: m.sentDateTime, text: m.body?.content || '',
+        sent: m.sentDateTime, text: await markImages(client, m.id, m.body?.content || ''),
       });
     }
     if (!page['@odata.nextLink']) break;
@@ -813,7 +825,7 @@ async function deleteRule(client) {
   console.log(`Deleted rule ${rule ? `"${rule.displayName}"` : id}.`);
 }
 
-module.exports = { createDraft };
+module.exports = { createDraft, sentSince };
 
 // --- CLI (only when run directly, so `require` of this file is side-effect-free) ---
 if (require.main === module) {
