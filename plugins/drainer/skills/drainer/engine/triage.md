@@ -71,7 +71,7 @@ Whether a sign-in exists doesn't decide it here.
 
 **When there is something to do, it's one of two buckets:**
 
-- **needs-you** - it gets acted on now, in its own worker session, by Russell or by the pod for him.
+- **needs-you** - it gets acted on now, in a worker session, by Russell or by the pod for him.
   This is the default for anything either would do.
   It's ONE bucket on purpose; don't split reply-vs-work here.
   Record a hint: **"reply"** when a message is the whole response (an answer, an acknowledgment), **"work"** when the action is the whole of it, and **"work-then-reply"** when the sender asks for something the pod can carry out itself (the asks `worker-core.md` step 3 covers) and a reply then reports it done.
