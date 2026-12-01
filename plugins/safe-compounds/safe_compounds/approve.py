@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands, wrappers
+from . import archives, commands, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -76,6 +76,25 @@ def check_shell_keyword(word, seg, trusted):
         rest = re.sub(rf'^\s*{re.escape(word)}(?=\s|$)', '', seg, count=1)
         return rest != seg and is_segment_trusted(rest, trusted)
     return None
+
+
+# Programs is_segment_trusted sends to their own checker by name, ahead of the
+# trusted set and tool_rules.json. Keep in step with that dispatch.
+OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
+                     'taskkill', 'wt', 'find'}
+
+
+def has_own_checker(word):
+    """True when the hook judges `word`, in any spelling Windows runs, with a
+    checker of its own. A rule for such a program would let a spelling the
+    checker's exact-name dispatch misses (`GIT.exe`) skip that checker, so the
+    hook never applies one and the session-end step never proposes one."""
+    name = word.lower().removesuffix('.exe')
+    return bool(
+        name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
+        or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
+        or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
+        or archives.tool_name(word) or cloud_tool_name(word))
 
 
 def is_run_trusted(run, trusted):
@@ -193,4 +212,8 @@ def is_segment_trusted(seg, trusted):
         return False
     if word in trusted:
         return True
+    if not has_own_checker(word):
+        # Windows runs `Magick.exe` as `magick`, and rules are keyed by that spelling.
+        if rules.rule_key(word) in trusted or rules.rule_allows(word, seg):
+            return True
     return commands.is_unknown_command_safe(word, seg)

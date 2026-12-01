@@ -38,7 +38,7 @@ This section adds the message-specific mechanics on top of it.
 
 Anchor by format:
 - **Confluence**: `<a href="URL">descriptive text</a>` inside the sentence.
-- **Teams**: anchor via the link dialog (Ctrl+K).
+- **Teams**: anchor via the link dialog (Ctrl+K) in the composer, and with `<a href="URL">descriptive text</a>` in a `send --html` body file.
 - **Slack**: anchor with mrkdwn `<URL|descriptive text>`.
 - **Word / email / Markdown / PRs**: anchor to natural words.
   Email is always rich text: a staged email body is Markdown the stage script renders to HTML, so anchor with `[text](URL)` and use any other Markdown formatting the message needs.

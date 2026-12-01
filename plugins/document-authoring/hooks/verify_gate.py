@@ -10,8 +10,9 @@ him, recomputes that hash and blocks unless a fresh receipt of the right kind ex
 Two surfaces reach Russell, and the hook gates both against one receipt store:
 
   * An outward message reaches him when a stage command puts it where he'll send it. The
-    gate keys on the body FILE that command passes (gmail.js / mail.js --body-file; ms-rest
-    outlook-mail.js --json; a browser-chauffeur composer's declared --body-file).
+    gate keys on the body FILE that command passes (gmail.js / mail.js / slack.js /
+    teams-chat.js --body-file; ms-rest outlook-mail.js --json; a browser-chauffeur composer's
+    declared --body-file).
   * A PR reaches him when it opens: a PR exists for him to read as a human on the Files
     Changed tab, so every review runs before it opens. The gate fires on
     `gh pr create` (a draft counts; Russell reviews drafts there), computes the PR diff
@@ -84,15 +85,16 @@ TTL_SECONDS = 24 * 3600
 # Send-of-a-staged-draft (gmail --send-draft, outlook-mail send-draft) carries no body and
 # is intentionally absent - that draft was already gated at stage time, and the send is
 # Russell's explicit act. ms-graph --send-self composes fresh into a body file, so it is
-# gated like a stage. slack.js --send carries the body it posts (like --send-self) rather
-# than referencing an already-gated draft - so it is gated here, and the receipt binds the
-# exact bytes chat.postMessage emits. slack.js --create-draft stages a server-side draft
+# gated like a stage. slack.js --send and teams-chat.js send carry the body they post (like
+# --send-self) rather than referencing an already-gated draft - so they are gated here, and
+# the receipt binds the reviewed bytes each one posts. slack.js --create-draft stages a server-side draft
 # from a body file, so it is gated like any other stage.
 STAGE_SCRIPTS = {
     "gmail.js": {"verbs": {"--reply", "--draft-new"}, "body_flag": "--body-file"},
     "mail.js": {"verbs": {"--reply", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
     "outlook-mail.js": {"verbs": {"create-draft", "create-reply"}, "body_flag": "--json"},
     "slack.js": {"verbs": {"--send", "--create-draft"}, "body_flag": "--body-file"},
+    "teams-chat.js": {"verbs": {"send"}, "body_flag": "--body-file"},
 }
 
 # Native Gmail connector compose/send verbs. Staging Russell's mail this way bypasses both
@@ -169,8 +171,8 @@ def find_stage(command):
     """Return {"script", "verb", "args", "tokens", "body_path"} if `command` is a recognized
     stage command, else None. `script` is None for a browser-chauffeur composer run.
 
-    Two shapes count as a stage command. A named script (gmail.js / mail.js /
-    outlook-mail.js / slack.js) carrying its compose verb and body flag is one. A browser-chauffeur
+    Two shapes count as a stage command. A named script (a `STAGE_SCRIPTS` entry)
+    carrying its compose verb and body flag is one. A browser-chauffeur
     composer run is the other: a `--cdp-port` browser session that declares the message it
     will type via `--body-file`. The Teams composer types into a web page rather
     than into a script argument, so message-draft routes its body through a declared file,
@@ -574,10 +576,12 @@ STAGE_CHANNELS = {
     "mail.js": "outlook-personal",
     "outlook-mail.js": "outlook-work",
     "slack.js": "slack",
+    "teams-chat.js": "teams",
 }
 
 # Verbs that post the body directly rather than leaving a draft for Russell to send.
-DIRECT_SEND_VERBS = {("slack.js", "--send"), ("mail.js", "--send-self")}
+DIRECT_SEND_VERBS = {("slack.js", "--send"), ("mail.js", "--send-self"),
+                     ("teams-chat.js", "send")}
 
 
 def stage_meta(stage, payload):
@@ -607,6 +611,10 @@ def stage_meta(stage, payload):
     elif script == "slack.js":
         meta["recipient"] = extract_flag_value(args, "--channel")
         meta["thread_ref"] = extract_flag_value(args, "--thread-ts")
+    elif script == "teams-chat.js":
+        i = args.index(verb)
+        if i + 1 < len(args) and not args[i + 1].startswith("-"):
+            meta["recipient"] = args[i + 1]
     elif script == "outlook-mail.js":
         meta["body_format"] = "outlook-json"
         i = args.index(verb)
