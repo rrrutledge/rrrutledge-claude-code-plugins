@@ -12,11 +12,11 @@ A rule may carry any of these keys, and a command passes only when every key
 it carries passes:
 - subcommands: the first word after the program is one of these, so a flag's
   value can never pass for the subcommand.
-- unless_flags: no argument is one of these flags or its `--flag=value` form,
-  and a one-letter flag also matches any single-dash argument containing that
+- unless_flags: no argument is one of these flags, its `--flag=value` form, or
+  an abbreviation of a long flag, and a one-letter flag also matches any single-dash argument containing that
   letter, which covers a bundle (`-xd`) and an attached value (`-ofile`).
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
-  value, and every path attached to a one-letter flag (`-o../x`) is inside
+  value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
   the working directory or a `.tmp` folder, and none is a URL.
   A plain word counts as a file name in the working directory, which is harmless.
 
@@ -30,14 +30,14 @@ import os
 import re
 
 from .paths import is_path_within_cwd, is_within_any_tmp_dir
-from .shell import shell_tokenize
+from .shell import shell_tokenize, split_leading_assignments
 
 # An attached value that names a place outside the working directory: one with a
-# slash, a leading dot or tilde, or a drive. A plain word (`-b:a`, `-ofile`) is a
-# name in the working directory at worst.
-_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]|[A-Za-z]:[/\\]')
+# slash, or a leading dot or tilde. A plain word (`-b:a`, `-ofile`) is a name in
+# the working directory at worst.
+_ATTACHED_PATH = re.compile(r'.*[/\\]|[.~]')
 
-RULES_FILE =os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
+RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tool_rules.json')
 
 _RULES = None
 
@@ -59,8 +59,12 @@ def load_rules():
 
 def _has_flag(args, flags):
     for arg in args:
+        name = arg.split('=', 1)[0]
         for flag in flags:
-            if arg == flag or arg.startswith(flag + '='):
+            if name == flag:
+                return True
+            # getopt_long accepts any unambiguous prefix of a long flag.
+            if flag.startswith('--') and len(name) > 3 and name.startswith('--') and flag.startswith(name):
                 return True
             if (len(flag) == 2 and flag[1] != '-' and arg.startswith('-')
                     and not arg.startswith('--') and flag[1] in arg[1:]):
@@ -80,10 +84,12 @@ def _paths_inside(args):
             name, eq, value = arg.partition('=')
             if eq and value and not _path_ok(value):
                 return False
-            attached = arg[2:]
-            if (not eq and not arg.startswith('--') and _ATTACHED_PATH.match(attached)
-                    and not _path_ok(attached)):
-                return False
+            if not eq and not arg.startswith('--'):
+                # The value may follow a one-letter flag (`-o../x`) or a
+                # multi-letter one after a colon (`-out:C:/x`).
+                attached = [arg[2:]] + ([arg.split(':', 1)[1]] if ':' in arg else [])
+                if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
+                    return False
         elif not _path_ok(arg):
             return False
     return True
@@ -104,8 +110,11 @@ def passes(rule, args):
 
 
 def rule_allows(word, seg):
-    """True when tool_rules.json has a rule for this program and the segment passes it."""
+    """True when tool_rules.json has a rule for this program and the segment passes it.
+    A segment that sets a variable first is never passed: the variable can hand
+    the program an option no argument shows."""
     rule = load_rules().get(rule_key(word))
-    if rule is None:
+    names, rest = split_leading_assignments(seg)
+    if rule is None or names:
         return False
-    return passes(rule, shell_tokenize(seg)[1:])
+    return passes(rule, shell_tokenize(rest)[1:])

@@ -19,7 +19,7 @@ Each run:
 3. Makes one AI call for the whole batch, which picks for each program the
    widest scope that keeps every form it approves read-only or surely
    reversible: the whole program, some subcommands, flags that make a form
-   unsafe, or output paths kept inside the repo. Its reply is checked here
+   unsafe, or every path kept in the working directory or a `.tmp` folder. Its reply is checked here
    before anything is written; it chooses from that fixed menu and writes no code.
 4. Writes each rule into the source: a whole program into TRUSTED_COMMANDS
    (trust.py), a new subcommand of a tool the hook models into that tool's set
@@ -27,9 +27,9 @@ Each run:
    proposal's examples into tests/rule_cases.json, which the characterization
    test runs.
 5. Adds one commit on top of the rolling BRANCH and opens its PR when none is
-   open, or comments the batch on the open one. The branch is never reset
-   while its PR is open, so batches from several machines build up in it; once
-   that PR is merged or closed, the next run starts the branch again from main.
+   open, or comments the batch on the open one, so batches from several
+   machines build up in one PR; `prepare_branch` says when the branch starts
+   again from main.
 
 The repo is public, so the PR carries only the rule, a one-line reason, and
 example commands the AI writes itself; a command from the journal never
@@ -37,9 +37,11 @@ leaves this machine except in the AI call.
 
 Best-effort: when anything fails (no `gh`, no AI credentials, offline, the
 branch moved underneath) the batch goes back into the journal for the next run.
-An account that can't push to the repo drops the batch before the AI call, and
-the journal keeps its newest MAX_JOURNAL_ENTRIES, so neither costs more over time.
-Each run prints one outcome line, and the PR link when it proposed rules.
+An account that can't push to the repo drops the batch before the AI call, so it
+spends no AI tokens on rules it can't propose, and the journal keeps only its
+newest MAX_JOURNAL_ENTRIES, so it stays bounded while proposals keep failing.
+Each run prints its outcome: the rules it proposed and the PR link, or why it
+proposed none.
 """
 import glob
 import json
@@ -54,7 +56,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import ai, rules  # noqa: E402
 from safe_compounds.approve import has_own_checker  # noqa: E402
-from safe_compounds.commands import GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
+from safe_compounds.commands import GH_SPECIALS, GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
 from safe_compounds.journal import journal_path  # noqa: E402
 from safe_compounds.learned import load_learned, save_learned  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
@@ -177,8 +179,10 @@ def old_store_entries(store):
     return entries
 
 
-def clear_old_store(store):
-    """Keep only the curl judge's endpoints, the one category still remembered."""
+def clear_old_store():
+    """Keep only the curl judge's endpoints, the one category still remembered.
+    Reads the store fresh, so an endpoint saved during this run stays."""
+    store = load_learned()
     save_learned({"subcommands": {k: v for k, v in (store.get("subcommands") or {}).items()
                                   if k not in OLD_STORE_KEYS}})
 
@@ -197,7 +201,10 @@ def group_by_program(entries, exclude):
             continue
         if key not in SUBCOMMAND_SETS and has_own_checker(program):
             continue
-        observed = {"command": e.get("command"), "verdict": e.get("verdict")}
+        words = (e.get("command") or "").split()
+        if key in SUBCOMMAND_SETS and any(w.lower() in exclude for w in words[1:3]):
+            continue
+        observed ={"command": e.get("command"), "verdict": e.get("verdict")}
         if e.get("command") is None or e.get("from_old_store"):
             observed["note"] = "remembered by an older version; its arguments were not recorded"
         bucket = groups.setdefault(key, [])
@@ -282,7 +289,9 @@ Scopes:
   When "current_rule" is set, give the whole new rule, which replaces it.
 - "subcommands": only for kind "subcommand tool". Give "subcommands", the new subcommands safe in every form. For gh, write "group action" for a group in "groups_judged_by_action", and a bare "group", meaning every action of it is safe, for any other group.
 - "none": no rule.
-- "needs_checker": a safe form exists that none of the scopes above can describe; say which form in "reason".
+- "needs_checker": a safe form exists that none of the scopes above can describe; say which form in "reason", in general words.
+
+"reason" is published: write it in general words and quote nothing from the observed commands.
 
 For every proposal except "none" and "needs_checker", give "allow": 1-3 commands the rule approves, and "prompt": 1-3 commands of the same program it must not approve. Write them yourself as generic commands with placeholder names such as in.pdf or out/report.txt, and give a path outside the repo as ../outside.txt. Never copy a path, user name, host, email, or any identifying detail from the observed commands. Use no shell operators or quotes-within-quotes: none of | ; & < > $ ` ( ) {{ }} \\.
 
@@ -344,15 +353,39 @@ def _gh_pair(parts):
     gh subcommand: `group:action` for a group it judges by action, `group:*`
     for any other group it sends to the AI, or None when it would consult neither."""
     group = parts[0]
-    if len(parts) == 2 and group in GH_TRUSTED_SUBCOMMANDS:
+    if len(parts) == 2 and group in GH_TRUSTED_SUBCOMMANDS and parts[1] not in GH_SPECIALS.get(group, {}):
         return f"{group}:{parts[1]}"
     if len(parts) == 1 and group not in GH_TRUSTED_SUBCOMMANDS and group not in GH_OWN_GROUPS:
         return f"{group}:*"
     return None
 
 
-def validate(raw, programs):
-    """A checked proposal dict, or None when the AI's item is unusable."""
+def _plain_subcommand(key, parts):
+    """The subcommand to add to the tool's trusted set, or None when it is more
+    than one word or has a guard of its own (a conditional, special, or cache
+    rule) that a place in the trusted set would skip."""
+    spec = SUBCOMMAND_SPECS[key]
+    name = parts[0]
+    if len(parts) != 1 or name in spec.get("conditional", {}) or name in spec.get("specials", {}):
+        return None
+    if spec.get("cache_clean") and name == "cache":
+        return None
+    return name
+
+
+def _clean_reason(text):
+    """The AI's reason, or a placeholder when it names a path or anything that
+    could identify the user, since it goes into the public PR."""
+    text = str(text or "")[:300]
+    home = os.path.basename(os.path.expanduser("~")).lower()
+    if IDENTIFYING_RE.search(text) or re.search(r"[/\\]", text) or (home and home in text.lower()):
+        return "(reason withheld: it named a path or an identifying detail)"
+    return text
+
+
+def validate(raw, programs, exclude=frozenset()):
+    """A checked proposal dict, or None when the AI's item is unusable.
+    A subcommand in `exclude` is private and never proposed."""
     if not isinstance(raw, dict):
         return None
     key = raw.get("program")
@@ -360,7 +393,7 @@ def validate(raw, programs):
         return None
     kind = programs[key]["kind"]
     scope = raw.get("scope")
-    reason = str(raw.get("reason") or "")[:300]
+    reason = _clean_reason(raw.get("reason"))
     proposal = {"program": key, "scope": scope, "reason": reason}
     if scope in ("none", "needs_checker"):
         return proposal
@@ -371,6 +404,7 @@ def validate(raw, programs):
         return proposal
     if scope == "rule" and kind == "program":
         r = raw.get("rule") if isinstance(raw.get("rule"), dict) else {}
+        r = {k: v for k, v in r.items() if v not in (False, [], None)}
         rule = {}
         if "subcommands" in r:
             rule["subcommands"] = _words(r["subcommands"], WORD_RE)
@@ -391,9 +425,10 @@ def validate(raw, programs):
         names = []
         for s in subs:
             parts = s.split() if isinstance(s, str) else []
-            if not parts or not all(WORD_RE.match(p) for p in parts):
+            if (not parts or not all(WORD_RE.match(p) for p in parts) or any(p.lower() in exclude for p in parts)
+                    or (key == "gh" and any(":" in p for p in parts))):
                 continue
-            name = _gh_pair(parts) if key == "gh" else (parts[0] if len(parts) == 1 else None)
+            name = _gh_pair(parts) if key == "gh" else _plain_subcommand(key, parts)
             if name:
                 names.append(name)
         if not names:
@@ -407,11 +442,11 @@ def validate(raw, programs):
     return None
 
 
-def ask_for_proposals(programs):
+def ask_for_proposals(programs, exclude):
     text = ai.ask(build_prompt(programs), max_tokens=16000, model=MODEL, effort="medium", timeout=180)
     if text is None:
         return None
-    return [p for p in (validate(raw, programs) for raw in _extract_json_array(text)) if p]
+    return [p for p in (validate(raw, programs, exclude) for raw in _extract_json_array(text)) if p]
 
 
 # ------------------------------------------------------------ apply edits ---
@@ -513,7 +548,6 @@ def prepare_branch():
     merged in, so a batch another machine committed before opening its PR
     stays on it."""
     owner = REPO.split("/")[0]
-    main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     try:
         tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
     except RuntimeError:
@@ -528,8 +562,9 @@ def prepare_branch():
             except RuntimeError as e:
                 log_debug(f"sync_learned: main not merged into {BRANCH}: {e}")
             tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
-            return tip, open_pr()
+            return tip, next((p["number"] for p in prs if p["state"] == "open"), None)
         gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
+    main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
     return main_sha, None
 
@@ -567,15 +602,17 @@ def publish(proposals, tip, pr, original):
                 "Drop any rule you don't want by editing this branch.\n\n" + batch
                 + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
         try:
-            gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
-                   "--title", "safe-compounds: proposed command rules", "--body", body)
+            url = gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
+                         "--title", "safe-compounds: proposed command rules", "--body", body).strip()
         except RuntimeError:
-            if open_pr() is None:
+            pr = open_pr()
+            if pr is None:
                 raise
-        pr = open_pr()
+            url = f"https://github.com/{REPO}/pull/{pr}"
     else:
         gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
-    return summary + notes, f"https://github.com/{REPO}/pull/{pr}"
+        url = f"https://github.com/{REPO}/pull/{pr}"
+    return summary + notes, url
 
 
 # ---------------------------------------------------------------------- main --
@@ -589,7 +626,7 @@ def find_programs(groups, files):
     return programs
 
 
-def propose(groups):
+def propose(groups, exclude):
     """Run the proposal for these programs. Returns (done, message): done is
     False when the batch should wait for the next run."""
     if not ai.enabled():
@@ -603,7 +640,7 @@ def propose(groups):
     programs = find_programs(groups, original)
     if not programs:
         return True, "Nothing new to propose."
-    proposals = ask_for_proposals(programs)
+    proposals = ask_for_proposals(programs, exclude)
     if proposals is None:
         return False, "The AI call failed; the batch waits for the next run."
     lines, url = publish(proposals, tip, pr, original)
@@ -618,9 +655,10 @@ def run():
     old = has_old_entries(store)
     done = False
     try:
-        groups = group_by_program(entries + (old_store_entries(store) if old else []), share_exclusions())
+        exclude = share_exclusions()
+        groups = group_by_program(entries + (old_store_entries(store) if old else []), exclude)
         if groups:
-            done, message = propose(groups)
+            done, message = propose(groups, exclude)
         else:
             done, message = True, "Nothing new to propose."
         print(message)
@@ -630,7 +668,7 @@ def run():
     finally:
         release_claim(claimed, entries, done)
         if done and old:
-            clear_old_store(store)
+            clear_old_store()
 
 
 def detach():

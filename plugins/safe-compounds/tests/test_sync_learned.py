@@ -41,6 +41,9 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["in.pdf", "-o../../outside.txt"], False),
     ({"paths_inside_repo": True}, ["in.pdf", "-o/etc/target"], False),
     ({"paths_inside_repo": True}, ["in.pdf", "-o.tmp/out.txt"], True),
+    ({"paths_inside_repo": True}, ["in.pdf", "-out:C:/Windows/x.dll"], False),
+    ({"unless_flags": ["--compress-program"]}, ["--compress-prog=./evil", "big.txt"], False),
+    ({"unless_flags": ["--pre"]}, ["--pretty", "foo"], True),
     ({"unless_flags": ["--pre"]}, ["foo", "src"], True),
     ({"unless_flags": ["--pre"]}, ["--pre", "x", "foo"], False),
     ({"unless_flags": ["--pre"]}, ["--pre=x", "foo"], False),
@@ -104,7 +107,7 @@ def test_old_store_drops_parse_artifacts(env):
     commands_seen = {e["command"] for e in sl.old_store_entries(store)}
     assert commands_seen == {None, "gh run watch", "gh codespace", "npm view"}
     (env / "learned.json").write_text(json.dumps(store), encoding="utf-8")
-    sl.clear_old_store(store)
+    sl.clear_old_store()
     assert json.loads((env / "learned.json").read_text()) == {
         "subcommands": {"CURL_AI_TRUSTED_ENDPOINTS": ["https://h/p?#d"]}}
 
@@ -167,6 +170,37 @@ def test_validate_gh_pairs_match_what_the_hook_consults():
     assert p["subcommands"] == ["codespace:*", "pr:update-branch", "run:watch"]
     assert p["allow"] == ["gh pr update-branch", "gh codespace list"]
     assert p["prompt"] == []
+
+
+def test_validate_skips_guarded_and_private_subcommands():
+    gh = sl.validate({"program": "gh", "scope": "subcommands", "subcommands": ["repo sync", "secret:list", "codespace"],
+                      "reason": "r"}, PROGRAMS)
+    assert gh["subcommands"] == ["codespace:*"]
+    npm = sl.validate({"program": "npm", "scope": "subcommands", "subcommands": ["cache", "view", "acme-build"],
+                       "reason": "r"}, PROGRAMS, exclude={"acme-build"})
+    assert npm["subcommands"] == ["view"]
+
+
+def test_validate_tolerates_neutral_rule_values():
+    p = sl.validate({"program": "winget", "scope": "rule", "reason": "r",
+                     "rule": {"subcommands": ["list"], "unless_flags": [], "paths_inside_repo": False}}, PROGRAMS)
+    assert p["rule"] == {"subcommands": ["list"]}
+
+
+def test_reason_with_a_path_is_withheld():
+    p = sl.validate({"program": "winget", "scope": "needs_checker", "reason": "safe for C:/Users/x/cfg"}, PROGRAMS)
+    assert "withheld" in p["reason"]
+
+
+def test_private_subcommand_never_reaches_the_ai(env):
+    entries = [{"program": "yarn", "command": "yarn build:acme", "verdict": "SAFE"}]
+    assert sl.group_by_program(entries, {"build:acme"}) == {}
+
+
+def test_rule_skips_a_leading_assignment(env, monkeypatch):
+    monkeypatch.setattr(rules, "_RULES", {"rg": {"unless_flags": ["--pre"]}})
+    assert rules.rule_allows("rg", "rg foo")
+    assert not rules.rule_allows("rg", "RIPGREP_CONFIG_PATH=cfg rg foo")
 
 
 def test_has_own_checker_any_spelling():
@@ -247,7 +281,7 @@ def test_run_drops_batch_without_push_access(env, monkeypatch, capsys):
     journal.record("winget", "winget list", True)
     monkeypatch.setattr(sl.ai, "enabled", lambda: True)
     monkeypatch.setattr(sl, "can_push", lambda: False)
-    monkeypatch.setattr(sl, "ask_for_proposals", lambda p: pytest.fail("no AI call without push access"))
+    monkeypatch.setattr(sl, "ask_for_proposals", lambda *a: pytest.fail("no AI call without push access"))
     sl.run()
     assert not os.path.exists(journal.journal_path())
     assert "can't push" in capsys.readouterr().out
