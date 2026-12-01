@@ -12,7 +12,8 @@ those sessions in two places:
     bounded by JOBS_SINCE. A job labeled done is reported with an excerpt of its transcript, for
     the caller to judge whether it finished or is waiting on Russell. Every label is held back
     by the wake backoff for a session Russell keeps leaving untouched (wake_backoff). A session the
-    drainer already woke and sent its wake note is left alone until Russell types into it. A job whose transcript
+    drainer already woke and sent its orphan wake note (`WAKE_NOTE` in the drainer's run-poller.py),
+    and that retired again blocked or done, is left alone until Russell types into it. A job whose transcript
     is gone is skipped, since there is nothing to resume or judge. A registry entry that has a job
     record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
@@ -90,8 +91,8 @@ WAKE_BACKOFF_CAP = timedelta(days=4)
 # reported with a transcript excerpt for the caller to judge, instead of being woken by rule.
 JUDGED_STATES = {"done"}
 # How much of the transcript a judged job carries: its last RECENT_MESSAGES messages, each cut to
-# EXCERPT_CHARS. On the retired done sessions of 2026-11-30, the last 3 alone gave the judge the same
-# verdict as these 6 plus the session's first message; 6 keeps a margin.
+# EXCERPT_CHARS. On a sample of retired done sessions, the last 3 messages were enough for the judge's
+# verdict; 6 keeps a margin.
 RECENT_MESSAGES = 6
 EXCERPT_CHARS = 1500
 # Per retired job, whether it is free of a self-close (and, for a judged job, its excerpt), keyed by
@@ -308,7 +309,7 @@ def retired_job_orphans(jobs, active, now=None):
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
-    (nothing to resume or judge), any the drainer sent its wake note that Russell hasn't typed into
+    (nothing to resume or judge), any the drainer sent its orphan wake note that Russell hasn't typed into
     since, and any still inside its wake backoff. A job in JUDGED_STATES also carries its
     recent_messages, for the caller to judge."""
     now = now or datetime.now(timezone.utc)
@@ -348,7 +349,9 @@ def retired_job_orphans(jobs, active, now=None):
             if "typed" not in verdict:
                 verdict["typed"] = bg_session.human_turns(sid)
             turns = verdict["typed"]
-            if sid in notes and turns <= notes[sid].get("turns", 0):
+            # The hold covers a session that stopped to wait; one retired mid-work after the note is
+            # resumed as usual.
+            if sid in notes and turns <= notes[sid].get("turns", 0) and job.get("state") in ("blocked", "done"):
                 continue
             if now - ended < wake_backoff(sid, wakes, turns):
                 continue

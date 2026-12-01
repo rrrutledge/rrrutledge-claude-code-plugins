@@ -611,8 +611,8 @@ REGISTRY_PATH = os.path.expanduser("~/.claude/session-mgr/live-sessions.json")
 # sent it by then, and how many wakes in a row he has left untouched. find-orphans reads it to back
 # off re-waking a session he keeps leaving alone (see find-orphans' wake_backoff_seconds).
 WAKES_PATH = os.path.expanduser("~/.claude/session-mgr/wakes.json")
-# Every session the drainer woke and sent its wake note: guid -> when, and how many messages it had
-# received counting that note. find-orphans reads it to hold the session (see its
+# Every session the drainer woke and sent the drainer's orphan wake note (`WAKE_NOTE` in the drainer's
+# run-poller.py): guid -> when, and how many messages it had received counting that note. find-orphans reads it to hold the session (see its
 # docstring).
 NOTES_PATH = os.path.expanduser("~/.claude/session-mgr/wake-notes.json")
 NOTES_KEEP = datetime.timedelta(days=60)
@@ -640,15 +640,17 @@ def transcript_file(session_guid):
     return None
 
 
-# Text Claude Code itself writes into user records (slash-command echoes and output, background-task
-# notices, interrupt markers), which no one typed.
-INJECTED_PREFIXES = ("<command-", "<local-command-", "<task-notification>", "[Request interrupted")
+# Text Claude Code itself writes into user records (local command output and caveats, background-task
+# notices, interrupt markers), which no one typed. A typed slash command's own `<command-name>` record
+# stays, since Russell typed it.
+INJECTED_PREFIXES = ("<local-command-", "<task-notification>", "[Request interrupted")
 
 
 def typed_text(record):
     """The text a person or another session typed in a transcript record, or None for anything else
-    (a tool result, a meta record, text Claude Code injected, the assistant's own output)."""
-    if record.get("type") != "user" or record.get("isMeta"):
+    (a tool result, a meta record, a compaction summary, text Claude Code injected, the assistant's own
+    output)."""
+    if record.get("type") != "user" or record.get("isMeta") or record.get("isCompactSummary"):
         return None
     content = (record.get("message") or {}).get("content")
     if isinstance(content, str):
@@ -719,7 +721,7 @@ def load_notes():
 
 
 def record_note(session_guid, turns):
-    """Log that the drainer's wake note reached `session_guid`, which had then received `turns`
+    """Log that the drainer's orphan wake note (`WAKE_NOTE` in the drainer's run-poller.py) reached `session_guid`, which had then received `turns`
     messages counting the note. Entries older than NOTES_KEEP are dropped on the way, since find-orphans
     never reaches back that far. A log that can't be written only means the session may be noted again
     after its next retirement."""

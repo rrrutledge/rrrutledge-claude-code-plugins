@@ -31,16 +31,15 @@ The registry (`~/.claude/session-mgr/live-sessions.json`) and the live-session l
 A crashed session, and a retired background session labeled `working` or `blocked`, is `needs-you` by rule, with no AI triage call (`run-poller.py`'s pre-triage rules hold the list of sources triaged this way).
 
 A retired session labeled `done` gets one AI judgment instead, since that label can hide a session still waiting on Russell (the `JUDGED_STATES` comment in `find-orphans.py` says why).
-`find-orphans.py` reports each one with its last few messages, and the poller judges every such session in the cycle in one batched call (`judge_orphans` in `run-poller.py`, which also says what happens when the call fails):
+`find-orphans.py` reports each one with its last few messages, and the poller judges them in batched calls (`judge_orphans` in `run-poller.py`, which also says what happens when the call fails):
 
 - **Finished:** recorded seen and left alone.
 - **Waiting on Russell:** `needs-you`, woken like any other orphan.
 
 ## The wake note
 
-A plain wake hands the session no prompt, so every orphan the drainer wakes, whatever its label, gets the wake note (`WAKE_NOTE` in `run-poller.py`) from a later dispatch pass once it is reachable.
-The note has the session check the live state of its work first, since Russell or another session may have finished it or made it unnecessary while it sat idle.
-The session then closes, carries on, or restates what it needs and ends on a `blocked:` line, which makes the service label the turn `blocked` and sends Russell's phone notification, so the session is its own tracker.
+Every orphan the drainer wakes gets the wake note (`WAKE_NOTE` in `run-poller.py`, whose comment says why and what it asks) from a later dispatch pass once it is reachable.
+A session still waiting ends on a `blocked:` line, which makes the service label the turn `blocked` and sends Russell's phone notification, so the session is its own tracker.
 The note's delivery window and the hold until Russell answers live in `deliver_wake_notes` in `run-poller.py` and `find-orphans.py`'s docstring.
 
 ## CAPTURE (needs-you)

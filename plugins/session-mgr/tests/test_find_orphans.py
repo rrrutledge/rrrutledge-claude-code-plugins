@@ -476,16 +476,19 @@ def test_done_job_carries_its_excerpt():
 
 
 def test_noted_session_left_alone_until_answered():
-    print("test: a session the drainer woke and sent its wake note is left alone, whatever its label, until a new "
-          "message reaches it")
+    print("test: a session the drainer woke and sent its wake note is left alone while it waits (blocked or "
+          "done) until a new message reaches it, but one retired mid-work comes back")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
-        write_transcript(sid, [said("one"), said("the drainer's note")])
+        write_transcript(sid, [said("one"), said("the drainer's note"),
+                               said("<local-command-stdout>x</local-command-stdout>")])
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
         bg_session.record_note(sid, 2)
-        check("noted and unanswered -> left alone", by_id(sid) is None)
+        check("noted and unanswered -> left alone, injected text not counted", by_id(sid) is None)
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=8))
         check("relabeled done, still unanswered -> left alone", by_id(sid) is None)
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="working", updated=ago(hours=7, minutes=30))
+        check("retired mid-work after the note -> reported", by_id(sid) is not None)
         write_transcript(sid, [said("one"), said("the drainer's note"), said("done, thanks")])
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=7))
         check("answered -> reported again", by_id(sid) is not None)

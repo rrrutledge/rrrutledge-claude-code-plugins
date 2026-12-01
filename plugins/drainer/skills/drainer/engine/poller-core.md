@@ -19,7 +19,7 @@ AI is invoked for exactly four judgments, plus the judgment-free sessions in ite
    Same cache pattern (first alone, rest concurrent) on the background account.
    What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
 3. **The per-item worker session** - each needs-you (or auto-handle) item opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule and self-clears without surfacing to the user).
-4. **One orphan-judge call per cycle** - every new retired session the service labeled `done` goes into a single batched `claude -p` call that decides whether it finished or is still waiting on Russell (`providers/orphan-sessions-provider.md`).
+4. **Batched orphan-judge calls** - every new retired session the service labeled `done` goes into a batched `claude -p` call, `ORPHAN_JUDGE_BATCH` sessions per call, that decides whether it finished or is still waiting on Russell (`providers/orphan-sessions-provider.md`).
 5. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    A delivery call of the same kind carries the wake note to every orphan session the drainer wakes.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).

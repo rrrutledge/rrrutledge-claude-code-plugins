@@ -1560,10 +1560,9 @@ ORPHAN_JUDGE_INSTRUCTIONS = (
 
 WAKE_NOTE = (
     "The drainer woke this session. It ended without being closed, and time has passed since its last turn. "
-    "Before doing anything else, check where its work stands now: re-read the live state of what it was "
-    "working on (the email or Slack thread, the PR, the Trello card, the cart, the calendar, the file), "
-    "since Russell or another session may have moved it forward, finished it, or made it unnecessary while "
-    "this session sat idle. Then do exactly one of these:\n"
+    "Before doing anything else, check where its work stands now: re-read the live state of whatever its "
+    "work acts on, at its source, since Russell or another session may have moved it forward, finished it, "
+    "or made it unnecessary while this session sat idle. Then do exactly one of these:\n"
     "- The work is done or no longer needed: say so in one line, and close this session the way your "
     "instructions say to.\n"
     "- You can carry on without Russell: carry on from where things stand now.\n"
@@ -1576,7 +1575,8 @@ WAKE_NOTE = (
 # before the session is reachable, so the note goes out from a later dispatch pass.
 WAKE_NOTES_OWED_FILE = "orphan-wake-notes-owed.json"
 WAKE_NOTE_TTL = timedelta(minutes=30)
-WAKE_NOTE_SENDS_PER_PASS = 3
+# One send (up to 90s) per pass keeps the dispatch lock under DISPATCH_LOCK_WAIT for an on-demand run.
+WAKE_NOTE_SENDS_PER_PASS = 1
 # Sessions per judge call: each carries up to about 10KB of transcript excerpt.
 ORPHAN_JUDGE_BATCH = 10
 record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
@@ -1666,10 +1666,12 @@ def _notes_in_transcript(session_guid):
 def owe_wake_note(runtime_dir, short_id, it):
     """Record that the session just woken as `short_id` for item `it` is owed WAKE_NOTE."""
     owed = _load_wake_notes_owed(runtime_dir)
-    owed[short_id] = {"session_id": it["session_id"], "item": it["_id"],
+    # The session spawn_bg actually resumed: an orphan continued earlier under a new id resumes the newest.
+    resumed = getattr(bg_session, "latest_session", lambda guid: guid)(it["session_id"])
+    owed[short_id] = {"session_id": resumed, "item": it["_id"],
                       "woken_at": datetime.now(timezone.utc).isoformat(),
-                      "notes": _notes_in_transcript(it["session_id"]),
-                      "typed": bg_session.human_turns(it["session_id"])}
+                      "notes": _notes_in_transcript(resumed),
+                      "typed": bg_session.human_turns(resumed)}
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
 
 
@@ -2800,7 +2802,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     on_demand = [] if on_demand is None else on_demand
     started = datetime.now(timezone.utc)
     if not channel and _load_wake_notes_owed(runtime_dir):
-        deliver_wake_notes(runtime_dir, repo, _claude_agents(), started)
+        try:
+            deliver_wake_notes(runtime_dir, repo, _claude_agents(), started)
+        except Exception as e:  # a bad owed entry never stops dispatch
+            print(f"wake note: delivery failed - {e}. Dispatch continues.")
 
     # The dispatch lock makes this pass the only writer of needs-you and auto-handle seen records while it
     # runs, so one read of the seen record up front is the still-pending check for the whole pass.

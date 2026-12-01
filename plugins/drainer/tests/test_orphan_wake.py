@@ -141,14 +141,13 @@ try:
     notes_seen["guid-a"] = 1
     poller.deliver_wake_notes(tmp, ".", agents, now)
     check("once it shows up it is logged with the count that includes it", noted[-1], ("guid-a", 4))
+    check("and leaves the owed list", sorted(poller._load_wake_notes_owed(tmp)), ["c"])
     owed_e = {"e": {"session_id": "guid-e", "item": "orphan-e", "woken_at": now.isoformat(), "notes": 0, "typed": 2}}
     poller.write_json_atomic(os.path.join(tmp, poller.WAKE_NOTES_OWED_FILE), owed_e)
     notes_seen["guid-e"] = 1
     poller.bg_session.human_turns = lambda guid: 4  # the note, then a reply from Russell, before this pass
     poller.deliver_wake_notes(tmp, ".", agents, now)
     check("a reply that arrived before the pass isn't folded into the logged count", noted[-1], ("guid-e", 3))
-    poller.write_json_atomic(os.path.join(tmp, poller.WAKE_NOTES_OWED_FILE), {"c": owed["c"]})
-    check("and leaves the owed list", sorted(poller._load_wake_notes_owed(tmp)), ["c"])
 finally:
     for n, v in saved.items():
         setattr(poller, n, v)
