@@ -200,7 +200,7 @@ def is_within_any_tmp_dir(path):
     convention (every repo's throwaway output lives there, per CLAUDE.md), so
     a `.tmp` destination is disposable regardless of which repo it falls
     under. Mirrors the same "anywhere" scope is_output_redirection_safe()
-    already gives `.tmp/` for `>`/`>>` targets."""
+    gives `.tmp/` for a redirection's write target."""
     return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
