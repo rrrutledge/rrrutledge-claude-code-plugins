@@ -102,6 +102,7 @@ Search each system by the people's, companies', and platforms' names and by the 
 Every one of these systems is searched:
 - **Both mailboxes**, per "Search both mailboxes" below.
 - **All of Slack**, every DM and channel at once, with the `slack` skill's `node slack.js --search=<query>`.
+- **Meeting transcripts**, for each recent meeting with the people involved, from whichever tool recorded it.
 - **The Trello boards**, per "A tracked card is the item's record" below; a Trello item's capture already carries that search of its own board (`providers/trello-provider.md`, CAPTURE).
 - **Recent sessions, Trello cards, and provider records:** `python <drainer-skill>/scripts/search_around.py --repo <the merged-main config repo your seed names> --item <the captured item json> --term <name> [--term <name> ...]`.
   Pass one `--term` per person, company, and platform name and per item identifier, the sender's brand, the sender's email address, and the person it's addressed to included; leave out Russell's own name and the mail and chat platforms, which every session carries.
@@ -110,7 +111,7 @@ Every one of these systems is searched:
   A matching provider record is the item's record too, per "A tracked card is the item's record".
 
 Ask the user only when no readable system holds the answer, and work out which system would hold the record before a turn ends on that question.
-A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, the boards, the provider records, or recent sessions").
+A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, meeting transcripts, the boards, the provider records, or recent sessions").
 
 **Search both mailboxes.**
 Search the ISC Gmail (All Mail, so Sent is included) and personal Outlook (inbox, Sent, Archive), whichever mailbox the item arrived in.

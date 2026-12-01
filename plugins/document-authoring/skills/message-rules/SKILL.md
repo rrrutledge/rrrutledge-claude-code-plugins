@@ -348,7 +348,8 @@ The specifics that most often separate a message that reads as Russell's from on
   "I can send you the file if that'd help", not "Happy to send you the file if that'd help." Russell doesn't talk this way; it reads as generic AI phrasing.
   **An offer whose delivery rests on a third party's willingness is hedged ("I may be able to introduce you").**
 - **Adding a new item mid-thread: lead into it, don't tack it on cold — but don't reuse one fixed opener every time.** The bridge phrasing varies by relationship and occasion: "found one more", "one more thing", "if it's not too much trouble, I have one other similar ask", or no bridge line at all when the item flows naturally from what's already in the thread or is a self-contained share or update whose own first words announce it.
-  Scope: tacking a new point onto something you already sent, answered or not; on a still-unanswered one, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
+  Scope: tacking a new point onto something you already sent, answered or not, plus the further-favor case below; on a still-unanswered message, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
+  **Lead into a further favor, asked while the reader is still helping with an earlier one, as one more way they can help,** which takes the place of the no-bridge option, including in your first message after a live talk where they took the earlier one on.
   When several points are compiled into one message from the start (e.g. a batch of edit requests on the same document), skip the discovery framing entirely and just list them — there's nothing to "find" mid-message.
 - **Adding a new recipient to an existing thread: state the action, don't address them.**
   "Adding Mei directly here as well." is the whole line - it speaks to the thread, so the greeting, the reason, and any closing question aimed at the new person all come out.
@@ -670,6 +671,8 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - Lead with the person's name, then hand them the thing plainly with the link anchored to its title.
 - Frame as helpful and low-pressure; invite a look.
 - **Share event news through the reader:** for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
+  **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
+  When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).
