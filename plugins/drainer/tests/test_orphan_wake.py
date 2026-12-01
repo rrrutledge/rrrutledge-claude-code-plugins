@@ -121,17 +121,28 @@ try:
     # c is listed but has no inbox yet; d is not listed at all.
     poller.session_address = lambda short, agents: (
         ("pipe-" + short, None) if short != "c" and poller.live_agent(short, agents) else None)
-    poller.send_note = lambda address, message, cwd: sent.append(address) or True
+    messages = []
+    poller.send_note = lambda address, message, cwd: sent.append(address) or messages.append(message) or True
     poller.record_note = lambda guid, n: noted.append((guid, n))
     now = datetime.now(timezone.utc)
-    owed = {short: {"session_id": "guid-" + short, "item": "orphan-" + short, "woken_at": now.isoformat(),
-                    "notes": 0, "typed": typed} for short, typed in (("a", 3), ("b", 4), ("c", 0))}
+    agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
+    poller.owe_wake_note(tmp, "a", {"session_id": "guid-a", "_id": "orphan-a"}, agents)
+    owed = poller._load_wake_notes_owed(tmp)
+    with open(owed["a"]["note_file"], encoding="utf-8") as f:
+        check("owing writes session-mgr's orphan wake note to a file", f.read(),
+              poller.bg_session.orphan_wake_note(agents))
+    owed["a"]["typed"] = 3
+    owed.update({short: {"session_id": "guid-" + short, "item": "orphan-" + short, "note_file": "n.md",
+                         "woken_at": now.isoformat(), "notes": 0, "typed": typed}
+                 for short, typed in (("b", 4), ("c", 0))})
     owed["d"] = {"session_id": "guid-d", "item": "orphan-d", "woken_at": (now - timedelta(hours=1)).isoformat(),
                  "notes": 0}
     poller.write_json_atomic(os.path.join(tmp, poller.WAKE_NOTES_OWED_FILE), owed)
-    agents = [{"id": short, "sessionId": "guid-" + short, "pid": 1} for short in "abc"]
     poller.deliver_wake_notes(tmp, ".", agents, now)
     check("a reachable session gets the note", sent, [("pipe-a", None)])
+    check("it is sent a short pointer to the note's file",
+          messages and messages[0].startswith(poller.WAKE_MARK) and owed["a"]["note_file"].replace("\\", "/")
+          in messages[0], True)
     check("a note already in the transcript is logged with its count, not sent again", noted, [("guid-b", 5)])
     left = poller._load_wake_notes_owed(tmp)
     check("the sent one waits to show up, the unreachable one stays owed, the expired one is dropped",

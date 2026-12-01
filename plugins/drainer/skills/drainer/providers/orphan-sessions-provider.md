@@ -38,7 +38,7 @@ A retired session labeled `done` gets one AI judgment instead, since that label 
 
 ## The wake note
 
-Every orphan the drainer wakes gets the wake note (`WAKE_NOTE` in `run-poller.py`, whose comment says why and what it asks) from a later dispatch pass once it is reachable.
+Every orphan the drainer wakes gets the orphan wake note (`orphan_wake_note` in session-mgr's `bg_session.py`, built from the same duplicate check every launch prompt carries) from a later dispatch pass once it is reachable.
 A session still waiting ends on a `blocked:` line, which makes the service label the turn `blocked` and sends Russell's phone notification, so the session is its own tracker.
 The note's delivery window and the hold until Russell answers live in `deliver_wake_notes` in `run-poller.py` and `find-orphans.py`'s docstring.
 

@@ -100,6 +100,14 @@ def test_resume_me_tail_stays_last():
         check("kind shown", "- Mine (interactive, idle)" in text, text)
 
 
+def test_orphan_wake_note_carries_the_launch_check():
+    print("test: the orphan wake note opens with the status check, then the same duplicate check a launch gets")
+    note = bg_session.orphan_wake_note(AGENTS)
+    check("status check first", note.startswith(bg_session.ORPHAN_WAKE_CHECK), note[:80])
+    check("the launch prompt's duplicate check follows", note.endswith(bg_session.duplicate_check_section(AGENTS)))
+    check("peers listed", "- Send the newsletter (working)" in note, note)
+
+
 def test_cap():
     print("test: the list is capped at 40")
     many = [{"sessionId": str(i), "name": f"s{i}", "pid": i + 10, "state": "working"} for i in range(60)]
@@ -145,6 +153,7 @@ def test_skipped_launches():
 if __name__ == "__main__":
     test_fresh_launch_lists_peers()
     test_resume_me_tail_stays_last()
+    test_orphan_wake_note_carries_the_launch_check()
     test_cap()
     test_skipped_launches()
     print(f"\n{'ALL PASS' if not failures else f'{len(failures)} FAILED: {failures}'}")

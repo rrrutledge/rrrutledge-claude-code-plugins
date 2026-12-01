@@ -12,7 +12,7 @@ those sessions in two places:
     bounded by JOBS_SINCE. A job labeled done is reported with an excerpt of its transcript, for
     the caller to judge whether it finished or is waiting on Russell. Every label is held back
     by the wake backoff for a session Russell keeps leaving untouched (wake_backoff). A session the
-    drainer already woke and sent its orphan wake note (`WAKE_NOTE` in the drainer's run-poller.py),
+    drainer already woke and sent the orphan wake note (bg_session.orphan_wake_note),
     and that retired again blocked or done, is left alone until Russell types into it. A job whose transcript
     is gone is skipped, since there is nothing to resume or judge. A registry entry that has a job
     record is judged by the job record alone.
