@@ -1691,10 +1691,14 @@ class TestBashWords(object):
     def test_line_continuation_disappears(self):
         assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
 
+    def test_dollar_before_closing_double_quote_is_literal(self):
+        assert bash_words('node x.js --target="^a$" "b$"c "$"') == [
+            'node', 'x.js', '--target=^a$', 'b$c', '$']
+
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
-        'python "$OLDPWD/x.py"',
+        'python "$OLDPWD/x.py"', 'python "a$$"', 'python $"a"', 'python "a$',
     ])
     def test_unsure_reading_returns_none(self, seg, monkeypatch):
         monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)
