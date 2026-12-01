@@ -9,9 +9,11 @@ those sessions in two places:
     hours (sooner when memory is low) and labels its last turn done or blocked; either way its
     process is gone, whether or not `claude agents` still lists it. Only a stopped job (an executed
     `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
-    whatever label the service gave it - bounded by JOBS_SINCE, and held back by the wake backoff
-    for a session Russell keeps leaving untouched (wake_backoff). A registry entry that has a job record is judged by the
-    job record alone.
+    bounded by JOBS_SINCE and held back by the wake backoff for a session Russell keeps leaving
+    untouched (wake_backoff). A session the drainer already woke and sent the orphan wake note
+    (bg_session.orphan_wake_note), and that retired again blocked, is left alone until
+    Russell types into it. A job whose transcript is gone is skipped, since there is nothing to
+    resume. A registry entry that has a job record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
 bridgeSessionId - see bridgeless_orphans; one still bridge-less after
 BRIDGE_REPAIR_ATTEMPTS cycles comes back as an orphan. A bridge can also drop while the job record
@@ -80,8 +82,8 @@ JOB_SETTLE_GRACE = timedelta(minutes=5)
 # nobody answers would be woken, retired after 8 idle hours, and woken again, forever.
 WAKE_BACKOFF_BASE = timedelta(hours=12)
 WAKE_BACKOFF_CAP = timedelta(days=4)
-# Per retired job, whether its transcript exists and is free of a self-close, keyed by the job's
-# updatedAt - so the transcript tails are read once per turn, not on every drainer cycle.
+# Per retired job, whether it is free of a self-close, keyed by the job's updatedAt - so the transcript
+# tails are read once per turn, not on every drainer cycle.
 RETIRED_VERDICTS_PATH = os.path.expanduser("~/.claude/session-mgr/retired-verdicts.json")
 
 
@@ -241,12 +243,13 @@ def wake_backoff(session_id, wakes, turns=None):
     """How long after its latest retirement `session_id` waits before it is woken again. Zero unless
     an earlier automated wake (bg_session.record_wake) found it and Russell has typed nothing into it
     since: then WAKE_BACKOFF_BASE, doubled for each earlier wake he also left untouched, up to
-    WAKE_BACKOFF_CAP. Any message from him resets it to zero. `turns` is the session's human_turns
-    when the caller already has it."""
+    WAKE_BACKOFF_CAP. Any message from him resets it to zero. An entry's count is its `typed`, else its
+    `turns` (bg_session.wake_count says why). `turns` is the session's human_turns when the caller
+    already has it."""
     entry = wakes.get(session_id)
     if not isinstance(entry, dict):
         return timedelta(0)
-    if (bg_session.human_turns(session_id) if turns is None else turns) > entry.get("turns", 0):
+    if (bg_session.human_turns(session_id) if turns is None else turns) > bg_session.wake_count(entry):
         return timedelta(0)
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
@@ -256,45 +259,49 @@ def retired_job_orphans(jobs, active, now=None):
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
     the settle grace - minus any whose transcript shows an executed self-close or is missing
-    (nothing to resume from), and any still inside its wake backoff."""
+    (nothing to resume), any the drainer sent its orphan wake note that Russell hasn't typed into
+    since, and any still inside its wake backoff."""
     now = now or datetime.now(timezone.utc)
     wakes = bg_session.load_wakes()
+    notes = {sid: e for sid, e in bg_session.load_notes().items() if isinstance(e, dict)}
+    # The retention cleanup can delete a transcript after its verdict was cached, so presence is
+    # checked every run, from one listing.
+    transcripts = bg_session.transcript_files()
     cached = _load_json(RETIRED_VERDICTS_PATH)
     job_ids = {job["sessionId"] for _, job in jobs}
-    verdicts = {sid: v for sid, v in cached.items() if sid in job_ids}
+    # Copies, so an entry filled in below still differs from the cache and gets saved.
+    verdicts = {sid: dict(v) for sid, v in cached.items() if sid in job_ids and isinstance(v, dict)}
     orphans, seen = [], set()
     for _, job in jobs:
         sid = job["sessionId"]
-        if sid in active or sid in seen or job.get("state") in JOB_STATES_LEFT_ALONE:
+        if (sid in active or sid in seen or sid not in transcripts
+                or job.get("state") in JOB_STATES_LEFT_ALONE):
             continue
         ended = _parse_time(job.get("updatedAt") or job.get("lastTerminalAt") or job.get("createdAt"))
         if ended is None or ended < JOBS_SINCE or now - ended < JOB_SETTLE_GRACE:
             continue
-        # Whether a transcript exists and whether it closed itself can only change when the session runs
-        # again, and every run bumps the job's updatedAt - so decide once per updatedAt.
+        # The transcript can only change when the session runs again, and every run bumps the job's
+        # updatedAt - so read it once per updatedAt.
         stamp = job.get("updatedAt")
         verdict = verdicts.get(sid)
-        if stamp and isinstance(verdict, dict) and verdict.get("updatedAt") == stamp:
-            resumable = bool(verdict.get("resumable"))
-        else:
-            resumable = bool(transcript_path(sid)) and not closed_itself_on_purpose(sid)
+        if not (stamp and isinstance(verdict, dict) and verdict.get("updatedAt") == stamp):
+            verdict = {"updatedAt": stamp, "resumable": not closed_itself_on_purpose(sid)}
             if stamp:
-                verdicts[sid] = {"updatedAt": stamp, "resumable": resumable}
-        if not resumable:
+                verdicts[sid] = verdict
+        if not verdict.get("resumable"):
             continue
-        if sid in wakes:
+        if sid in wakes or sid in notes:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
-            if stamp and "turns" in verdicts[sid]:
-                turns = verdicts[sid]["turns"]
-            else:
-                turns = bg_session.human_turns(sid)
-                if stamp:
-                    verdicts[sid]["turns"] = turns
-            backoff = wake_backoff(sid, wakes, turns)
-        else:
-            backoff = timedelta(0)
-        if now - ended < backoff:
-            continue
+            # A verdict with no `typed` count gets one.
+            if "typed" not in verdict:
+                verdict["typed"] = bg_session.human_turns(sid)
+            turns = verdict["typed"]
+            # The hold covers a session that stopped on the `blocked:` line the note asks for; one retired
+            # in any other state after the note is resumed as usual, under the wake backoff.
+            if sid in notes and turns <= notes[sid].get("turns", 0) and job.get("state") == "blocked":
+                continue
+            if now - ended < wake_backoff(sid, wakes, turns):
+                continue
         seen.add(sid)
         orphans.append({
             "session_id": sid,
