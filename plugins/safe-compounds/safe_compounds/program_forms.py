@@ -349,21 +349,63 @@ def _grype_ok(args):
 _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
-_CLAUDE_READ_COMMANDS = {('doctor',), ('mcp', 'list'), ('mcp', 'get'), ('plugin', 'list')}
+# Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
+# Approved in any form (they only read or print):
+_CLAUDE_READ_COMMANDS = {
+    ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
+    ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
+    ('mcp', 'list'), ('mcp', 'get'),
+    ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
+}
+# Approved only with the flag that turns them into a preview, and none of the flags that act anyway:
+_CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
+_CLAUDE_PREVIEW_FLAG = '--dry-run'
+_CLAUDE_PREVIEW_FORBIDDEN = {'--yes', '-y', '--push', '--force', '-f'}
+# Approved unless the flag that makes them write is present:
+_CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
+# `agents` lists sessions with `--json` and opens the dispatching agent view without it:
+_CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
+# Prompt for every other subcommand, each for what it does:
+#   agents without --json, attach          interactive views that dispatch or drive sessions
+#   rm, stop|kill, respawn                  end or restart another live session mid-turn
+#   auth login|logout, setup-token          sign in or out, or mint a credential
+#   auto-mode reset                         writes the user settings file
+#   install, update|upgrade                 replace the Claude binary
+#   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
+#   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
+#     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
+#   daemon run|stop|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
+#                                           start, stop or expose a server, or never exit
+#   import, purge, plugin tag without --dry-run   write or delete
+#   ultrareview                             a billed cloud review Russell starts himself
+# `--help` is approved only for these pages: several subcommands parse their own arguments, so
+# `claude rm <id> --help` could remove the session, and only `claude <page> --help` was seen to print.
+_CLAUDE_HELP_PAGES = (
+    {(name,) for name in (
+        'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'doctor', 'gateway', 'import', 'install', 'logs',
+        'mcp', 'plugin', 'purge', 'remote-control', 'respawn', 'rm', 'self-hosted-runner', 'setup-token',
+        'stop', 'ultrareview', 'update')}
+    | {(group, sub) for group, subs in {
+        'auth': ('status', 'login', 'logout'),
+        'auto-mode': ('config', 'critique', 'defaults', 'reset'),
+        'mcp': ('list', 'get', 'serve', 'login'),
+        'plugin': ('list', 'details', 'validate', 'marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
+    }.items() for sub in subs})
 _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
                   '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
-                  '--session-id', '--add-dir', '--agents', '--name', '--title'}
+                  '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
-    and the like, a `-p` prompt, or a read-only subcommand in
-    _CLAUDE_READ_COMMANDS. The skip flags, a granted tool list, a settings,
-    MCP, or plugin source, a prompt tool, any permission mode but `default` or
-    `plan`, and every other subcommand prompt. With `-p`, any positional that
-    is a single lowercase word may be a subcommand (`claude -p auth logout`,
-    or one behind an unlisted option's value), so it prompts too."""
+    and the like, a `-p` prompt, or a subcommand the tables above approve.
+    `plugins` is read as `plugin`. The skip flags, a granted tool list, a
+    settings, MCP, or plugin source, a prompt tool, any permission mode but
+    `default` or `plan`, and every other subcommand prompt. With `-p`, any
+    positional that is a single lowercase word may be a subcommand (`claude -p
+    auth logout`, or one behind an unlisted option's value), so it prompts too."""
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
+    names = {name for name, _ in opts}
     for name, value in opts:
         if name in _CLAUDE_REFUSE:
             return False
@@ -371,8 +413,17 @@ def _claude_ok(args):
             return False
     if not positionals:
         return True
-    if tuple(positionals[:1]) in _CLAUDE_READ_COMMANDS or tuple(positionals[:2]) in _CLAUDE_READ_COMMANDS:
+    words = tuple('plugin' if p == 'plugins' else p for p in positionals[:1]) + tuple(positionals[1:])
+    if len(opts) == 1 and names <= {'--help', '-h'} and words in _CLAUDE_HELP_PAGES:
         return True
+    if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
+        return True
+    if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
+        return _CLAUDE_PREVIEW_FLAG in names and not names & _CLAUDE_PREVIEW_FORBIDDEN
+    if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
+        return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
+    if words[:1] == ('agents',):
+        return len(words) == 1 and '--json' in names and names <= _CLAUDE_AGENTS_LIST_FLAGS
     printing = any(name in ('-p', '--print') for name, _ in opts)
     return printing and not any(re.fullmatch(r'[a-z][a-z-]*', p) for p in positionals)
 

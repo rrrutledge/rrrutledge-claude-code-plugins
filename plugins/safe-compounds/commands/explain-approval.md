@@ -60,6 +60,9 @@ code change is warranted.
 Don't just report what the hook decided - form your own judgment against the two-part test under "Philosophy" in `plugins/safe-compounds/README.md`: **read-only** (can't change anything) or **surely reversible** (the effect can be cheaply undone), with the looking-only standard the README sets for cloud, container, infrastructure, and database CLIs.
 State plainly whether the command met that bar, regardless of what the hook did.
 
+When the fix would add or change a program's rule, judge the program's every subcommand and flag the same way, as the README's "Adding a safe command" directs, so that one PR settles the program.
+Collect the help pages with direct Bash calls, since a `.tmp/` script that shells out is BLOCKed.
+
 ## 4. Recommend
 
 - **If it's safe and there's a clean way to auto-approve it**, name the exact mechanism from the "Adding a safe command" table in `plugins/safe-compounds/README.md`, and propose the specific diff.
@@ -71,4 +74,4 @@ State plainly whether the command met that bar, regardless of what the hook did.
 
 If Russell wants the fix made, implement it and open a PR through the `git-workflow` skill -
 never push straight to `main`. Don't touch the allowlists on a hunch; only change what step 2
-and 3 actually established.
+and 3 actually established, which for a program's rule is every one of its forms.
