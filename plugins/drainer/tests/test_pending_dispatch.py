@@ -90,15 +90,29 @@ check("triage's sender and chaser calls reach the pending entry, where the ack s
       (entry["_sender"], entry["_chaser"]), ("person", True))
 
 # ---------------------------------------------------------------------------- feed_pending
-print("\nfeed_pending: store needs-you and auto-handle, drop no-worker items, prune what no clean listing offers")
+print("\nfeed_pending: store needs-you and auto-handle, drop no-worker items, prune what a clean listing no "
+      "longer offers")
 rt = tempfile.mkdtemp(prefix="pending-")
 pending.put(rt, item("gone"))          # dispatched or archived since: gmail no longer offers it
 pending.put(rt, item("now-fyi"))       # re-judged fyi this cycle
 pending.put(rt, item("t1", source="trello"))  # trello's listing failed this cycle
 pending.put(rt, item("s1", source="slack"))   # slack listed cleanly and still offers it
+pending.put(rt, item("s2", source="slack"))   # slack listed cleanly and no longer offers it
+pending.put(rt, item("x1", source="teams"))   # teams is no longer enabled
+t1_since = pending.get(rt, "trello", "t1")["_pendingSince"]
 poller.feed_pending(rt, {"gmail": {"new", "auto", "now-fyi"}, "slack": {"s1"}},
+                    {"gmail", "slack", "trello"},
                     [item("new"), item("auto", bucket="auto-handle")], [item("now-fyi", bucket="fyi")])
-check("the new items and slack's stay; the rest go, the failed source's included",
+check("new items, the offered slack item and the failed source's item stay; the rest go",
+      ids(pending.load_all(rt)), ["auto", "new", "s1", "t1"])
+t1 = pending.get(rt, "trello", "t1") or {}
+check("the failed source's entry keeps its verdicts and join time",
+      (t1.get("_bucket"), t1.get("_pendingSince")), ("needs-you", t1_since))
+poller.feed_pending(rt, {"gmail": {"new", "auto"}, "slack": {"s1"}}, {"gmail", "slack"}, [], [])
+check("a source no longer enabled loses its entries even without a clean listing",
+      ids(pending.load_all(rt)), ["auto", "new", "s1"])
+poller.feed_pending(rt, {}, {"gmail", "slack"}, [], [])
+check("a cycle where every source failed to list keeps every entry",
       ids(pending.load_all(rt)), ["auto", "new", "s1"])
 
 # ---------------------------------------------------------------------------- dispatch_pass
@@ -182,6 +196,27 @@ rt, cfg = setup([item("z", source="teams")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("nothing opens", launched, [])
 check("the entry stays", ids(pending.load_all(rt)), ["z"])
+
+print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
+resumed = []
+real_spawn_resume, real_wake_baseline = poller.spawn_resume, poller.wake_baseline
+poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+successors = {"guid-old": "guid-successor"}
+poller.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
+prov["orphan-sessions"] = Provider("orphan-sessions")
+agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
+               {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"},
+               {"pid": 3, "status": "busy", "kind": "interactive", "sessionId": "guid-successor"}]
+rt, cfg = setup([item("o-live", source="orphan-sessions", session_id="guid-live", cwd="."),
+                 item("o-old", source="orphan-sessions", session_id="guid-old", cwd="."),
+                 item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".")])
+cfg["target_reviewable"] = 5
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("only the session with no process is resumed", resumed, ["guid-dead"])
+check("the running ones' entries are gone, a successor's included; the failed resume stays",
+      ids(pending.load_all(rt)), ["o-dead"])
+poller.spawn_resume, poller.wake_baseline = real_spawn_resume, real_wake_baseline
+agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_pass: a launch keeps holding its correspondent on later passes for LAUNCH_HOLD")
 rt, cfg = setup([item("a", who="addie")])
