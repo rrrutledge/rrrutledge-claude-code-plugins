@@ -1,18 +1,8 @@
 ---
-description: Promote any locally-learned safe subcommands into the plugin source via a PR
+description: Propose command rules from the commands the AI judged, in the shared PR
 ---
 
-Promote this machine's safe-compounds learned subcommands into the plugin source
-and open (or update) the shared pull request.
+Run `python "${CLAUDE_PLUGIN_ROOT}/tools/sync_learned.py"`.
 
-This normally happens automatically at session end. Run this to do it on demand:
-
-1. Show what's pending: `jq .subcommands ~/.claude/safe-compounds-learned.json` (if it's
-   missing or every list in `subcommands` other than the curl judge's is empty, there's nothing to promote - say so and stop).
-
-2. Run the sync: `python "${CLAUDE_PLUGIN_ROOT}/tools/sync_learned.py"`
-
-3. Report the PR (the script prints a summary). If it printed nothing, there was
-   nothing new to promote.
-
-Requires `gh` authenticated.
+It prints the rules it proposed and the PR it added them to.
+When it prints nothing, there was nothing new to propose, or `gh` or the AI was unavailable and the batch waits for the next run; tell Russell which.

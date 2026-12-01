@@ -19,9 +19,9 @@ or DANGEROUS verdict, and a command too long to show the judge in full.
 A SAFE verdict is remembered per exact URL plus the body with its numbers masked,
 in the machine-local learned store, so paging a search (offsets, counts) skips the
 fetch and the AI call, while any other change to the URL or a string in the body
-is judged again. The category is
-deliberately absent from tools/sync_learned.py, so these approvals stay on this
-machine and never reach a repo PR.
+is judged again. These approvals stay on this machine and never reach a repo PR:
+tools/sync_learned.py leaves the category alone, since an endpoint is often a
+private host.
 
 Residual risk: the host is resolved once to check it is public and again by the
 fetch, so a DNS-rebinding host can aim that one anonymous GET of its own root at

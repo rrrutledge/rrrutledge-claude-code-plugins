@@ -33,7 +33,7 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   command set `TRUSTED_COMMANDS` (e.g. `ls`, `grep`) plus the per-tool
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
-  Fed by `TRUSTED_COMMANDS` + config + your settings.json, plus learned subcommands.
+  Fed by `TRUSTED_COMMANDS` + config + your settings.json, plus the per-program rules in `tool_rules.json`.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -131,7 +131,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
-| `learned_sync_exclude` | Learned subcommands kept out of the shared PR |
+| `learned_sync_exclude` | Program names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 
 ### Environment variables
@@ -141,29 +141,32 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
   by the test suite).
 - `SAFE_COMPOUNDS_TRUSTED_JSON=<path>` - use a JSON list as the trusted set
   verbatim (used by tests to pin behavior).
-- `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the learned-store location.
+- `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
+- `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 "undecided" and the command falls through to a prompt.
 
-## Learned commands
+## Proposed rules
 
-When the AI fallback approves a subcommand of a known tool (`npm`, `pip`, `gh`, ...) that the hook didn't already recognize, it records it in `~/.claude/safe-compounds-learned.json` so future runs approve it instantly without re-asking.
-The store is machine-local; the running hook only ever reads its own source, never rewrites it.
+When no rule covers a command - a program the hook doesn't recognize, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
+The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-A command from a program the hook doesn't recognize is judged on its own and never remembered; the docstring of `is_unknown_command_safe` in `commands.py` says why.
+At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
+Each batch is one commit, and each rule's example commands become test cases in `tests/rule_cases.json`.
+You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
+The script's docstring gives the steps, and what it does when `gh` or the AI is unavailable.
+Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
-Those learnings are promoted to a shared PR **automatically at session end**: a `SessionEnd` hook runs `tools/sync_learned.py`, which folds each learned subcommand into the matching `*_TRUSTED_SUBCOMMANDS` set in `commands.py` and opens/updates a single rolling `safe-compounds-learned` PR via the GitHub API.
-It needs no local checkout (works from the installed plugin), never touches your working tree, and is best-effort - if `gh` isn't authed it just leaves the learnings local for next time.
-Run **`/safe-compounds:sync-learned`** to trigger the same thing on demand.
+A rule takes the widest scope that keeps every form it approves read-only or surely reversible:
 
-The per-command hook itself never does any of this - it only appends to the
-local store, so it stays fast.
+- **The whole program** - a name in `TRUSTED_COMMANDS` (`trust.py`).
+- **Some subcommands** - for a tool the hook models by subcommand, its set in `commands.py`; for any other program, a `subcommands` rule in `tool_rules.json`.
+- **Some argument forms** - a `tool_rules.json` rule that approves a command unless it carries certain flags, or only when its paths stay inside the repo or `.tmp/` (the `rules.py` docstring defines each key).
 
-Company-specific trust is never shared: the sync skips anything in your
-`trusted_commands` config (that's your private allowlist) and anything you list
-in `learned_sync_exclude`. Put internal tool names in config, not the shared PR.
+Programs in your `trusted_commands` or `learned_sync_exclude` config are never proposed, so internal tool names stay out of the public repo.
+The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
 
 ## Adding a safe command
 
@@ -173,6 +176,7 @@ One that passes goes where its form belongs:
 | Case | Where to add |
 |------|-------------|
 | New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
+| A program safe only in some subcommands, without some flags, or with paths inside the repo | Its rule in `tool_rules.json` (see `rules.py`) |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
@@ -195,7 +199,9 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
-  learned.py             machine-local store of AI-approved subcommands
+  learned.py             machine-local store of the curl judge's endpoints
+  journal.py             machine-local journal of AI verdicts, read at session end
+  rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
@@ -212,8 +218,8 @@ safe_compounds/
   curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
-commands/sync-learned.md slash command to promote learnings into a PR
-tools/sync_learned.py    auto-sync (SessionEnd hook + on-demand): learnings -> PR
+commands/sync-learned.md slash command to propose rules on demand
+tools/sync_learned.py    session-end rule proposer (SessionEnd hook + on demand): journal -> PR
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

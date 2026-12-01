@@ -15,6 +15,8 @@ test_characterization.py. Tests run with AI disabled, the trusted set pinned to
 fixtures/trusted_commands.json, and config from fixtures/config.json
 (curl_domains=["example.org"], mcp_blanket_servers=["myserver"]).
 """
+import json
+import os
 
 CASES = [
     # --- trusted bash -------------------------------------------------------
@@ -79,6 +81,8 @@ CASES = [
     {"id": "gh_repo_flag_pr_create", "tool": "Bash", "command": "gh --repo owner/repo pr create --title x --body y", "expect": "ALLOW"},
     {"id": "gh_R_flag_pr_list", "tool": "Bash", "command": "gh -R owner/repo pr list", "expect": "ALLOW"},
     {"id": "gh_repo_flag_issue_view", "tool": "Bash", "command": "gh --repo owner/repo issue view 5", "expect": "ALLOW"},
+    {"id": "gh_repo_flag_equals_prompts", "tool": "Bash", "command": "gh --repo=owner/repo repo delete owner/repo --yes", "expect": "PROMPT"},
+    {"id": "gh_unknown_flag_before_group_prompts", "tool": "Bash", "command": "gh -C dir secret set X", "expect": "PROMPT"},
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
     # Editing a file's bytes through the Contents API is always the wrong
@@ -109,6 +113,8 @@ CASES = [
 
     # --- package managers ---------------------------------------------------
     {"id": "npm_install", "tool": "Bash", "command": "npm install", "expect": "ALLOW"},
+    {"id": "npm_prefix_install", "tool": "Bash", "command": "npm --prefix plugins/x install", "expect": "ALLOW"},
+    {"id": "npm_prefix_exec_prompts", "tool": "Bash", "command": "npm --prefix plugins/x exec cowsay hi", "expect": "PROMPT"},
     {"id": "yarn_build", "tool": "Bash", "command": "yarn build:all", "expect": "ALLOW"},
     {"id": "pip_list", "tool": "Bash", "command": "pip list", "expect": "ALLOW"},
 
@@ -479,3 +485,7 @@ CASES = [
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]
+
+# Examples carried by the rules tools/sync_learned.py proposed and a person merged.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
+    CASES += json.load(_f)

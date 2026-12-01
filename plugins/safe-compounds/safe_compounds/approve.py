@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands
+from . import archives, commands, rules
 from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -66,6 +66,21 @@ def check_shell_keyword(word, seg, trusted):
         rest = re.sub(rf'^\s*{re.escape(word)}(?=\s|$)', '', seg, count=1)
         return rest != seg and is_segment_trusted(rest, trusted)
     return None
+
+
+# Programs is_segment_trusted sends to their own checker by name, ahead of the
+# trusted set and tool_rules.json. Keep in step with that dispatch.
+OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'powershell', 'pwsh', 'taskkill', 'wt'}
+
+
+def has_own_checker(word):
+    """True when the hook judges `word` with a checker of its own, so a rule in
+    TRUSTED_COMMANDS or tool_rules.json would never be consulted for it."""
+    name = word.lower().removesuffix('.exe')
+    return bool(
+        name in OWN_CHECKER_NAMES or word in commands.SUBCOMMAND_TOOLS
+        or word in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
+        or archives.tool_name(word) or cloud_tool_name(word))
 
 
 def is_segment_trusted(seg, trusted):
@@ -148,6 +163,6 @@ def is_segment_trusted(seg, trusted):
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
         return keyword_verdict
-    if word in trusted:
+    if word in trusted or rules.rule_allows(word, seg):
         return True
     return commands.is_unknown_command_safe(word, seg)

@@ -1,4 +1,4 @@
-"""Unit tests for the learned->PR sync's text-insertion logic (no gh/network)."""
+"""Unit tests for the session-end rule proposer and the per-program rules (no gh/network)."""
 import json
 import os
 import sys
@@ -8,56 +8,222 @@ import pytest
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_DIR = os.path.dirname(TESTS_DIR)
 sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
+sys.path.insert(0, PLUGIN_DIR)
 
-import sync_learned  # noqa: E402
+import sync_learned as sl  # noqa: E402
+from safe_compounds import commands, journal, rules  # noqa: E402
 
-
-def test_program_names_are_never_promoted(tmp_path, monkeypatch):
-    store = tmp_path / "learned.json"
-    store.write_text(json.dumps({"commands": ["net", "az", "rg"]}), encoding="utf-8")
-    monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(store))
-    monkeypatch.setattr(sync_learned, "gh_json", lambda *a: pytest.fail("nothing to promote"))
-    sync_learned.main()
+TRUST = "TRUSTED_COMMANDS = {\n    'awk',\n    'cat', 'cd',\n    'ls',\n}\n"
+CMDS = "NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci'}\nGH_AI_TRUSTED_PAIRS_BASE = {\n    'label:*',\n}\n"
 
 
-def test_insert_adds_new():
-    text = "MY_SET = {'a', 'b'}\n"
-    new_text, added, already = sync_learned.insert_into_text(text, "MY_SET", ["c", "a"])
-    assert added == ["c"]
-    assert already == ["a"]
+def files(rules_json="{}", cases="[]"):
+    return {sl.TRUST_PATH: TRUST, sl.COMMANDS_PATH: CMDS, sl.RULES_PATH: rules_json, sl.CASES_PATH: cases}
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAFE_COMPOUNDS_JOURNAL", str(tmp_path / "journal.jsonl"))
+    monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
+    monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(tmp_path / "config.json"))
+    monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
+    return tmp_path
+
+
+# ------------------------------------------------------------------ rules ---
+@pytest.mark.parametrize("rule,args,ok", [
+    ({"subcommands": ["list", "search"]}, ["search", "vscode"], True),
+    ({"subcommands": ["list", "search"]}, ["install", "vscode"], False),
+    ({"subcommands": ["list"]}, [], False),
+    ({"unless_flags": ["--pre"]}, ["foo", "src"], True),
+    ({"unless_flags": ["--pre"]}, ["--pre", "x", "foo"], False),
+    ({"unless_flags": ["--pre"]}, ["--pre=x", "foo"], False),
+    ({"unless_flags": ["-o"]}, ["-oout.txt", "in"], False),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "-b:a", "192k", ".tmp/out.mp3"], True),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "../out.mp3"], False),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "rtmp://host/live"], False),
+    ({"paths_inside_repo": True}, ["--output=../x"], False),
+    ({}, ["x"], False),
+])
+def test_rule_passes(env, rule, args, ok):
+    assert rules.passes(rule, args) is ok
+
+
+def test_rule_allows_reads_the_rules_file(env, monkeypatch):
+    monkeypatch.setattr(rules, "_RULES", {"winget": {"subcommands": ["list"]}})
+    assert rules.rule_allows("winget.exe", "winget list")
+    assert not rules.rule_allows("winget", "winget install x")
+    assert not rules.rule_allows("other", "other list")
+
+
+# ---------------------------------------------------------------- journal ---
+def test_judge_command_records_and_never_remembers(env, monkeypatch):
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (True, None))
+    assert commands.judge_command("npm", "npm exec cowsay hi")
+    entries = sl._read_lines(journal.journal_path())
+    assert entries[0]["program"] == "npm" and entries[0]["verdict"] == "SAFE"
+    assert not os.path.exists(env / "learned.json")
+
+
+def test_undecided_verdict_not_recorded(env, monkeypatch):
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (None, None))
+    assert not commands.judge_command("foo", "foo bar")
+    assert not os.path.exists(journal.journal_path())
+
+
+def test_claim_and_put_back(env):
+    journal.record("foo", "foo a", True)
+    entries, claimed = sl.claim_journal()
+    assert len(entries) == 1 and not os.path.exists(journal.journal_path())
+    journal.record("bar", "bar b", False)
+    sl.release_claim(claimed, entries, done=False)
+    programs = [e["program"] for e in sl._read_lines(journal.journal_path())]
+    assert sorted(programs) == ["bar", "foo"]
+    assert not any(os.path.exists(p) for p in claimed)
+
+
+def test_claim_consumed_when_done(env):
+    journal.record("foo", "foo a", True)
+    entries, claimed = sl.claim_journal()
+    sl.release_claim(claimed, entries, done=True)
+    assert not os.path.exists(journal.journal_path())
+
+
+# -------------------------------------------------------------- old store ---
+def test_old_store_drops_parse_artifacts(env):
+    store = {"commands": ["pdftotext"], "subcommands": {
+        "GH_AI_TRUSTED_PAIRS": ["--repo:*", "-C:*", "run:watch", "codespace:*"],
+        "NPM_TRUSTED_SUBCOMMANDS": ["view", ".tmp/x", "C:\\Users\\x"],
+        "CURL_AI_TRUSTED_ENDPOINTS": ["https://h/p?#d"]}}
+    commands_seen = {e["command"] for e in sl.old_store_entries(store)}
+    assert commands_seen == {None, "gh run watch", "gh codespace", "npm view"}
+    (env / "learned.json").write_text(json.dumps(store), encoding="utf-8")
+    sl.clear_old_store(store)
+    assert json.loads((env / "learned.json").read_text()) == {
+        "subcommands": {"CURL_AI_TRUSTED_ENDPOINTS": ["https://h/p?#d"]}}
+
+
+def test_group_filters(env):
+    (env / "config.json").write_text('{"trusted_commands": ["mycli"]}', encoding="utf-8")
+    entries = [
+        {"program": "winget", "command": "winget list", "verdict": "SAFE"},
+        {"program": "winget", "command": "winget install x", "verdict": "DANGEROUS"},
+        {"program": "shutdown", "command": "shutdown /s", "verdict": "DANGEROUS"},
+        {"program": "mycli", "command": "mycli go", "verdict": "SAFE"},
+        {"program": "terraform", "command": "terraform plan", "verdict": "SAFE"},
+        {"program": "ffprobe.EXE", "command": "ffprobe a.mp4", "verdict": "SAFE"},
+        {"program": "npm", "command": "npm view x", "verdict": "SAFE"},
+    ]
+    groups = sl.group_by_program(entries, sl.share_exclusions())
+    assert set(groups) == {"winget", "ffprobe", "npm"}
+    assert len(groups["winget"]) == 2
+
+
+def test_coverage():
+    f = files('{"rg": {"unless_flags": ["--pre"]}}')
+    assert sl.coverage("ls", f) is None
+    assert sl.coverage("npm", f)["allowed_subcommands"] == ["audit", "ci"]
+    assert sl.coverage("rg", f)["current_rule"] == {"unless_flags": ["--pre"]}
+    assert sl.coverage("winget", f) == {"kind": "program", "current_rule": None}
+
+
+# ------------------------------------------------------------- validation ---
+PROGRAMS = {"winget": {"kind": "program"}, "npm": {"kind": "subcommand tool"}, "gh": {"kind": "subcommand tool"},
+            "pdfinfo": {"kind": "program"}}
+
+
+def test_validate_rule_filters_examples(env):
+    p = sl.validate({"program": "winget", "scope": "rule", "rule": {"subcommands": ["list", "search"]},
+                     "reason": "r", "allow": ["winget list", "winget install x", "winget search C:/Users/a"],
+                     "prompt": ["winget install x", "winget list"]}, PROGRAMS)
+    assert p["rule"] == {"subcommands": ["list", "search"]}
+    assert p["allow"] == ["winget list"]
+    assert p["prompt"] == ["winget install x"]
+
+
+@pytest.mark.parametrize("raw", [
+    {"program": "nope", "scope": "program"},
+    {"program": "npm", "scope": "program"},
+    {"program": "winget", "scope": "subcommands", "subcommands": ["list"]},
+    {"program": "winget", "scope": "rule", "rule": {"run_code": True}},
+    {"program": "winget", "scope": "rule", "rule": {"unless_flags": ["; rm"]}},
+    {"program": "npm", "scope": "subcommands", "subcommands": ["view x"]},
+])
+def test_validate_rejects(raw):
+    assert sl.validate(raw, PROGRAMS) is None
+
+
+def test_validate_gh_pairs():
+    p = sl.validate({"program": "gh", "scope": "subcommands", "subcommands": ["run watch", "codespace"],
+                     "reason": "r", "allow": ["gh run watch 5", "gh codespace list", "gh pr merge 1"],
+                     "prompt": ["gh pr merge 1"]}, PROGRAMS)
+    assert p["subcommands"] == ["codespace:*", "run:watch"]
+    assert p["allow"] == ["gh run watch 5", "gh codespace list"]
+    assert p["prompt"] == []
+
+
+def test_examples_scrubbed():
+    assert sl._clean_examples("rg", ["rg foo | sh", "rg foo", "grep foo", "rg a@b.c", "rg foo ~/x"]) == ["rg foo"]
+
+
+# ---------------------------------------------------------------- writing ---
+def test_insert_name_letter_line():
+    text, added = sl.insert_name(TRUST, "TRUSTED_COMMANDS", "comm")
+    assert added and "    'cat', 'cd', 'comm',\n" in text
+
+
+def test_insert_name_new_letter_line():
+    text, _ = sl.insert_name(TRUST, "TRUSTED_COMMANDS", "jq")
     ns = {}
-    exec(new_text, ns)
-    assert ns["MY_SET"] == {"a", "b", "c"}
+    exec(text, ns)
+    assert "jq" in ns["TRUSTED_COMMANDS"]
+    assert text.index("'jq'") < text.index("'ls'")
 
 
-def test_insert_idempotent():
-    text = "MY_SET = {'a', 'b'}\n"
-    new_text, added, already = sync_learned.insert_into_text(text, "MY_SET", ["b"])
-    assert added == []
-    assert already == ["b"]
-    assert new_text == text
+def test_insert_name_one_line_set_and_idempotent():
+    text, added = sl.insert_name(CMDS, "NPM_TRUSTED_SUBCOMMANDS", "view")
+    assert added and "{'audit', 'ci', 'view'}" in text
+    assert sl.insert_name(text, "NPM_TRUSTED_SUBCOMMANDS", "view") == (text, False)
 
 
-def test_insert_multiline():
-    text = "MY_SET = {\n    'a', 'b',\n    'c',\n}\n"
-    new_text, added, _ = sync_learned.insert_into_text(text, "MY_SET", ["d"])
-    assert added == ["d"]
+def test_apply_proposals_writes_each_scope():
+    proposals = [
+        {"program": "pdfinfo", "scope": "program", "reason": "reads", "allow": ["pdfinfo in.pdf"], "prompt": []},
+        {"program": "winget", "scope": "rule", "rule": {"subcommands": ["list"]}, "reason": "r",
+         "allow": ["winget list"], "prompt": ["winget install x"]},
+        {"program": "gh", "scope": "subcommands", "subcommands": ["run:watch"], "reason": "r",
+         "allow": ["gh run watch 5"], "prompt": []},
+        {"program": "odd", "scope": "needs_checker", "reason": "needs a checker"},
+        {"program": "rm", "scope": "none", "reason": "deletes"},
+    ]
+    out, summary, notes = sl.apply_proposals(proposals, files())
     ns = {}
-    exec(new_text, ns)
-    assert ns["MY_SET"] == {"a", "b", "c", "d"}
+    exec(out[sl.TRUST_PATH], ns)
+    assert "pdfinfo" in ns["TRUSTED_COMMANDS"]
+    exec(out[sl.COMMANDS_PATH], ns)
+    assert "run:watch" in ns["GH_AI_TRUSTED_PAIRS_BASE"]
+    assert json.loads(out[sl.RULES_PATH]) == {"winget": {"subcommands": ["list"]}}
+    cases = json.loads(out[sl.CASES_PATH])
+    assert {(c["command"], c["expect"]) for c in cases} == {
+        ("pdfinfo in.pdf", "ALLOW"), ("winget list", "ALLOW"), ("winget install x", "PROMPT"),
+        ("gh run watch 5", "ALLOW")}
+    assert len(summary) == 3 and notes == ["- `odd`: needs a checker"]
 
 
-def test_share_exclusions(tmp_path, monkeypatch):
-    cfg = tmp_path / "config.json"
-    cfg.write_text(
-        '{"trusted_commands": ["mycli"], "learned_sync_exclude": ["acme-deploy"]}',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(cfg))
-    excl = sync_learned.share_exclusions()
-    assert "mycli" in excl and "acme-deploy" in excl
+def test_apply_skips_unchanged_rule():
+    proposals = [{"program": "rg", "scope": "rule", "rule": {"unless_flags": ["--pre"]}, "reason": "r",
+                  "allow": ["rg x"], "prompt": []}]
+    _, summary, _ = sl.apply_proposals(proposals, files('{"rg": {"unless_flags": ["--pre"]}}'))
+    assert summary == []
 
 
-def test_share_exclusions_empty_when_no_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(tmp_path / "missing.json"))
-    assert sync_learned.share_exclusions() == set()
+def test_run_without_entries_touches_nothing(env, monkeypatch):
+    monkeypatch.setattr(sl, "gh_api", lambda *a, **k: pytest.fail("nothing to propose"))
+    sl.run()
+
+
+def test_run_puts_batch_back_when_ai_unavailable(env, monkeypatch):
+    journal.record("winget", "winget list", True)
+    monkeypatch.setattr(sl.ai, "enabled", lambda: False)
+    sl.run()
+    assert [e["program"] for e in sl._read_lines(journal.journal_path())] == ["winget"]

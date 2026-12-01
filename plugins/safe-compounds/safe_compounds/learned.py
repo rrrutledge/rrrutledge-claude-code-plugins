@@ -1,18 +1,19 @@
-"""Machine-local store of commands the AI judged safe.
+"""Machine-local store of curl endpoints the AI judged to be read-only queries.
 
-Replaces the previous design where the hook rewrote its own source file. That
-caused OneDrive sync-conflict copies and could not survive a plugin update
-(plugin files are overwritten on update). Learned approvals now live in a
-plain JSON file outside the plugin, one per machine, never synced.
+Only curl_judge.py writes here, under one key, so a remembered verdict covers one
+exact endpoint and body shape on this machine (the curl_judge.py docstring says
+why that one is safe to remember). The file lives outside the plugin, so it
+survives plugin updates and never syncs.
 
 Schema:
     {
-      "subcommands": {"NPM_TRUSTED_SUBCOMMANDS": ["foo"], "GH_AI_TRUSTED_PAIRS": ["pr:merge"]}
+      "subcommands": {"CURL_AI_TRUSTED_ENDPOINTS": ["https://host/path?#digest"]}
     }
 
-A "commands" list of program names, written by earlier versions, is left in
-place and ignored: a remembered name approved every form of that program
-(see commands.is_unknown_command_safe).
+Every other key was written by earlier versions, which remembered program names
+and subcommands; the hook ignores them, and tools/sync_learned.py turns them into
+rule proposals once and then removes them (a remembered subcommand approved
+every form of that subcommand, see commands.judge_command).
 """
 import json
 import os
