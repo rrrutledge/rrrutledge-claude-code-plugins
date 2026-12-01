@@ -572,8 +572,10 @@ class Redirection:
         return self.operator in _WRITING_OPERATORS or (self.operator == '>&' and not self._copies_stream())
 
     def feeds_input(self):
-        """True when it hands the program input the hook never reads: a file,
-        a here-string, or a here-document."""
+        """True when it hands the program input the hook never reads: a file
+        other than /dev/null, a here-string, or a here-document."""
+        if self.word() == '/dev/null':
+            return False
         return self.operator in _INPUT_OPERATORS or (self.operator == '<&' and not self._copies_stream())
 
 
@@ -658,6 +660,26 @@ def find_redirections(segment):
         word_start = None
         tok.pos = target_end
     return found
+
+
+def process_substitution_bodies(segment):
+    """The command text inside each unquoted `<(...)` and `>(...)` in
+    `segment`, outermost first."""
+    bodies = []
+    tok = ShellTokenizer(segment)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_quotes() and segment[tok.pos:tok.pos + 2] in ('<(', '>('):
+            inner, end = _balanced_group(segment, tok.pos + 2)
+            bodies.append(segment[tok.pos + 2:] if inner is None else inner)
+            tok.pos = len(segment) if inner is None else end
+            continue
+        tok.advance()
+    return bodies
 
 
 def strip_redirections(segment):

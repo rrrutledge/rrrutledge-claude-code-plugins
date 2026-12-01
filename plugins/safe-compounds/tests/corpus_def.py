@@ -90,6 +90,8 @@ CASES = [
     {"id": "stdin_file_to_database_prompts", "tool": "Bash", "command": "sqlite3 db.sqlite 0< drop.sql", "expect": "PROMPT"},
     {"id": "here_string_to_database_prompts", "tool": "Bash", "command": "sqlite3 db.sqlite <<< 'DROP TABLE x'", "expect": "PROMPT"},
     {"id": "stdin_key_to_archiver_prompts", "tool": "Bash", "command": "gzip -c 0<~/.ssh/id_rsa", "expect": "PROMPT"},
+    {"id": "stdin_from_dev_null_feeds_nothing", "tool": "Bash", "command": "git status 0< /dev/null", "expect": "ALLOW"},
+    {"id": "write_inside_process_substitution_blocks", "tool": "Bash", "command": "cat <(echo hi > /etc/x)", "expect": "BLOCK"},
     {"id": "here_string_to_reader_allows", "tool": "Bash", "command": "grep foo <<< 'foo bar'", "expect": "ALLOW"},
     {"id": "redirect_no_fd_before_command_hides_rm", "tool": "Bash", "command": "< ls rm -rf ~/Documents", "expect": "BLOCK"},
     {"id": "herestring_before_command_hides_rm", "tool": "Bash", "command": "<<< -x rm -rf ~/Documents", "expect": "PROMPT"},

@@ -30,7 +30,7 @@ from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
-    has_unquoted_windows_drive_path, shell_tokenize, split_segments, strip_command_prefixes, strip_var_assignment,
+    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_segments, strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -225,12 +225,15 @@ def detect_own_batch_file(command):
 
 def detect_output_redirection(command):
     """True if a redirection writes a file other than /dev/null
-    (`Redirection.writes_file` in shell.py says which do). A redirection with no target leaves its segment to the trust check, which
-    prompts on it."""
+    (`Redirection.writes_file` in shell.py says which do), in the command or
+    in a process substitution inside it. A redirection with no target
+    leaves its segment to the trust check, which prompts on it."""
     for seg in split_segments(command):
         for redirection in find_redirections(seg) or []:
             if redirection.writes_file() and redirection.word() != '/dev/null':
                 return True
+        if any(detect_output_redirection(body) for body in process_substitution_bodies(seg)):
+            return True
     return False
 
 
