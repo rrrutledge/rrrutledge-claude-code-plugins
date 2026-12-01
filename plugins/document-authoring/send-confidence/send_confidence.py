@@ -1107,6 +1107,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             draft_text = comparable_text(draft_text, _signature_text())
             edit_distance = sweep["edit_distance"]
         else:
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
             edit_distance = _edit_distance(draft_text, sent_text)
         disposition = "sent-as-is" if edit_distance <= sent_as_is_max else "edited"
         os.makedirs(drafts_dir(), exist_ok=True)
@@ -1333,11 +1334,25 @@ def _conversation(keys, item):
     return any(checks)
 
 
-def _signature_text():
-    """The Gmail signature gmail.js appends at send, reduced the way comparable_text reduces a
-    body, so it can be cut from a sent message the staged draft never carried it in."""
-    sig = os.environ.get("GMAIL_SIGNATURE_HTML")
+def _signature_text(account=None):
+    """The signature gmail.js appends at send for `account` (the default mailbox when None),
+    reduced the way comparable_text reduces a body, so it can be cut from a sent message the
+    staged draft never carried it in."""
+    suffix = f"_{account.upper().replace('-', '_')}" if account else ""
+    sig = os.environ.get(f"GMAIL_SIGNATURE_HTML{suffix}")
     return comparable_text(sig) if sig else ""
+
+
+def _unsigned(scored, text):
+    """`text` without the signature gmail.js appends under a Gmail body, which is no edit of
+    Russell's. Every copy ending the text is cut, so a draft and its send compare on the words
+    above it whichever of them carries it, and a second cut changes nothing. The match is word
+    for word across any whitespace, so the message's paragraph breaks survive."""
+    words = _signature_text(scored.get("account")).split() if scored.get("channel") == "gmail" else []
+    if not words:
+        return text
+    signature = r"\s+".join(map(re.escape, words))
+    return re.sub(rf"(?:(?<!\w){signature}\s*)+\Z", "", text).rstrip()
 
 
 def rendered_text(text):
@@ -1701,6 +1716,8 @@ def judge_past(*, dry_run=False):
             draft_text = rendered_text(draft_text)
         if outcome.get("source") == "sweep":
             draft_text = comparable_text(draft_text, _signature_text())
+        else:
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
         todo.append((draft_id, outcome, draft_text, sent_text))
 
     out = {"judged": [], "material": [], "cosmetic": [], "failed": [], "missing": missing}
