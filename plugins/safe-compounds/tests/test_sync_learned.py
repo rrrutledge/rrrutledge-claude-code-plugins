@@ -57,6 +57,10 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["--output=../x"], False),
     ({"paths_inside_repo": True}, ["-co../x", "in"], False),
     ({"paths_inside_repo": True}, ["-co.tmp/x", "in"], True),
+    ({"paths_inside_repo": True}, ["-o../x=y", "in"], False),
+    ({"paths_inside_repo": True}, ["in", "--", "-/../../x"], False),
+    ({"paths_inside_repo": True}, ["-o", "-/../../x", "in"], False),
+    ({"paths_inside_repo": True}, ["-", "in", "--", "-x"], True),
     ({"unless_flags": ["--output"]}, ["--o=x", "in"], False),
     ({}, ["x"], False),
 ])
@@ -201,6 +205,16 @@ def test_reason_with_a_path_is_withheld():
 def test_private_subcommand_never_reaches_the_ai(env):
     entries = [{"program": "yarn", "command": "yarn build:acme", "verdict": "SAFE"}]
     assert sl.group_by_program(entries, {"build:acme"}) == {}
+
+
+def test_rule_holds_when_settings_trust_the_name(env, monkeypatch):
+    from safe_compounds import approve, trust
+    monkeypatch.setattr(rules, "_RULES", {"winget": {"subcommands": ["list"]}})
+    monkeypatch.setattr(trust, "load_trusted_from_settings", lambda: {"winget"})
+    monkeypatch.delenv("SAFE_COMPOUNDS_TRUSTED_JSON", raising=False)
+    monkeypatch.setattr(commands, "is_unknown_command_safe", lambda word, seg: False)
+    assert approve.is_segment_trusted("winget list", trust.get_trusted())
+    assert not approve.is_segment_trusted("winget install x", trust.get_trusted())
 
 
 def test_rule_skips_a_leading_assignment(env, monkeypatch):

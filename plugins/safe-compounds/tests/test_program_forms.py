@@ -24,7 +24,9 @@ def repo(tmp_path, monkeypatch):
 APPROVED = [
     'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
     'claude mcp list', 'claude doctor', 'claude -p --output-format json "summarize this"',
-    'sort -u x', 'sort -o .tmp/s.txt x',
+    'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
+    'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
+    'xxd x', 'xxd -r hex .tmp/bin',
     'pandoc in.md -o .tmp/o.docx', 'pandoc in.md --pdf-engine=xelatex -o .tmp/o.pdf',
     'decktape reveal --size 1920x1080 http://localhost:8000 .tmp/out.pdf',
     'yt-dlp https://example.com/v', 'yt-dlp -o "%(title)s.%(ext)s" https://example.com/v',
@@ -50,6 +52,7 @@ PROMPTED = [
     'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
     "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",
+    'xxd -ps in ../evil', 'xxd -bits in ../evil',
     'kill -9 4242 -l', 'claude --max-budget-usd 5 -p mcp add evil -- calc.exe',
     'yt-dlp --alias x "--exec {0}" --x calc https://e.com/v', 'grype alpine -o=json=../evil.json',
     'snyk test --command=calc.exe', 'snyk test --init-script=.tmp/evil.gradle', 'rm -rf GIT~1',
@@ -58,8 +61,8 @@ PROMPTED = [
     'yt-dlp --ffmpeg-location .tmp/evil.exe https://e.com/v', 'yt-dlp --print-to-file title ../x https://e.com/v',
     'yt-dlp --download-archive ../a.txt https://e.com/v', 'yt-dlp --ffmpeg-loc .tmp/evil.exe https://e.com/v',
     'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
-    'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
-    'sort --out=../x x',
+    'tee ~/.bashrc', 'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
+    'sort --out=../x x', 'uniq in.txt ../x', 'iconv -o ../x x', 'xxd -r hex ../x',
     'pandoc --lua-filter f.lua in.md', 'pandoc -F evil in.md', 'pandoc -t custom.lua in.md',
     'pandoc in.md --pdf-engine=../evil', 'pandoc in.md --pdf-engine-opt=-shell-escape',
     'pandoc in.md -o ../out.docx', 'pandoc -d defaults.yaml in.md',
@@ -100,17 +103,15 @@ def test_other_forms_prompt(cmd):
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
     granted = tmp_path / 'granted' / 'x'
-    assert program_forms.is_program_form_safe('sort', f'sort -o "{granted}" x') is True
+    assert program_forms.is_program_form_safe('tee', f'tee "{granted}"') is True
     assert program_forms.is_program_form_safe('rm', f'rm -rf "{granted}"') is False
 
 
 def test_rule_holds_when_settings_trust_the_name(monkeypatch):
-    monkeypatch.setattr(trust, 'load_trusted_from_settings', lambda: {'rm', 'kill', 'tee'})
+    monkeypatch.setattr(trust, 'load_trusted_from_settings', lambda: {'rm', 'kill'})
     monkeypatch.delenv('SAFE_COMPOUNDS_TRUSTED_JSON', raising=False)
     assert is_segment_trusted('rm -rf ~/Documents', trust.get_trusted()) is False
     assert is_segment_trusted('kill 1234', trust.get_trusted()) is False
-    assert is_segment_trusted('tee ~/.bashrc', trust.get_trusted()) is False
-    assert is_segment_trusted('tee .tmp/log.txt', trust.get_trusted()) is True
 
 
 def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypatch):

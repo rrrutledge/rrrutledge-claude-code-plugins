@@ -1,14 +1,1 @@
-{
-  "iconv": {
-    "paths_inside_repo": true
-  },
-  "tee": {
-    "paths_inside_repo": true
-  },
-  "uniq": {
-    "paths_inside_repo": true
-  },
-  "xxd": {
-    "paths_inside_repo": true
-  }
-}
+{}

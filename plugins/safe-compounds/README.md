@@ -34,7 +34,7 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
   Fed by `TRUSTED_COMMANDS` + config + your settings.json.
-- **rule** - a `tool_rules.json` entry that approves a program in only some of its forms (`rules.py`).
+- **rule** - an entry that approves a program in only some of its forms: data in `tool_rules.json` (`rules.py`) or code in `CHECKERS` (`program_forms.py`); [Rule or code](#rule-or-code) says which.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -65,7 +65,7 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
-  A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is approved in its safe forms only, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes.
+  A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`) is approved.
@@ -181,7 +181,7 @@ One that passes goes where its form belongs:
 | Case | Where to add |
 |------|-------------|
 | New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
-| A program safe only in some forms, by default | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
+| A program safe only in some forms that [Rule or code](#rule-or-code) puts in data | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in code | A rule in `CHECKERS` in `program_forms.py` |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
@@ -197,16 +197,15 @@ For a change to the source, add a corpus case in `tests/corpus_def.py` for the n
 
 ### Rule or code
 
-A program safe in only some forms gets a `tool_rules.json` rule when one approves the same forms its safe set covers or fewer, and prompts on everything outside that set.
+A program safe in only some forms gets a `tool_rules.json` rule when one approves no form beyond its safe ones; a rule that approves fewer forms than are safe is fine.
 Two differences between the homes settle most cases:
-- **Where a refusal goes.** A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
-  A program stays in code when a form it refuses runs another program, deletes, or changes system or account settings, so the AI never gets to approve that form.
-  A refused write outside the write areas may reach the AI, whose prompt counts an overwrite as dangerous.
-- **What the keys can read.** The keys read a subcommand in first place, a flag by name, and every path argument.
-  A program stays in code when its safe forms turn on more than that: the shape of a positional (`date +FORMAT` shows the date, `date MMDDhhmm` sets it), an option's value (`grype -o json=FILE`), a program text to parse (`awk`), or a live process lookup (`kill`).
-  A narrower approval is fine: `paths_inside_repo` allows the working directory and `.tmp` folders, fewer than the code rules' `commands._dest_allowed`, and holds a program's input files there too (`uniq in out`), sending a read from elsewhere to the AI.
 
-Either home's rule applies even when `trusted_commands` config or settings.json names the program.
+- **Where a refusal goes.** A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
+  A program stays in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
+  A write counts because one file can change settings (`tee -a ~/.bashrc`).
+  For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
+- **What the keys can read.** The keys read a subcommand in first place, a flag by name, and every path argument.
+  A program stays in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
 
 ## Architecture
 

@@ -21,13 +21,13 @@ it carries passes:
   the working directory or a `.tmp` folder, and none is a URL or holds a
   variable.
   A bundle can end in a flag that takes the value (`-co../x` is `-c -o ../x`),
-  so the text after each letter of a bundle is checked too.
+  so the text after each letter of a bundle is checked too, `=` or not.
+  A word after `--`, and a dash with no flag letter after it (`-/../x`), count
+  as paths.
   A plain word counts as a file name in the working directory, which is harmless.
 
 A rule judges the words bash hands the program, so an unquoted glob, brace, or
 variable bash can't read ahead of time never passes.
-A program with a rule is judged by it even when trusted_commands config or
-settings.json names it.
 A command a rule doesn't pass goes to the AI, which judges that one call
 (commands.is_unknown_command_safe).
 Rules reach this file through a reviewed PR, which tools/sync_learned.py
@@ -88,20 +88,27 @@ def _path_ok(value):
 
 
 def _paths_inside(args):
+    operands = False
     for arg in args:
-        if arg.startswith('-'):
-            name, eq, value = arg.partition('=')
-            if eq and value and not _path_ok(value):
+        if arg == '--' and not operands:
+            operands = True
+            continue
+        # A word after `--`, or a dash and no flag letter (`-/../x`, which can
+        # also be the value of the flag before it), is a path.
+        if operands or not arg.startswith('-') or not (arg[1:2].isalnum() or arg.startswith('--')):
+            if not _path_ok(arg):
                 return False
-            if not eq and not arg.startswith('--'):
-                # The value may follow any one-letter flag of a bundle (`-o../x`,
-                # `-co../x`) or a multi-letter one after a colon (`-out:C:/x`).
-                attached = [arg[k:] for k in range(2, len(arg)) if arg[1:k].isalnum()]
-                attached += [arg.split(':', 1)[1]] if ':' in arg else []
-                if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
-                    return False
-        elif not _path_ok(arg):
+            continue
+        _, eq, value = arg.partition('=')
+        if eq and value and not _path_ok(value):
             return False
+        if not arg.startswith('--'):
+            # The value may follow any one-letter flag of a bundle (`-o../x`,
+            # `-co../x`, `-o../x=y`) or a multi-letter one after a colon (`-out:C:/x`).
+            attached = [arg[k:] for k in range(2, len(arg)) if arg[1:k].isalnum()]
+            attached += [arg.split(':', 1)[1]] if ':' in arg else []
+            if any(_ATTACHED_PATH.match(v) and not _path_ok(v) for v in attached):
+                return False
     return True
 
 
