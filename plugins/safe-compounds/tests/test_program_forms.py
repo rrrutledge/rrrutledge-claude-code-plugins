@@ -52,7 +52,11 @@ PROMPTED = [
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
     "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",
     'xxd -ps in ../evil', 'xxd -bits in ../evil',
-    'git worktree add ../docs main; rm -rf ../docs', 'claude -p auth logout', 'claude -p update', 'pandoc in.md -t evil.lua+smart',
+    'kill -9 4242 -l', 'claude --max-budget-usd 5 -p mcp add evil -- calc.exe',
+    'yt-dlp --alias x "--exec {0}" --x calc https://e.com/v', 'grype alpine -o=json=../evil.json',
+    'snyk test --command=calc.exe', 'snyk test --init-script=.tmp/evil.gradle', 'rm -rf GIT~1',
+    'rm -rf .git.', 'trivy image --cache-dir ../cache alpine',
+    'claude -p auth logout', 'claude -p update', 'pandoc in.md -t evil.lua+smart',
     'yt-dlp --ffmpeg-location .tmp/evil.exe https://e.com/v', 'yt-dlp --print-to-file title ../x https://e.com/v',
     'yt-dlp --download-archive ../a.txt https://e.com/v', 'yt-dlp --ffmpeg-loc .tmp/evil.exe https://e.com/v',
     'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
@@ -93,7 +97,7 @@ def test_safe_form_approved(cmd):
 
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
-    assert is_segment_trusted(cmd.split('; ')[-1], trust.get_trusted()) is False
+    assert is_segment_trusted(cmd, trust.get_trusted()) is False
 
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):

@@ -54,7 +54,7 @@ def _options(args, valued):
             for j, char in enumerate(arg[1:], 1):
                 name = '-' + char
                 if name in valued:
-                    value = arg[j + 1:]
+                    value = arg[j + 1:].removeprefix('=')
                     if not value:
                         value = args[i] if i < len(args) else ''
                         i += 1
@@ -105,6 +105,10 @@ def _rm_ok(args):
         if any(path_under(root, resolved, resolve_cwd=False) for root in roots):
             return False
         if '.git' in parts or parts[-1] == '.tmp':
+            return False
+        # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
+        # trailing dot or space, which would slip past the name checks above.
+        if any('~' in p or (p.endswith(('.', ' ')) and p not in ('.', '..')) for p in parts):
             return False
     return True
 
@@ -205,7 +209,8 @@ def _decktape_ok(args):
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
-                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file',
+                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file', '--alias',
+                 '--downloader-args', '--external-downloader-args',
                  '-U', '--update', '--update-to'}
 _YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
@@ -292,9 +297,9 @@ def _kill_ok(args):
     """Signal only this shell's own background jobs (`kill %1`), or list signal
     names. A numeric PID prompts: Git Bash's PIDs aren't Windows PIDs, so the
     hook can't tell whether the process is one this session started."""
-    opts, targets = _options(args, {'-s', '-n'})
-    if any(name in ('-l', '-L', '--list') for name, _ in opts):
+    if args[:1] in (['-l'], ['-L'], ['--list']):
         return True
+    opts, targets = _options(args, {'-s', '-n'})
     return bool(targets) and all(_JOB_SPEC.match(t) for t in targets)
 
 
@@ -316,6 +321,8 @@ def _fsutil_ok(args):
 _SNYK_COMMANDS = {('test',), ('sbom',), ('version',), ('help',), ('code', 'test'),
                   ('container', 'test'), ('iac', 'test')}
 _SNYK_OUTPUTS = {'--json-file-output', '--sarif-file-output'}
+# Each names a program or build script snyk runs.
+_SNYK_REFUSE = {'--command', '--init-script'}
 
 
 def _snyk_ok(args):
@@ -323,7 +330,9 @@ def _snyk_ok(args):
     `monitor` uploads a project snapshot, so they prompt. The command words
     must come first: snyk reads `--org test` as an option with a value, so a
     command after an option can't be told apart from that option's value."""
-    opts, positionals = _options(args, set())
+    opts, positionals = _options(args, _SNYK_REFUSE)
+    if any(name in _SNYK_REFUSE for name, _ in opts):
+        return False
     if not all(_writable(value) for name, value in opts if name in _SNYK_OUTPUTS):
         return False
     if not positionals:
@@ -349,6 +358,8 @@ def _trivy_ok(args):
         if name in ('-c', '--config'):
             return False
         if name in ('-o', '--output') and ('=' in value or not _writable(value)):
+            return False
+        if name == '--cache-dir' and not _writable(value):
             return False
     return not positionals or positionals[0] in _TRIVY_COMMANDS
 
@@ -383,9 +394,9 @@ def _claude_ok(args):
     and the like, a `-p` prompt, or a read-only subcommand in
     _CLAUDE_READ_COMMANDS. The skip flags, a granted tool list, a settings,
     MCP, or plugin source, a prompt tool, any permission mode but `default` or
-    `plan`, and every other subcommand prompt. A `-p` prompt that is a single
-    lowercase word reads as a subcommand (`claude -p auth logout`), so it
-    prompts too."""
+    `plan`, and every other subcommand prompt. With `-p`, any positional that
+    is a single lowercase word may be a subcommand (`claude -p auth logout`,
+    or one behind an unlisted option's value), so it prompts too."""
     opts, positionals = _options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     for name, value in opts:
         if name in _CLAUDE_REFUSE:
@@ -397,7 +408,7 @@ def _claude_ok(args):
     if tuple(positionals[:1]) in _CLAUDE_READ_COMMANDS or tuple(positionals[:2]) in _CLAUDE_READ_COMMANDS:
         return True
     printing = any(name in ('-p', '--print') for name, _ in opts)
-    return printing and not re.fullmatch(r'[a-z][a-z-]*', positionals[0])
+    return printing and not any(re.fullmatch(r'[a-z][a-z-]*', p) for p in positionals)
 
 
 # --------------------------------------------------------- date, hostname -----

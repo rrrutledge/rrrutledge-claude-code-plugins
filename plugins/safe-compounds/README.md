@@ -64,7 +64,7 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
-  Programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
+  Programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only, even when `trusted_commands` config or settings.json names them; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
@@ -126,7 +126,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR |
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule in `program_forms.py` stays under that rule, per "What it does") |
 | `curl_domains` | Domains curl may reach with any method |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |

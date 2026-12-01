@@ -368,6 +368,8 @@ CASES = [
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},
+    {"id": "rm_same_command_worktree_prompts", "tool": "Bash",
+     "command": "git worktree add ../docs main; rm -rf ../docs", "expect": "PROMPT"},
     {"id": "tee_home_prompts", "tool": "Bash", "command": "echo x | tee ~/.bashrc", "expect": "PROMPT"},
     {"id": "awk_system_prompts", "tool": "Bash", "command": "awk 'BEGIN{system(\"id\")}'", "expect": "PROMPT"},
     {"id": "kill_pid_prompts", "tool": "Bash", "command": "kill -9 1234", "expect": "PROMPT"},
