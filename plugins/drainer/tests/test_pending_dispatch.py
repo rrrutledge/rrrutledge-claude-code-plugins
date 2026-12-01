@@ -111,6 +111,9 @@ check("the failed source's entry keeps its verdicts and join time",
 poller.feed_pending(rt, {"gmail": {"new", "auto"}, "slack": {"s1"}}, {"gmail", "slack"}, [], [])
 check("a source no longer enabled loses its entries even without a clean listing",
       ids(pending.load_all(rt)), ["auto", "new", "s1"])
+poller.feed_pending(rt, {}, {"gmail", "slack"}, [], [])
+check("a cycle where every source failed to list keeps every entry",
+      ids(pending.load_all(rt)), ["auto", "new", "s1"])
 
 # ---------------------------------------------------------------------------- dispatch_pass
 print("\ndispatch_pass: opens workers up to the free slots and leaves the rest pending")
@@ -193,6 +196,20 @@ rt, cfg = setup([item("z", source="teams")])
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("nothing opens", launched, [])
 check("the entry stays", ids(pending.load_all(rt)), ["z"])
+
+print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
+resumed = []
+poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+prov["orphan-sessions"] = Provider("orphan-sessions")
+agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
+               {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"}]
+rt, cfg = setup([item("o-live", source="orphan-sessions", session_id="guid-live", cwd="."),
+                 item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".")])
+cfg["target_reviewable"] = 4
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("only the session with no process is resumed", resumed, ["guid-dead"])
+check("the running one's entry is gone; the failed resume stays", ids(pending.load_all(rt)), ["o-dead"])
+agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_pass: a launch keeps holding its correspondent on later passes for LAUNCH_HOLD")
 rt, cfg = setup([item("a", who="addie")])

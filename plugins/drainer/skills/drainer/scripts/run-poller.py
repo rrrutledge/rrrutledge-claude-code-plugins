@@ -2874,9 +2874,16 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # max_concurrent headroom left after the auto workers just opened. Decremented per dispatch below;
     # 0 when the session scan failed, so a failed scan holds every needs-you item (fail-closed).
     slots = open_slots(waiting, total, auto_dispatched, cfg)
+    # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
+    running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
     for it in needs:
         provider = prov[it["_source"]]
         iid = it["_id"]
+        if it["_source"] == "orphan-sessions" and it.get("session_id") in running:
+            # Its session is running again (resumed by hand while the orphan listing was down, say), so it
+            # is no longer an orphan: resuming it would open a second process on the same transcript.
+            pending.remove(runtime_dir, it["_source"], iid)
+            continue
         key = provider.conversation_key(it)
         # Ahead of the correspondent hold and the buffer: a worker already open on this conversation takes
         # the item, which costs no new session.
