@@ -358,7 +358,7 @@ GIT_SPEC = {
 # Flags npm reads before the subcommand that take the next word as their value,
 # so `npm --prefix <dir> install` judges `install`.
 NPM_GLOBAL_OPTS_WITH_ARG = {'--prefix', '-C', '--workspace', '-w', '--userconfig', '--cache', '--registry'}
-NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'test', 'update'}
+NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update'}
 YARN_TRUSTED_SUBCOMMANDS = {
     'add', 'audit', 'backstage-cli', 'bin', 'build:all', 'build:backend',
     'build:frontend', 'check', 'dedupe', 'dev', 'dlx', 'exec', 'explain',
@@ -368,8 +368,8 @@ YARN_TRUSTED_SUBCOMMANDS = {
     'unlink', 'upgrade', 'why', 'workspace', 'workspaces',
 }
 PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall'}
-PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune'}
-BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test'}
+PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
+BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
 SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,

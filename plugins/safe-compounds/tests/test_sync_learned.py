@@ -44,6 +44,9 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["in.pdf", "-out:C:/Windows/x.dll"], False),
     ({"unless_flags": ["--compress-program"]}, ["--compress-prog=./evil", "big.txt"], False),
     ({"unless_flags": ["--pre"]}, ["--pretty", "foo"], True),
+    ({"unless_flags": ["--delete"]}, ["-delete", "x"], False),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "$HOME/.bashrc"], False),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "%USERPROFILE%/x"], False),
     ({"unless_flags": ["--pre"]}, ["foo", "src"], True),
     ({"unless_flags": ["--pre"]}, ["--pre", "x", "foo"], False),
     ({"unless_flags": ["--pre"]}, ["--pre=x", "foo"], False),
@@ -225,6 +228,22 @@ def test_insert_name_new_letter_line():
     exec(text, ns)
     assert "jq" in ns["TRUSTED_COMMANDS"]
     assert text.index("'jq'") < text.index("'ls'")
+
+
+def test_insert_name_adds_missing_comma_and_keeps_comments():
+    text = "S = {\n    'cat',  # reads\n    'yes'\n}\n"
+    out, _ = sl.insert_name(text, "S", "zstd")
+    ns = {}
+    exec(out, ns)
+    assert ns["S"] == {"cat", "yes", "zstd"}
+    out, _ = sl.insert_name(text, "S", "cut")
+    exec(out, ns)
+    assert ns["S"] == {"cat", "yes", "cut"} and "# reads" in out
+
+
+def test_unparseable_reply_is_a_failed_call(monkeypatch):
+    monkeypatch.setattr(sl.ai, "ask", lambda *a, **k: '[{"program": "winget", "scope": "no')
+    assert sl.ask_for_proposals(PROGRAMS, set()) is None
 
 
 def test_insert_name_one_line_set_and_idempotent():

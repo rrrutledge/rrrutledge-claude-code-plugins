@@ -12,12 +12,13 @@ A rule may carry any of these keys, and a command passes only when every key
 it carries passes:
 - subcommands: the first word after the program is one of these, so a flag's
   value can never pass for the subcommand.
-- unless_flags: no argument is one of these flags, its `--flag=value` form, or
-  an abbreviation of a long flag, and a one-letter flag also matches any single-dash argument containing that
+- unless_flags: no argument is one of these flags, its `--flag=value` form, its
+  single-dash `-flag` form, or an abbreviation of one of these long flags, and a one-letter flag also matches any single-dash argument containing that
   letter, which covers a bundle (`-xd`) and an attached value (`-ofile`).
 - paths_inside_repo: every argument that isn't a flag, every `--flag=value`
   value, and every path attached to a single-dash flag (`-o../x`, `-out:C:/x`) is inside
-  the working directory or a `.tmp` folder, and none is a URL.
+  the working directory or a `.tmp` folder, and none is a URL or holds a
+  variable.
   A plain word counts as a file name in the working directory, which is harmless.
 
 A command a rule doesn't pass goes to the AI, which judges that one call
@@ -61,7 +62,7 @@ def _has_flag(args, flags):
     for arg in args:
         name = arg.split('=', 1)[0]
         for flag in flags:
-            if name == flag:
+            if name == flag or (flag.startswith('--') and name == flag[1:]):
                 return True
             # getopt_long accepts any unambiguous prefix of a long flag.
             if flag.startswith('--') and len(name) > 3 and name.startswith('--') and flag.startswith(name):
@@ -73,7 +74,8 @@ def _has_flag(args, flags):
 
 
 def _path_ok(value):
-    if '://' in value:
+    # A URL, or a variable the shell expands to a place this can't see.
+    if '://' in value or re.search(r'[$`]|%\w+%', value):
         return False
     return is_path_within_cwd(value) or is_within_any_tmp_dir(value)
 

@@ -80,7 +80,7 @@ def has_own_checker(word):
     hook never applies one and the session-end step never proposes one."""
     name = word.lower().removesuffix('.exe')
     return bool(
-        name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
+        name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or archives.tool_name(word) or cloud_tool_name(word))
 

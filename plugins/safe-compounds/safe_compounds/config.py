@@ -26,8 +26,8 @@ All keys are optional; defaults are empty, which means "trust nothing extra"
 blanket-allowed, etc.).
 
 `trusted_commands` is your private/company trust, and `learned_sync_exclude` names
-more programs to keep private; tools/sync_learned.py proposes no rule for a program
-in either list.
+more programs and subcommands to keep private; tools/sync_learned.py proposes no
+rule for a name in either list.
 
 `workflow_blanket_names` auto-allows Workflow tool calls by their saved
 workflow name (`tool_input.name` - a built-in workflow or one saved under

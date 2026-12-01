@@ -132,7 +132,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
-| `learned_sync_exclude` | Program names never proposed in the shared PR |
+| `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 
 ### Environment variables
@@ -161,7 +161,7 @@ Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible, and goes where [Adding a safe command](#adding-a-safe-command) puts that form.
 
-Programs in your `trusted_commands` or `learned_sync_exclude` config are never proposed, so internal tool names stay out of the public repo.
+A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
 
 ## Adding a safe command
