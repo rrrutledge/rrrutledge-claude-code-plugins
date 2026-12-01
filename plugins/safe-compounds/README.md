@@ -200,6 +200,11 @@ One that passes goes where its form belongs:
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
 
+Judge the whole program in the same change.
+List every subcommand and flag from its `--help` pages and its documentation, nested subcommands included, and judge each against [Philosophy](#philosophy).
+Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
+A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
+
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ### Rule or code
