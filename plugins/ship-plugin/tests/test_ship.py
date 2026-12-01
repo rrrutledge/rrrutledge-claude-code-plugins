@@ -398,6 +398,20 @@ class WholeChain(Base):
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
         self.assertIn('live: after a restart', out)
 
+    def rollout_output(self, *scopes):
+        records = [{'scope': s} for s in scopes]
+        ship.INSTALLED.write_text(json.dumps({'plugins': {f'drainer@{ship.MARKETPLACE}': records}}), encoding='utf-8')
+        self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        return out
+
+    def test_plugin_updated_only_for_projects_gets_one_note(self):
+        self.assertEqual(self.rollout_output('local', 'project').count('note: drainer'), 1)
+
+    def test_plugin_with_a_user_install_gets_no_project_note(self):
+        self.assertNotIn('note:', self.rollout_output('project', 'user'))
+
     def test_other_repo_merges_and_syncs_main_without_the_plugin_rollout(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],
                           in_worktree=False, origin='git@github.com:someone/app.git')
