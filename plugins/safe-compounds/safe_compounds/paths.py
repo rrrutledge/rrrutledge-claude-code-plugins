@@ -4,6 +4,7 @@ On Windows/MSYS, os.getcwd() yields /c/Users/... while commands may use
 C:/Users/... - every comparison here normalizes both forms to a canonical
 lowercase forward-slash Windows path so the two compare equal.
 """
+import fnmatch
 import itertools
 import json
 import os
@@ -118,16 +119,27 @@ def is_stray_root_file(path):
 SENSITIVE_READ_DIRS = [
     '.ssh', '.aws', '.azure', '.gnupg', '.docker', '.kube',
     '.netrc', '.git-credentials', '.npmrc',
-    '.claude/ms-graph',
+    '.claude/ms-graph', '.claude/.credentials.json', '.config/gh', '.config/gcloud',
     'Documents/PowerShell', 'Documents/WindowsPowerShell',
 ]
 
 
-def _is_sensitive_read_path(path):
+def overlaps_sensitive_read_path(path):
+    """True if `path` could take in a SENSITIVE_READ_DIRS entry when read as a
+    copy or archive source: it is one, sits inside one, or is a folder above
+    one (`~`, `cp -r ~/Documents`), with a glob matching any name it could
+    (`~/.ss*`, `~/.{ssh,aws}`). Compared folder by folder, so a glob that might
+    match counts; a brace group is read as `*`, and one holding a `~` or `/`
+    could name any folder."""
+    if re.search(r'\{[^}]*[~/]', path):
+        return True
+    while (flat := re.sub(r'\{[^{}]*\}', '*', path)) != path:  # innermost first, for nesting
+        path = flat
+    parts = _canonical(_abs_against_cwd(path)).split('/')
     home = os.path.expanduser('~')
     for rel in SENSITIVE_READ_DIRS:
-        base = os.path.join(home, *rel.split('/'))
-        if path_under(path, base, resolve_cwd=False) or path_under(_abs_against_cwd(path), base, resolve_cwd=False):
+        target = _canonical(os.path.join(home, *rel.split('/'))).split('/')
+        if all(fnmatch.fnmatchcase(name, pattern) for name, pattern in zip(target, parts)):
             return True
     return False
 
@@ -142,7 +154,7 @@ def is_safe_read_location(path):
     credential/token stores (SENSITIVE_READ_DIRS) even when they fall under
     one of those otherwise-trusted bases."""
     try:
-        if _is_sensitive_read_path(path):
+        if overlaps_sensitive_read_path(path):
             return False
         home = os.path.expanduser('~')
         bases = [os.path.join(home, sub) if sub else home for sub in ('downloads', 'desktop', 'documents', '')]
