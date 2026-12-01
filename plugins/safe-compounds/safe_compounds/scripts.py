@@ -196,9 +196,10 @@ def _pytest_stays_in_repo(args):
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD,
     with -q or --quiet the only options, and no module or package in CWD has a
-    standard library module's name: `python -m` searches CWD first, so that
-    code would run instead. py_compile compiles each file without running it and
-    writes the file's __pycache__ entry."""
+    standard library module's name: `python -m` searches CWD first, so a module
+    with such a name would run in place of the standard library's. py_compile
+    compiles each file without running it and writes the file's __pycache__
+    entry."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     if any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd])):
         return False
