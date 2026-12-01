@@ -102,6 +102,51 @@ def shell_tokenize(text):
         return text.split()
 
 
+def split_options(args, valued):
+    """Split args into ([(name, value)], positionals) the way getopt reads them.
+
+    `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
+    `--output FILE` or `--output=FILE`. A long option written as an unambiguous
+    prefix of a long name in `valued` is reported under the full name, since GNU
+    tools accept `--out` for `--output`. Short options may be clustered (`-rf`).
+    Everything after `--` is positional."""
+    long_names = {n for n in valued if n.startswith('--')}
+    opts, positionals = [], []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == '--':
+            positionals += args[i:]
+            break
+        if arg.startswith('--'):
+            name, eq, value = arg.partition('=')
+            matches = [n for n in long_names if n.startswith(name)]
+            if name not in long_names and len(matches) == 1:
+                name = matches[0]
+            if name in valued and not eq:
+                value = args[i] if i < len(args) else ''
+                i += 1
+            opts.append((name, value))
+            continue
+        if arg.startswith('-') and arg != '-':
+            for j, char in enumerate(arg[1:], 1):
+                name = '-' + char
+                if name in valued:
+                    value = arg[j + 1:]
+                    if not value:
+                        value = args[i] if i < len(args) else ''
+                        i += 1
+                    elif len(value) > 1:
+                        value = value.removeprefix('=')  # a bare `-o=` names the value `=`
+                    opts.append((name, value))
+                    break
+                opts.append((name, ''))
+            continue
+        positionals.append(arg)
+    return opts, positionals
+
+
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # Unquoted, these make bash run something else or expand to other words (globs).
