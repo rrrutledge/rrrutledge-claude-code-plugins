@@ -38,7 +38,7 @@ For Teams this read-back runs inside the browser subagent (it holds the composer
 
 **Review gate (mint a receipt for the reviewed body):** every mode is harness-enforced through
 `writing-review`'s stage gate. Compose the final body into a file, run the Verify loop against that file,
-then mint its receipt (see `writing-review`'s **The stage gate** for the `verify_gate.py mint` command).
+then mint its receipt (invoke the `writing-review` skill for the mint command, in How to run it, step 6).
 For **Outlook**, that file is the `--json` payload the create-draft / create-reply command already uses.
 For **Slack**, it is the `--body-file` the `--create-draft` command already takes.
 For **Teams**, the orchestrator writes the reviewed body to a `.tmp` file and mints its receipt there, then hands that `--body-file` path to the browser subagent (below).

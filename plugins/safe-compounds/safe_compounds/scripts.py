@@ -384,7 +384,7 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # below the cache folder may start with a dot, so a wildcard can't reach `..`
 # and leave that folder.
 _PLUGIN_CACHE_SCRIPT = re.compile(
-    r'^(\s*(?:python3?|py|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
+    r'^(\s*(?:python3?|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
 
 
 def _newest_copy(paths):
@@ -418,7 +418,7 @@ def _pin_plugin_cache_glob(seg):
     found = [path.replace('\\', '/') for path in found]
     if len(found) == 1:
         return match[1] + shlex.quote(found[0]) + seg[match.end():]
-    newest = _newest_copy(found) if found else None
+    newest = _newest_copy(found)
     if newest:
         _record_ambiguous_script(f'~{match[2]}', len(found), newest)
     return seg

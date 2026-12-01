@@ -10,7 +10,7 @@ This is the code half of the pre-PR review `git-workflow` requires ("Everything 
 Which files count as code is the gate script's own test (`classify_changed_file`): hand-written program logic, leaving out data, config, lockfiles, and generated output.
 Every size of code change takes the review; a small diff makes a small review.
 
-The steps below call the gate script `<gate>`; invoke the `writing-review` skill for its path, which its mint step (How to run it, step 6) gives.
+The steps below call the gate script `<gate>`; invoke the `writing-review` skill, whose mint step (How to run it, step 6) gives the script's path.
 Pass every `<gate>` call the same `--base` and `--head` the PR will use.
 
 ## How to run it
