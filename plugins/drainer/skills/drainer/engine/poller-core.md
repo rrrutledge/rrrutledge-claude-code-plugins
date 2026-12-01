@@ -39,8 +39,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 - **The feed thread** runs `run-poller.py --repo <project> --feed` as a child process: the cycle below, through judging and the fyi/junk handling, ending with every needs-you and auto-handle item written to the pending list.
   Feed cycles never skip: an overrun delays the next one (the spacing and the hung-cycle handling live in `scripts/keeper.py`).
 - **The pending list** (`scripts/pending.py`) holds one file per item under `<runtime_dir>/pending/`, the item with its verdicts, until a worker opens for it.
-  The feed writes and prunes entries (`feed_pending` in `run-poller.py` holds the rule): a clean listing that no longer offers an item removes its entry, and a source that is no longer enabled loses all of its entries.
-  A source whose listing failed keeps its entries as they were, verdicts and join time included, and they keep dispatching in rank order, so a failed listing holds back only that source's new items.
+  The feed writes and prunes entries, and `feed_pending` in `run-poller.py` holds the rule, including what a source keeps when its listing fails or it is disabled.
   An entry for an item Russell handled by hand while its source was down may dispatch once; its worker's situational check resolves it quietly (see "Fail-safe").
 - **The dispatch loop** (the process's main thread) runs one dispatch pass (step 5) over the whole pending list on a short interval, and at once whenever a feed cycle finishes.
   A dispatch pass is the only code that opens item workers, and an on-demand `--channel` run dispatches through the same pass.
@@ -75,7 +74,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
 4c. **Verdict cache.**
     An item already on the pending list whose listing fields are unchanged takes its stored verdicts from its entry, with no text fetch and no cache lookup, however long it has waited.
     The entry stores triage's `sender` and `chaser` verdicts alongside the bucket and the screen flag.
-    Every other item that comes back to judging (its listing changed, or its entry was lost) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
+    Every other item that comes back to judging (the cases listed above `VerdictCache` in `run-poller.py`) re-enumerates each cycle, so its triage and screen verdicts are persisted in `<runtime_dir>/judged-verdicts.json`, keyed by item id, and read back instead of re-judged.
     A cached verdict is used only while the text the model saw (the adapter's triage text, subject, sender) is unchanged and the verdict is under 24 hours old; changed content or an expired verdict is judged afresh.
     Only verdicts a model actually returned are cached - an item whose call was unavailable, or whose triage the fail-safe defaulted, is judged again next cycle.
     A cached `flagged` screen verdict forces needs-you exactly as a fresh one does.

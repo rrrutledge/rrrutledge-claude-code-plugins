@@ -223,7 +223,7 @@ def record_heartbeat(health):
 #
 # An unrecorded item re-enumerates every cycle. One waiting on the pending list with an unchanged listing
 # takes its verdicts from its entry; every other one that comes back to judging (its listing changed, its
-# entry was lost or dropped, its un-junk failed) would be triaged and screened all
+# entry file was unreadable, its source was disabled and enabled again, its un-junk failed) would be triaged and screened all
 # over again. Each real model verdict is persisted here, keyed by item id, so later cycles read it back. An entry
 # is good only while the text the model saw is unchanged (a chat whose unread span grew is a new question)
 # and only for VERDICT_TTL. Only verdicts a model actually returned are stored: the fail-safe default for a
