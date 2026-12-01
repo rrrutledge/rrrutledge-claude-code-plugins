@@ -30,8 +30,8 @@ they sit.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
-When no rule covers a command or a script, an AI judge applies this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py).
-Run `tools/judge_eval.py` before changing that text; its docstring says how.
+When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
+`tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
 
 ## Vocabulary
 

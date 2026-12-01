@@ -22,6 +22,7 @@ MODEL = 'claude-haiku-5-5'
 # one-word verdict cap would be spent before any text; leave room for it, and
 # more at medium effort, where the judges think through a long script first.
 _MIN_MAX_TOKENS = {'low': 1024, 'medium': 4096}
+_TIMEOUT = {'low': 15, 'medium': 25}
 
 
 def _ai_disabled():
@@ -73,7 +74,7 @@ def _build_request(prompt, max_tokens, model, effort):
                f'/locations/{vertex_region}/publishers/anthropic/models/{model}:rawPredict')
         data = json.dumps({
             'anthropic_version': 'vertex-2023-10-16',
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, 1024)),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -85,7 +86,7 @@ def _build_request(prompt, max_tokens, model, effort):
     if anthropic_key:
         data = json.dumps({
             'model': model,
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, 1024)),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -106,8 +107,8 @@ def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
     """Send `prompt` to the model (Haiku unless the caller names another) and
     return the response text as-is (stripped), or None if AI is disabled,
     unconfigured, the request fails, or the reply has no text. The reply may run
-    past `max_tokens` (see _MIN_MAX_TOKENS), so callers match the leading word
-    case-insensitively (e.g. `text.upper().startswith('SAFE')`)."""
+    past `max_tokens` (see _MIN_MAX_TOKENS); a SAFE/DANGEROUS reply is read by
+    parse_verdict."""
     if _ai_disabled():
         return None
     try:
@@ -124,7 +125,7 @@ def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
         return None
 
 
-def call_ai(prompt, effort='low'):
+def call_ai(prompt, effort='low', model=MODEL):
     """Classify a SAFE/DANGEROUS prompt. Returns (verdict, reason): verdict is
     True (SAFE), False (DANGEROUS), or None (could not decide); reason is the
     one-line explanation after `SAFE:` or `DANGEROUS:` when the model gives one,
@@ -132,10 +133,11 @@ def call_ai(prompt, effort='low'):
 
     The verdict is the reply's leading word, read past any markdown emphasis
     (`**SAFE:**`) and matched as a whole word (`Safety: DANGEROUS` is not
-    SAFE), so a SAFE reason that mentions danger stays SAFE. A reply leading
-    with neither word is DANGEROUS when it names DANGEROUS anywhere (failing
-    closed), else undecided."""
-    return parse_verdict(ask(prompt, max_tokens=80, effort=effort))
+    SAFE). Any reply naming DANGEROUS anywhere is DANGEROUS, a SAFE-led one
+    included, so a self-contradicting reply fails closed. Medium effort thinks
+    first, so it gets a longer timeout."""
+    timeout = _TIMEOUT.get(effort, _TIMEOUT['low'])
+    return parse_verdict(ask(prompt, max_tokens=80, model=model, effort=effort, timeout=timeout))
 
 
 def parse_verdict(text):
@@ -146,7 +148,7 @@ def parse_verdict(text):
     word = re.match(r'(SAFE|DANGEROUS)\b', lead)
     word = word.group(1) if word else None
     reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
-    if word == 'DANGEROUS' or (word is None and 'DANGEROUS' in lead):
+    if 'DANGEROUS' in lead:
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
     if word == 'SAFE':

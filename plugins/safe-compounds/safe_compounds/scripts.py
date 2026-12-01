@@ -33,7 +33,8 @@ from .paths import (
     is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
     local_script_path, read_script_file,
 )
-from .shell import bash_words, has_unquoted_windows_drive_path, variables_may_change
+from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
+from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
 
 # When a script is judged DANGEROUS, the orchestrator turns the silent prompt
@@ -306,8 +307,7 @@ def ask_ai_about_script(script, language, command_line=None):
     verdict is True/False/None and reason is the judge's one-line reason.
 
     The judge applies the command judge's standard plus its one script
-    allowance (both in standard.py), over every effect the script can have: the
-    files it writes, the programs it runs, and the requests it sends. The script
+    allowance (both in standard.py) to every effect the script can have. The script
     sits in a fence longer than any backtick run inside it, so its text can't
     close the fence and pose as the prompt."""
     log_debug(f"AI validation requested for {language} script ({len(script)} chars)")
@@ -318,13 +318,15 @@ The script is being invoked with this command line (use its arguments to tell wh
 {json.dumps(command_line)}
 """
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    fence = '`' * max(3, 1 + max((len(run) for run in re.findall(r'`+', script)), default=0))
+    trusted_list = ', '.join(sorted(get_trusted() - {ASSIGNMENT_ONLY}))
+    fence ='`' * max(3, 1 + max((len(run) for run in re.findall(r'`+', script)), default=0))
     prompt = f"""You decide whether one {language} script, run by an AI coding assistant, may run without asking the user first.
 Judge every effect the script can have: files it writes or deletes, programs it runs, and network requests it sends.
 
 {standard('script')}
 
 {SCRIPT_PROJECT_EDITS}
+The user has trusted these programs to run directly, so the script may run them too: {trusted_list}.
 For network access, {_trusted_domains_phrase()}.
 
 The working directory is {json.dumps(cwd)}.

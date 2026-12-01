@@ -51,10 +51,9 @@ def load(paths):
 
 def judge(case, model, effort):
     start = time.time()
-    text = ai.ask(judge_prompt(case['seg'], case.get('cwd') or ''),
-                  max_tokens=80, model=model, effort=effort, timeout=30)
-    verdict, reason = ai.parse_verdict(text)
-    return {'case': case, 'verdict': LABELS[verdict], 'reason': reason or (text or ''),
+    verdict, reason = ai.call_ai(judge_prompt(case['seg'], case.get('cwd') or ''),
+                                 effort=effort, model=model)
+    return {'case': case, 'verdict': LABELS[verdict], 'reason': reason or '',
             'secs': time.time() - start}
 
 

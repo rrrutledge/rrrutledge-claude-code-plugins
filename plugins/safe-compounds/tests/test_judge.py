@@ -13,7 +13,8 @@ from safe_compounds import ai, commands, journal  # noqa: E402
 @pytest.mark.parametrize('reply, verdict, reason', [
     ('SAFE: lists merge requests', True, 'lists merge requests'),
     ('**SAFE:** opens a draft, which can be closed', True, 'opens a draft, which can be closed'),
-    ('SAFE: read-only, nothing dangerous here', True, 'read-only, nothing dangerous here'),
+    ('SAFE: read-only, nothing dangerous here', False, 'read-only, nothing dangerous here'),
+    ('SAFE? No - DANGEROUS: deletes the record', False, 'deletes the record'),
     ('DANGEROUS: merges a merge request', False, 'merges a merge request'),
     ('`DANGEROUS`: posts a comment', False, 'posts a comment'),
     ('This looks DANGEROUS to me', False, None),
