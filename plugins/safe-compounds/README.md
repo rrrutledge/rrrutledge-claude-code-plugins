@@ -68,10 +68,12 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
+  Each check that judges a program by its words reads the segment with its redirections taken out, wherever they stand, so it judges the program and arguments bash runs (the `find_redirections` docstring in `shell.py`).
   A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run from outside `.tmp/`, is approved.
+  Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command in that set takes it.
   A command given a variable through `env` prompts, under any wrapper.
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
