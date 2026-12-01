@@ -358,8 +358,9 @@ _CLAUDE_READ_COMMANDS = {
     ('mcp', 'list'), ('mcp', 'get'),
     ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
 }
-# Approved only with the flag that turns them into a preview, and no flag but those their --help lists as
-# selecting what to preview, so `--yes`, `--push`, `--force` and any flag not seen prompt:
+# Approved only with the flag that turns them into a preview, and no flag but those their --help pages list
+# as selecting what to preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push`,
+# `--force` and any flag not seen prompt:
 _CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
 _CLAUDE_PREVIEW_FLAG = '--dry-run'
 _CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--remote'}
@@ -379,7 +380,7 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 #   daemon run|stop|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #   import, purge, plugin tag without --dry-run   write or delete
-#   ultrareview                             a billed cloud review Russell starts himself
+#   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
 # only `claude <page> --help` was seen to print.
@@ -422,7 +423,8 @@ def _claude_ok(args):
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return (_CLAUDE_PREVIEW_FLAG, '') in opts and names <= _CLAUDE_PREVIEW_FLAGS
+        return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
+                and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
