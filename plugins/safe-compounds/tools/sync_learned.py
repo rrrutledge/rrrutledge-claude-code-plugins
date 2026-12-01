@@ -208,6 +208,8 @@ def group_by_program(entries, exclude):
         if key in SUBCOMMAND_SETS and any(w.lower() in exclude for w in words[1:3]):
             continue
         observed = {"command": e.get("command"), "verdict": e.get("verdict")}
+        if e.get("reason"):
+            observed["reason"] = e["reason"]
         if e.get("command") is None or e.get("from_old_store"):
             observed["note"] = "remembered by an older version; its arguments were not recorded"
         bucket = groups.setdefault(key, [])

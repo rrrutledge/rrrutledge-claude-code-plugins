@@ -319,14 +319,14 @@ The script is being invoked with this command line (use its arguments to tell wh
 """
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     trusted_list = ', '.join(sorted(get_trusted() - {ASSIGNMENT_ONLY}))
-    fence ='`' * max(3, 1 + max((len(run) for run in re.findall(r'`+', script)), default=0))
+    fence = '`' * max(3, 1 + max((len(run) for run in re.findall(r'`+', script)), default=0))
     prompt = f"""You decide whether one {language} script, run by an AI coding assistant, may run without asking the user first.
 Judge every effect the script can have: files it writes or deletes, programs it runs, and network requests it sends.
 
 {standard('script')}
 
 {SCRIPT_PROJECT_EDITS}
-The user has trusted these programs to run directly, so the script may run them too: {trusted_list}.
+The user has trusted these programs to run directly, so the script may run them too, even where you can't see their steps: {trusted_list}.
 For network access, {_trusted_domains_phrase()}.
 
 The working directory is {json.dumps(cwd)}.

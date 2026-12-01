@@ -133,8 +133,9 @@ def call_ai(prompt, effort='low', model=MODEL):
 
     The verdict is the reply's leading word, read past any markdown emphasis
     (`**SAFE:**`) and matched as a whole word (`Safety: DANGEROUS` is not
-    SAFE). Any reply naming DANGEROUS anywhere is DANGEROUS, a SAFE-led one
-    included, so a self-contradicting reply fails closed. Medium effort thinks
+    SAFE). A reply naming the verdict word DANGEROUS, in capitals, anywhere is
+    DANGEROUS, a SAFE-led one included, so a self-contradicting reply fails
+    closed; a SAFE reason saying "nothing dangerous" stays SAFE. Medium effort thinks
     first, so it gets a longer timeout."""
     timeout = _TIMEOUT.get(effort, _TIMEOUT['low'])
     return parse_verdict(ask(prompt, max_tokens=80, model=model, effort=effort, timeout=timeout))
@@ -145,13 +146,12 @@ def parse_verdict(text):
     if text is None:
         return None, None
     lead = text.lstrip('*_`# ').upper()
-    word = re.match(r'(SAFE|DANGEROUS)\b', lead)
-    word = word.group(1) if word else None
+    is_safe = re.match(r'SAFE\b', lead)
     reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
-    if 'DANGEROUS' in lead:
+    if 'DANGEROUS' in text or (not is_safe and 'DANGEROUS' in lead):
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
-    if word == 'SAFE':
+    if is_safe:
         log_debug(f"AI response: {text} -> SAFE")
         return True, (reason or None)
     log_debug(f"AI response: {text} -> undecided")
