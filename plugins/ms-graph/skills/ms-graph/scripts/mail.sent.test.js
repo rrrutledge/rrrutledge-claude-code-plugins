@@ -6,17 +6,25 @@ const assert = require('node:assert');
 process.argv.push('--sent-since=2026-01-01', '--json');
 const { sentSince } = require('./mail');
 
-test('an HTML body lists as text with its inline image marked, a text body as it is', async (t) => {
-  const page = { value: [
-    { id: 'a', body: { contentType: 'html', content: '<p>Hi</p><p><img src="cid:abc" alt="The lake"></p>' } },
-    { id: 'b', body: { contentType: 'text', content: 'See <https://x.test>' } },
+test('the listing marks each inline image in the text and keeps other bracketed words', async (t) => {
+  const listing = { value: [
+    { id: 'a', body: { content: 'Hi [soon]\n[The lake]\n[cid:logo1]' } },
+    { id: 'b', body: { content: 'No pictures' } },
   ] };
-  const request = {
-    filter() { return this; }, orderby() { return this; }, select() { return this; }, top() { return this; },
-    get: async () => page,
-  };
+  const html = '<p>Hi [soon]</p><img src="cid:abc" alt="The lake"><img src="cid:logo1">';
+  const fetched = [];
+  const client = { api: (url) => ({
+    header() { return this; }, filter() { return this; }, orderby() { return this; }, select() { return this; },
+    top() { return this; },
+    get: async () => {
+      if (!url.startsWith('/me/messages/')) return listing;
+      fetched.push(url);
+      return { body: { content: html } };
+    },
+  }) };
   const log = t.mock.method(console, 'log', () => {});
-  await sentSince({ api: () => request });
+  await sentSince(client);
   assert.deepStrictEqual(JSON.parse(log.mock.calls[0].arguments[0]).map(m => m.text),
-    ['Hi\n\n[image: The lake]', 'See <https://x.test>']);
+    ['Hi [soon]\n[image: The lake]\n[image: logo1]', 'No pictures']);
+  assert.deepStrictEqual(fetched, ['/me/messages/a']);
 });

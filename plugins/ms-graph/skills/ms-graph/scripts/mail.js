@@ -627,16 +627,28 @@ async function thread(client) {
   for (const m of out) console.log(`${m.sent?.slice(0, 16)}  ${m.isDraft ? '[DRAFT] ' : ''}${m.from}`);
 }
 
+// Graph's text conversion writes an inline image as a bare `[<alt>]` or `[cid:<id>]`, which reads as
+// typed words. The HTML body names the images, so each one's text form becomes `[image: <label>]`,
+// as --show prints it.
+async function markImages(client, id, text) {
+  if (!text.includes('[')) return text;
+  const html = (await client.api(`/me/messages/${id}`).select('body').get()).body?.content;
+  for (const [marker, label] of toText(html).matchAll(/\[image: ([^\]]*)\]/g)) {
+    text = text.split(`[${label}]`).join(marker).split(`[cid:${label}]`).join(marker);
+  }
+  return text;
+}
+
 async function sentSince(client) {
   // Every message in Sent Items sent on or after a day, oldest first, with its body as plain text and its
   // quoted original still attached. Read-only; the send-confidence outcome sweep matches staged drafts
-  // against it. An HTML body is converted by toText, as --show prints it, so an inline image reads
-  // `[image: <alt>]`; Graph's own text conversion leaves a bare `[<alt>]` that reads as typed words.
+  // against it.
   const day = String(args['sent-since']);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error('--sent-since takes a YYYY-MM-DD day');
   const addrs = (list) => (list || []).map(r => (r.emailAddress?.address || '').toLowerCase()).filter(Boolean);
   const out = [];
   let page = await client.api('/me/mailFolders/sentitems/messages')
+    .header('Prefer', 'outlook.body-content-type="text"')
     .filter(`sentDateTime ge ${day}T00:00:00Z`)
     .orderby('sentDateTime asc')
     .select('id,conversationId,toRecipients,ccRecipients,sentDateTime,body')
@@ -646,12 +658,11 @@ async function sentSince(client) {
     for (const m of page.value || []) {
       out.push({
         id: m.id, conversationId: m.conversationId, to: addrs(m.toRecipients), cc: addrs(m.ccRecipients),
-        sent: m.sentDateTime,
-        text: m.body?.contentType === 'html' ? toText(m.body.content) : m.body?.content || '',
+        sent: m.sentDateTime, text: await markImages(client, m.id, m.body?.content || ''),
       });
     }
     if (!page['@odata.nextLink']) break;
-    page = await client.api(page['@odata.nextLink']).get();
+    page = await client.api(page['@odata.nextLink']).header('Prefer', 'outlook.body-content-type="text"').get();
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} message(s) sent since ${day}, oldest first:`);
