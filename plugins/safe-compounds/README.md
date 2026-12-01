@@ -170,7 +170,6 @@ When no rule covers a command - a program the hook doesn't recognize, run from o
 The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
-Starting that background run takes the `session-mgr` plugin.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
 The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
@@ -288,3 +287,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
+- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py`.
