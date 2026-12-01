@@ -1209,6 +1209,21 @@ class TestCheckNodeSegment:
         assert "full absolute path" in reason
 
 
+class TestPluginCacheGlobBlock:
+    def test_block_names_the_newest_version_by_number(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        for version in ('1.9.0', '1.10.0', '1.2.3'):
+            script = tmp_path / '.claude' / 'plugins' / 'cache' / 'mp' / 'p' / version / 'run.py'
+            script.parent.mkdir(parents=True)
+            script.write_text('print(1)\n')
+        set_config()
+        reset_block_reason()
+        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        reason = get_block_reason()
+        assert 'matches 3 cached copies' in reason
+        assert '/mp/p/1.10.0/run.py"' in reason
+
+
 class TestShellScriptBlocked:
     def test_shell_script_forms_block_with_python_instruction(self):
         for cmd in ('.tmp/x.sh args', './x.sh', 'bash .tmp/x.sh', 'sh x.sh', 'bash -x x.sh a b',
