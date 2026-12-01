@@ -1162,8 +1162,10 @@ class TestPositionalExpansion:
         ('echo "fee $195.95"', '$195.95'),
         ('echo "($7,000)."', '$7,000'),
         ('echo $1', '$1'),
-        ('echo "${1}"', '${1}'),
         ('echo "\\\\$500"', '$500'),
+        ('echo "$0.50"', '$0.50'),
+        ('set -e; echo "fee $195.95"', '$195.95'),
+        ('set -o pipefail; echo $1', '$1'),
     ])
     def test_expanded(self, command, found):
         assert detect_positional_expansion(command) == found
@@ -1174,7 +1176,9 @@ class TestPositionalExpansion:
         'set -- a b; echo "$1"',
         'echo "$$1"',
         'echo "$HOME costs 5$"',
-        'echo "${1:-none}"',
+        'echo $0',
+        '( set -- a b; echo "$1" )',
+        'command set -- a b; echo "$1"',
     ])
     def test_left_alone(self, command):
         assert detect_positional_expansion(command) is None

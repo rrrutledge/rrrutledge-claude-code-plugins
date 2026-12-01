@@ -367,17 +367,19 @@ def detect_simple_expansion(command):
     return None
 
 
-_POSITIONAL = re.compile(r'\$(?:\d(?:[\d.,]*\d)?|\{\d+\})')
+_POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
 
 
 def detect_positional_expansion(command):
-    """Return the first `$<digit>` or `${<digit>}` text outside single quotes,
-    with the rest of its number (`$195.95`), or None. A tool call starts with no
-    positional parameters, so unless the command runs `set`, bash hands the
+    """Return the first `$<digit>` text outside single quotes, with the rest of
+    its number (`$195.95`), or None. A tool call starts with no positional
+    parameters, so unless the command assigns them with `set --`, bash hands the
     program different text from what is written, and a literal amount arrives
-    mangled."""
-    if any(first_word(seg.strip()) == 'set' for seg in split_segments(command)):
-        return None
+    mangled. A bare `$0` passes: it names the running shell."""
+    for seg in split_segments(command):
+        words = shell_tokenize(seg.strip().lstrip('({'))
+        if ('set', '--') in zip(words, words[1:]):
+            return None
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.consume_escape():
@@ -929,7 +931,7 @@ def enforce_bash(command):
     positional = detect_positional_expansion(command)
     if positional:
         return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
-                'parameter. This command runs no `set`, so the program would receive different text. '
+                'parameter. This command has no `set --`, so the program would receive different text. '
                 f'For a literal dollar sign, write \\{positional} or single-quote the argument.')
 
     return None
