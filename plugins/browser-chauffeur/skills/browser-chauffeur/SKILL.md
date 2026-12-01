@@ -80,9 +80,8 @@ A code emailed to a mailbox under **Readable mailboxes** is fetched, not returne
 **The irreversible final act waits for the user.**
 The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there.
 Its staged-state screenshots show every filled field: a long form gets one image per section, readable at phone size, with no sticky header or logo covering a field.
-In the same turn it reports the flow staged, the orchestrator sends those screenshots to the user with `SendUserFile` (display `render`), so the user can review every field from a phone, and it sends fresh ones whenever the staged form changes.
+In the same turn it reports the flow staged, the orchestrator sends those screenshots, which carry the user's personal details, to the user alone with `SendUserFile` (display `render`), so the user can review every field from a phone, and it sends fresh ones whenever the staged form changes.
 A subagent run by another subagent hands the paths up until a session with `SendUserFile` sends them; a session without the tool opens each file and gives its path.
-The screenshots carry the user's personal details, so `SendUserFile` to the user is their one destination.
 The user then presses the button, or says to press it.
 An inline run stages and waits the same way.
 
