@@ -30,7 +30,7 @@ from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
-    strip_var_assignment,
+    strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -377,9 +377,7 @@ def detect_positional_expansion(command):
     program different text from what is written, and a literal amount arrives
     mangled. A bare `$0` passes: it names the running shell."""
     for seg in split_segments(command):
-        words = shell_tokenize(seg.strip().lstrip('({'))
-        while words and words[0] in SHELL_BODY_KEYWORDS | {'command', 'builtin'}:
-            words = words[1:]
+        words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
         if words[:1] == ['set'] and '--' in words:
             return None
     tok = ShellTokenizer(command)
