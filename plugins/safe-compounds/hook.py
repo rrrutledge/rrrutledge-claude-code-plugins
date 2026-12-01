@@ -33,7 +33,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, paths, scripts  # noqa: E402
+from safe_compounds import config, journal, paths, prompts, scripts  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
@@ -68,13 +68,18 @@ def deny(reason):
     sys.exit(0)
 
 
-def defer():
+def defer(reason='', segment=None):
+    """No output, so Claude Code prompts. With auto_explain_repo set, the call is
+    queued for an investigation first (prompts.py); that step never changes
+    the decision."""
+    if reason:
+        prompts.record_defer(reason, segment)
     sys.exit(0)
 
 
 def handle_bash(command):
     if not command:
-        defer()
+        defer('empty Bash command')
 
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
@@ -85,7 +90,7 @@ def handle_bash(command):
         deny(reason)
     if unsure:
         log_debug("DECISION: Defer (unsure how bash reads a `#` or `&`)")
-        defer()
+        defer('unsure how bash reads a `#` or `&` in this command')
 
     segments = split_segments(judged, process_substitution=True)
     non_empty = [s for s in segments if s.strip()]
@@ -97,13 +102,14 @@ def handle_bash(command):
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     paths.record_assigned_vars(non_empty)
 
-    if not all(is_segment_trusted(seg, trusted) for seg in non_empty):
+    untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
+    if untrusted is not None:
         block = scripts.get_block_reason() or find_unquoted_url_block(non_empty)
         if block:
             log_debug(f"DECISION: Deny (script check): {block[:80]}")
             deny(block)
         log_debug("DECISION: Defer (not all segments trusted)")
-        defer()
+        defer(f'segment not trusted: {untrusted[:300]}', untrusted)
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
     # command containing a $() / backtick substitution before this point, so by
@@ -130,6 +136,8 @@ def main():
 
 def dispatch(data):
     config.reset()
+    journal.reset()
+    prompts.set_call(data)
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
@@ -162,13 +170,13 @@ def dispatch(data):
             allow()
         if decision == 'block':
             deny(reason)
-        defer()
+        defer('Write/Edit outside the folders the hook approves')
 
     if tool and tool.startswith('mcp__'):
         if classify_mcp_tool(tool):
             log_debug(f"DECISION: Allow MCP tool {tool}")
             allow()
-        defer()
+        defer('MCP tool not approved by verb or config')
 
     if tool == 'Workflow':
         if classify_workflow_tool(tool_input):
@@ -178,7 +186,7 @@ def dispatch(data):
         if block:
             log_debug(f"DECISION: Deny (AI judged workflow script unsafe): {block[:80]}")
             deny(block)
-        defer()
+        defer('Workflow script the AI could not decide on')
 
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)
@@ -196,10 +204,10 @@ def dispatch(data):
         if decision == 'block':
             log_debug("DECISION: Deny ExitWorktree discard_changes, redirecting to git worktree remove")
             deny(reason)
-        defer()
+        defer('ExitWorktree form the hook does not approve')
 
     if tool != 'Bash':
-        defer()
+        defer(f'{tool} is a tool the hook does not judge')
 
     handle_bash(tool_input.get('command', ''))
 

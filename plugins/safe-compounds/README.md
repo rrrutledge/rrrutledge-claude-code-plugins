@@ -182,6 +182,12 @@ A rule takes the widest scope that keeps every form it approves read-only or sur
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
 
+## Investigating prompts
+
+With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
+The hook queues the call with why it deferred and starts `tools/explain.py` in the background, which starts one Sonnet session per new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, so each shape is investigated once.
+
 ## Adding a safe command
 
 When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its looking-only standard for cloud and database CLIs.
@@ -235,6 +241,8 @@ safe_compounds/
   ai.py                  single Claude Haiku request impl (fallback classifier)
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read at session end
+  prompts.py             queues each deferred call and starts its investigation
+  session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
@@ -257,6 +265,8 @@ safe_compounds/
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    session-end rule proposer (SessionEnd hook + on demand): journal -> PR
+tools/explain.py         starts an investigation per deferred command shape; its ledger and trace
+investigate-prompt.md    what an investigation session does
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
