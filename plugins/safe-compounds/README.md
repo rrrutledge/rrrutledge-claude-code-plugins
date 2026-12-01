@@ -34,7 +34,7 @@ Cloud, container, infrastructure, and database CLIs reach live systems, so for t
   `*_TRUSTED_SUBCOMMANDS` sets, `GH_AI_TRUSTED_PAIRS`, and the trusted sets in
   `cloud.py`.
   Fed by `TRUSTED_COMMANDS` + config + your settings.json.
-- **rule** - a `tool_rules.json` entry that approves a program in only some of its forms (`rules.py`).
+- **rule** - an entry that approves a program in only some of its forms: data in `tool_rules.json` (`rules.py`) or code in `CHECKERS` (`program_forms.py`); [Rule or code](#rule-or-code) says which.
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -65,7 +65,7 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start`/`explorer` opening a viewable file, a folder, or a web URL.
-  Programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only, even when `trusted_commands` config or settings.json names them; that module's docstrings and its `WRITER_SPECS` table give each program's rule.
+  A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`) is approved.
@@ -92,6 +92,7 @@ For each tool call the hook produces one of:
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
+  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
   and files inside a git repo's working tree; redirects stray temp-named files,
@@ -135,7 +136,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule in `program_forms.py` stays under that rule, per "What it does") |
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule, per "What it does") |
 | `curl_domains` | Domains curl may reach with any method |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
@@ -168,7 +169,7 @@ You decide every rule by reviewing that PR: edit the branch to drop one, and mer
 The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
-A rule takes the widest scope that keeps every form it approves read-only or surely reversible, and goes where [Adding a safe command](#adding-a-safe-command) puts that form.
+A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
 
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
@@ -181,8 +182,8 @@ One that passes goes where its form belongs:
 | Case | Where to add |
 |------|-------------|
 | New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
-| A program safe only in some subcommands, without some flags, or with every path in the working directory or a `.tmp` folder | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
-| A program safe only in some forms that a `tool_rules.json` rule can't express | A rule in `CHECKERS` in `program_forms.py` (its module docstring states what a rule must refuse) |
+| A program safe only in some forms that [Rule or code](#rule-or-code) puts in data | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
+| A program safe only in some forms that [Rule or code](#rule-or-code) puts in code | A rule in `CHECKERS` in `program_forms.py` |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
@@ -194,6 +195,20 @@ One that passes goes where its form belongs:
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
 
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
+
+### Rule or code
+
+A program safe in only some forms gets a `tool_rules.json` rule when one approves no form beyond its safe ones; a rule that approves fewer forms than are safe is fine.
+Two differences between the homes settle most cases:
+
+- **Where a refusal goes.**
+  A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
+  A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
+  A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
+  For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
+- **What the `tool_rules.json` keys can read.**
+  Its keys read a subcommand in first place, a flag by name, and every path argument.
+  A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
 
 ## Architecture
 
@@ -219,7 +234,7 @@ safe_compounds/
                          and the kill rule's own-descendant proof,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
-  program_forms.py       rules for programs safe in only some forms
+  program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification
@@ -240,7 +255,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above), and the programs safe in only some forms
+`taskkill` (see `procs.py` above), and the programs whose rule lives in code
 (see `program_forms.py` above)) stay
 as small purpose-built checkers.
 

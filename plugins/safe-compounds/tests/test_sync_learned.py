@@ -55,6 +55,19 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["-i", "in.mp4", "../out.mp3"], False),
     ({"paths_inside_repo": True}, ["-i", "in.mp4", "rtmp://host/live"], False),
     ({"paths_inside_repo": True}, ["--output=../x"], False),
+    ({"paths_inside_repo": True}, ["-co../x", "in"], False),
+    ({"paths_inside_repo": True}, ["-co.tmp/x", "in"], True),
+    ({"paths_inside_repo": True}, ["-o../x=y", "in"], False),
+    ({"paths_inside_repo": True}, ["in", "--", "-/../../x"], False),
+    ({"paths_inside_repo": True}, ["-o", "-/../../x", "in"], False),
+    ({"paths_inside_repo": True}, ["-", "in", "--", "-x"], True),
+    ({"paths_inside_repo": True}, ["-c_o../x", "in"], False),
+    ({"paths_inside_repo": True}, ["in", "--", "-o../x"], False),
+    ({"paths_inside_repo": True}, ["-#/x", "in"], False),
+    ({"paths_inside_repo": True}, ["-./x", "in"], False),
+    ({"paths_inside_repo": True}, ["-o$OUT", "in"], False),
+    ({"paths_inside_repo": True}, ["-i", "in.mp4", "-filter:v", "scale=1", "-qscale:a", "2", "out.mp4"], True),
+    ({"unless_flags": ["--output"]}, ["--o=x", "in"], False),
     ({}, ["x"], False),
 ])
 def test_rule_passes(env, rule, args, ok):
@@ -198,6 +211,14 @@ def test_reason_with_a_path_is_withheld():
 def test_private_subcommand_never_reaches_the_ai(env):
     entries = [{"program": "yarn", "command": "yarn build:acme", "verdict": "SAFE"}]
     assert sl.group_by_program(entries, {"build:acme"}) == {}
+
+
+def test_rule_holds_when_settings_trust_the_name(env, monkeypatch):
+    from safe_compounds import approve
+    monkeypatch.setattr(rules, "_RULES", {"winget": {"subcommands": ["list"]}})
+    monkeypatch.setattr(commands, "is_unknown_command_safe", lambda word, seg: False)
+    assert approve.is_segment_trusted("winget list", {"winget"})
+    assert not approve.is_segment_trusted("winget install x", {"winget"})
 
 
 def test_rule_skips_a_leading_assignment(env, monkeypatch):

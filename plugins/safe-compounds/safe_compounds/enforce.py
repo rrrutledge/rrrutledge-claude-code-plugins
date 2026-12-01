@@ -30,7 +30,7 @@ from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
-    strip_var_assignment,
+    strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -363,6 +363,37 @@ def detect_simple_expansion(command):
             m = SIMPLE_VAR_PATTERN.match(command[tok.pos + 1:])
             if m and m.group(1) not in STANDARD_BASH_VARS:
                 return m.group(1)
+        tok.advance()
+    return None
+
+
+_POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
+
+
+def detect_positional_expansion(command):
+    """Return the first `$<digit>` text outside single quotes, with the rest of
+    its number (`$195.95`), or None. A tool call starts with no positional
+    parameters, so unless the command assigns them with `set --`, bash hands the
+    program different text from what is written, and a literal amount arrives
+    mangled. A bare `$0` passes: it names the running shell."""
+    for seg in split_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
+        if words[:1] == ['set'] and '--' in words:
+            return None
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single:
+            if command.startswith('$$', tok.pos):  # the shell's PID; what follows is literal
+                tok.advance(2)
+                continue
+            match = _POSITIONAL.match(command, tok.pos)
+            if match:
+                return match.group()
         tok.advance()
     return None
 
@@ -895,5 +926,13 @@ def enforce_bash(command):
         return (f'BLOCKED: Command contains {reason}, whose safety cannot be statically validated. Rewrite the '
                 'logic as a Python script in .tmp/ (which the hook can read and check) and run it with: '
                 'python .tmp/script_name.py')
+
+    # Last, so a loop, a function, or `$(awk ...)` gets its own message above.
+    positional = detect_positional_expansion(command)
+    if positional:
+        return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
+                'parameter. This command has no `set --`, so the program would receive different text '
+                f'from what is written. For a literal dollar sign, write \\{positional} or single-quote '
+                'the argument.')
 
     return None
