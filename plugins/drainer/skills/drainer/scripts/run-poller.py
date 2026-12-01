@@ -1762,13 +1762,17 @@ def open_conversations(runtime_dir, live, paused):
     session runs, since a handoff session is no drainer worker to forward to, and one whose holder is
     paused waits for that worker to be resumed (see the needs loop in main). Read off the same
     live-session signal as open_correspondents, so a worker that has finished, or died, holds nothing
-    and the next item in its conversation launches normally. `paused` is paused_ids' set. Empty `live`
-    and `paused` yield `{}`."""
+    and the next item in its conversation launches normally. A named batch's conversation (`batch`) is
+    held by its own worker alone: a session it handed one item to carries that item, and the batch's
+    later items launch a new batch once the worker ends. `paused` is paused_ids' set. Empty `live` and
+    `paused` yield `{}`."""
     live = live or set()
     out = {}
     for hits, rec in _worker_items(runtime_dir, live | paused):
         key = rec.get("conversationKey")
-        if not key:
+        if rec.get("batch"):
+            hits = [h for h in hits if not h[1]]
+        if not key or not hits:
             continue
         own_live = next((i for i, depth in hits if not depth and i in live), None)
         handed = next((i for i, depth in reversed(hits) if depth and i in live), None)
@@ -2689,9 +2693,10 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None):
 LAUNCH_HOLD = timedelta(minutes=5)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
-# key into one batch, and a live worker on a batch its provider named (batch_title) already holding this
-# many takes no more forwarded items; the
-# rest wait pending until it ends, so one session's context stays bounded however many items come due at once.
+# key into one batch. Forwarding into a live worker on a batch its provider named (batch_title) holds two
+# kinds of item on the pending list: any item once that worker holds this many, until it ends, so one
+# session's context stays bounded; and an item whose correspondent has an open worker outside the batch,
+# until that other worker ends, so each person has one worker drafting to them.
 BATCH_MAX = 25
 
 
@@ -3003,10 +3008,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
-            # A launch that claims its conversation takes every later pending item sharing the key into
-            # one batch worker, up to BATCH_MAX, so they arrive together in one seed. A flagged item keeps
-            # its own worker, and one whose correspondent already has an open worker waits for it, as
-            # either would alone.
+            # The batch sweep (poller-core, "One conversation, one worker").
             batch = []
             if "conversationKey" in stamp:
                 for other in needs[pos + 1:]:

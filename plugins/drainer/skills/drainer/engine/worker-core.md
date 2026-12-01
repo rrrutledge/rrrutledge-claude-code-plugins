@@ -11,7 +11,7 @@ The Bash hook blocks any command that touches the installed plugin cache (`~/.cl
 When a listed path still sits under the cache, find where that plugin's source repo is checked out on this machine and use the same `plugins/<plugin>/skills/<skill>/...` path inside it, spelled out in full: run plugin scripts, read plugin source, and make any plugin edit there.
 The cache is overwritten on every plugin update, so an edit to a plugin lands in the checkout through a handoff (§3) or a lesson (§7), as a PR.
 
-You are working ONE item to completion in your own context, or one batch of like items when your seed lists several (see "Working a batch").
+You are working ONE item to completion in your own context, or one batch of items sharing a conversation when your seed lists several (see "Working a batch").
 Read the shared brain → situational-check → DO the action → contact the person in the user's voice → learn from the send → advance the item.
 
 **You and Russell are one unit working this item - reason about "us," not "you" vs. "him."**
@@ -61,8 +61,8 @@ Run steps 0-7 across the batch in this shape:
    Group the items by the kind of message each needs and draft each kind once.
    Then stage one draft per reply the items need: items in one thread take one reply that answers them all, and items addressed to different people each take their own draft, personalized from that item's own record.
 3. **Handle the exceptions on their own.**
-   An item whose check turned up a reply, or anything else that breaks the pattern, gets its own handling within the batch, and the final message leads with those items, ahead of the routine ones.
-   When one needs a long piece of work of its own, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
+   An item whose check turned up a newer message on its thread, from the contact or from Russell, or anything else that breaks the pattern, gets its own handling within the batch, and the final message leads with those items, ahead of the routine ones.
+   When one item's work meets §3's handoff test, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
 4. **Report the batch as one table.**
    The final message (step 1) is one table with a row per item: the item and its deep link, what the check found, its staged draft's link, and what Russell needs to do.
 5. **Clear each item on its own**, by §2d's batch rule and your provider's CLEAR.
@@ -71,7 +71,8 @@ Run steps 0-7 across the batch in this shape:
 - your machine's **`context.md`** - the user's world: who they're tied to, the organizations they run, the systems they act in, where things live, and their standing personal dispositions (which senders and lists they value, how a specific account's mail is handled).
   It holds the personal facts a decision needs; the generic handling rules - how to classify and carry out any queue - are the engine's (`engine/triage.md`, this file, the provider docs), not restated there.
   This is machine config, not part of the engine (see `templates/context.example.md`).
-  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` none of your items match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections your items fire, and nothing you'd have to skip. (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
+  Your seed prompt names a **pre-gated copy** of it: the engine has already dropped the sections whose `**Trigger:**` none of your items match, so read the file the seed points you at rather than the full `context.md` - it carries every always-loaded rule plus the sections your items fire, and nothing you'd have to skip.
+  (If your seed names no such file, read the full `context.md` from the merged-main config repo it names instead.)
   Read every other repo-tracked drainer config (`trello-boards.yaml`, `initiatives/<slug>.md`) from that same merged-main config repo, not the working directory (`docs/architecture.md`, "Config comes from merged main, not the checked-out branch").
 - learning from each send lives in the **document-authoring skill**'s `learn-from-send.md` (step 5).
 - your item's data (source-specific - the captured email/message, or the card data + comments).

@@ -869,10 +869,9 @@ class ProviderBase:
     def batch_title(self, items):
         """The subject part of a batch worker's session title, given the batch's items as enumerated,
         lead first; called only for a launch holding more than one item. The poller puts the source label
-        in front, as it does for one item's subject. A subject also marks the conversation as a batch of
-        like items, so a later item forwarded into it waits at BATCH_MAX or while its correspondent has an
-        open worker elsewhere. None (the default) titles the launch by its lead item's title plus
-        "(+N more)", and its conversation forwards every later item as an ordinary conversation does."""
+        in front, as it does for one item's subject. A subject also marks the conversation as a named batch,
+        which forwarding caps (see BATCH_MAX in run-poller.py). None (the default) titles the launch by its
+        lead item's title plus "(+N more)"."""
         return None
 
     def stable_id(self, item):

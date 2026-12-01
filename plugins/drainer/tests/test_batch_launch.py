@@ -212,6 +212,19 @@ check("unnamed: still one launch holding both",
       (len(launches), sorted([launches[0][0], *launches[0][1]])), (1, ["m1", "m2"]))
 check("unnamed: no batch mark", [stamped(rt, i, "batch") for i in ("m1", "m2")], [None, None])
 
+print("\nopen_conversations: a named batch is held by its own worker, never by a session it handed an item to")
+rt = tempfile.mkdtemp(prefix="batch-")
+hold(rt, "b1", "guid-batch", {"conversationKey": K, "batch": True})
+hold(rt, "b7", "guid-batch", {"conversationKey": K, "batch": True})
+hold(rt, "t1", "guid-thread", {"conversationKey": "sheet|thread"})
+poller.holder_resolver = lambda: lambda guid: [(guid, 0), ("guid-handoff", 1)]
+try:
+    held_by = poller.open_conversations(rt, {"guid-handoff"}, set())
+finally:
+    poller.holder_resolver = real_resolver
+check("the batch key is free once its worker ends; an ordinary thread waits on the handoff",
+      held_by, {"sheet|thread": ("guid-handoff", "handoff")})
+
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))
 real = importlib.util.module_from_spec(spec2)

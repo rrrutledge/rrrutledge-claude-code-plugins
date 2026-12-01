@@ -202,8 +202,7 @@ A screen-flagged item gets its own worker, and an item whose correspondent alrea
 The worker runs a batch by worker-core's "Working a batch".
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
-Forwarding into a named batch's live worker adds two holds, so each person has one worker drafting to them and one session's context stays bounded: a later item waits on the pending list while its correspondent has an open worker outside the batch, by the same rule as "Hold by correspondent" above, and once the worker holds `BATCH_MAX` items (the cap's rule is at `BATCH_MAX` in `run-poller.py`).
-For a source whose adapter has no `clear`, an item a batch worker leaves uncleared comes back on that source's own terms, as a single item does: reconcile re-queues it where the source reports its inbox (see "Reconcile"); for the others, the orphan-sessions backstop in step 6 applies.
+Forwarding into a named batch's live worker holds a later item back by its correspondent and by the batch cap, so each person has one worker drafting to them and one session's context stays bounded; both holds are at `BATCH_MAX` in `run-poller.py`.
 Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
 
 ## On demand: drain one Slack conversation now
