@@ -531,13 +531,151 @@ def split_leading_assignments(segment):
     return names, segment
 
 
+# Longest first, so `>>` is never read as `>` followed by a stray `>`.
+_REDIRECT_OPERATOR = re.compile(r'&>>|&>|<<<|<<-|<<|<>|<&|>&|>>|>\||<|>')
+# Operators that open their target for writing, creating it when missing.
+_WRITING_OPERATORS = frozenset({'>', '>>', '>|', '&>', '&>>', '<>'})
+_WORD_END = frozenset(' \t\n;|&<>()')
+
+
+class Redirection:
+    """One redirection in a segment: `segment[start:end]` is its whole text,
+    file-descriptor prefix and target included, and `target` is the target as
+    written, quotes and all."""
+
+    def __init__(self, start, end, operator, target):
+        self.start, self.end, self.operator, self.target = start, end, operator, target
+
+    def writes_file(self):
+        """True when it opens a file for writing. `>&` and `<&` copy a stream
+        when given a number or `-`, and bash reads `>&name` as `&>name`."""
+        if self.operator in _WRITING_OPERATORS:
+            return True
+        return self.operator == '>&' and not re.fullmatch(r'\d+-?|-', self.target)
+
+
+def _word_end(segment, i):
+    """Index just past the shell word starting at `i`, keeping quoted text,
+    escapes, and `$(...)`, `<(...)` and `>(...)` groups inside it."""
+    tok = ShellTokenizer(segment)
+    tok.pos = i
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_quotes():
+            two = segment[tok.pos:tok.pos + 2]
+            if two in ('$(', '<(', '>('):
+                _, end = _balanced_group(segment, tok.pos + 2)
+                tok.pos = end if end > tok.pos + 2 else len(segment)
+                continue
+            if tok.peek() in _WORD_END or _is_line_end_cr(segment, tok.pos):
+                break
+        tok.advance()
+    return tok.pos
+
+
+def _is_line_end_cr(segment, i):
+    """True for a carriage return that ends a line (CRLF line endings), which
+    ends a redirection target as the newline after it would."""
+    return segment[i] == '\r' and segment[i + 1:i + 2] in ('', '\n')
+
+
+def find_redirections(segment):
+    """Return every redirection in `segment`, in order, or None when one has
+    no target.
+
+    Bash removes a redirection from a command wherever it stands, before the
+    command word, between arguments, or after them, so the program and the
+    arguments it gets are the words left over.  An unquoted `<` or `>` ends
+    the word before it, and a word made only of digits (or `{name}`) right
+    against the operator is the file descriptor it redirects.  The target is
+    the next word, whether or not a blank comes first, so in `0< ls rm` the
+    file `ls` is read and `rm` is the program.  `<(...)` and `>(...)` are
+    process substitutions, not redirections."""
+    found = []
+    tok = ShellTokenizer(segment)
+    word_start = None
+    while not tok.at_end():
+        start = tok.pos
+        if tok.consume_escape():
+            word_start = start if word_start is None else word_start
+            continue
+        if tok.update_quote_state():
+            word_start = start if word_start is None else word_start
+            tok.advance()
+            continue
+        ch = tok.peek()
+        if tok.in_quotes():
+            tok.advance()
+            continue
+        if ch in ' \t\n' or _is_line_end_cr(segment, start):
+            word_start = None
+            tok.advance()
+            continue
+        two = segment[start:start + 2]
+        operator = _REDIRECT_OPERATOR.match(segment, start) if two not in ('<(', '>(') else None
+        if not operator:
+            if two in ('$(', '<(', '>('):
+                word_start = start if word_start is None else word_start
+                tok.pos = _word_end(segment, start)
+                continue
+            word_start = None if ch in _WORD_END else (start if word_start is None else word_start)
+            tok.advance()
+            continue
+        prefix = segment[word_start:start] if word_start is not None else ''
+        if prefix and re.fullmatch(r'\d+|\{\w+\}', prefix) and not operator.group().startswith('&'):
+            start = word_start
+        target_start = operator.end()
+        while target_start < len(segment) and segment[target_start] in ' \t':
+            target_start += 1
+        target_end = _word_end(segment, target_start)
+        if target_end == target_start:
+            return None
+        found.append(Redirection(start, target_end, operator.group(), segment[target_start:target_end]))
+        word_start = None
+        tok.pos = target_end
+    return found
+
+
+def strip_redirections(segment):
+    """Return `segment` with every redirection removed, as the words bash
+    hands the program, or None when a redirection has no target."""
+    found = find_redirections(segment)
+    if found is None:
+        return None
+    parts, last = [], 0
+    for redirection in found:
+        parts.append(segment[last:redirection.start])
+        parts.append(' ')
+        last = redirection.end
+    parts.append(segment[last:])
+    return ''.join(parts)
+
+
+def command_segments(cmd):
+    """split_segments, with each segment's redirections removed, for checks
+    that read a command's words. A segment whose redirections can't be read
+    stays as written; the trust check prompts on it."""
+    segments = []
+    for seg in split_segments(cmd):
+        stripped = strip_redirections(seg)
+        segments.append(seg if stripped is None else stripped)
+    return segments
+
+
 def command_token(segment):
     """Return the executable as written in a segment - a bare name or the
-    path spelled out - ignoring leading env-var assignments and redirections."""
+    path spelled out - ignoring env-var assignments and redirections before
+    it, or '' when a redirection can't be read."""
+    segment = strip_redirections(segment)
+    if segment is None:
+        return ''
     _, segment = split_leading_assignments(segment)
     if not segment:
         return ASSIGNMENT_ONLY
-    segment = re.sub(r'^\d*[<>]+\S*\s*', '', segment).strip()
     # Unquote the word the way bash does, so a quoted path with spaces
     # ("/c/Program Files/.../x.exe") stays whole and quotes or escapes inside
     # a path can't make it read as a different folder than bash runs. Only

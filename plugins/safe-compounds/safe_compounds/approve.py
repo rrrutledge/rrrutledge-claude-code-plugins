@@ -9,7 +9,7 @@ from .paths import is_admin_only_program, is_tmp_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
-    shell_tokenize, split_leading_assignments,
+    shell_tokenize, split_leading_assignments, strip_redirections,
 )
 
 # The commands a wrapper may run when it adds arguments the hook never sees
@@ -124,14 +124,14 @@ def is_segment_trusted(seg, trusted):
     if not commands.is_output_redirection_safe(seg):
         return False
 
-    # Strip stream-merge/discard redirect clauses (2>&1, >&2, 2>/dev/null, ...)
-    # before any per-command checker runs. Several checkers (is_start_safe,
-    # check_cwd_file_command, ...) do positional argument analysis on the
-    # tokenized segment, and a trailing redirect clause left in place reads as
-    # a real argument (e.g. "start file.html 2>&1" picks "2>&1" as the launch
-    # target instead of "file.html"). Doing this once here, rather than in
-    # each checker, fixes every current and future positional checker at once.
-    seg = commands.strip_safe_redirections(seg)
+    # With its write targets judged, every redirection comes out before any
+    # checker reads the segment, so each checker sees the program and the
+    # arguments bash runs: `0< ls rm -rf x` runs rm, and the 2>&1 in
+    # "start file.html 2>&1" is no launch target.
+    seg = strip_redirections(seg)
+    if seg is None:
+        return False
+    seg = seg.strip()
 
     if runs_unvetted_copy(seg) or sets_path(seg):
         return False
