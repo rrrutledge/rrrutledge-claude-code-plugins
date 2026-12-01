@@ -64,6 +64,7 @@ For each tool call the hook produces one of:
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   and `start` on viewable file types.
+  `rm`, `tee`, `awk`, `find`, `kill`, `claude`, and the other programs in `CHECKERS` in `program_forms.py` are approved in their safe forms only; that module's docstrings give each program's rule.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
@@ -71,7 +72,7 @@ For each tool call the hook produces one of:
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
   Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.
-- **`python`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
@@ -172,7 +173,8 @@ One that passes goes where its form belongs:
 
 | Case | Where to add |
 |------|-------------|
-| New bare tool with no subcommands to judge | `TRUSTED_COMMANDS` in `trust.py` |
+| New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
+| Tool safe only in some forms (no option that runs another program, output files in the write areas) | A rule in `CHECKERS` in `program_forms.py` |
 | New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
@@ -205,6 +207,8 @@ safe_compounds/
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
+  program_forms.py       rules for programs safe in only some forms (rm, tee, awk,
+                         find, kill, pandoc, claude, ...)
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
   mcp.py                 MCP tool classification

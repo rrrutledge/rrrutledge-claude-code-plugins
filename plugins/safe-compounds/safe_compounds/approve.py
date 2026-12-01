@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands
+from . import archives, commands, program_forms
 from .cloud import check_wrapped_cloud_tool, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
@@ -26,7 +26,7 @@ def runs_unvetted_copy(seg):
 
     This judges only the program a segment starts with, so a trusted command
     that runs another program named in its arguments (`env`, `exec`,
-    `command`, `source`, `timeout`, `xargs`, `find -exec`) still runs that
+    `command`, `timeout`, `xargs`, `find -exec`) still runs that
     program unchecked, so `exec ~/Downloads/git` is approved."""
     token = command_token(seg)
     if '/' not in token and '\\' not in token:
@@ -114,7 +114,7 @@ def is_segment_trusted(seg, trusted):
         return commands.is_curl_safe(seg)
     if word == 'node':
         return check_node_segment(seg)
-    if word in ('python', 'python3'):
+    if word in ('python', 'python3', 'py'):
         return check_python_segment(seg, word)
     if word.endswith('.py'):
         return check_direct_script_segment(seg, 'python')
@@ -144,6 +144,10 @@ def is_segment_trusted(seg, trusted):
         # always goes to a manual prompt. Claude sessions launch in the
         # background through session-mgr's spawn-session.py, not in a tab.
         return False
+
+    program = program_forms.checked_program(word)
+    if program:
+        return program_forms.is_program_form_safe(program, seg)
 
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:

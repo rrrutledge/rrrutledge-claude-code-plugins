@@ -1,0 +1,427 @@
+"""Rules for programs that are safe in only some of their forms.
+
+A name in trust.TRUSTED_COMMANDS is approved whatever its arguments, so a
+program that can also delete, overwrite files outside the project, run another
+program, or change system settings gets a rule here instead. Each rule approves
+only the forms it reads as read-only or surely reversible; every other form
+prompts. approve.py runs these rules before the trusted-name check, so a name
+added back through config or settings.json is still judged here.
+
+Where a rule lets a program write a file, the file must sit where cp and mv may
+write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
+folder, the Claude jobs dir, ~/.claude/plugins, or a settings.json allowed-edit
+path. rm gets the narrower set in _deletable.
+
+`find -exec`, like the other wrappers, still runs its command unchecked; the
+README's "Known gap" covers it.
+"""
+import os
+import re
+
+from .commands import START_SAFE_EXTENSIONS, _dest_allowed
+from .paths import (
+    convert_msys_path_to_windows, is_path_within_claude_plugins, is_path_within_cwd,
+    is_path_within_git_worktree, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
+    resolve_against_cwd,
+)
+from .shell import shell_tokenize, split_leading_assignments
+
+
+def _options(args, valued, long_names=()):
+    """Split args into ([(name, value)], positionals) the way getopt reads them.
+
+    `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
+    `--output FILE` or `--output=FILE`. A long option written as an unambiguous
+    prefix of a name in `long_names` is reported under the full name, since GNU
+    tools accept `--out` for `--output`. Short options may be clustered (`-rf`).
+    Everything after `--` is positional."""
+    long_names = set(long_names) | {n for n in valued if n.startswith('--')}
+    opts, positionals = [], []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == '--':
+            positionals += args[i:]
+            break
+        if arg.startswith('--'):
+            name, eq, value = arg.partition('=')
+            matches = [n for n in long_names if n.startswith(name)]
+            if name not in long_names and len(matches) == 1:
+                name = matches[0]
+            if name in valued and not eq:
+                value = args[i] if i < len(args) else ''
+                i += 1
+            opts.append((name, value))
+            continue
+        if arg.startswith('-') and arg != '-':
+            for j, char in enumerate(arg[1:], 1):
+                name = '-' + char
+                if name in valued:
+                    value = arg[j + 1:]
+                    if not value:
+                        value = args[i] if i < len(args) else ''
+                        i += 1
+                    opts.append((name, value))
+                    break
+                opts.append((name, ''))
+            continue
+        positionals.append(arg)
+    return opts, positionals
+
+
+def _writable(path):
+    return bool(path) and _dest_allowed(path)
+
+
+def _cwd():
+    return os.environ.get('CLAUDE_CWD', os.getcwd())
+
+
+# ------------------------------------------------------------------ rm --------
+def _deletable(path):
+    """The write areas less the settings.json allowed-edit paths, which can
+    cover whole trees such as every repo under ~/Dev: an edit there can be
+    undone, a deletion can't."""
+    return (is_path_within_cwd(path) or is_path_within_git_worktree(path)
+            or is_path_within_claude_plugins(path) or is_within_claude_jobs_dir(path)
+            or is_within_any_tmp_dir(path))
+
+
+def _rm_ok(args):
+    """Delete only inside _deletable. The working directory itself (or a
+    folder above it), a `.git` folder, a `.tmp` folder as a whole, and a
+    wildcard at the top of the working directory always prompt: each of those
+    removes far more than one task's own files."""
+    _, targets = _options(args, set(), ('--interactive',))
+    if not targets:
+        return False
+    for target in targets:
+        if not _deletable(target):
+            return False
+        resolved = resolve_against_cwd(target)
+        parts = re.split(r'[\\/]+', target.rstrip('/\\'))
+        if path_under(_cwd(), resolved, resolve_cwd=False) or '.git' in parts or parts[-1] == '.tmp':
+            return False
+        if re.search(r'[*?[]', target) and path_under(_cwd(), os.path.dirname(resolved), resolve_cwd=False):
+            return False
+    return True
+
+
+# ------------------------------------------------- programs that write files --
+# Each spec names the options whose value is a file the program writes
+# ('outputs'), the options that run another program or load code ('refuse'),
+# the options that take a value ('valued'), and whether positionals after the
+# first are output files ('positional_outputs').
+WRITER_SPECS = {
+    'tee': {'positional_outputs': 0, 'long': {'--append', '--ignore-interrupts', '--output-error'}},
+    'sort': {
+        'valued': {'-o', '-T', '-S', '-k', '-t', '--output', '--temporary-directory', '--buffer-size',
+                   '--key', '--field-separator', '--compress-program', '--files0-from',
+                   '--random-source', '--parallel', '--batch-size', '--sort'},
+        'outputs': {'-o', '--output'},
+        'refuse': {'--compress-program'},
+    },
+    'uniq': {'valued': {'-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'},
+             'positional_outputs': 1},
+    'iconv': {'valued': {'-f', '-t', '-o', '--from-code', '--to-code', '--output'},
+              'outputs': {'-o', '--output'}},
+    'xxd': {'valued': {'-c', '-g', '-l', '-o', '-s', '-n'}, 'positional_outputs': 1},
+}
+
+
+def _writer_ok(command, args):
+    spec = WRITER_SPECS[command]
+    opts, positionals = _options(args, spec.get('valued', set()), spec.get('long', ()))
+    if any(name in spec.get('refuse', ()) for name, _ in opts):
+        return False
+    if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
+        return False
+    first = spec.get('positional_outputs')
+    return first is None or all(_writable(p) for p in positionals[first:])
+
+
+# --------------------------------------------------------------- pandoc -------
+_PANDOC_VALUED = {
+    '-o', '-f', '-r', '-t', '-w', '-F', '-L', '-M', '-V', '-c', '-H', '-B', '-A', '-d',
+    '--output', '--from', '--read', '--to', '--write', '--filter', '--lua-filter', '--metadata',
+    '--variable', '--css', '--include-in-header', '--include-before-body', '--include-after-body',
+    '--defaults', '--template', '--reference-doc', '--resource-path', '--data-dir',
+    '--extract-media', '--pdf-engine', '--pdf-engine-opt', '--log', '--bibliography', '--csl',
+    '--metadata-file', '--highlight-style', '--syntax-definition',
+}
+# A filter, a defaults file, or an engine option can run any program.
+_PANDOC_REFUSE = {'-F', '--filter', '-L', '--lua-filter', '-d', '--defaults', '--pdf-engine-opt'}
+_PANDOC_FORMAT = {'-f', '-r', '-t', '-w', '--from', '--read', '--to', '--write'}
+
+
+def _pandoc_ok(args):
+    """Convert documents, writing only into the write areas. A filter, a
+    defaults file, an engine option, a Lua reader or writer, and a PDF engine
+    named by path prompt."""
+    opts, _ = _options(args, _PANDOC_VALUED)
+    for name, value in opts:
+        if name in _PANDOC_REFUSE:
+            return False
+        if name in _PANDOC_FORMAT and value.lower().endswith('.lua'):
+            return False
+        if name == '--pdf-engine' and re.search(r'[\\/]', value):
+            return False
+        if name in ('-o', '--output', '--extract-media', '--log') and value != '-' and not _writable(value):
+            return False
+    return True
+
+
+# ------------------------------------------------------------- decktape -------
+_DECKTAPE_VALUED = {
+    '-s', '-p', '--size', '--pause', '--load-pause', '--slides', '--screenshots-directory',
+    '--screenshots-size', '--screenshots-format', '--url-load-timeout', '--page-load-timeout',
+    '--buffer-timeout', '--headers', '--chrome-path', '--chrome-arg',
+}
+
+
+def _decktape_ok(args):
+    """Render a deck to a PDF in the write areas. `--chrome-path` runs any
+    program and `--chrome-arg` can open a debugging port, so both prompt. Every
+    positional that isn't a URL counts as a possible output file."""
+    opts, positionals = _options(args, _DECKTAPE_VALUED)
+    for name, value in opts:
+        if name in ('--chrome-path', '--chrome-arg'):
+            return False
+        if name == '--screenshots-directory' and not _writable(value):
+            return False
+    return all('://' in p or _writable(p) for p in positionals)
+
+
+# --------------------------------------------------------------- yt-dlp -------
+_YTDLP_VALUED = {'-o', '-P', '-f', '-a', '--output', '--paths', '--format', '--batch-file',
+                 '--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
+                 '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
+                 '--config-locations', '--plugin-dirs', '--cookies', '--cookies-from-browser',
+                 '--use-postprocessor'}
+# Each runs another program, loads code or options from elsewhere, reads the
+# browser's cookies, or replaces yt-dlp itself.
+_YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
+                 '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
+                 '--config-locations', '--plugin-dirs', '--cookies-from-browser',
+                 '--use-postprocessor', '-U', '--update', '--update-to'}
+
+
+def _ytdlp_ok(args):
+    """Download into the write areas. The options in _YTDLP_REFUSE prompt."""
+    opts, _ = _options(args, _YTDLP_VALUED)
+    for name, value in opts:
+        if name in _YTDLP_REFUSE:
+            return False
+        if name in ('-o', '--output', '-P', '--paths', '--cookies'):
+            path = value.split(':', 1)[1] if re.match(r'^[a-z+]+:', value) else value
+            if path != '-' and not _writable(path):
+                return False
+    return True
+
+
+# --------------------------------------------------------------- awk ----------
+_AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
+_REGEX_OPENERS = set('(,~!{};&|\n')
+
+
+def _blank_awk_literals(program):
+    """Return the awk program with string and regex literal contents removed,
+    so a `|` or `>` inside "..." or /.../ isn't read as code."""
+    out = []
+    prev = ''
+    i = 0
+    while i < len(program):
+        char = program[i]
+        if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
+            stops = '"' if char == '"' else '/\n'
+            j = i + 1
+            while j < len(program) and program[j] not in stops:
+                j += 2 if program[j] == '\\' else 1
+            out.append(char * 2)
+            prev = char
+            i = j + 1
+            continue
+        out.append(char)
+        if char == '\n' or not char.isspace():
+            prev = char
+        i += 1
+    return ''.join(out)
+
+
+def _awk_ok(args):
+    """Approve an awk program given on the command line that only reads input
+    and prints to stdout. `system()`, a pipe to or from a command, `print >`
+    to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
+    does every option besides -F and -v (-f program files, -i inplace)."""
+    opts, positionals = _options(args, _AWK_OPTIONS)
+    if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
+        return False
+    code = _blank_awk_literals(positionals[0])
+    return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
+                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or '@' in code)
+
+
+# --------------------------------------------------------------- find ---------
+_FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
+
+
+def _find_ok(args):
+    """Search freely; `-delete` and the actions that write a file prompt."""
+    return not any(a in _FIND_WRITES for a in args)
+
+
+# --------------------------------------------------------------- kill ---------
+_JOB_SPEC = re.compile(r'^%(\d+|%|\+|-|\??\w+)$')
+
+
+def _kill_ok(args):
+    """Signal only this shell's own background jobs (`kill %1`), or list signal
+    names. A numeric PID prompts: Git Bash's PIDs aren't Windows PIDs, so the
+    hook can't tell whether the process is one this session started."""
+    opts, targets = _options(args, {'-s', '-n'})
+    if any(name in ('-l', '-L', '--list') for name, _ in opts):
+        return True
+    return bool(targets) and all(_JOB_SPEC.match(t) for t in targets)
+
+
+# ------------------------------------------------------------ explorer --------
+def _explorer_ok(args):
+    """Open a folder, a URL, or a viewable file, the same set `start` opens.
+    A program or installer prompts."""
+    if not args:
+        return True
+    if len(args) != 1:
+        return False
+    target = re.sub(r'^/(select|e|root),', '', args[0], flags=re.IGNORECASE)
+    if re.match(r'https?://', target):
+        return True
+    if os.path.isdir(convert_msys_path_to_windows(target)):
+        return True
+    return os.path.splitext(target)[1].lower() in START_SAFE_EXTENSIONS
+
+
+# -------------------------------------------------------------- fsutil --------
+_FSUTIL_READ_VERBS = {'diskfree', 'list', 'layout'}
+
+
+def _fsutil_ok(args):
+    """Approve fsutil's queries: `fsinfo`, any `query...` verb, and a few
+    read-only verbs. Every other verb zeroes, resizes, or reconfigures
+    something."""
+    words = [a.lower() for a in args]
+    if len(words) < 2 or words[0] == 'fsinfo':
+        return True
+    return words[1].startswith('query') or words[1] in _FSUTIL_READ_VERBS
+
+
+# --------------------------------------------------------------- snyk ---------
+_SNYK_COMMANDS = {('test',), ('sbom',), ('version',), ('help',), ('code', 'test'),
+                  ('container', 'test'), ('iac', 'test')}
+_SNYK_OUTPUTS = {'--json-file-output', '--sarif-file-output'}
+
+
+def _snyk_ok(args):
+    """Approve the scans. `auth` and `config` change the account setup and
+    `monitor` uploads a project snapshot, so they prompt."""
+    opts, positionals = _options(args, set())
+    if not all(_writable(value) for name, value in opts if name in _SNYK_OUTPUTS):
+        return False
+    if not positionals:
+        return True
+    return tuple(positionals[:1]) in _SNYK_COMMANDS or tuple(positionals[:2]) in _SNYK_COMMANDS
+
+
+# ------------------------------------------------------- trivy, grype ---------
+_TRIVY_COMMANDS = {'image', 'i', 'filesystem', 'fs', 'rootfs', 'repository', 'repo', 'config',
+                   'conf', 'sbom', 'vm', 'kubernetes', 'k8s', 'convert', 'version', 'help'}
+_TRIVY_VALUED = {'-o', '-f', '-t', '-s', '-c', '--output', '--format', '--template', '--severity',
+                 '--cache-dir', '--scanners', '--timeout', '--config'}
+
+
+def _trivy_ok(args):
+    """Approve the scans, with any output file in the write areas. `plugin`,
+    `module`, `server`, `registry`, and `clean` prompt, as does an output
+    handed to a plugin (`-o plugin=...`)."""
+    opts, positionals = _options(args, _TRIVY_VALUED)
+    for name, value in opts:
+        if name in ('-o', '--output') and ('=' in value or not _writable(value)):
+            return False
+    return not positionals or positionals[0] in _TRIVY_COMMANDS
+
+
+def _grype_ok(args):
+    """Approve the scans, with any output file in the write areas."""
+    opts, _ = _options(args, {'-o', '--output', '--file', '-c', '--config', '--scope', '-s'})
+    for name, value in opts:
+        if name == '--file' and not _writable(value):
+            return False
+        if name in ('-o', '--output') and '=' in value and not _writable(value.split('=', 1)[1]):
+            return False
+    return True
+
+
+# --------------------------------------------------------------- claude -------
+_CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
+                  '--allowedTools', '--allowed-tools', '--settings'}
+
+
+def _claude_ok(args):
+    """Approve a Claude Code call that keeps its permission checks. The skip
+    flags, a granted tool list, a settings file, and any permission mode but
+    `default` or `plan` prompt."""
+    opts, _ = _options(args, {'--permission-mode', '--allowedTools', '--allowed-tools', '--settings'})
+    for name, value in opts:
+        if name in _CLAUDE_REFUSE:
+            return False
+        if name == '--permission-mode' and value not in ('default', 'plan'):
+            return False
+    return True
+
+
+# --------------------------------------------------------- date, hostname -----
+def _date_ok(args):
+    """Show the date. `-s`/`--set` and a bare MMDDhhmm argument set the clock,
+    so they prompt; a `+FORMAT` argument is fine."""
+    args = [a for a in args if not a.startswith('-I')]
+    opts, positionals = _options(args, {'-d', '-f', '-r', '-s', '--date', '--file', '--reference', '--set'})
+    if any(name in ('-s', '--set') for name, _ in opts):
+        return False
+    return all(p.startswith('+') for p in positionals)
+
+
+def _hostname_ok(args):
+    """Show the host name. A new name or a name file sets it, so it prompts."""
+    opts, positionals = _options(args, {'-F', '--file'})
+    return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
+
+
+CHECKERS = {
+    'rm': _rm_ok,
+    'pandoc': _pandoc_ok,
+    'decktape': _decktape_ok,
+    'yt-dlp': _ytdlp_ok,
+    'awk': _awk_ok,
+    'find': _find_ok,
+    'kill': _kill_ok,
+    'explorer': _explorer_ok,
+    'fsutil': _fsutil_ok,
+    'snyk': _snyk_ok,
+    'trivy': _trivy_ok,
+    'grype': _grype_ok,
+    'claude': _claude_ok,
+    'date': _date_ok,
+    'hostname': _hostname_ok,
+    **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
+}
+
+
+def checked_program(word):
+    """The CHECKERS key for a command word (`fsutil.exe` -> `fsutil`), or None."""
+    name = word[:-4] if word.lower().endswith('.exe') else word
+    return name if name in CHECKERS else None
+
+
+def is_program_form_safe(name, seg):
+    _, rest = split_leading_assignments(seg)
+    return CHECKERS[name](shell_tokenize(rest)[1:])

@@ -175,7 +175,7 @@ def detect_powershell_cmdlet(command):
 def detect_inline_script(command):
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word in ('python', 'python3'):
+        if word in ('python', 'python3', 'py'):
             if '-c' in seg.strip().split():
                 return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
         elif word == 'node':
