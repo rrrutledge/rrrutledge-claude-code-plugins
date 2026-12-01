@@ -1234,7 +1234,7 @@ def test_spawn_detached_outlives_its_parent(tmp_path):
     assert r.returncode == 0
     assert not marker.exists()
     deadline = time.time() + 15
-    while not marker.exists() and time.time() < deadline:
+    while not (marker.exists() and marker.read_text()) and time.time() < deadline:
         time.sleep(0.2)
     assert marker.read_text() == "done"
 
