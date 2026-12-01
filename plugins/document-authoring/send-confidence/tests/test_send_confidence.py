@@ -1234,7 +1234,7 @@ def test_spawn_detached_outlives_its_parent(tmp_path):
     assert r.returncode == 0
     assert not marker.exists()
     deadline = time.time() + 15
-    while not marker.exists() and time.time() < deadline:
+    while not (marker.exists() and marker.read_text()) and time.time() < deadline:
         time.sleep(0.2)
     assert marker.read_text() == "done"
 
@@ -1352,6 +1352,20 @@ def test_rendered_text_reads_markdown_html_and_plain_alternative_the_same():
     assert sc.rendered_text(MD_DRAFT) == expected
     assert sc.rendered_text(PLAIN_ALTERNATIVE) == expected
     assert sc.rendered_text(SENT_HTML) == expected
+
+
+@pytest.mark.parametrize("staged", [
+    "![The lake at dawn](lake.jpg)", "![](<my lake.jpg>)", '<img src="lake.jpg" alt="The lake at dawn">',
+])
+@pytest.mark.parametrize("sent", [
+    "Here's the view.\n\n[image: The lake at dawn]\n\nSam",
+    '<p>Here\'s the view.</p><p><img src="cid:abc" alt="The lake at dawn"></p><p>Sam</p>',
+])
+def test_email_inline_image_records_sent_as_is(monkeypatch, staged, sent):
+    monkeypatch.setattr(sc, "label_edits", lambda *a: pytest.fail("a round trip has no edits to label"))
+    draft_id = _seed_scored("d-image", f"Here's the view.\n\n{staged}\n\nSam", NEUTRAL, score=50)
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert (result["disposition"], result["edit_distance"]) == ("sent-as-is", 0.0)
 
 
 def test_email_formatting_round_trip_records_sent_as_is(monkeypatch):

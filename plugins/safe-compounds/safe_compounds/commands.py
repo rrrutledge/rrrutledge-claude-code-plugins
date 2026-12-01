@@ -15,9 +15,9 @@ from .paths import (
     is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
-    overlaps_sensitive_read_path,
+    overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import find_redirections, get_subcommands, shell_tokenize
+from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -384,7 +384,7 @@ GIT_SPEC = {
 # Flags npm reads before the subcommand that take the next word as their value,
 # so `npm --prefix <dir> install` judges `install`.
 NPM_GLOBAL_OPTS_WITH_ARG = {'--prefix', '-C', '--workspace', '-w', '--userconfig', '--cache', '--registry'}
-NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update'}
+NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update', 'view'}
 YARN_TRUSTED_SUBCOMMANDS = {
     'add', 'audit', 'backstage-cli', 'bin', 'build:all', 'build:backend',
     'build:frontend', 'check', 'dedupe', 'dev', 'dlx', 'exec', 'explain',
@@ -393,7 +393,7 @@ YARN_TRUSTED_SUBCOMMANDS = {
     'remove', 'run', 'start', 'start-backend', 'test', 'test:all', 'tsc',
     'unlink', 'upgrade', 'why', 'workspace', 'workspaces',
 }
-PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall'}
+PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall', 'download', 'index'}
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
 SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
@@ -434,28 +434,78 @@ GH_REVERSIBLE_API_PATTERNS = [
 ]
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
-    'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'pr:checkout', 'pr:update-branch', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'release:download', 'repo:set-default', 'run:watch',
 }
 
 
-def _gh_api_safe(tokens):
-    """gh api: read methods are fine; write methods only to reversible endpoints."""
-    api_url = ''
-    method = 'GET'
-    i = 2
-    while i < len(tokens):
-        if tokens[i] in ('--method', '-X') and i + 1 < len(tokens):
-            method = tokens[i + 1].upper()
-            i += 2
-            continue
-        if not tokens[i].startswith('-') and not api_url:
-            api_url = tokens[i]
-        i += 1
-    if method in GH_WRITE_METHODS:
-        if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.search(api_url):
-            return True
-        return any(p.search(api_url) for p in GH_REVERSIBLE_API_PATTERNS)
-    return True
+# Every `gh api` flag: the ones that take a value, by short and long name, then
+# the switches.
+_GH_API_SHORT_VALUE_FLAGS = {
+    '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header',
+    '-q': '--jq', '-t': '--template', '-p': '--preview',
+}
+_GH_API_VALUE_FLAGS = (set(_GH_API_SHORT_VALUE_FLAGS) | set(_GH_API_SHORT_VALUE_FLAGS.values())
+                       | {'--input', '--hostname', '--cache'})
+_GH_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
+_API_FIELD_FLAGS = {'--raw-field', '--field'}
+_GRAPHQL_READ_START = re.compile(r'\s*(query\b|\{)')
+# A write operation, or shell syntax that could stand for text the command
+# doesn't show.
+_GRAPHQL_UNSAFE = re.compile(r'\b(mutation|subscription)\b|\\|`|\$[({\'"]')
+
+
+def _parse_api_call(args, short_names, valued, switches):
+    """Read the words after `gh api` or `glab api` the way the CLI does, so
+    `-XDELETE`, `--method=DELETE` and `-iXDELETE` all name the method, and a
+    request with a field or --input and no method is a POST. Returns (method,
+    endpoint, flags), where `flags` lists (long name, value) pairs, or None for
+    a flag outside `valued` and `switches`."""
+    options, positionals = split_options(args, valued)
+    if any(name not in valued | switches for name, _ in options):
+        return None
+    flags = [(short_names.get(name, name), value) for name, value in options]
+    given = dict(flags)
+    default = 'POST' if given.keys() & (_API_FIELD_FLAGS | {'--input'}) else 'GET'
+    return given.get('--method', default).upper(), positionals[0] if positionals else '', flags
+
+
+def parse_gh_api(args):
+    """_parse_api_call with gh's flags."""
+    return _parse_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS, _GH_API_SWITCHES)
+
+
+def _graphql_reads_only(flags):
+    """True when every query document is written out in the command as a read. A
+    document from a file, a variable, or --input is unseen here, so it prompts."""
+    queries = [value.partition('=')[2] for name, value in flags
+               if name in _API_FIELD_FLAGS and value.startswith('query=')]
+    if not queries or any(name == '--input' for name, _ in flags):
+        return False
+    return all(_GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query) for query in queries)
+
+
+def _gh_api_safe(args):
+    """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
+    reads and writes alike as a POST, so its query document decides. A word that
+    starts with `$` stands for text bash fills in, possibly a flag, so it
+    prompts."""
+    parsed = parse_gh_api(args)
+    if parsed is None or any(arg.startswith('$') for arg in args):
+        return False
+    method, endpoint, flags = parsed
+    # The path alone, so a query string can't pose as part of it and a full
+    # github.com URL reads like the short form.
+    path = endpoint.split('?')[0].split('#')[0].removeprefix('https://api.github.com').strip('/')
+    if path == 'graphql':
+        return _graphql_reads_only(flags)
+    if method in ('GET', 'HEAD'):
+        return True
+    if method not in GH_WRITE_METHODS:
+        return False
+    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
+        return True
+    return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -499,7 +549,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens)
+        return _gh_api_safe(tokens[group_idx + 1:])
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
@@ -518,6 +568,68 @@ def is_gh_command_safe(seg):
         # nothing here locates the group behind it, so it prompts.
         return False
     return judge_command('gh', seg)
+
+
+# ---------------------------------------------------------------- glab --------
+# The `glab api` flags read here. The rest stay unlisted, so they prompt:
+# --input, --form, --placeholder and --header can put text in a request, or
+# change how it is read, in a way the checks below don't see, and --hostname
+# sends it to another server.
+_GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
+_GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
+                         | {'--output'})
+_GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
+# The merge request collection, with no query string to carry more parameters.
+_GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
+_GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
+
+
+def _glab_field_ok(flag, field):
+    """True for a field whose text can be checked. A description passes only from
+    a file, where it can be read for a quick action, which GitLab runs from a
+    line starting `/`. A `--field` value `@file` sends that file's content, so
+    only a `.tmp` file passes."""
+    name, _, value = field.partition('=')
+    if not _GLAB_FIELD_NAME.fullmatch(name):
+        return False
+    if flag != '--field' or not value.startswith('@'):
+        return name != 'description'
+    path = value[1:]
+    # `.tmp` has to be written in the path: a working directory under a `.tmp`
+    # folder would otherwise pass every file in it.
+    scratch = '.tmp' in os.path.normpath(path).split(os.sep)
+    text = read_script_file(path) if scratch else None
+    if text is None:
+        return False
+    return name != 'description' or not any(line.lstrip().startswith('/') for line in text.splitlines())
+
+
+def is_glab_command_safe(seg):
+    """`glab api` reads are fine, and so is opening a merge request, which can be
+    closed. Its other writes prompt, and the AI judges every other glab command.
+
+    The `api` words are read as bash would pass them, so text bash fills in (a
+    variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
+    with such a word quoted, so a `$` outside a GraphQL query prompts too. So
+    does `api` behind a leading flag, which nothing here reads."""
+    tokens = shell_tokenize(seg)
+    if tokens[1:2] != ['api']:
+        if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
+            return False
+        return judge_command('glab', seg)
+    words = bash_words(seg)
+    if not words or any('$' in word and not (word.startswith('query=') and _GRAPHQL_READ_START.match(word[6:]))
+                        for word in words):
+        return False
+    parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
+    if parsed is None or '://' in parsed[1]:
+        return False
+    method, endpoint, flags = parsed
+    if endpoint.strip('/') == 'graphql':
+        allowed = _graphql_reads_only(flags)
+    else:
+        allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+    return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 
 # Read-only WMI verbs; everything else (call/delete/set/create/assoc) mutates.
@@ -549,6 +661,7 @@ SUBCOMMAND_SPECS = {
     'reg':      {'command': 'reg',      'trusted': {'query'},                     'category': None, 'case_insensitive': True},
     'wevtutil': {'command': 'wevtutil', 'trusted': WEVTUTIL_TRUSTED_SUBCOMMANDS,   'category': None, 'case_insensitive': True},
     'gh':   is_gh_command_safe,
+    'glab': is_glab_command_safe,
     'wmic': is_wmic_safe,
     **CLOUD_SPECS,
 }

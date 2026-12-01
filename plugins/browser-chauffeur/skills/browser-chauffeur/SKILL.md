@@ -243,7 +243,7 @@ Two layers keep this reliable:
 
 2. **Backstop - fail fast and name the hung tab.**
    Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a wedged tab produces a `connectOverCDP did not complete within ...ms` error instead of a hang.
-   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes each one a Claude session owns.
+   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
@@ -252,7 +252,6 @@ It gives each tab one verdict:
   A printed message goes to the named session through `SendMessage`.
   When `ListAgents` lists more than one session under that name, address the one whose start time matches the printed one by its `[ref]`.
   It goes to a Claude session, so send it without asking the user.
-- **`NO OWNER`** - no running Claude session opened the tab (the user opened it, or a script opened it outside the helpers); escalate per **User Intervention**, naming the tab's title, URL, and target id so the user decides whether to close it.
 - **`NOT CLOSED`** - escalate per **User Intervention**, passing on the printed line.
 
 Escalate per **User Intervention** too when the retry still times out.
@@ -408,6 +407,17 @@ For each step in the desired flow:
 
 Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as the user scrolls. A "Continue" button may be absent or disabled until the full lesson content has rendered. Call the `scrollAndStabilize(frame)` helper from `templates/scroll-stabilize.js` before looking for the advance button.
 
+### Sites that answer bursts with a human check
+
+Some sites put up a human check (see **User Intervention**) after a run of back-to-back page loads.
+Keep the page count on those sites low:
+
+- **Get data from outside the browser first.**
+  Read what an email, an export, or an API already holds, and load the site only for the steps that need it.
+- **Pace a click that loads a page.**
+  Call `waitForSiteSlot(url)` per `HELPERS.md`.
+- **Budget the wait in the run's timeout.**
+  A load on a paced site waits its turn behind every session's loads (`templates/site-pacing.js` holds each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
 ---
 
 ## Phase 3: Wrap Up
@@ -428,7 +438,7 @@ Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as
    **Why:** Other Claude sessions may be using other tabs. The user may need to review the results. Only close tabs you explicitly created for this specific task. `openTab`/`closeTab` bundle registration so it can't be forgotten: if this script crashes before `finally`, the Phase 0 **Automatic tab sweep** reclaims the orphaned tab once its session ends. `closeTab` also parks on `about:blank` instead of closing when it's the last tab, so it never exits the persistent browser. The `script-template.js` reference already wires this in.
    
    **When to leave tabs open:**
-   - User needs to log in (can't automate)
+   - User needs to log in or clear a human check (can't automate) - once they have, the tab closes when its work is done
    - User needs to review/approve something
    - User asked you to "open" something for them
    - Tab was already open when you started (you found it, didn't create it)

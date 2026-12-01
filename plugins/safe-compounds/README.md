@@ -88,6 +88,7 @@ For each tool call the hook produces one of:
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
@@ -201,6 +202,11 @@ One that passes goes where its form belongs:
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
 
+Judge the whole program in the same change.
+List every subcommand and flag from its `--help` pages and its documentation, nested subcommands included, and judge each against [Philosophy](#philosophy).
+Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
+A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
+
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ### Rule or code
@@ -289,3 +295,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
+- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py`.

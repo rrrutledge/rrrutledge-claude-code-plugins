@@ -19,7 +19,7 @@ import os
 import re
 
 from .commands import (
-    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag,
+    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
 )
 from .log import log_debug
 from .paths import (
@@ -621,18 +621,8 @@ def detect_gh_api_contents_write(command):
         tokens = shell_tokenize(seg.strip())
         if len(tokens) < 3 or tokens[0] != 'gh' or tokens[1] != 'api':
             continue
-        method = 'GET'
-        api_url = ''
-        i = 2
-        while i < len(tokens):
-            if tokens[i] in ('--method', '-X') and i + 1 < len(tokens):
-                method = tokens[i + 1].upper()
-                i += 2
-                continue
-            if not tokens[i].startswith('-') and not api_url:
-                api_url = tokens[i]
-            i += 1
-        if method in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(api_url):
+        parsed = parse_gh_api(tokens[2:])
+        if parsed and parsed[0] in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(parsed[1]):
             return True
     return False
 

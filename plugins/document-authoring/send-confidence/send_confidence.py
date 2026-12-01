@@ -63,6 +63,7 @@ import difflib
 import functools
 import hashlib
 import datetime
+import importlib.util
 import subprocess
 import time
 import statistics
@@ -733,18 +734,15 @@ def scoring_body(text, body_format):
 
 
 def _spawn_detached(args):
-    """Start `args` so it outlives the hook that launched it, with no console and no handle
-    on the hook's pipes. On Windows it leaves the hook's job object when the job permits
-    breakaway, so the harness closing that job can't take the scorer with it."""
-    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-              "stderr": subprocess.DEVNULL, "close_fds": True}
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        try:
-            return subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-        except OSError:
-            return subprocess.Popen(args, creationflags=flags, **kwargs)
-    return subprocess.Popen(args, start_new_session=True, **kwargs)
+    """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
+    launched it and opens no window."""
+    path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
+    if not path:
+        raise RuntimeError("session-mgr's background_process.py not found")
+    spec = importlib.util.spec_from_file_location("background_process", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.spawn_background(args)
 
 
 def _claim_job(path, job):
@@ -1223,12 +1221,14 @@ _SLACK_CHANNEL = re.compile(r"^[CDG][A-Z0-9]{6,}$")
 _SLACK_ITEM_REF = re.compile(r"^slack-([CDG][A-Z0-9]{6,})-")
 
 
-def _client_script(plugin, script):
+def _client_script(plugin, script, skill=None):
     """The newest copy of a sibling plugin's script: the repo layout (plugins/<plugin>/skills/...)
-    or the installed cache layout (<marketplace>/<plugin>/<version>/skills/...)."""
+    or the installed cache layout (<marketplace>/<plugin>/<version>/skills/...). `skill`
+    defaults to `plugin`."""
+    skill = skill or plugin
     patterns = [
-        os.path.join(SCRIPT_DIR, "..", "..", plugin, "skills", plugin, "scripts", script),
-        os.path.join(SCRIPT_DIR, "..", "..", "..", plugin, "*", "skills", plugin, "scripts", script),
+        os.path.join(SCRIPT_DIR, "..", "..", plugin, "skills", skill, "scripts", script),
+        os.path.join(SCRIPT_DIR, "..", "..", "..", plugin, "*", "skills", skill, "scripts", script),
     ]
     found = [p for pat in patterns for p in glob.glob(pat)]
     return max(found, key=os.path.getmtime) if found else None
@@ -1360,10 +1360,11 @@ def rendered_text(text):
     reached us: the Markdown a draft is staged in, the HTML a sent item holds, the plain-text
     alternative a mail client derives from that HTML, or Slack mrkdwn. A link reads as its
     anchor text (`[anchor](url)`, `anchor <url>`, `anchor (url)`, and `<a href>` all read
-    `anchor`), code, emphasis, heading, and blockquote markers drop away, every list item is one
-    `- ` line, and a paragraph's source line breaks join into spaces, since rendering reflows
-    them. The quoted original is cut off. A formatting round trip therefore reads the same on
-    both sides, and only a change to the words shows."""
+    `anchor`), an image (`![alt](src)`, `[image: alt]`, or `<img>`), code, emphasis, heading,
+    and blockquote markers drop away, every list item is one `- ` line, and a paragraph's source
+    line breaks join into spaces, since rendering reflows them. The quoted original is cut off. A
+    formatting round trip therefore reads the same on both sides, and only a change to the words
+    shows."""
     # Slack's `<url|label>` and a mail client's `<url>` go before the markup strip, which would
     # read them as tags and drop the label with them.
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
@@ -1374,7 +1375,7 @@ def rendered_text(text):
     text = _plain_text(text).replace("\r\n", "\n")
     cut = min((m.start() for m in (p.search(text) for p in _QUOTE_MARKERS) if m), default=len(text))
     text = text[:cut]
-    text = re.sub(r"\[image:[^\]]*\]", " ", text)
+    text = re.sub(r"\[image:[^\]]*\]|!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\((?:[^)]+)\)", r"\1", text)
     text = re.sub(r"\((?:https?|mailto):[^)]*\)|(?:https?|mailto):\S+", " ", text)
     text = re.sub(r"(?m)^[ \t]*(?:>[ \t]?)+", "", text)
