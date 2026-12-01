@@ -733,13 +733,15 @@ def scoring_body(text, body_format):
 
 
 def _spawn_detached(args):
-    """Start `args` so it outlives the hook that launched it, with no console and no handle
-    on the hook's pipes. On Windows it leaves the hook's job object when the job permits
-    breakaway, so the harness closing that job can't take the scorer with it."""
+    """Start `args` so it outlives the hook that launched it, with no window and no handle
+    on the hook's pipes. On Windows it gets a hidden console, which the console programs it
+    starts share (a process with no console has each of them open a visible window), and it
+    leaves the hook's job object when the job permits breakaway, so the harness closing that
+    job can't take the scorer with it."""
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
               "stderr": subprocess.DEVNULL, "close_fds": True}
     if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         try:
             return subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
         except OSError:
