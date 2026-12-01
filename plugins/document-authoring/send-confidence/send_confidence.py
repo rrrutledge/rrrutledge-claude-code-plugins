@@ -1360,10 +1360,11 @@ def rendered_text(text):
     reached us: the Markdown a draft is staged in, the HTML a sent item holds, the plain-text
     alternative a mail client derives from that HTML, or Slack mrkdwn. A link reads as its
     anchor text (`[anchor](url)`, `anchor <url>`, `anchor (url)`, and `<a href>` all read
-    `anchor`), code, emphasis, heading, and blockquote markers drop away, every list item is one
-    `- ` line, and a paragraph's source line breaks join into spaces, since rendering reflows
-    them. The quoted original is cut off. A formatting round trip therefore reads the same on
-    both sides, and only a change to the words shows."""
+    `anchor`), an image (`![alt](src)`, `[image: alt]`, or `<img>`), code, emphasis, heading,
+    and blockquote markers drop away, every list item is one `- ` line, and a paragraph's source
+    line breaks join into spaces, since rendering reflows them. The quoted original is cut off. A
+    formatting round trip therefore reads the same on both sides, and only a change to the words
+    shows."""
     # Slack's `<url|label>` and a mail client's `<url>` go before the markup strip, which would
     # read them as tags and drop the label with them.
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
@@ -1374,7 +1375,7 @@ def rendered_text(text):
     text = _plain_text(text).replace("\r\n", "\n")
     cut = min((m.start() for m in (p.search(text) for p in _QUOTE_MARKERS) if m), default=len(text))
     text = text[:cut]
-    text = re.sub(r"\[image:[^\]]*\]", " ", text)
+    text = re.sub(r"\[image:[^\]]*\]|!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\((?:[^)]+)\)", r"\1", text)
     text = re.sub(r"\((?:https?|mailto):[^)]*\)|(?:https?|mailto):\S+", " ", text)
     text = re.sub(r"(?m)^[ \t]*(?:>[ \t]?)+", "", text)
