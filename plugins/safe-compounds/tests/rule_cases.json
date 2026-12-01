@@ -1,1 +1,19 @@
-[]
+[
+ {"id": "rule_tee_allow_1", "tool": "Bash", "command": "echo hi | tee .tmp/log.txt", "expect": "ALLOW"},
+ {"id": "rule_tee_allow_2", "tool": "Bash", "command": "tee", "expect": "ALLOW"},
+ {"id": "rule_tee_allow_3", "tool": "Bash", "command": "tee -a out.txt", "expect": "ALLOW"},
+ {"id": "rule_tee_prompt_1", "tool": "Bash", "command": "tee ~/.bashrc", "expect": "PROMPT"},
+ {"id": "rule_tee_prompt_2", "tool": "Bash", "command": "tee *.txt", "expect": "PROMPT"},
+ {"id": "rule_uniq_allow_1", "tool": "Bash", "command": "uniq in.txt .tmp/out.txt", "expect": "ALLOW"},
+ {"id": "rule_uniq_prompt_1", "tool": "Bash", "command": "uniq in.txt ../x", "expect": "PROMPT"},
+ {"id": "rule_iconv_allow_1", "tool": "Bash", "command": "iconv -f utf8 -t ascii x", "expect": "ALLOW"},
+ {"id": "rule_iconv_allow_2", "tool": "Bash", "command": "iconv -f utf8 -t ascii -o .tmp/out.txt x", "expect": "ALLOW"},
+ {"id": "rule_iconv_prompt_1", "tool": "Bash", "command": "iconv -o ../x x", "expect": "PROMPT"},
+ {"id": "rule_iconv_prompt_2", "tool": "Bash", "command": "iconv -co../x x", "expect": "PROMPT"},
+ {"id": "rule_iconv_prompt_3", "tool": "Bash", "command": "iconv --o=../x x", "expect": "PROMPT"},
+ {"id": "rule_xxd_allow_1", "tool": "Bash", "command": "xxd x", "expect": "ALLOW"},
+ {"id": "rule_xxd_allow_2", "tool": "Bash", "command": "xxd -r hex .tmp/bin", "expect": "ALLOW"},
+ {"id": "rule_xxd_prompt_1", "tool": "Bash", "command": "xxd -r hex ../x", "expect": "PROMPT"},
+ {"id": "rule_xxd_prompt_2", "tool": "Bash", "command": "xxd -ps in ../evil", "expect": "PROMPT"},
+ {"id": "rule_xxd_prompt_3", "tool": "Bash", "command": "xxd -bits in ../evil", "expect": "PROMPT"}
+]

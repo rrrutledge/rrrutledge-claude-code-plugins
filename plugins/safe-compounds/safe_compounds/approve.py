@@ -212,10 +212,14 @@ def is_segment_trusted(seg, trusted):
     # A reserved word trusted by name would approve whatever follows it.
     if word in SHELL_RESERVED_WORDS:
         return False
+    own_checker = has_own_checker(word)
+    # Ahead of the trusted names, so a name trusted in config or settings.json
+    # is still judged by its rule.
+    if not own_checker and rules.has_rule(word):
+        return rules.rule_allows(word, seg) or commands.is_unknown_command_safe(word, seg)
     if word in trusted:
         return True
-    if not has_own_checker(word):
-        # Windows runs `Magick.exe` as `magick`, and rules are keyed by that spelling.
-        if rules.rule_key(word) in trusted or rules.rule_allows(word, seg):
-            return True
+    # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
+    if not own_checker and rules.rule_key(word) in trusted:
+        return True
     return commands.is_unknown_command_safe(word, seg)

@@ -55,6 +55,9 @@ def env(tmp_path, monkeypatch):
     ({"paths_inside_repo": True}, ["-i", "in.mp4", "../out.mp3"], False),
     ({"paths_inside_repo": True}, ["-i", "in.mp4", "rtmp://host/live"], False),
     ({"paths_inside_repo": True}, ["--output=../x"], False),
+    ({"paths_inside_repo": True}, ["-co../x", "in"], False),
+    ({"paths_inside_repo": True}, ["-co.tmp/x", "in"], True),
+    ({"unless_flags": ["--output"]}, ["--o=x", "in"], False),
     ({}, ["x"], False),
 ])
 def test_rule_passes(env, rule, args, ok):

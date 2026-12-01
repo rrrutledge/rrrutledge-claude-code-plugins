@@ -1,11 +1,12 @@
-"""Rules for programs that are safe in only some of their forms.
+"""Rules in code for programs that are safe in only some of their forms.
 
-A name in trust.TRUSTED_COMMANDS is approved whatever its arguments, so a
-program that can also delete, overwrite files outside the project, run another
-program, or change system settings gets a rule here instead. Each rule approves
-only the forms it reads as read-only or surely reversible; every other form
-prompts. approve.py runs these rules before the trusted-name check, so a name
-added back through config or settings.json is still judged here.
+A program safe in only some forms gets a rule in tool_rules.json (rules.py)
+when the data keys can express it, and one here only when they can't, by the
+line the README's "Rule or code" section draws.
+Each rule approves only the forms it reads as read-only or surely reversible;
+every other form prompts, never reaching the AI. approve.py runs these rules
+before the trusted-name check, so a name added back through config or
+settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
@@ -114,41 +115,18 @@ def _rm_ok(args):
     return True
 
 
-# ------------------------------------------------- programs that write files --
-# Each spec names the options whose value is a file the program writes
-# ('outputs'), the options that run another program or load code ('refuse'),
-# the options that take a value ('valued'), and whether positionals after the
-# first are output files ('positional_outputs').
-WRITER_SPECS = {
-    'tee': {'positional_outputs': 0},
-    'sort': {
-        'valued': {'-o', '-T', '-S', '-k', '-t', '--output', '--temporary-directory', '--buffer-size',
-                   '--key', '--field-separator', '--compress-program', '--files0-from',
-                   '--random-source', '--parallel', '--batch-size', '--sort'},
-        'outputs': {'-o', '--output'},
-        'refuse': {'--compress-program'},
-    },
-    'uniq': {'valued': {'-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'},
-             'positional_outputs': 1},
-    'iconv': {'valued': {'-f', '-t', '-o', '--from-code', '--to-code', '--output'},
-              'outputs': {'-o', '--output'}},
-    # xxd spells long options with one dash (-ps, -bits), which a getopt read
-    # would take for -p plus a valued -s, so no option is read as taking a
-    # value: an option's value then counts as a possible output, which only
-    # adds checks.
-    'xxd': {'positional_outputs': 1},
-}
+# --------------------------------------------------------------- sort ---------
+_SORT_VALUED = {'-o', '-T', '-S', '-k', '-t', '--output', '--temporary-directory', '--buffer-size',
+                '--key', '--field-separator', '--compress-program', '--files0-from',
+                '--random-source', '--parallel', '--batch-size', '--sort'}
 
 
-def _writer_ok(command, args):
-    spec = WRITER_SPECS[command]
-    opts, positionals = _options(args, spec.get('valued', set()))
-    if any(name in spec.get('refuse', ()) for name, _ in opts):
-        return False
-    if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
-        return False
-    first = spec.get('positional_outputs')
-    return first is None or all(_writable(p) for p in positionals[first:])
+def _sort_ok(args):
+    """Sort any input, writing an output file only into the write areas.
+    `--compress-program` runs another program, so it prompts."""
+    opts, _ = _options(args, _SORT_VALUED)
+    return all(name != '--compress-program' and (name not in ('-o', '--output') or _writable(value))
+               for name, value in opts)
 
 
 # --------------------------------------------------------------- pandoc -------
@@ -453,7 +431,7 @@ CHECKERS = {
     'claude': _claude_ok,
     'date': _date_ok,
     'hostname': _hostname_ok,
-    **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
+    'sort': _sort_ok,
 }
 
 
