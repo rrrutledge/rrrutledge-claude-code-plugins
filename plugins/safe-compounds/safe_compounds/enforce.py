@@ -224,9 +224,8 @@ def detect_own_batch_file(command):
 
 
 def detect_output_redirection(command):
-    """True if a redirection writes a file other than /dev/null: `>`, `>>`,
-    `>|`, `&>`, `<>`, or `>&name` (find_redirections in shell.py reads them).
-    A redirection with no target leaves its segment to the trust check, which
+    """True if a redirection writes a file other than /dev/null
+    (`Redirection.writes_file` in shell.py says which do). A redirection with no target leaves its segment to the trust check, which
     prompts on it."""
     for seg in split_segments(command):
         for redirection in find_redirections(seg) or []:

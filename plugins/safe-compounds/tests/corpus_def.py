@@ -83,7 +83,7 @@ CASES = [
     {"id": "git_apply_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2--check", "expect": "BLOCK"},
     {"id": "git_apply_quoted_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2\"--check\"", "expect": "BLOCK"},
     {"id": "git_clean_flag_in_redirect_target", "tool": "Bash", "command": "git clean -fd >&2-n", "expect": "BLOCK"},
-    # A redirection is no part of the command, wherever it stands: bash reads
+    # Bash takes a redirection out of the command wherever it stands: it reads
     # the file `ls` and runs `rm`.
     {"id": "redirect_before_command_hides_rm", "tool": "Bash", "command": "0< ls rm -rf ~/Documents", "expect": "PROMPT"},
     {"id": "redirect_before_command_judges_rm_by_its_rule", "tool": "Bash", "command": "0< ls rm -rf .tmp/x", "expect": "ALLOW"},
