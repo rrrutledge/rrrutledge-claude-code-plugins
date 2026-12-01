@@ -551,13 +551,27 @@ def open_pr():
     return prs[0]["number"] if prs else None
 
 
+def keep_aside(tip):
+    """Give the branch's commits a branch name of their own, so BRANCH can start
+    again from main with nothing lost."""
+    name = f"{BRANCH}-conflicted-{tip[:12]}"
+    try:
+        gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{name}", "sha": tip})
+    except RuntimeError as e:
+        # A run that stopped after this step left the name behind.
+        if "already exists" not in str(e):
+            raise
+    log_debug(f"sync_learned: {BRANCH} conflicts with main and has no open PR; its commits are kept on {name}")
+
+
 def prepare_branch():
     """Return (tip sha, open PR number or None).
 
-    The branch starts again from main only when it is missing, or when its tip
-    is the head of a PR already merged or closed. Otherwise it is reused, main
-    merged in, so a batch another machine committed before opening its PR
-    stays on it."""
+    The branch starts again from main when it is missing, when its tip is the
+    head of a PR already merged or closed, or when it has no open PR and main
+    conflicts with it, in which case `keep_aside` keeps its commits. Otherwise
+    it is reused, main merged in, so a batch another machine committed before
+    opening its PR stays on it."""
     owner = REPO.split("/")[0]
     try:
         tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
@@ -567,13 +581,18 @@ def prepare_branch():
         prs = gh_api(f"repos/{REPO}/pulls?head={owner}:{BRANCH}&state=all")
         finished = any(p["state"] != "open" and p["head"]["sha"] == tip for p in prs)
         if not finished:
+            pr = next((p["number"] for p in prs if p["state"] == "open"), None)
+            conflicted = False
             try:
                 gh_api("-X", "POST", f"repos/{REPO}/merges",
                        payload={"base": BRANCH, "head": "main", "commit_message": "Merge main"})
             except RuntimeError as e:
                 log_debug(f"sync_learned: main not merged into {BRANCH}: {e}")
-            tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
-            return tip, next((p["number"] for p in prs if p["state"] == "open"), None)
+                conflicted = "HTTP 409" in str(e)
+            if pr is not None or not conflicted:
+                tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
+                return tip, pr
+            keep_aside(tip)
         gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
     main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
@@ -682,12 +701,16 @@ def run():
 
 
 def detach():
-    """Start this script again as a process that outlives the session, and return."""
+    """Start this script again as a process that outlives the session, and return.
+
+    On Windows it gets a hidden console, which its `gh` calls share. A process
+    with no console (DETACHED_PROCESS) has each console program it starts open
+    a visible window."""
     kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
               "stderr": subprocess.DEVNULL, "close_fds": True}
     args = [sys.executable, os.path.abspath(__file__)]
     if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
         try:
             subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
         except OSError:

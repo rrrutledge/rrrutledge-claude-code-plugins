@@ -56,6 +56,10 @@ def spawn_silent(prompt_file, model, cwd):
 
     `--print` is single-turn non-interactive mode: Claude runs tools, completes the task, and exits.
     For background maintenance tasks (e.g. Teams mark-read) that need no human review.
+
+    NO_WINDOW alone gives the worker a hidden console that the console programs it runs share.
+    Windows ignores it when DETACHED_PROCESS is also set, and each of those programs then opens
+    a visible window.
     """
     args = ["claude", "--print"]
     if model:
@@ -67,7 +71,7 @@ def spawn_silent(prompt_file, model, cwd):
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        creationflags=NO_WINDOW | subprocess.DETACHED_PROCESS,
+        creationflags=NO_WINDOW,
     )
 
 

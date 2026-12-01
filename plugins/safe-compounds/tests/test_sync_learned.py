@@ -1,7 +1,9 @@
 """Unit tests for the session-end rule proposer and the per-program rules (no gh/network)."""
 import json
 import os
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -28,6 +30,110 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_CONFIG_JSON", str(tmp_path / "config.json"))
     monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
     return tmp_path
+
+
+# ----------------------------------------------------------------- detach ---
+# Waits, starts a console program of its own as the real run starts `gh`, and
+# writes whether that program joined this process's console and whether that
+# console has a visible window.
+DETACHED_CHILD = """
+import ctypes, os, subprocess, sys, time
+time.sleep(1)
+minimized = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
+pids = "import ctypes; b = (ctypes.c_ulong * 64)(); n = ctypes.windll.kernel32.GetConsoleProcessList(b, 64); print(*b[:n])"
+out = subprocess.run([sys.executable, "-c", pids], capture_output=True, text=True, startupinfo=minimized).stdout
+window = ctypes.windll.kernel32.GetConsoleWindow()
+with open(sys.argv[0] + ".out", "w") as f:
+    f.write(f"{str(os.getpid()) in out.split()} {bool(ctypes.windll.user32.IsWindowVisible(window))}")
+"""
+
+
+@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows behavior")
+def test_detached_run_outlives_its_parent_with_one_hidden_console(tmp_path):
+    child = tmp_path / "child.py"
+    child.write_text(DETACHED_CHILD, encoding="utf-8")
+    parent = ("import sys; sys.path.insert(0, sys.argv[1]); import sync_learned as sl; "
+              "sl.__file__ = sys.argv[2]; sl.detach()")
+    subprocess.run([sys.executable, "-c", parent, os.path.join(PLUGIN_DIR, "tools"), str(child)],
+                   check=True, timeout=10)
+    result = tmp_path / "child.py.out"
+    assert not result.exists()
+    deadline = time.time() + 15
+    while not (result.exists() and result.read_text()) and time.time() < deadline:
+        time.sleep(0.2)
+    assert result.read_text() == "True False"
+
+
+# ----------------------------------------------------------------- branch ---
+class FakeRepo:
+    """The git refs and PRs `prepare_branch` reads and writes through `gh api`."""
+
+    def __init__(self, branch_sha=None, prs=(), merge_error=None):
+        self.refs = {"main": "main-sha"}
+        if branch_sha:
+            self.refs[sl.BRANCH] = branch_sha
+        self.prs, self.merge_error = list(prs), merge_error
+
+    def gh_api(self, *args, payload=None):
+        path, method = args[-1], args[1] if args[0] == "-X" else "GET"
+        if "/pulls?" in path:
+            return self.prs
+        if path.endswith("/merges"):
+            if self.merge_error:
+                raise RuntimeError(self.merge_error)
+            self.refs[payload["base"]] = "merged-sha"
+            return {}
+        if method == "POST":
+            name = payload["ref"].removeprefix("refs/heads/")
+            if name in self.refs:
+                raise RuntimeError("gh: Reference already exists (HTTP 422)")
+            self.refs[name] = payload["sha"]
+            return {}
+        name = path.split("heads/", 1)[1]
+        if name not in self.refs:
+            raise RuntimeError("gh: Not Found (HTTP 404)")
+        if method == "DELETE":
+            del self.refs[name]
+            return {}
+        return {"object": {"sha": self.refs[name]}}
+
+
+CONFLICT = "gh: Merge conflict (HTTP 409)"
+OLD = "931f6381a12fa05f53275017e3a26101c89d79a0"
+ASIDE = f"{sl.BRANCH}-conflicted-931f6381a12f"
+
+
+@pytest.mark.parametrize("already_aside", [False, True])
+def test_conflicted_branch_without_a_pr_is_set_aside_and_restarted(env, monkeypatch, already_aside):
+    repo = FakeRepo(OLD, merge_error=CONFLICT)
+    if already_aside:
+        repo.refs[ASIDE] = OLD
+    monkeypatch.setattr(sl, "gh_api", repo.gh_api)
+    assert sl.prepare_branch() == ("main-sha", None)
+    assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha", ASIDE: OLD}
+
+
+@pytest.mark.parametrize("prs,merge_error,tip,pr", [
+    ([{"state": "open", "number": 7, "head": {"sha": OLD}}], CONFLICT, OLD, 7),
+    ([], "gh: Server Error (HTTP 500)", OLD, None),
+    ([], None, "merged-sha", None),
+])
+def test_branch_is_reused(env, monkeypatch, prs, merge_error, tip, pr):
+    repo = FakeRepo(OLD, prs, merge_error)
+    monkeypatch.setattr(sl, "gh_api", repo.gh_api)
+    assert sl.prepare_branch() == (tip, pr)
+    assert set(repo.refs) == {"main", sl.BRANCH}
+
+
+@pytest.mark.parametrize("branch_sha,prs", [
+    (None, []),
+    (OLD, [{"state": "closed", "number": 7, "head": {"sha": OLD}}]),
+])
+def test_branch_starts_from_main(env, monkeypatch, branch_sha, prs):
+    repo = FakeRepo(branch_sha, prs)
+    monkeypatch.setattr(sl, "gh_api", repo.gh_api)
+    assert sl.prepare_branch() == ("main-sha", None)
+    assert repo.refs == {"main": "main-sha", sl.BRANCH: "main-sha"}
 
 
 # ------------------------------------------------------------------ rules ---
