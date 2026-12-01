@@ -199,16 +199,23 @@ check("the entry stays", ids(pending.load_all(rt)), ["z"])
 
 print("\ndispatch_pass: an orphan whose session is running again leaves the list without a resume")
 resumed = []
+real_spawn_resume, real_wake_baseline = poller.spawn_resume, poller.wake_baseline
 poller.spawn_resume = lambda sid, cwd, repo: resumed.append(sid) or None
+successors = {"guid-old": "guid-successor"}
+poller.wake_baseline = lambda sid: (successors.get(sid, sid), 0, 0)
 prov["orphan-sessions"] = Provider("orphan-sessions")
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"},
-               {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"}]
+               {"pid": 2, "status": "busy", "kind": "interactive", "sessionId": "guid-live"},
+               {"pid": 3, "status": "busy", "kind": "interactive", "sessionId": "guid-successor"}]
 rt, cfg = setup([item("o-live", source="orphan-sessions", session_id="guid-live", cwd="."),
+                 item("o-old", source="orphan-sessions", session_id="guid-old", cwd="."),
                  item("o-dead", source="orphan-sessions", session_id="guid-dead", cwd=".")])
-cfg["target_reviewable"] = 4
+cfg["target_reviewable"] = 5
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("only the session with no process is resumed", resumed, ["guid-dead"])
-check("the running one's entry is gone; the failed resume stays", ids(pending.load_all(rt)), ["o-dead"])
+check("the running ones' entries are gone, a successor's included; the failed resume stays",
+      ids(pending.load_all(rt)), ["o-dead"])
+poller.spawn_resume, poller.wake_baseline = real_spawn_resume, real_wake_baseline
 agents_scan = [{"pid": 1, "status": "idle", "kind": "interactive"}]
 
 print("\ndispatch_pass: a launch keeps holding its correspondent on later passes for LAUNCH_HOLD")

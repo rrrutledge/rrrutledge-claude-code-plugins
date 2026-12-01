@@ -2879,11 +2879,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     for it in needs:
         provider = prov[it["_source"]]
         iid = it["_id"]
-        if it["_source"] == "orphan-sessions" and it.get("session_id") in running:
-            # Its session is running again (resumed by hand while the orphan listing was down, say), so it
-            # is no longer an orphan: resuming it would open a second process on the same transcript.
-            pending.remove(runtime_dir, it["_source"], iid)
-            continue
         key = provider.conversation_key(it)
         # Ahead of the correspondent hold and the buffer: a worker already open on this conversation takes
         # the item, which costs no new session.
@@ -2930,6 +2925,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             # A failed resume stays unrecorded and pending, so the same orphan, whose id changes only when
             # it ends again, is tried again next pass.
             baseline = wake_baseline(it["session_id"])
+            if {it["session_id"], baseline[0]} & running:
+                # Its session is running again, under its own id or a successor's (resumed by hand while
+                # the orphan listing was down, say), so it is no longer an orphan: resuming it would open a
+                # second process on the same transcript.
+                pending.remove(runtime_dir, it["_source"], iid)
+                print(f"{iid}: its session is running again; dropped from the pending list without a resume.")
+                continue
             short_id = spawn_resume(it["session_id"], it["cwd"], repo)
             if not short_id:
                 slots -= 1
