@@ -191,6 +191,10 @@ def _check_subcommand_tool(seg, spec):
     if sub in specials:
         return specials[sub](args)
 
+    segment_specials = spec.get('segment_specials', {})
+    if sub in segment_specials:
+        return segment_specials[sub](seg)
+
     if spec.get('cache_clean') and sub == 'cache':
         first = next((a for a in args if not a.startswith('-')), None)
         return first == 'clean'
@@ -332,12 +336,33 @@ def _git_read_tree_ok(args):
                    for a in args)
 
 
+_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
+_GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
+_GIT_APPLY_FLAG = '|'.join(sorted(_GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS))
+_PLAIN_PATH = r'[\w./:][\w./:~-]*'
+_GIT_APPLY_COMMAND = re.compile(
+    rf'git(?:[ \t]+-C[ \t]+{_PLAIN_PATH})?[ \t]+apply(?:[ \t]+(?:{_GIT_APPLY_FLAG}|{_PLAIN_PATH}))+')
+
+
+def _git_apply_ok(segment):
+    # A report flag makes git apply describe a patch and leave the files and the
+    # index as they are. The whole command must match, with only listed flags and
+    # plain paths between spaces or tabs: --apply and --no-check turn applying
+    # back on, --build-fake-ancestor writes a file to any path, git accepts
+    # abbreviations of long flags, and quoting, expansions, redirects, and other
+    # whitespace can make bash hand git other words than a tokenizer reads here.
+    command = segment.strip()
+    return bool(_GIT_APPLY_COMMAND.fullmatch(command)
+                and _GIT_APPLY_REPORT_FLAGS.intersection(command.split()))
+
+
 GIT_SPEC = {
     'command': 'git',
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
                  'push': _git_push_ok, 'read-tree': _git_read_tree_ok},
+    'segment_specials': {'apply': _git_apply_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
     'category': None,  # no AI fallback: unknown git subcommands prompt
@@ -838,12 +863,11 @@ def is_output_redirection_safe(segment):
     return False
 
 
-# enforce_bash's own redirect detector (enforce.py: detect_output_redirection)
-# runs before any segment reaches this module, and blocks every '>' / '>>'
-# redirect except stream merges/discards (2>&1, >&2, 2>/dev/null, >/dev/null,
-# ...). So a stream-merge/discard clause is the only kind of redirect that can
-# still be present on a segment by the time per-command checkers run.
-_SAFE_REDIRECT_CLAUSE = re.compile(r'(?:^|\s)\d*>>?\s*(?:/dev/null|&\d+)')
+# Stream merges and discards (2>&1, >&2, 2>/dev/null, >/dev/null, ...) write to
+# no new location. The target must end the word, at an operator, a blank, or a
+# line ending: bash reads `>&2name` as one redirect to a file, so `name` is no
+# argument of the command.
+_SAFE_REDIRECT_CLAUSE = re.compile(r'(?:^|\s)\d*>>?\s*(?:/dev/null|&\d+)(?=[ \t\n;|&<>()]|\r\n|\r?$)')
 
 
 def strip_safe_redirections(segment):
