@@ -123,7 +123,7 @@ def is_segment_trusted(seg, trusted):
 
     if not commands.is_output_redirection_safe(seg):
         return False
-    # Input fed on stdin, as the README's Bash section says.
+    # Input fed on stdin, as the README's "What it does" Bash bullet says.
     if any(r.feeds_input() for r in find_redirections(seg)) and first_word(seg) not in READ_ONLY_FOR_UNSEEN_ARGS:
         return False
 
