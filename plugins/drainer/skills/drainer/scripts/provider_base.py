@@ -56,23 +56,12 @@ def spawn_silent(prompt_file, model, cwd):
 
     `--print` is single-turn non-interactive mode: Claude runs tools, completes the task, and exits.
     For background maintenance tasks (e.g. Teams mark-read) that need no human review.
-
-    NO_WINDOW alone gives the worker a hidden console that the console programs it runs share.
-    Windows ignores it when DETACHED_PROCESS is also set, and each of those programs then opens
-    a visible window.
     """
     args = ["claude", "--print"]
     if model:
         args += ["--model", model]
     args.append(prompt_seed(prompt_file))
-    subprocess.Popen(
-        args,
-        cwd=cwd,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        creationflags=NO_WINDOW,
-    )
+    _load_session_mgr("background_process").spawn_background(args, cwd=cwd)
 
 
 class ProviderError(Exception):
@@ -349,25 +338,26 @@ def session_mgr_script(name):
     return find_skill_script(__file__, "session-mgr", os.path.join("scripts", name), skill="resume-sessions")
 
 
-def _load_bg_session():
-    if "bg_session" in sys.modules:
-        return sys.modules["bg_session"]
-    path = session_mgr_script("bg_session.py")
+def _load_session_mgr(name):
+    """session-mgr's `<name>` module, loaded once under that name."""
+    if name in sys.modules:
+        return sys.modules[name]
+    path = session_mgr_script(f"{name}.py")
     if not path:
-        raise ImportError("drainer: session-mgr's bg_session.py was not found - install the session-mgr "
-                          "plugin, which launches every drainer session.")
-    spec = importlib.util.spec_from_file_location("bg_session", path)
+        raise ImportError(f"drainer: session-mgr's {name}.py was not found - install or update the "
+                          "session-mgr plugin, which launches everything the drainer starts.")
+    spec = importlib.util.spec_from_file_location(name, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules["bg_session"] = module
+    sys.modules[name] = module
     try:
         spec.loader.exec_module(module)
     except BaseException:
-        sys.modules.pop("bg_session", None)
+        sys.modules.pop(name, None)
         raise
     return module
 
 
-bg_session = _load_bg_session()
+bg_session = _load_session_mgr("bg_session")
 spawn_bg = bg_session.spawn_bg
 launch = bg_session.launch
 write_receipt = bg_session.write_receipt

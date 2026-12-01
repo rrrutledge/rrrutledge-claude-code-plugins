@@ -27,21 +27,7 @@ if ($Remove) {
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-# Install the version-independent launcher to a STABLE path outside the versioned
-# plugin cache, then point the task at it. The launcher resolves whichever drainer
-# version is installed at run time, so routine plugin updates need no re-registration.
-$stableDir = Join-Path $env:USERPROFILE '.claude\drainer'
-if (-not (Test-Path $stableDir)) { New-Item -ItemType Directory -Path $stableDir -Force | Out-Null }
-$launcher = Join-Path $stableDir 'launch-drainer.py'
-Copy-Item -Path (Join-Path $scriptDir 'launch-drainer.py') -Destination $launcher -Force
-
-# Find pythonw.exe with full path (Task Scheduler doesn't inherit user PATH)
-$pythonw = & (Join-Path $scriptDir 'Find-Python.ps1') -Executable 'pythonw'
-
-# pythonw (no console) so the recurring cycle runs silently in the background -- no black window flash
-# every interval. Workers launch as headless background sessions, so nothing needs a console.
-$action = New-ScheduledTaskAction -Execute $pythonw `
-    -Argument ('"' + $launcher + '" --mode poller --repo "' + $RepoDir + '"')
+$action = & (Join-Path $scriptDir 'New-DrainerTaskAction.ps1') -Mode poller -RepoDir $RepoDir
 
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
     -RepetitionInterval (New-TimeSpan -Minutes $IntervalMinutes)

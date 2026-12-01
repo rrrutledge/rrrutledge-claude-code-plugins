@@ -1225,34 +1225,6 @@ def test_spawn_detached_outlives_its_parent(tmp_path):
     child = tmp_path / "child.py"
     child.write_text(
         "import sys, time\ntime.sleep(1)\nopen(sys.argv[1], 'w').write('done')\n", encoding="utf-8")
-    _run_detaching_parent(tmp_path, child, marker)
-    assert not marker.exists()
-    assert _wait_for(marker) == "done"
-
-
-# Starts a console program of its own as the scorer starts `node`, and writes whether
-# that program joined this process's console and whether that console has a visible window.
-_CONSOLE_CHILD = """
-import ctypes, os, subprocess, sys
-minimized = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=7)
-pids = "import ctypes; b = (ctypes.c_ulong * 64)(); n = ctypes.windll.kernel32.GetConsoleProcessList(b, 64); print(*b[:n])"
-out = subprocess.run([sys.executable, "-c", pids], capture_output=True, text=True, startupinfo=minimized).stdout
-window = ctypes.windll.kernel32.GetConsoleWindow()
-with open(sys.argv[1], "w") as f:
-    f.write(f"{str(os.getpid()) in out.split()} {bool(ctypes.windll.user32.IsWindowVisible(window))}")
-"""
-
-
-@pytest.mark.skipif(os.name != "nt", reason="console windows are a Windows behavior")
-def test_spawn_detached_shares_one_hidden_console_with_its_children(tmp_path):
-    marker = tmp_path / "marker.txt"
-    child = tmp_path / "child.py"
-    child.write_text(_CONSOLE_CHILD, encoding="utf-8")
-    _run_detaching_parent(tmp_path, child, marker)
-    assert _wait_for(marker) == "True False"
-
-
-def _run_detaching_parent(tmp_path, child, marker):
     parent = tmp_path / "parent.py"
     parent.write_text(
         "import sys\nsys.path.insert(0, sys.argv[1])\nimport send_confidence as sc\n"
@@ -1260,13 +1232,11 @@ def _run_detaching_parent(tmp_path, child, marker):
     r = subprocess.run([sys.executable, str(parent), PACKAGE_DIR, str(child), str(marker)],
                        capture_output=True, text=True, timeout=10)
     assert r.returncode == 0
-
-
-def _wait_for(marker):
+    assert not marker.exists()
     deadline = time.time() + 15
     while not (marker.exists() and marker.read_text()) and time.time() < deadline:
         time.sleep(0.2)
-    return marker.read_text()
+    assert marker.read_text() == "done"
 
 
 # --- the outcome sweep ---

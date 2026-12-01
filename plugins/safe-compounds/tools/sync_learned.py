@@ -44,6 +44,7 @@ Each run prints its outcome: the rules it proposed and the PR link, or why it
 proposed none.
 """
 import glob
+import importlib.util
 import json
 import os
 import re
@@ -708,23 +709,32 @@ def run():
             clear_old_store()
 
 
+def background_process():
+    """session-mgr's `background_process` module, which starts every plugin's
+    background processes: the repo sibling, else the highest installed version.
+    None when session-mgr isn't installed."""
+    tail = os.path.join("skills", "resume-sessions", "scripts", "background_process.py")
+    root = glob.escape(PLUGIN_DIR)
+    found = (glob.glob(os.path.join(root, "..", "session-mgr", tail))
+             or glob.glob(os.path.join(root, "..", "..", "session-mgr", "*", tail)))
+    if not found:
+        return None
+    newest = max(found, key=lambda p: [int(n) for n in re.findall(r"\d+", p[:-len(tail)])])
+    spec = importlib.util.spec_from_file_location("background_process", newest)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def detach():
     """Start this script again as a process that outlives the session, and return.
-
-    On Windows it gets a hidden console, which its `gh` calls share. A process
-    with no console (DETACHED_PROCESS) has each console program it starts open
-    a visible window."""
-    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-              "stderr": subprocess.DEVNULL, "close_fds": True}
-    args = [sys.executable, os.path.abspath(__file__)]
-    if os.name == "nt":
-        flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-        try:
-            subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-        except OSError:
-            subprocess.Popen(args, creationflags=flags, **kwargs)
-    else:
-        subprocess.Popen(args, start_new_session=True, **kwargs)
+    It needs the session-mgr plugin; without it the journal waits for a run of
+    `/safe-compounds:sync-learned`."""
+    launcher = background_process()
+    if launcher is None:
+        log_debug("sync_learned: session-mgr isn't installed, so no background run started")
+        return
+    launcher.spawn_background([sys.executable, os.path.abspath(__file__)])
 
 
 if __name__ == "__main__":
