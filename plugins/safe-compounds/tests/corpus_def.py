@@ -229,6 +229,13 @@ CASES = [
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint docs/*.md",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n"},
      "expect": "PROMPT"},
+    # A program in .tmp/ runs as a script there does, while a name with its own
+    # rules stays under them.
+    {"id": "program_in_tmp", "tool": "Bash",
+     "command": ".tmp/go-dl/go/bin/go -C providers/x test ./... 2>&1 | tail -30",
+     "expect": "ALLOW"},
+    {"id": "cloud_tool_in_tmp_keeps_its_rules", "tool": "Bash",
+     "command": ".tmp/tofu/tofu apply", "expect": "PROMPT"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",
@@ -456,6 +463,23 @@ CASES = [
     {"id": "py_compile_stdin_prompts", "tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
     {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
+    {"id": "jsfile_url_unquoted_glob", "tool": "Bash",
+     "command": "node .tmp/run.js --url=https://example.com/a?b=1",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "BLOCK"},
+    {"id": "jsfile_url_quoted_glob", "tool": "Bash",
+     "command": 'node .tmp/run.js --url="https://example.com/a?b=1"',
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
+    {"id": "pyfile_url_unquoted_ampersand", "tool": "Bash",
+     "command": "python .tmp/run.py https://example.com/a?b=1&",
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "BLOCK"},
+    {"id": "direct_py_url_unquoted_glob", "tool": "Bash",
+     "command": ".tmp/run.py https://example.com/a?b=1",
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "BLOCK"},
+    {"id": "pyfile_file_glob_prompts", "tool": "Bash", "command": "python .tmp/run.py *.csv",
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "pyfile_wrapper_quoted_url_prompts", "tool": "Bash",
+     "command": 'timeout 60 python .tmp/run.py "https://example.com/a?b=1"',
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
 
     # --- direct script execution (.py/.js as the command) -------------------
     {"id": "direct_py_tmp", "tool": "Bash", "command": ".tmp/run.py",

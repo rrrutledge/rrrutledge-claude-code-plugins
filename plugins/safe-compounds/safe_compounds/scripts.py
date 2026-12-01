@@ -8,7 +8,8 @@ known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read,
-such as code piped in on stdin, prompts.
+such as code piped in on stdin, prompts, except where
+`approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
 
 (Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
 which can be read and checked; other inline forms such as `node -p` are judged.)
@@ -115,8 +116,8 @@ _PYTHON_X_OPTIONS = {
 }
 
 # What each interpreter's options do, so a call is read the way the interpreter
-# reads it. An option missing from these tables makes the call unknown, which
-# prompts: the hook can't tell whether it takes a value or loads code.
+# reads it. An option missing from these tables makes the call unknown: the
+# hook can't tell whether it takes a value or loads code.
 # A 'valued' option maps to a test its value must pass, or None for any value.
 # `python -i` is left out: it reads code from stdin after the script ends.
 _INTERPRETER_OPTIONS = {
@@ -464,7 +465,7 @@ def _check_segment(seg, command, language):
         return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
-    log_debug(f"{language} call runs code the hook can't read, prompting")
+    log_debug(f"{language} call runs code the hook can't read")
     return False
 
 

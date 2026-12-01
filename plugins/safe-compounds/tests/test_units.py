@@ -33,7 +33,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
-from safe_compounds.shell import bash_words  # noqa: E402
+from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -230,8 +230,8 @@ class TestFirstWord:
 
 
 class TestProgramByPath:
-    """A trusted name earns approval only when its spelled-out path sits where
-    only an administrator can place a program."""
+    """A program spelled out by path is approved from an admin-only folder or
+    .tmp/ (runs_unvetted_copy)."""
 
     @pytest.mark.parametrize('seg', [
         'ls -la',
@@ -282,6 +282,51 @@ class TestProgramByPath:
         '! /c/Users/someone/Downloads/evil',
     ])
     def test_user_writable_path_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', [
+        '.tmp/go-dl/go/bin/go -C providers/x test ./... 2>&1',
+        './.tmp/mytool.exe --flag',
+        'timeout 600 .tmp/go-dl/go/bin/go vet ./...',
+        'then .tmp/mytool',
+        '.tmp/tofu/tofu version',
+    ])
+    def test_program_in_tmp_approved(self, seg):
+        assert is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', [
+        '.tmp/../mytool',
+        '.tmp/*/mytool',
+        '.tmp/{a,b}/mytool',
+        '$HOME/.tmp/mytool',
+        'sub/.tmp/mytool',
+        '.tmp/tofu/tofu apply',
+        '.tmp/bin/bash -c ls',
+        '.tmp/x/run.bat',
+        'PATH=.tmp .tmp/mytool',
+        '.tmp/x/Git reset --hard',
+        '.tmp/x/curl.EXE -X DELETE https://example.com',
+        '.tmp/x/PY.EXE -c 1',
+        '.tmp/tofu/tofu>/dev/null apply',
+        '! .tmp/x.sh',
+        '.tmp/x/run.bat)',
+        '.tmp/.\\\n./mytool',
+        '.tmp\\mytool',
+        "'(.tmp/mytool' --flag",
+        '0< .tmp/mytool rm -rf x',
+        '<<< .tmp/mytool git push --force',
+        '>& .tmp/mytool rm -rf x',
+        'find sub -execdir .tmp/cat {} \\;',
+        'xargs .tmp/cat',
+    ])
+    def test_program_in_tmp_prompts(self, seg):
+        assert not is_segment_trusted(seg, get_trusted())
+
+    @pytest.mark.parametrize('seg', ['zz-unknown --destroy', '~/Downloads/zz-unknown'])
+    def test_cwd_inside_tmp_lends_no_trust_to_other_programs(self, seg, tmp_path, monkeypatch):
+        (tmp_path / '.git').mkdir()
+        (tmp_path / '.tmp').mkdir()
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path / '.tmp'))
         assert not is_segment_trusted(seg, get_trusted())
 
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
@@ -1184,6 +1229,26 @@ class TestPositionalExpansion:
     ])
     def test_left_alone(self, command):
         assert detect_positional_expansion(command) is None
+
+
+class TestFindUrlWithUnquotedGlob:
+    @pytest.mark.parametrize("segment, word", [
+        ("node s.js --url=https://a.test/x?y=1 --n=2", "--url=https://a.test/x?y=1"),
+        ("node s.js http://[::1]:3000/", "http://[::1]:3000/"),
+        ('node s.js "https://a.test/"x?y', '"https://a.test/"x?y'),
+    ])
+    def test_found(self, segment, word):
+        assert find_url_with_unquoted_glob(segment) == word
+
+    @pytest.mark.parametrize("segment", [
+        'node s.js --url="https://a.test/x?y=1"',
+        "node s.js 'https://a.test/x?y=1'",
+        r"node s.js https://a.test/x\?y=1",
+        "node s.js https://a.test/x *.csv",
+        'node s.js "see https://a.test/x?y=1"',
+    ])
+    def test_not_found(self, segment):
+        assert find_url_with_unquoted_glob(segment) is None
 
 
 class TestCheckNodeSegment:

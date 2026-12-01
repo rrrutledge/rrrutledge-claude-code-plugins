@@ -24,6 +24,9 @@ What is *not* safe - irreversible or unknowable - is never auto-approved. It
 isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
+Scripts in a trusted folder ([Configuration](#configuration)) and programs in
+`.tmp/` ([What it does](#what-it-does)) are the exceptions, approved by where
+they sit.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
@@ -68,7 +71,7 @@ For each tool call the hook produces one of:
   A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
-  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`) is approved.
+  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run from outside `.tmp/`, is approved.
   A command given a variable through `env` prompts, under any wrapper.
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
@@ -77,10 +80,13 @@ For each tool call the hook produces one of:
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
-  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
+  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
+  A program in `.tmp/` with no extension, or `.exe`, is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_tmp_program` docstring in `paths.py` says which paths count).
+  Any other program path prompts, because a file there could be named anything.
+  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
@@ -161,7 +167,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Proposed rules
 
-When no rule covers a command - a program the hook doesn't recognize, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
+When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
@@ -205,7 +211,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  For a program no rule covers yet, the AI already judges every form, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the session-end proposals land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
