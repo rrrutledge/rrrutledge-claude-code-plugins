@@ -100,6 +100,19 @@ def test_resume_me_tail_stays_last():
         check("kind shown", "- Mine (interactive, idle)" in text, text)
 
 
+def test_orphan_wake_note_carries_the_launch_check():
+    print("test: the orphan wake note is the launch prompt's before-you-start section between a wake opening "
+          "and the wake choices, and keeps the status check with nothing to list")
+    note = bg_session.orphan_wake_note(AGENTS)
+    shared = bg_session.duplicate_check_section(AGENTS)
+    check("shared section carried whole", bg_session.ORPHAN_WAKE_INTRO + shared + bg_session.ORPHAN_WAKE_OUTCOMES == note)
+    check("shared section has the status check and the peers",
+          bg_session.STATUS_CHECK in shared and "- Send the newsletter (working)" in shared, shared)
+    check("a launch with nothing to list gets nothing", bg_session.duplicate_check_section(None) == "")
+    check("a wake with nothing to list still gets the status check",
+          bg_session.STATUS_CHECK in bg_session.orphan_wake_note(None))
+
+
 def test_cap():
     print("test: the list is capped at 40")
     many = [{"sessionId": str(i), "name": f"s{i}", "pid": i + 10, "state": "working"} for i in range(60)]
@@ -145,6 +158,7 @@ def test_skipped_launches():
 if __name__ == "__main__":
     test_fresh_launch_lists_peers()
     test_resume_me_tail_stays_last()
+    test_orphan_wake_note_carries_the_launch_check()
     test_cap()
     test_skipped_launches()
     print(f"\n{'ALL PASS' if not failures else f'{len(failures)} FAILED: {failures}'}")
