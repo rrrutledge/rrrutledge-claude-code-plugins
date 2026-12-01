@@ -577,6 +577,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **A reply that gives an answer or status where the relationship earns warmth (see Register) also praises any good result someone's action produced, right after the answer; a bare or routine acknowledgement stays as those rules set it.**
 - **Short acknowledgements stand alone** — "correct", "Sounds good!", "Great work", "Me too", "Will reschedule ✅", "Great news!".
   **A reply to an update that announces a plan, confirms something will happen, or asks for a change you'll make, where nothing was done for you yet, opens by agreeing to it ("Sounds good", "Sounds perfect!"), then states your own part in the same sentence - a thanks for effort the update never showed has no place in it.**
+  **When the reply answers a collaborator's open question or concern by stating what you are doing, end on one line saying your action covers their point, with the palette's ✅ - it settles their point and asks nothing further of them.**
   **When someone directly answers a question you asked — confirming a temporary or interim fix, handing back the specific information or multi-part answer you requested, or delivering on the favor you asked for — or when they resolve an open item on their own initiative and it lands favorably (they checked something on their own, unprompted, and it came back good) — the bare acknowledgment is the whole reply.**
   A delivered favor that puts their name behind Russell takes the naming thanks in **Brevity** as that acknowledgment.
   Don't tack on a follow-on concern or a forward-looking line that hands them new work, even when accurate. The test is whether it asks something further of them, not whether it looks forward; a line that only names your own next step, or plain warmth expecting nothing back, is fine to add. Raise a new point later as its own message if it still matters once the interim state has had time to bite. Don't comment on or walk back through their individual points either, even to react positively — that reads as grading the answer rather than accepting it, so a generic "Thank you!" covers a multi-part answer the same way a bare "correct" covers a single one.
@@ -598,7 +599,7 @@ His palette:
 |-------|-------------|
 | 🙁 / ☹️ / 😧 | Empathy or mild disappointment, right after an apology or bad news |
 | 👍 | Light acknowledgement, often after "Thanks" |
-| ✅ | Marking a logistics item handled: "Will reschedule ✅" |
+| ✅ | Marking a logistics item handled: "Will reschedule ✅"; or closing a collaborator's open point as covered by your action |
 | 👇 | Pointing at a link or recording just below; or, on a nudge, at an unanswered message below (e.g. a quoted email original) |
 | 👆 | On a nudge, pointing at an unanswered message above (e.g. earlier in a Slack/Teams or text-message thread) |
 | 🎉 / 👋 / 🔔 | Occasional: celebration, greeting wave, notify nudge |
