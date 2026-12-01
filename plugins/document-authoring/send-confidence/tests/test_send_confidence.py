@@ -1277,6 +1277,17 @@ def test_comparable_text_cuts_the_quote_and_signature_and_reduces_links():
     assert sc.comparable_text(draft, sig) == sc.comparable_text(sent, sig)
 
 
+@pytest.mark.parametrize("account,env", [(None, "GMAIL_SIGNATURE_HTML"), ("work-2", "GMAIL_SIGNATURE_HTML_WORK_2")])
+def test_outcome_counts_no_edit_for_the_signature_appended_at_send(monkeypatch, account, env):
+    monkeypatch.setenv(env, SIG_HTML)
+    draft_id, _, body = _seed_pending("d-signed", "Hi Ana,\n\nThe listing is live.", account=account)
+    sent = body + "\n\nRuss Rutledge\nExecutive Director\nhttps://example.org/\n\nOn Tue, Oct 13, 2026 Ana wrote:\n> hi\n"
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert (result["disposition"], result["edit_distance"]) == ("sent-as-is", 0.0)
+    with open(os.path.join(sc.drafts_dir(), f"{draft_id}.sent.txt"), "r", encoding="utf-8") as fh:
+        assert fh.read() == body
+
+
 def test_comparable_text_reduces_slack_mrkdwn_links_to_their_label():
     assert sc.comparable_text("See <https://x.org/a|the *agenda*> today") == "See the agenda today"
 
