@@ -64,14 +64,21 @@ For each tool call the hook produces one of:
   CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
-  and `start` on viewable file types.
+  and `start`/`explorer` opening a viewable file, a folder, or a web URL.
+  A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
+  A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
+  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`) is approved.
+  A command given a variable through `env` prompts, under any wrapper.
+  `find`'s own file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt.
+  A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
+  A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
+  A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write; any other path prompts, because a file there could be named anything (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips this folder rule and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
-  Known gap: a trusted wrapper (`env`, `exec`, `timeout`, `xargs`, ...) is judged by its own name, so the command it runs skips this folder rule, the per-tool checkers, and the Enforcement BLOCKs below (`env git push --force` is approved), except for cloud and database tools, which `cloud.py` unwraps.
 - **`python`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`) give the full case list.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
@@ -79,7 +86,7 @@ For each tool call the hook produces one of:
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
-  expansion, `VAR=...` assignment, and complex bash (loops, `$()`, conditionals,
+  expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
@@ -89,6 +96,7 @@ For each tool call the hook produces one of:
   and files inside a git repo's working tree; redirects stray temp-named files,
   and new files in system temp that no approval above covers (outside Claude Code's own folder there),
   into `.tmp/`.
+  The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
   A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
@@ -200,9 +208,10 @@ safe_compounds/
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
   commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
-                         spec table) + bespoke checkers (curl/sed/start/file ops/taskkill)
+                         spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
+  wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs,
                          and treats a PID already gone from the process table as safe
@@ -225,7 +234,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
-subcommand-shaped (curl URLs, `sed -i`, `start` extensions,
+subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
 `taskkill` (see `procs.py` above)) stay
 as small purpose-built checkers.
@@ -245,7 +254,8 @@ python -m pytest plugins/safe-compounds
 hook must produce (`expect`). `test_characterization.py` runs the hook as a
 subprocess (exactly how the harness invokes it) over the corpus and asserts each
 decision; `test_units.py` covers the parsing/classification helpers. Everything
-is hermetic - AI disabled, the trusted set pinned (generated from `trust.py` at
+is hermetic - AI disabled and the learned store in a temp file for every test
+(the autouse fixture in `tests/conftest.py`), the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs. There's
 no CI; run these locally when you change the hook.
 

@@ -22,9 +22,9 @@ SHELL_BUILTINS = {
 TRUSTED_COMMANDS = {
     'awk',
     'base32', 'base64', 'basename', 'bc',
-    'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'command', 'credential', 'cut', 'cygpath',
+    'cal', 'cat', 'cd', 'claude', 'clip', 'cmp', 'column', 'comm', 'credential', 'cut', 'cygpath',
     'date', 'decktape', 'df', 'diff', 'dir', 'dirname', 'disown', 'du',
-    'echo', 'env', 'exec', 'exit', 'expand', 'explorer', 'export', 'expr',
+    'echo', 'exit', 'expand', 'explorer', 'export', 'expr',
     'factor', 'fg', 'file', 'find', 'findstr', 'fmt', 'fold', 'free', 'fsutil',
     'getconf', 'gh', 'git', 'grep', 'groups', 'grype',
     'head', 'hexdump', 'hostname',
@@ -37,11 +37,11 @@ TRUSTED_COMMANDS = {
     'od',
     'pandoc', 'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
     'Read', 'readlink', 'realpath', 'rev', 'rm', 'rmdir',
-    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'source', 'stat', 'strings', 'systeminfo',
-    'tac', 'tail', 'tasklist', 'tee', 'test', 'timeout', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
+    'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'snyk', 'sort', 'stat', 'strings', 'systeminfo',
+    'tac', 'tail', 'tasklist', 'tee', 'test', 'touch', 'tr', 'tree', 'trivy', 'tty', 'type',
     'uname', 'unexpand', 'uniq', 'uptime', 'users',
     'w', 'wait', 'wc', 'where', 'which', 'who', 'whoami',
-    'xargs', 'xxd',
+    'xxd',
     'yarn', 'yes', 'yt-dlp',
 }
 

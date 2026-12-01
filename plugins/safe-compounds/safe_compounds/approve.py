@@ -3,14 +3,24 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands, rules
-from .cloud import check_wrapped_cloud_tool, cloud_tool_name
+from . import archives, commands, rules, wrappers
+from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
-from .shell import command_token, first_word, shell_tokenize, split_leading_assignments
+from .shell import (
+    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, first_word,
+    shell_tokenize, split_leading_assignments,
+)
 
-SHELL_BODY_KEYWORDS = {'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'}
-SHELL_STRUCTURE_ONLY = {'for', 'done', 'fi', 'esac', 'case', 'select', 'in'}
+# The commands a wrapper may run when it adds arguments the hook never sees
+# (xargs input, find's file names). Each only reads its file arguments and
+# takes no option that writes, so no unseen argument can make it change a file.
+READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
+    'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
+    'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
+    'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
+    'tail', 'test', 'true', 'wc',
+})
 
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
@@ -70,7 +80,8 @@ def check_shell_keyword(word, seg, trusted):
 
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
-OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'powershell', 'pwsh', 'taskkill', 'wt'}
+OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
+                     'taskkill', 'wt', 'find'}
 
 
 def has_own_checker(word):
@@ -81,8 +92,24 @@ def has_own_checker(word):
     name = word.lower().removesuffix('.exe')
     return bool(
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
+        or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or archives.tool_name(word) or cloud_tool_name(word))
+
+
+def is_run_trusted(run, trusted):
+    """Judge one command a wrapper launches as its own segment, after the
+    whole-command block checks. A command given a variable prompts, as a
+    variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
+    LD_PRELOAD can each run another program), and so does any command outside
+    READ_ONLY_FOR_UNSEEN_ARGS given arguments the hook can't see."""
+    from .enforce import enforce_bash
+    text = wrappers.join(run.tokens)
+    if run.env_set or enforce_bash(text):
+        return False
+    if run.appended and first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS:
+        return False
+    return is_segment_trusted(text, trusted)
 
 
 def is_segment_trusted(seg, trusted):
@@ -114,18 +141,30 @@ def is_segment_trusted(seg, trusted):
         # wrote is blocked earlier with a rewrite-in-Python message.
         return False
 
-    # Ahead of every name-trust path below, so a configured name is
-    # judged by the tool's subcommand rules, behind a shell keyword too.
+    # Ahead of every name-trust path below, so a configured name is judged by
+    # the tool's subcommand rules, and a wrapper by what it runs, behind a
+    # shell keyword too.
     if word in SHELL_BODY_KEYWORDS:
         body = seg[len(word):].strip()
-        if cloud_tool_name(first_word(body)) or check_wrapped_cloud_tool(body) is not None:
+        if cloud_tool_name(first_word(body)) or wrappers.unwrap(shell_tokenize(body)) is not None:
             return is_segment_trusted(body, trusted)
     cloud_tool = cloud_tool_name(word)
     if cloud_tool:
         return commands.check_subcommand_tool(cloud_tool, seg)
-    wrapped = check_wrapped_cloud_tool(seg)
-    if wrapped is not None:
-        return wrapped
+    # Any spelling Windows runs: case, and a .exe/.cmd/.bat suffix.
+    program = _program(word)
+    if program in wrappers.SHELLS:
+        return False
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    if runs is not None:
+        if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
+            return False
+        if program != 'find':
+            return True
+    # find's own output actions write a file anywhere.
+    if program == 'find' and any(
+            t in ('-fprint', '-fprint0', '-fprintf', '-fls') for t in shell_tokenize(seg)):
+        return False
 
     if word == 'curl':
         return commands.is_curl_safe(seg)
@@ -147,8 +186,11 @@ def is_segment_trusted(seg, trusted):
         return archives.is_archive_command_safe(seg)
     if word == 'export' and archives.sets_option_variable(seg):
         return False
-    if word == 'start':
+    # Windows finds a program whatever its case, so these launchers match any case.
+    if word.lower() == 'start':
         return commands.is_start_safe(seg)
+    if word.lower() == 'explorer':
+        return commands.is_explorer_safe(seg)
     if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
         return commands.is_powershell_safe(seg)
     if word.lower() == 'taskkill':
@@ -165,6 +207,9 @@ def is_segment_trusted(seg, trusted):
     keyword_verdict = check_shell_keyword(word, seg, trusted)
     if keyword_verdict is not None:
         return keyword_verdict
+    # A reserved word trusted by name would approve whatever follows it.
+    if word in SHELL_RESERVED_WORDS:
+        return False
     if word in trusted:
         return True
     if not has_own_checker(word):

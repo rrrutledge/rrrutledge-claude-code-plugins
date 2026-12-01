@@ -9,7 +9,7 @@ a tool at another server, writes a file, or logs credentials prompts because it
 is unlisted.
 
 A tool also prompts when run through `xargs` or `find -exec`, with a variable set
-for it, or as a batch file.
+for it, or as a batch file. wrappers.py finds the command a wrapper runs.
 
 These specs decide every call to their tools, with no AI fallback: a
 configured name, an `.exe` spelling, and a wrapper such as `timeout` or `env` all
@@ -339,83 +339,3 @@ def check_nested_segment(seg, spec):
     point the tool at another server or credential file."""
     tokens = shell_tokenize(seg)
     return bool(tokens) and '=' not in tokens[0] and check_nested_tokens(tokens, spec)
-
-
-# ------------------------------------------------------------ wrappers --------
-# Commands that run the command line that follows them, each mapped to its own
-# flags: (those taking a value, those taking none). A flag that changes where the
-# command runs or splits a string into it (`env -C`, `env -S`) is left out.
-WRAPPERS = {
-    'env': (_flags('-u --unset'), _flags('- -- -i --ignore-environment')),
-    'timeout': (_flags('-s --signal -k --kill-after'),
-                _flags('-- --preserve-status --foreground -v --verbose')),
-    'xargs': (_flags('-I -d --delimiter -a --arg-file -E -L -n -P -s --max-args --max-procs --max-chars'),
-              _flags('-- -0 --null -r --no-run-if-empty -t --verbose -o -p')),
-    'command': (frozenset(), _flags('-- -p')),
-    'exec': (_flags('-a'), _flags('-- -c -l')),
-    'nohup': (frozenset(), _flags('--')),
-    'nice': (_flags('-n --adjustment'), _flags('--')),
-    'time': (frozenset(), _flags('-- -p')),
-}
-_FIND_EXEC = ('-exec', '-execdir', '-ok', '-okdir')
-
-
-def check_wrapped_cloud_tool(seg):
-    """Judge a wrapper (`timeout 60 tofu apply`) by the cloud tool it runs.
-    Returns None when the segment runs no tool listed here."""
-    tokens = shell_tokenize(seg)
-    command = list(itertools.dropwhile(lambda t: '=' in t and not t.startswith('-'), tokens))
-    return _check_run(command, unseen=len(command) < len(tokens))
-
-
-def _check_find(tokens):
-    """`find -exec` appends file names, so a cloud tool under it always prompts."""
-    for i, token in enumerate(tokens[:-1]):
-        if token in _FIND_EXEC:
-            run = tokens[i + 1:]
-            if cloud_tool_name(run[0]) or _check_run(run, unseen=True) is not None:
-                return False
-    return None
-
-
-def _check_run(tokens, unseen):
-    """`unseen` marks a command that gets arguments or variables the rules can't
-    judge (from `xargs`, `find`, or an assignment); a cloud tool under it always
-    prompts."""
-    program = _program(tokens[0]) if tokens else ''
-    if program == 'find':
-        return _check_find(tokens)
-    if program not in WRAPPERS:
-        return None
-    # `command -v gcloud` only reports where a program is.
-    if program == 'command' and any(t in ('-v', '-V') for t in tokens[1:2]):
-        return None
-    unseen = unseen or program == 'xargs'
-    value_flags, bare_flags = WRAPPERS[program]
-    awaiting_duration = program == 'timeout'
-    i = 1
-    while i < len(tokens):
-        token = tokens[i]
-        if token.startswith('-'):
-            span = _flag_span(token, ''.join(tokens[i + 1:i + 2]), value_flags, bare_flags)
-            if span is None:
-                # An unlisted flag hides where the command starts.
-                mentioned = any(name in t.lower() for t in tokens[i:] for name in CLOUD_SPECS)
-                return False if mentioned else None
-            i += span
-        elif '=' in token:
-            unseen = True
-            i += 1
-        elif awaiting_duration:
-            awaiting_duration = False
-            i += 1
-        else:
-            break
-    if i >= len(tokens):
-        return None
-    name = cloud_tool_name(tokens[i])
-    if name is None:
-        return _check_run(tokens[i:], unseen)
-    if unseen or tokens[i].lower().endswith(('.cmd', '.bat')):
-        return False
-    return check_nested_tokens(tokens[i:], CLOUD_SPECS[name])

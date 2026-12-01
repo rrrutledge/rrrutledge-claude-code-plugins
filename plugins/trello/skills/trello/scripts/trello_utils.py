@@ -5,7 +5,6 @@ Board-specific settings (board ID, label names, colors, status-to-list mappings)
 live in CLAUDE.local.md. This module provides the generic API operations.
 """
 
-import ctypes
 import json
 import mimetypes
 import os
@@ -83,46 +82,14 @@ def _refuse_unfinished_archive(target, session):
     )
 
 
-def _read_windows_credential(target):
-    """Read a credential from Windows Credential Manager via ctypes."""
-    try:
-        import ctypes.wintypes
-
-        class _CREDENTIAL(ctypes.Structure):
-            _fields_ = [
-                ('Flags', ctypes.wintypes.DWORD),
-                ('Type', ctypes.wintypes.DWORD),
-                ('TargetName', ctypes.c_wchar_p),
-                ('Comment', ctypes.c_wchar_p),
-                ('LastWritten', ctypes.c_ulonglong),
-                ('CredentialBlobSize', ctypes.wintypes.DWORD),
-                ('CredentialBlob', ctypes.c_void_p),
-                ('Persist', ctypes.wintypes.DWORD),
-                ('AttributeCount', ctypes.wintypes.DWORD),
-                ('Attributes', ctypes.c_void_p),
-                ('TargetAlias', ctypes.c_wchar_p),
-                ('UserName', ctypes.c_wchar_p),
-            ]
-
-        advapi32 = ctypes.WinDLL('advapi32')
-        cred_ptr = ctypes.c_void_p()
-        if advapi32.CredReadW(target, 1, 0, ctypes.byref(cred_ptr)):
-            cred = ctypes.cast(cred_ptr, ctypes.POINTER(_CREDENTIAL)).contents
-            blob = ctypes.string_at(cred.CredentialBlob, cred.CredentialBlobSize)
-            advapi32.CredFree(cred_ptr)
-            return blob.decode('utf-16-le')
-    except Exception:
-        pass
-    return None
-
-
 def get_trello_session():
-    api_key = os.environ.get('TRELLO_API_KEY') or _read_windows_credential('TRELLO_API_KEY')
-    token = os.environ.get('TRELLO_TOKEN') or _read_windows_credential('TRELLO_TOKEN')
+    api_key = os.environ.get('TRELLO_API_KEY')
+    token = os.environ.get('TRELLO_TOKEN')
     if not api_key or not token:
         raise RuntimeError(
-            'Trello credentials not found. Set TRELLO_API_KEY and TRELLO_TOKEN env vars, '
-            'or store them in Windows Credential Manager under those names.'
+            'Trello credentials not found. TRELLO_API_KEY and TRELLO_TOKEN live in the User '
+            'environment in the registry (HKCU\\Environment); set each with '
+            '`python "$HOME/Dev/personal-ai-pod/scripts/set-credential.py" <NAME>`.'
         )
     return api_key, token
 

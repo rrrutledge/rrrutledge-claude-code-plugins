@@ -167,23 +167,8 @@ Act on its `on-demand:` line:
 ## Sending
 
 Whether a message or reaction may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
-`--send` posts the body it is handed rather than sending a staged draft by id; the writing-review
-receipt on `--body-file` proves that exact body was reviewed, so the gate blocks a send whose bytes have no
-fresh receipt.
-
-**The terminal preview is the review surface for a direct send, and it shows only a body that has already passed `writing-review`.**
-Print the exact message text in the terminal - that is what Russ reads to decide, usually without opening the staged draft.
-Two outcomes follow from what he reads there:
-
-- **Looks good:** he says to send it, and you run `--send` on that exact body.
-- **Wants changes:** he edits the staged draft in his own Slack and sends it there himself, so the send is his.
-
-When you author the body, before printing it:
-
-1. Author (or reuse) the body as a Slack-mrkdwn file - links as `<url|anchor text>`.
-2. Dispatch `writing-review` on that file and apply its findings until it converges.
-   Mint its receipt (the gate reads it) unless a fresh receipt for those exact bytes already exists from staging.
-3. Print the exact body in the terminal.
+`--send` is a direct send, so it follows that skill's **Direct sends**.
+Its body file is Slack mrkdwn - links as `<url|anchor text>`.
 
 When Russ says to send:
 
