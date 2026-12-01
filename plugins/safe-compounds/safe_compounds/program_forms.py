@@ -20,50 +20,7 @@ from .paths import (
     is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
     resolve_against_cwd,
 )
-from .shell import bash_words, split_leading_assignments
-
-
-def _options(args, valued):
-    """Split args into ([(name, value)], positionals) the way getopt reads them.
-
-    `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
-    `--output FILE` or `--output=FILE`. A long option written as an unambiguous
-    prefix of a long name in `valued` is reported under the full name, since GNU
-    tools accept `--out` for `--output`. Short options may be clustered (`-rf`).
-    Everything after `--` is positional."""
-    long_names = {n for n in valued if n.startswith('--')}
-    opts, positionals = [], []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
-        if arg == '--':
-            positionals += args[i:]
-            break
-        if arg.startswith('--'):
-            name, eq, value = arg.partition('=')
-            matches = [n for n in long_names if n.startswith(name)]
-            if name not in long_names and len(matches) == 1:
-                name = matches[0]
-            if name in valued and not eq:
-                value = args[i] if i < len(args) else ''
-                i += 1
-            opts.append((name, value))
-            continue
-        if arg.startswith('-') and arg != '-':
-            for j, char in enumerate(arg[1:], 1):
-                name = '-' + char
-                if name in valued:
-                    value = arg[j + 1:].removeprefix('=')
-                    if not value:
-                        value = args[i] if i < len(args) else ''
-                        i += 1
-                    opts.append((name, value))
-                    break
-                opts.append((name, ''))
-            continue
-        positionals.append(arg)
-    return opts, positionals
+from .shell import bash_words, split_leading_assignments, split_options
 
 
 def _writable(path):
@@ -93,7 +50,7 @@ def _rm_ok(args):
     folder as a whole always prompt: each removes far more than one task's
     own files. Folder names are matched without case, as Windows matches
     them. A glob or brace never reaches here (is_program_form_safe)."""
-    _, targets = _options(args, set())
+    _, targets = split_options(args, set())
     if not targets:
         return False
     for target in targets:
@@ -141,7 +98,7 @@ WRITER_SPECS = {
 
 def _writer_ok(command, args):
     spec = WRITER_SPECS[command]
-    opts, positionals = _options(args, spec.get('valued', set()))
+    opts, positionals = split_options(args, spec.get('valued', set()))
     if any(name in spec.get('refuse', ()) for name, _ in opts):
         return False
     if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
@@ -168,7 +125,7 @@ def _pandoc_ok(args):
     """Convert documents, writing only into the write areas. A filter, a
     defaults file, an engine option, a Lua reader or writer, and a PDF engine
     named by path prompt."""
-    opts, _ = _options(args, _PANDOC_VALUED)
+    opts, _ = split_options(args, _PANDOC_VALUED)
     for name, value in opts:
         if name in _PANDOC_REFUSE:
             return False
@@ -193,7 +150,7 @@ def _decktape_ok(args):
     """Render a deck to a PDF in the write areas. `--chrome-path` runs any
     program and `--chrome-arg` can open a debugging port, so both prompt. Every
     positional that isn't a URL counts as a possible output file."""
-    opts, positionals = _options(args, _DECKTAPE_VALUED)
+    opts, positionals = split_options(args, _DECKTAPE_VALUED)
     for name, value in opts:
         if name in ('--chrome-path', '--chrome-arg'):
             return False
@@ -214,14 +171,14 @@ _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloade
                  '-U', '--update', '--update-to'}
 _YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
-# refused names sit in the valued set too: _options maps a prefix only onto a
-# valued name.
+# refused names sit in the valued set too: split_options maps a prefix only onto
+# a valued name.
 _YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
 
 
 def _ytdlp_ok(args):
     """Download into the write areas. The options in _YTDLP_REFUSE prompt."""
-    opts, _ = _options(args, _YTDLP_VALUED)
+    opts, _ = split_options(args, _YTDLP_VALUED)
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
@@ -272,7 +229,7 @@ def _awk_ok(args):
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
     does every option besides -F and -v (-f program files, -i inplace)."""
-    opts, positionals = _options(args, _AWK_OPTIONS)
+    opts, positionals = split_options(args, _AWK_OPTIONS)
     if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
         return False
     code = _blank_awk_literals(positionals[0])
@@ -301,7 +258,7 @@ def _kill_ok(args):
     `taskkill` uses (procs.is_own_descendant). Any other PID prompts."""
     if args[:1] in (['-l'], ['-L'], ['--list']):
         return True
-    opts, targets = _options(args, {'-s', '-n'})
+    opts, targets = split_options(args, {'-s', '-n'})
     return bool(targets) and all(_JOB_SPEC.match(t) or _is_own_bash_pid(t) for t in targets)
 
 
@@ -339,7 +296,7 @@ def _snyk_ok(args):
     `monitor` uploads a project snapshot, so they prompt. The command words
     must come first: snyk reads `--org test` as an option with a value, so a
     command after an option can't be told apart from that option's value."""
-    opts, positionals = _options(args, _SNYK_REFUSE)
+    opts, positionals = split_options(args, _SNYK_REFUSE)
     if any(name in _SNYK_REFUSE for name, _ in opts):
         return False
     if not all(_writable(value) for name, value in opts if name in _SNYK_OUTPUTS):
@@ -362,7 +319,7 @@ def _trivy_ok(args):
     handed to a plugin (`-o plugin=...`) and a named config file, which can
     set the output path. A config file trivy loads from the working directory
     on its own (trivy.yaml) is an accepted gap."""
-    opts, positionals = _options(args, _TRIVY_VALUED)
+    opts, positionals = split_options(args, _TRIVY_VALUED)
     for name, value in opts:
         if name in ('-c', '--config'):
             return False
@@ -377,7 +334,7 @@ def _grype_ok(args):
     """Approve the scans, with any output file in the write areas. A named
     config file prompts, since it can set the output path; one grype loads
     from the working directory on its own (.grype.yaml) is an accepted gap."""
-    opts, _ = _options(args, {'-o', '--output', '--file', '-c', '--config'})
+    opts, _ = split_options(args, {'-o', '--output', '--file', '-c', '--config'})
     for name, value in opts:
         if name in ('-c', '--config'):
             return False
@@ -406,7 +363,7 @@ def _claude_ok(args):
     `plan`, and every other subcommand prompt. With `-p`, any positional that
     is a single lowercase word may be a subcommand (`claude -p auth logout`,
     or one behind an unlisted option's value), so it prompts too."""
-    opts, positionals = _options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
+    opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     for name, value in opts:
         if name in _CLAUDE_REFUSE:
             return False
@@ -425,7 +382,7 @@ def _date_ok(args):
     """Show the date. `-s`/`--set` and a bare MMDDhhmm argument set the clock,
     so they prompt; a `+FORMAT` argument is fine."""
     args = [a for a in args if not a.startswith('-I')]
-    opts, positionals = _options(args, {'-d', '-f', '-r', '-s', '--date', '--file', '--reference', '--set'})
+    opts, positionals = split_options(args, {'-d', '-f', '-r', '-s', '--date', '--file', '--reference', '--set'})
     if any(name in ('-s', '--set') for name, _ in opts):
         return False
     return all(p.startswith('+') for p in positionals)
@@ -433,7 +390,7 @@ def _date_ok(args):
 
 def _hostname_ok(args):
     """Show the host name. A new name or a name file sets it, so it prompts."""
-    opts, positionals = _options(args, {'-F', '--file'})
+    opts, positionals = split_options(args, {'-F', '--file'})
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 

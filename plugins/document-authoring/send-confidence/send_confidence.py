@@ -63,6 +63,7 @@ import difflib
 import functools
 import hashlib
 import datetime
+import importlib.util
 import subprocess
 import time
 import statistics
@@ -733,18 +734,15 @@ def scoring_body(text, body_format):
 
 
 def _spawn_detached(args):
-    """Start `args` so it outlives the hook that launched it, with no console and no handle
-    on the hook's pipes. On Windows it leaves the hook's job object when the job permits
-    breakaway, so the harness closing that job can't take the scorer with it."""
-    kwargs = {"stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-              "stderr": subprocess.DEVNULL, "close_fds": True}
-    if os.name == "nt":
-        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
-        try:
-            return subprocess.Popen(args, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-        except OSError:
-            return subprocess.Popen(args, creationflags=flags, **kwargs)
-    return subprocess.Popen(args, start_new_session=True, **kwargs)
+    """Start `args` through session-mgr's `spawn_background`, so it outlives the hook that
+    launched it and opens no window."""
+    path = _client_script("session-mgr", "background_process.py", skill="resume-sessions")
+    if not path:
+        raise RuntimeError("session-mgr's background_process.py not found")
+    spec = importlib.util.spec_from_file_location("background_process", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.spawn_background(args)
 
 
 def _claim_job(path, job):
@@ -1107,6 +1105,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             draft_text = comparable_text(draft_text, _signature_text())
             edit_distance = sweep["edit_distance"]
         else:
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
             edit_distance = _edit_distance(draft_text, sent_text)
         disposition = "sent-as-is" if edit_distance <= sent_as_is_max else "edited"
         os.makedirs(drafts_dir(), exist_ok=True)
@@ -1222,12 +1221,14 @@ _SLACK_CHANNEL = re.compile(r"^[CDG][A-Z0-9]{6,}$")
 _SLACK_ITEM_REF = re.compile(r"^slack-([CDG][A-Z0-9]{6,})-")
 
 
-def _client_script(plugin, script):
+def _client_script(plugin, script, skill=None):
     """The newest copy of a sibling plugin's script: the repo layout (plugins/<plugin>/skills/...)
-    or the installed cache layout (<marketplace>/<plugin>/<version>/skills/...)."""
+    or the installed cache layout (<marketplace>/<plugin>/<version>/skills/...). `skill`
+    defaults to `plugin`."""
+    skill = skill or plugin
     patterns = [
-        os.path.join(SCRIPT_DIR, "..", "..", plugin, "skills", plugin, "scripts", script),
-        os.path.join(SCRIPT_DIR, "..", "..", "..", plugin, "*", "skills", plugin, "scripts", script),
+        os.path.join(SCRIPT_DIR, "..", "..", plugin, "skills", skill, "scripts", script),
+        os.path.join(SCRIPT_DIR, "..", "..", "..", plugin, "*", "skills", skill, "scripts", script),
     ]
     found = [p for pat in patterns for p in glob.glob(pat)]
     return max(found, key=os.path.getmtime) if found else None
@@ -1333,11 +1334,25 @@ def _conversation(keys, item):
     return any(checks)
 
 
-def _signature_text():
-    """The Gmail signature gmail.js appends at send, reduced the way comparable_text reduces a
-    body, so it can be cut from a sent message the staged draft never carried it in."""
-    sig = os.environ.get("GMAIL_SIGNATURE_HTML")
+def _signature_text(account=None):
+    """The signature gmail.js appends at send for `account` (the default mailbox when None),
+    reduced the way comparable_text reduces a body, so it can be cut from a sent message the
+    staged draft never carried it in."""
+    suffix = f"_{account.upper().replace('-', '_')}" if account else ""
+    sig = os.environ.get(f"GMAIL_SIGNATURE_HTML{suffix}")
     return comparable_text(sig) if sig else ""
+
+
+def _unsigned(scored, text):
+    """`text` without the signature gmail.js appends under a Gmail body, which is no edit of
+    Russell's. Every copy ending the text is cut, so a draft and its send compare on the words
+    above it whichever of them carries it, and a second cut changes nothing. The match is word
+    for word across any whitespace, so the message's paragraph breaks survive."""
+    words = _signature_text(scored.get("account")).split() if scored.get("channel") == "gmail" else []
+    if not words:
+        return text
+    signature = r"\s+".join(map(re.escape, words))
+    return re.sub(rf"(?:(?<!\w){signature}\s*)+\Z", "", text).rstrip()
 
 
 def rendered_text(text):
@@ -1345,10 +1360,11 @@ def rendered_text(text):
     reached us: the Markdown a draft is staged in, the HTML a sent item holds, the plain-text
     alternative a mail client derives from that HTML, or Slack mrkdwn. A link reads as its
     anchor text (`[anchor](url)`, `anchor <url>`, `anchor (url)`, and `<a href>` all read
-    `anchor`), code, emphasis, heading, and blockquote markers drop away, every list item is one
-    `- ` line, and a paragraph's source line breaks join into spaces, since rendering reflows
-    them. The quoted original is cut off. A formatting round trip therefore reads the same on
-    both sides, and only a change to the words shows."""
+    `anchor`), an image (`![alt](src)`, `[image: alt]`, or `<img>`), code, emphasis, heading,
+    and blockquote markers drop away, every list item is one `- ` line, and a paragraph's source
+    line breaks join into spaces, since rendering reflows them. The quoted original is cut off. A
+    formatting round trip therefore reads the same on both sides, and only a change to the words
+    shows."""
     # Slack's `<url|label>` and a mail client's `<url>` go before the markup strip, which would
     # read them as tags and drop the label with them.
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
@@ -1359,7 +1375,7 @@ def rendered_text(text):
     text = _plain_text(text).replace("\r\n", "\n")
     cut = min((m.start() for m in (p.search(text) for p in _QUOTE_MARKERS) if m), default=len(text))
     text = text[:cut]
-    text = re.sub(r"\[image:[^\]]*\]", " ", text)
+    text = re.sub(r"\[image:[^\]]*\]|!\[[^\]]*\]\([^)]*\)", " ", text)
     text = re.sub(r"\[([^\]]+)\]\((?:[^)]+)\)", r"\1", text)
     text = re.sub(r"\((?:https?|mailto):[^)]*\)|(?:https?|mailto):\S+", " ", text)
     text = re.sub(r"(?m)^[ \t]*(?:>[ \t]?)+", "", text)
@@ -1701,6 +1717,8 @@ def judge_past(*, dry_run=False):
             draft_text = rendered_text(draft_text)
         if outcome.get("source") == "sweep":
             draft_text = comparable_text(draft_text, _signature_text())
+        else:
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
         todo.append((draft_id, outcome, draft_text, sent_text))
 
     out = {"judged": [], "material": [], "cosmetic": [], "failed": [], "missing": missing}

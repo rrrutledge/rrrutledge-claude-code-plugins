@@ -17,7 +17,7 @@ from .paths import (
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path,
 )
-from .shell import get_subcommands, shell_tokenize
+from .shell import get_subcommands, shell_tokenize, split_options
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -438,24 +438,67 @@ GH_AI_TRUSTED_PAIRS_BASE = {
 }
 
 
-def _gh_api_safe(tokens):
-    """gh api: read methods are fine; write methods only to reversible endpoints."""
-    api_url = ''
-    method = 'GET'
-    i = 2
-    while i < len(tokens):
-        if tokens[i] in ('--method', '-X') and i + 1 < len(tokens):
-            method = tokens[i + 1].upper()
-            i += 2
-            continue
-        if not tokens[i].startswith('-') and not api_url:
-            api_url = tokens[i]
-        i += 1
-    if method in GH_WRITE_METHODS:
-        if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.search(api_url):
-            return True
-        return any(p.search(api_url) for p in GH_REVERSIBLE_API_PATTERNS)
-    return True
+# Every `gh api` flag: the ones that take a value, by short and long name, then
+# the switches.
+_GH_API_SHORT_VALUE_FLAGS = {
+    '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header',
+    '-q': '--jq', '-t': '--template', '-p': '--preview',
+}
+_GH_API_VALUE_FLAGS = (set(_GH_API_SHORT_VALUE_FLAGS) | set(_GH_API_SHORT_VALUE_FLAGS.values())
+                       | {'--input', '--hostname', '--cache'})
+_GH_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
+_GH_API_FIELD_FLAGS = {'--raw-field', '--field'}
+_GRAPHQL_READ_START = re.compile(r'\s*(query\b|\{)')
+# A write operation, or shell syntax that could stand for text the command
+# doesn't show.
+_GRAPHQL_UNSAFE = re.compile(r'\b(mutation|subscription)\b|\\|`|\$[({\'"]')
+
+
+def parse_gh_api(args):
+    """Read the words after `gh api` the way gh does, so `-XDELETE`,
+    `--method=DELETE` and `-iXDELETE` all name the method, and a request with a
+    field or --input and no method is a POST. Returns (method, endpoint, flags),
+    where `flags` lists (long name, value) pairs, or None for an unknown flag."""
+    options, positionals = split_options(args, _GH_API_VALUE_FLAGS)
+    if any(name not in _GH_API_VALUE_FLAGS | _GH_API_SWITCHES for name, _ in options):
+        return None
+    flags = [(_GH_API_SHORT_VALUE_FLAGS.get(name, name), value) for name, value in options]
+    given = dict(flags)
+    default = 'POST' if given.keys() & (_GH_API_FIELD_FLAGS | {'--input'}) else 'GET'
+    return given.get('--method', default).upper(), positionals[0] if positionals else '', flags
+
+
+def _gh_graphql_reads_only(flags):
+    """True when every query document is written out in the command as a read. A
+    document from a file, a variable, or --input is unseen here, so it prompts."""
+    queries = [value.partition('=')[2] for name, value in flags
+               if name in _GH_API_FIELD_FLAGS and value.startswith('query=')]
+    if not queries or any(name == '--input' for name, _ in flags):
+        return False
+    return all(_GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query) for query in queries)
+
+
+def _gh_api_safe(args):
+    """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
+    reads and writes alike as a POST, so its query document decides. A word that
+    starts with `$` stands for text bash fills in, possibly a flag, so it
+    prompts."""
+    parsed = parse_gh_api(args)
+    if parsed is None or any(arg.startswith('$') for arg in args):
+        return False
+    method, endpoint, flags = parsed
+    # The path alone, so a query string can't pose as part of it and a full
+    # github.com URL reads like the short form.
+    path = endpoint.split('?')[0].split('#')[0].removeprefix('https://api.github.com').strip('/')
+    if path == 'graphql':
+        return _gh_graphql_reads_only(flags)
+    if method in ('GET', 'HEAD'):
+        return True
+    if method not in GH_WRITE_METHODS:
+        return False
+    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
+        return True
+    return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -499,7 +542,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens)
+        return _gh_api_safe(tokens[group_idx + 1:])
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''

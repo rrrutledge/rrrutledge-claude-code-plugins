@@ -19,7 +19,8 @@ import os
 import re
 
 from .commands import (
-    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, sed_has_inplace_flag, strip_safe_redirections,
+    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
+    strip_safe_redirections,
 )
 from .log import log_debug
 from .paths import (
@@ -30,7 +31,7 @@ from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
-    strip_var_assignment,
+    strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -367,6 +368,37 @@ def detect_simple_expansion(command):
     return None
 
 
+_POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
+
+
+def detect_positional_expansion(command):
+    """Return the first `$<digit>` text outside single quotes, with the rest of
+    its number (`$195.95`), or None. A tool call starts with no positional
+    parameters, so unless the command assigns them with `set --`, bash hands the
+    program different text from what is written, and a literal amount arrives
+    mangled. A bare `$0` passes: it names the running shell."""
+    for seg in split_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
+        if words[:1] == ['set'] and '--' in words:
+            return None
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single:
+            if command.startswith('$$', tok.pos):  # the shell's PID; what follows is literal
+                tok.advance(2)
+                continue
+            match = _POSITIONAL.match(command, tok.pos)
+            if match:
+                return match.group()
+        tok.advance()
+    return None
+
+
 def detect_complex_bash(command):
     """Return (is_complex, reason) for patterns that belong in a Python script."""
     tok = ShellTokenizer(command)
@@ -590,18 +622,8 @@ def detect_gh_api_contents_write(command):
         tokens = shell_tokenize(seg.strip())
         if len(tokens) < 3 or tokens[0] != 'gh' or tokens[1] != 'api':
             continue
-        method = 'GET'
-        api_url = ''
-        i = 2
-        while i < len(tokens):
-            if tokens[i] in ('--method', '-X') and i + 1 < len(tokens):
-                method = tokens[i + 1].upper()
-                i += 2
-                continue
-            if not tokens[i].startswith('-') and not api_url:
-                api_url = tokens[i]
-            i += 1
-        if method in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(api_url):
+        parsed = parse_gh_api(tokens[2:])
+        if parsed and parsed[0] in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(parsed[1]):
             return True
     return False
 
@@ -895,5 +917,13 @@ def enforce_bash(command):
         return (f'BLOCKED: Command contains {reason}, whose safety cannot be statically validated. Rewrite the '
                 'logic as a Python script in .tmp/ (which the hook can read and check) and run it with: '
                 'python .tmp/script_name.py')
+
+    # Last, so a loop, a function, or `$(awk ...)` gets its own message above.
+    positional = detect_positional_expansion(command)
+    if positional:
+        return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
+                'parameter. This command has no `set --`, so the program would receive different text '
+                f'from what is written. For a literal dollar sign, write \\{positional} or single-quote '
+                'the argument.')
 
     return None

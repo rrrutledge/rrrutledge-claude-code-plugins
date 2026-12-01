@@ -34,7 +34,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from safe_compounds import config, paths, scripts  # noqa: E402
-from safe_compounds.approve import is_segment_trusted  # noqa: E402
+from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
@@ -98,9 +98,9 @@ def handle_bash(command):
     paths.record_assigned_vars(non_empty)
 
     if not all(is_segment_trusted(seg, trusted) for seg in non_empty):
-        block = scripts.get_block_reason()
+        block = scripts.get_block_reason() or find_unquoted_url_block(non_empty)
         if block:
-            log_debug(f"DECISION: Deny (AI judged script unsafe): {block[:80]}")
+            log_debug(f"DECISION: Deny (script check): {block[:80]}")
             deny(block)
         log_debug("DECISION: Defer (not all segments trusted)")
         defer()

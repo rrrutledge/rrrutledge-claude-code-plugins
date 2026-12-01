@@ -69,7 +69,7 @@ Treat any sentence after the main point as guilty until proven necessary: cut re
 An offer or invitation to react routed through the reader to someone else is still a tail even though it reads as answering the reader's own stated offer rather than one you're extending yourself; redirection doesn't exempt it.
 A closing nudge to use access or instructions the reader asked for is a tail too, since they already know to use them; inviting a look at a deliverable they haven't seen stays governed by `message-rules`.
 **Check:** does this sentence hand the reader something they don't already have? Watch for a close starting "happy to", "let me know if you'd like", "if you'd rather", "hope this helps", "feel free to", a closing nudge to use what was just handed over; a final paragraph restating what was already said; unrequested reassurance; an offer or invitation addressed past the reader to a third party.
-Innocent: a genuinely open decision, asked as one direct question and stopped there.
+Innocent: a genuinely open decision, asked directly and stopped there.
 
 **Skill prose carries only the steps that need the running Claude session.**
 In a `SKILL.md` or other skill instructions, a step whose commands, and every branch on their output, can be written down in advance belongs in a script the skill runs.
@@ -119,6 +119,7 @@ Write "see the [incident report](URL)", never a bare `https://…` in prose.
 
 **Name the specific thing, not the category.**
 "token cost" not "cost", "the deploy" not "it".
+A noun that comes in kinds takes the word saying which kind when the point depends on it, even where a neighboring sentence implies it.
 **Check:** can you point at what each noun refers to without reading around it?
 
 **Say it plainly.**
