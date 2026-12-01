@@ -419,6 +419,8 @@ CASES = [
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_outside", "tool": "Bash", "command": "python src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
 
     # --- direct script execution (.py/.js as the command) -------------------
     {"id": "direct_py_tmp", "tool": "Bash", "command": ".tmp/run.py",
