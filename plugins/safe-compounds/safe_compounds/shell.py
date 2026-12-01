@@ -428,6 +428,10 @@ def split_segments(cmd, process_substitution=False):
                 current.append('/dev/fd/63')
                 tok.pos = end
                 continue
+            if two == '>|':  # the clobber redirection, not a pipe
+                current.append(two)
+                tok.advance(2)
+                continue
             if two in ('&&', '||'):
                 segments.append(''.join(current))
                 current = []
@@ -551,7 +555,8 @@ class Redirection:
         when given a number or `-`, and bash reads `>&name` as `&>name`."""
         if self.operator in _WRITING_OPERATORS:
             return True
-        return self.operator == '>&' and not re.fullmatch(r'\d+-?|-', self.target)
+        words = bash_words(self.target)
+        return self.operator == '>&' and not (words and len(words) == 1 and re.fullmatch(r'\d+-?|-', words[0]))
 
 
 def _word_end(segment, i):
@@ -600,8 +605,10 @@ def find_redirections(segment):
     word_start = None
     while not tok.at_end():
         start = tok.pos
-        if tok.consume_escape():
-            word_start = start if word_start is None else word_start
+        escaped = tok.consume_escape()
+        if escaped:
+            if escaped != '\\\n':
+                word_start = start if word_start is None else word_start
             continue
         if tok.update_quote_state():
             word_start = start if word_start is None else word_start
@@ -625,12 +632,17 @@ def find_redirections(segment):
             word_start = None if ch in _WORD_END else (start if word_start is None else word_start)
             tok.advance()
             continue
-        prefix = segment[word_start:start] if word_start is not None else ''
+        prefix = segment[word_start:start].replace('\\\n', '') if word_start is not None else ''
         if prefix and re.fullmatch(r'\d+|\{\w+\}', prefix) and not operator.group().startswith('&'):
             start = word_start
         target_start = operator.end()
-        while target_start < len(segment) and segment[target_start] in ' \t':
-            target_start += 1
+        while target_start < len(segment):
+            if segment[target_start] in ' \t':
+                target_start += 1
+            elif segment.startswith('\\\n', target_start):
+                target_start += 2  # a line continuation, which bash drops
+            else:
+                break
         target_end = _word_end(segment, target_start)
         if target_end == target_start:
             return None

@@ -125,13 +125,9 @@ def is_segment_trusted(seg, trusted):
         return False
 
     # With its write targets judged, every redirection comes out before any
-    # checker reads the segment, so each checker sees the program and the
-    # arguments bash runs: `0< ls rm -rf x` runs rm, and the 2>&1 in
-    # "start file.html 2>&1" is no launch target.
-    seg = strip_redirections(seg)
-    if seg is None:
-        return False
-    seg = seg.strip()
+    # checker reads the segment, so each checker sees the words bash hands the
+    # program (the find_redirections docstring in shell.py).
+    seg = strip_redirections(seg).strip()
 
     if runs_unvetted_copy(seg) or sets_path(seg):
         return False
