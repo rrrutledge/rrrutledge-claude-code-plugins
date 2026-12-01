@@ -74,4 +74,4 @@ Collect the help pages with direct Bash calls, since a `.tmp/` script that shell
 
 If Russell wants the fix made, implement it and open a PR through the `git-workflow` skill -
 never push straight to `main`. Don't touch the allowlists on a hunch; only change what step 2
-and 3 actually established, which for a program's rule is every one of its forms.
+and 3 actually established.

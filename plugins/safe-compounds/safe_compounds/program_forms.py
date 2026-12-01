@@ -350,7 +350,7 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 # Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
-# Approved in any form (they only read or print):
+# Approved in any form (they only read or print; `auto-mode critique` calls the model, as `-p` does):
 _CLAUDE_READ_COMMANDS = {
     ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
     ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
@@ -378,18 +378,19 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 #                                           start, stop or expose a server, or never exit
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review Russell starts himself
-# `--help` is approved only for these pages: several subcommands parse their own arguments, so
-# `claude rm <id> --help` could remove the session, and only `claude <page> --help` was seen to print.
+# `--help` is approved only for these pages, besides the read-only subcommands above: several
+# subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
+# only `claude <page> --help` was seen to print.
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
-        'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'doctor', 'gateway', 'import', 'install', 'logs',
+        'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
         'mcp', 'plugin', 'purge', 'remote-control', 'respawn', 'rm', 'self-hosted-runner', 'setup-token',
         'stop', 'ultrareview', 'update')}
     | {(group, sub) for group, subs in {
-        'auth': ('status', 'login', 'logout'),
-        'auto-mode': ('config', 'critique', 'defaults', 'reset'),
-        'mcp': ('list', 'get', 'serve', 'login'),
-        'plugin': ('list', 'details', 'validate', 'marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
+        'auth': ('login', 'logout'),
+        'auto-mode': ('reset',),
+        'mcp': ('serve', 'login'),
+        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
     }.items() for sub in subs})
 _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
                   '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
@@ -419,7 +420,7 @@ def _claude_ok(args):
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return _CLAUDE_PREVIEW_FLAG in names and not names & _CLAUDE_PREVIEW_FORBIDDEN
+        return (_CLAUDE_PREVIEW_FLAG, '') in opts and not names & _CLAUDE_PREVIEW_FORBIDDEN
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
