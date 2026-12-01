@@ -30,7 +30,7 @@ from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read,detect_gh_api_contents_write, detect_raw_trello_write,
-    detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash,
+    detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
 )
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
 from safe_compounds.shell import bash_words  # noqa: E402
@@ -1155,6 +1155,29 @@ class TestSimpleExpansion:
 
     def test_single_quote_ignored(self):
         assert detect_simple_expansion("echo '$MYTOKEN'") is None
+
+
+class TestPositionalExpansion:
+    @pytest.mark.parametrize('command, found', [
+        ('echo "fee $195.95"', '$195.95'),
+        ('echo "($7,000)."', '$7,000'),
+        ('echo $1', '$1'),
+        ('echo "${1}"', '${1}'),
+        ('echo "\\\\$500"', '$500'),
+    ])
+    def test_expanded(self, command, found):
+        assert detect_positional_expansion(command) == found
+
+    @pytest.mark.parametrize('command', [
+        'echo "fee \\$195.95"',
+        "echo 'fee $195.95'",
+        'set -- a b; echo "$1"',
+        'echo "$$1"',
+        'echo "$HOME costs 5$"',
+        'echo "${1:-none}"',
+    ])
+    def test_left_alone(self, command):
+        assert detect_positional_expansion(command) is None
 
 
 class TestCheckNodeSegment:

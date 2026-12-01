@@ -367,6 +367,35 @@ def detect_simple_expansion(command):
     return None
 
 
+_POSITIONAL = re.compile(r'\$(?:\d(?:[\d.,]*\d)?|\{\d+\})')
+
+
+def detect_positional_expansion(command):
+    """Return the first `$<digit>` or `${<digit>}` text outside single quotes,
+    with the rest of its number (`$195.95`), or None. A tool call starts with no
+    positional parameters, so unless the command runs `set`, bash hands the
+    program different text from what is written, and a literal amount arrives
+    mangled."""
+    if any(first_word(seg.strip()) == 'set' for seg in split_segments(command)):
+        return None
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_single:
+            if command.startswith('$$', tok.pos):  # the shell's PID; what follows is literal
+                tok.advance(2)
+                continue
+            match = _POSITIONAL.match(command, tok.pos)
+            if match:
+                return match.group()
+        tok.advance()
+    return None
+
+
 def detect_complex_bash(command):
     """Return (is_complex, reason) for patterns that belong in a Python script."""
     tok = ShellTokenizer(command)
@@ -895,5 +924,12 @@ def enforce_bash(command):
         return (f'BLOCKED: Command contains {reason}, whose safety cannot be statically validated. Rewrite the '
                 'logic as a Python script in .tmp/ (which the hook can read and check) and run it with: '
                 'python .tmp/script_name.py')
+
+    # Last, so a loop, a function, or `$(awk ...)` gets its own message above.
+    positional = detect_positional_expansion(command)
+    if positional:
+        return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
+                'parameter. This command runs no `set`, so the program would receive different text. '
+                f'For a literal dollar sign, write \\{positional} or single-quote the argument.')
 
     return None
