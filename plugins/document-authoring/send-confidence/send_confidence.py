@@ -1107,7 +1107,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             draft_text = comparable_text(draft_text, _signature_text())
             edit_distance = sweep["edit_distance"]
         else:
-            sent_text = _unsigned(scored, sent_text)
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
             edit_distance = _edit_distance(draft_text, sent_text)
         disposition = "sent-as-is" if edit_distance <= sent_as_is_max else "edited"
         os.makedirs(drafts_dir(), exist_ok=True)
@@ -1343,14 +1343,16 @@ def _signature_text(account=None):
     return comparable_text(sig) if sig else ""
 
 
-def _unsigned(scored, sent_text):
-    """`sent_text` without the signature gmail.js appended under the body, which is no edit of
-    Russell's. Only a copy ending the text is cut, matched word for word across any whitespace,
-    so the same words inside the message and its paragraph breaks survive."""
+def _unsigned(scored, text):
+    """`text` without the signature gmail.js appends under a Gmail body, which is no edit of
+    Russell's. Every copy ending the text is cut, so a draft and its send compare on the words
+    above it whichever of them carries it, and a second cut changes nothing. The match is word
+    for word across any whitespace, so the message's paragraph breaks survive."""
     words = _signature_text(scored.get("account")).split() if scored.get("channel") == "gmail" else []
     if not words:
-        return sent_text
-    return re.sub(r"(?<!\w)" + r"\s+".join(map(re.escape, words)) + r"\s*\Z", "", sent_text).rstrip()
+        return text
+    signature = r"\s+".join(map(re.escape, words))
+    return re.sub(rf"(?:(?<!\w){signature}\s*)+\Z", "", text).rstrip()
 
 
 def rendered_text(text):
@@ -1715,7 +1717,7 @@ def judge_past(*, dry_run=False):
         if outcome.get("source") == "sweep":
             draft_text = comparable_text(draft_text, _signature_text())
         else:
-            sent_text = _unsigned(scored, sent_text)
+            draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
         todo.append((draft_id, outcome, draft_text, sent_text))
 
     out = {"judged": [], "material": [], "cosmetic": [], "failed": [], "missing": missing}

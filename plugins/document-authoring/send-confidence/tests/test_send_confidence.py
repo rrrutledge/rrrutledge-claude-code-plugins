@@ -1288,8 +1288,10 @@ def test_outcome_counts_no_edit_for_the_signature_appended_at_send(monkeypatch, 
         assert fh.read() == body
 
 
-@pytest.mark.parametrize("body,appended", [("Thanks, Russ", "\n\nRuss"), ("Russell will look.", "")])
-def test_outcome_cuts_only_a_signature_ending_the_sent_text(monkeypatch, body, appended):
+@pytest.mark.parametrize("body,appended", [
+    ("Thanks, Russ", "\n\nRuss"), ("Thanks, Russ", ""), ("Russell will look.", ""),
+])
+def test_outcome_counts_no_edit_when_the_body_holds_the_signature_words(monkeypatch, body, appended):
     monkeypatch.setenv("GMAIL_SIGNATURE_HTML", "Russ")
     draft_id, _, _ = _seed_pending("d-signed-name", body)
     result = sc.record_outcome(draft_id, body + appended, discarded=False, edit_nature=[], reason=None)
