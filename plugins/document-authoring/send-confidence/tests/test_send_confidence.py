@@ -1288,6 +1288,14 @@ def test_outcome_counts_no_edit_for_the_signature_appended_at_send(monkeypatch, 
         assert fh.read() == body
 
 
+@pytest.mark.parametrize("body,appended", [("Thanks, Russ", "\n\nRuss"), ("Russell will look.", "")])
+def test_outcome_cuts_only_a_signature_ending_the_sent_text(monkeypatch, body, appended):
+    monkeypatch.setenv("GMAIL_SIGNATURE_HTML", "Russ")
+    draft_id, _, _ = _seed_pending("d-signed-name", body)
+    result = sc.record_outcome(draft_id, body + appended, discarded=False, edit_nature=[], reason=None)
+    assert result["edit_distance"] == 0.0
+
+
 def test_comparable_text_reduces_slack_mrkdwn_links_to_their_label():
     assert sc.comparable_text("See <https://x.org/a|the *agenda*> today") == "See the agenda today"
 
