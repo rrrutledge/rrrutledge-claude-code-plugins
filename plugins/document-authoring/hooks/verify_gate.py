@@ -62,6 +62,11 @@ The hook is a pure veto: it only ever denies or defers, never approves, so it co
 with safe-compounds without granting anything. On any internal error it defers (fail-open)
 - it must never be the mysterious reason a legitimate stage or PR fails; its job is catching
 the common case of no review at all, and the deny message always spells out the fix.
+A direct send (DIRECT_SEND_VERBS) is the one exception: it posts with no draft for Russell
+to catch, so when the gate can't tie it to the exact file it posts - another command earlier
+in the same Bash call, a body path it can't resolve, a missing file - it denies and says how
+to write the send so it can be checked. Every stage command in a compound command is gated,
+not just the first.
 """
 
 import sys
@@ -161,15 +166,39 @@ def has_fresh_receipt(h, kind="prose"):
 
 # --- command parsing ---
 
-def find_body_file(command):
-    """Return the body-file path if `command` is a recognized stage command, else None."""
-    stage = find_stage(command)
-    return stage["body_path"] if stage else None
+_SHELL_PUNCTUATION = "();<>|&\n"
+
+# Punctuation runs that redirect a stream inside one command rather than end it.
+_REDIRECTS = {">", ">>", "<", "<<", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>"}
 
 
-def find_stage(command):
-    """Return {"script", "verb", "args", "tokens", "body_path"} if `command` is a recognized
-    stage command, else None. `script` is None for a browser-chauffeur composer run.
+def command_segments(command):
+    """The simple commands in `command`, as one token list each, split wherever the shell
+    starts a new command: `;`, `&&`, `||`, `|`, `&`, a newline, or a subshell paren, glued to a
+    word or not. Returns None when the command doesn't parse (an unbalanced quote)."""
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    segments, current = [], []
+    try:
+        for tok in lexer:
+            if tok and all(c in _SHELL_PUNCTUATION for c in tok) and tok not in _REDIRECTS:
+                if current:
+                    segments.append(current)
+                current = []
+            else:
+                current.append(tok)
+    except ValueError:
+        return None
+    if current:
+        segments.append(current)
+    return segments
+
+
+def find_stages(command):
+    """Every stage command in `command`, in order, as {"script", "verb", "args", "tokens",
+    "body_path", "position"}. `script` is None for a browser-chauffeur composer run, and
+    `position` counts the simple commands that run before this one in the same Bash call.
 
     Two shapes count as a stage command. A named script (a `STAGE_SCRIPTS` entry)
     carrying its compose verb and body flag is one. A browser-chauffeur
@@ -179,10 +208,15 @@ def find_stage(command):
     which is what lets this gate reach it the same way it reaches mail. A browser-chauffeur
     run that carries no `--body-file` (a screenshot, a scrape) is not a stage command and
     passes straight through."""
-    try:
-        tokens = shlex.split(command, posix=True)
-    except ValueError:
-        return None
+    stages = []
+    for position, tokens in enumerate(command_segments(command) or []):
+        stage = _segment_stage(tokens)
+        if stage:
+            stages.append({**stage, "tokens": tokens, "position": position})
+    return stages
+
+
+def _segment_stage(tokens):
     for i, tok in enumerate(tokens):
         base = tok.replace("\\", "/").rsplit("/", 1)[-1]
         spec = STAGE_SCRIPTS.get(base)
@@ -194,14 +228,31 @@ def find_stage(command):
             continue
         path = extract_flag_value(rest, spec["body_flag"])
         if path:
-            return {"script": base, "verb": verb, "args": rest, "tokens": tokens,
-                    "body_path": path}
+            return {"script": base, "verb": verb, "args": rest, "body_path": path}
     if any(t == "--cdp-port" or t.startswith("--cdp-port=") for t in tokens):
         path = extract_flag_value(tokens, "--body-file")
         if path:
-            return {"script": None, "verb": None, "args": tokens, "tokens": tokens,
-                    "body_path": path}
+            return {"script": None, "verb": None, "args": tokens, "body_path": path}
     return None
+
+
+def resolve_body_path(raw, cwd):
+    """The absolute path the shell hands the stage script for `raw`, or None when the gate
+    can't know it: a shell variable, command substitution, or glob the shell expands at run
+    time, stdin (`-`), or on Windows a POSIX path Git Bash maps somewhere the gate can't see.
+    A leading `~` expands to the home directory, and Git Bash's `/c/...` drive form becomes
+    `C:/...`, matching what node receives after MSYS converts it."""
+    if not raw or raw == "-" or any(c in raw for c in "$`*?["):
+        return None
+    path = os.path.expanduser(raw)
+    if os.name == "nt" and path.startswith("/"):
+        drive = re.match(r"^/([a-zA-Z])(/|$)", path)
+        if not drive:
+            return None
+        path = f"{drive.group(1).upper()}:/{path[3:]}"
+    if not os.path.isabs(path):
+        path = os.path.join(cwd, path)
+    return os.path.normpath(path)
 
 
 def extract_flag_value(tokens, flag):
@@ -544,28 +595,65 @@ MCP_REDIRECT_REASON = (
 )
 
 
-def resolve_stage(command):
-    """The stage command's parsed shape plus its body's text and hash, or None when the
-    command is not a stage, its body file is missing, or the body is a pure reaction."""
-    stage = find_stage(command)
-    if not stage:
-        return None
-    body_path = stage["body_path"]
-    if not os.path.isabs(body_path):
-        body_path = os.path.join(os.getcwd(), body_path)
+def unchecked_send_reason(stage, command, body_path):
+    """Why the gate can't tie a direct send to the exact text it posts, or None when it can.
+
+    A direct send posts with no draft for Russell to catch, so the gate vouches for it only
+    when the file it hashes is the file the send reads, unchanged in between. Anything that
+    runs earlier in the same Bash call - a `cp` onto the body file, a `cd`, a second send, a
+    command substitution - breaks that, as does a body path the gate can't resolve."""
+    if stage["position"] > 0:
+        return ("another command runs before the send in the same Bash call, and it could "
+                "rewrite the body file or change directory")
+    if any(s in command for s in ("$(", "`", "<(", ">(")):
+        return ("the command runs a command substitution, which runs before the send and "
+                "could rewrite the body file")
+    if body_path is None:
+        return (f"the body path {stage['body_path']} is a shell variable, glob, or path "
+                "the gate can't resolve to a file")
     if not os.path.isfile(body_path):
-        return None
-    text = normalized_text(body_path)
-    if not has_prose(text):
-        return None
-    return {**stage, "body_path": body_path, "text": text, "sha256": content_hash(text)}
+        return f"the body file {body_path} doesn't exist"
+    return None
 
 
-def message_stage_deny_reason(stage):
-    """Deny-reason for a resolved stage lacking a fresh receipt, else None (defer)."""
-    if not stage or has_fresh_receipt(stage["sha256"]):
-        return None
-    return stage_block_reason(stage["body_path"], stage["sha256"])
+def unchecked_send_block_reason(why):
+    return (
+        "Blocked: this command posts a message directly, and the gate can't confirm the "
+        "exact text it posts has a fresh writing-review receipt.\n"
+        f"Why: {why}.\n"
+        "Run the send as its own Bash command, with nothing before it in the same call, and "
+        "pass the body flag a literal path - absolute, or relative to the working directory - "
+        "to the file writing-review passed and you minted. Do any file prep, `cd`, or other "
+        "send in a separate call first."
+    )
+
+
+def stage_decision(command, cwd):
+    """(deny reason, stages) for every stage command in `command`: the reason to deny, or
+    None with each gated stage's parsed shape plus its body's text and hash, for logging.
+
+    A direct send (DIRECT_SEND_VERBS) denies whenever the gate can't tie it to the text it
+    posts (see unchecked_send_reason). A draft stage the gate can't read - its body path
+    unresolvable or its file missing - is skipped instead, in keeping with the fail-open
+    stance: a draft that slips past still lands unsent in front of Russell. Any stage whose
+    readable body lacks a fresh receipt denies; a pure reaction body is exempt."""
+    gated = []
+    for stage in find_stages(command):
+        body_path = resolve_body_path(stage["body_path"], cwd)
+        if (stage["script"], stage["verb"]) in DIRECT_SEND_VERBS:
+            why = unchecked_send_reason(stage, command, body_path)
+            if why:
+                return unchecked_send_block_reason(why), []
+        elif body_path is None or not os.path.isfile(body_path):
+            continue
+        text = normalized_text(body_path)
+        if not has_prose(text):
+            continue
+        h = content_hash(text)
+        if not has_fresh_receipt(h):
+            return stage_block_reason(body_path, h), []
+        gated.append({**stage, "body_path": body_path, "text": text, "sha256": h})
+    return None, gated
 
 
 # --- send-confidence: every stage that passes is logged and scored ---
@@ -704,13 +792,14 @@ def run_hook():
     try:
         if tool == "Bash":
             command = tool_input.get("command", "") or ""
-            stage = resolve_stage(command)
-            reason = message_stage_deny_reason(stage)
+            cwd = data.get("cwd")
+            reason, stages = stage_decision(
+                command, cwd if cwd and os.path.isdir(cwd) else os.getcwd())
             if reason is None:
                 reason = pr_review_deny_reason(command)
             if reason:
                 deny(reason)
-            if stage:
+            for stage in stages:
                 record_stage(stage, data)
             defer()
         elif tool.startswith("mcp__"):

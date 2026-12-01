@@ -1048,3 +1048,131 @@ def test_unwritable_log_still_passes_the_stage(tmp_path, monkeypatch):
             cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
     assert r.returncode == 0
     assert decision(r.stdout) == "DEFER"
+
+
+# --- a direct send posts only text the gate has checked ---
+
+SEND = "node slack.js --send --channel=D1 --body-file="
+
+
+def gate(tmp_path, command, cwd=None, payload_cwd=None):
+    payload = {"tool_name": "Bash", "tool_input": {"command": command}}
+    if payload_cwd:
+        payload["cwd"] = str(payload_cwd)
+    r = run([], stdin=json.dumps(payload), cwd=str(cwd or tmp_path),
+            receipt_dir=str(tmp_path / "receipts"))
+    return decision(r.stdout), r.stdout
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    h = tmp_path / "home"
+    h.mkdir()
+    monkeypatch.setenv("HOME", str(h))
+    monkeypatch.setenv("USERPROFILE", str(h))
+    return h
+
+
+def test_send_tilde_path_unreviewed_is_blocked(tmp_path, home):
+    write_body(home, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "~/msg.md")[0] == "DENY"
+
+
+def test_send_tilde_path_reviewed_passes(tmp_path, home):
+    body = write_body(home, "msg.md", "Theo - the fix is live.")
+    run(["mint", str(body)], receipt_dir=str(tmp_path / "receipts"))
+    assert gate(tmp_path, SEND + "~/msg.md")[0] == "DEFER"
+
+
+def test_send_variable_path_is_blocked_with_the_fix(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    verdict, out = gate(tmp_path, "F=msg.md; " + SEND + "$F")
+    assert verdict == "DENY"
+    assert "literal path" in out
+
+
+@pytest.mark.skipif(os.name != "nt", reason="MSYS drive paths exist only on Windows")
+def test_send_msys_drive_path_is_resolved(tmp_path):
+    body = write_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    drive, rest = os.path.splitdrive(str(body))
+    msys = "/" + drive[0].lower() + rest.replace("\\", "/")
+    assert gate(tmp_path, SEND + msys)[0] == "DENY"
+    run(["mint", str(body)], receipt_dir=str(tmp_path / "receipts"))
+    assert gate(tmp_path, SEND + msys)[0] == "DEFER"
+
+
+def test_send_with_glued_semicolon_is_gated(tmp_path):
+    write_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md; echo done")[0] == "DENY"
+    assert gate(tmp_path, SEND + "msg.md;")[0] == "DENY"
+
+
+def test_send_after_cd_is_blocked(tmp_path):
+    (tmp_path / "sub").mkdir()
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    write_body(tmp_path / "sub", "msg.md", "Unreviewed other text.")
+    verdict, out = gate(tmp_path, "cd sub && " + SEND + "msg.md")
+    assert verdict == "DENY"
+    assert "its own Bash command" in out
+
+
+def test_send_after_file_rewrite_in_same_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "reviewed.md", "Theo - the fix is live.")
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, "cp new.md reviewed.md && " + SEND + "reviewed.md")[0] == "DENY"
+
+
+def test_send_with_command_substitution_is_blocked(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md --channel=$(cp new.md msg.md)")[0] == "DENY"
+
+
+def test_send_of_missing_file_is_blocked(tmp_path):
+    assert gate(tmp_path, SEND + "nope.md")[0] == "DENY"
+
+
+def test_second_send_in_one_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "a.md", "Theo - the fix is live.")
+    write_body(tmp_path, "b.md", "Unreviewed second message.")
+    assert gate(tmp_path, SEND + "a.md && " + SEND + "b.md")[0] == "DENY"
+
+
+def test_send_self_after_another_command_is_blocked(tmp_path):
+    minted_body(tmp_path, "s.md", "A note to myself with words.")
+    assert gate(tmp_path, "echo hi\nnode mail.js --send-self --subject=N --body-file=s.md")[0] == "DENY"
+
+
+def test_send_resolves_relative_path_against_payload_cwd(tmp_path):
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    write_body(sub, "msg.md", "Unreviewed text in the shell's directory.")
+    minted_body(tmp_path, "msg.md", "Reviewed text in the hook's directory.")
+    assert gate(tmp_path, SEND + "msg.md", payload_cwd=sub)[0] == "DENY"
+
+
+def test_reviewed_send_on_its_own_passes(tmp_path):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    assert gate(tmp_path, SEND + "msg.md 2>&1")[0] == "DEFER"
+
+
+def test_every_draft_stage_in_one_command_is_gated(tmp_path):
+    minted_body(tmp_path, "a.md", "A reviewed reply.")
+    write_body(tmp_path, "b.md", "An unreviewed reply.")
+    cmd = ("node gmail.js --reply --message-id=X --body-file=a.md && "
+           "node gmail.js --reply --message-id=Y --body-file=b.md")
+    assert gate(tmp_path, cmd)[0] == "DENY"
+
+
+def test_every_passed_draft_stage_is_logged(tmp_path):
+    minted_body(tmp_path, "a.md", "A reviewed reply.")
+    minted_body(tmp_path, "b.md", "Another reviewed reply.")
+    cmd = ("node gmail.js --reply --message-id=X --body-file=a.md && "
+           "node gmail.js --reply --message-id=Y --body-file=b.md")
+    assert gate(tmp_path, cmd)[0] == "DEFER"
+    assert sorted(s["thread_ref"] for s in sc_events(tmp_path, "staged")) == ["X", "Y"]
+
+
+def test_draft_with_unresolvable_path_fails_open(tmp_path):
+    # A draft that slips past lands in front of Russell unsent, so the gate keeps its
+    # fail-open stance there rather than blocking a stage it cannot read.
+    assert gate(tmp_path, "cd sub && node gmail.js --reply --message-id=X --body-file=$F")[0] == "DEFER"
