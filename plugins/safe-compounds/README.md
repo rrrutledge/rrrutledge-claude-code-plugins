@@ -24,6 +24,8 @@ What is *not* safe - irreversible or unknowable - is never auto-approved. It
 isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
+Code in a trusted folder is the exception, approved by where it sits
+([What it does](#what-it-does)).
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
@@ -78,7 +80,7 @@ For each tool call the hook produces one of:
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A program in `.tmp/` is approved whatever its name, apart from a batch file (above) and a name with a checker or rule of its own, which is judged by that (the `is_tmp_program` docstring in `paths.py` says which `.tmp/` folders count).
+  A program in `.tmp/` with no extension, or `.exe`, is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_tmp_program` docstring in `paths.py` says which paths count).
   Any other program path prompts, because a file there could be named anything.
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
@@ -206,7 +208,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  For a program no rule covers yet, the AI already judges every form run from outside `.tmp/`, so a `tool_rules.json` rule only approves some of them without a call; the session-end proposals land there for that reason.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the session-end proposals land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.

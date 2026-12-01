@@ -306,7 +306,11 @@ class TestProgramByPath:
         'PATH=.tmp .tmp/mytool',
         '.tmp/x/Git reset --hard',
         '.tmp/x/curl.EXE -X DELETE https://example.com',
-        '.tmp/evil.PY',
+        '.tmp/x/PY.EXE -c 1',
+        '.tmp/tofu/tofu>/dev/null apply',
+        '! .tmp/x.sh',
+        '.tmp/x/run.bat)',
+        '.tmp/.\\\n./mytool',
     ])
     def test_program_in_tmp_prompts(self, seg):
         assert not is_segment_trusted(seg, get_trusted())
@@ -319,8 +323,8 @@ class TestProgramByPath:
         assert not is_segment_trusted(seg, get_trusted())
 
     def test_content_checked_script_is_judged_by_its_checker_not_its_folder(self):
-        assert not runs_unvetted_copy('bin/probe.py --flag')
-        assert runs_unvetted_copy('bin/evil.PY')
+        assert not runs_unvetted_copy('.tmp/probe.py --flag')
+        assert runs_unvetted_copy('.tmp/evil.PY')
 
     def test_windows_powershell_folder_is_admin_only(self):
         assert not runs_unvetted_copy('C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile')

@@ -550,21 +550,20 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 }
 
 
-def _names_one_folder(path):
-    """True if a program path's folder is fixed by its text. A path built from
-    a variable, a glob, or a brace names no folder until it runs, a quote left
-    in the token means bash would read the path differently, and a `..` can
-    climb back out through a symlink or junction."""
-    return not (re.search(r'[$*?\[`{}"\']', path) or '..' in re.split(r'[/\\]', path))
+# A path of plain characters, with at least one folder, ending in a name with no
+# extension or .exe. A bare name, a `~`, anything the shell would rewrite, and
+# every script suffix fall outside it.
+TMP_PROGRAM_PATH = re.compile(r'[\w.+@:/\\-]*[/\\][\w+@-]+(\.exe)?')
 
 
 def is_tmp_program(path):
-    """True if a program path spelled out in a command sits in .tmp/ under the
-    cwd or at the root of a session repo. .tmp/ is Claude's scratch, so a
-    program there is trusted as a script there is, a downloaded one included.
-    The path has to name one folder (_names_one_folder). A bare name runs from
-    PATH and a leading ~ points at a home folder, so neither counts."""
-    if path.startswith('~') or not re.search(r'[/\\]', path) or not _names_one_folder(path):
+    """True if a program path spelled out in a command has the TMP_PROGRAM_PATH
+    shape and sits in .tmp/ under the cwd or at the root of a session repo.
+    .tmp/ is Claude's scratch, so a program there is trusted, a downloaded one
+    included; is_segment_trusted still judges a name with a checker or rule of
+    its own by that. A `..` never qualifies, since it can climb back out
+    through a symlink or junction."""
+    if not TMP_PROGRAM_PATH.fullmatch(path) or '..' in re.split(r'[/\\]', path):
         return False
     local = local_script_path(path)
     if local is None:
@@ -575,12 +574,14 @@ def is_tmp_program(path):
 
 def is_admin_only_program(path):
     """True if a program path spelled out in a command sits where only an
-    administrator can put it. The path has to name one folder
-    (_names_one_folder) and be absolute. A path starting with two slashes or
-    two backslashes names a network share on Windows and in Git Bash, so it
-    never qualifies."""
-    if (not _names_one_folder(path) or not re.match(r'^(/|[a-zA-Z]:)', path)
-            or re.match(r'^[/\\]{2}', path)):
+    administrator can put it. A path built from a variable, a glob, or a
+    brace names no folder until it runs, a quote left in the token means bash
+    would read the path differently, and a `..` can climb back out through a
+    symlink or junction, so none of these ever qualifies. A path starting
+    with two slashes or two backslashes names a network share on Windows and
+    in Git Bash, so it never qualifies either."""
+    if (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:)', path)
+            or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path)):
         return False
     canonical = _canonical(path)
     return bool(ADMIN_ONLY_PROGRAM_TREES.match(canonical)
