@@ -477,7 +477,35 @@ def attachment_text(path):
         return None
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines())
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text[:ATTACHMENT_TEXT_LIMIT] if text else None
+    text = text[:ATTACHMENT_TEXT_LIMIT] if text else ""
+    links = _attachment_links(path, ext)
+    if links:
+        text += "\n\nLinks in this file:\n" + "\n".join(f"- {u}" for u in links)
+    return text.strip() or None
+
+
+def _attachment_links(path, ext):
+    """The hyperlink targets inside a PDF or .docx, which the extracted text drops (a figure's source link
+    is usually only a link behind its words). Deduplicated in file order; empty for other kinds."""
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            urls = []
+            for page in PdfReader(path).pages:
+                for ref in page.get("/Annots") or []:
+                    action = ref.get_object().get("/A")
+                    uri = action.get_object().get("/URI") if action else None
+                    if uri:
+                        urls.append(str(uri))
+        elif ext == ".docx":
+            with zipfile.ZipFile(path) as z:
+                rels = z.read("word/_rels/document.xml.rels").decode("utf-8", "replace")
+            urls = [html.unescape(m) for m in re.findall(r'Target="([^"]+)"[^>]*TargetMode="External"', rels)]
+        else:
+            return []
+    except Exception:  # noqa: BLE001 - links are a bonus; an unreadable structure just yields none
+        return []
+    return list(dict.fromkeys(urls))
 
 
 def attachments_section(att_dir):

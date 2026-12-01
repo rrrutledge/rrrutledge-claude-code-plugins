@@ -33,7 +33,6 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Search Russell's own past messages to them (sent mail, Slack DMs), his calendar for a meeting in person, and the transcript of any recent meeting with them.
    Apply `message-rules`' **Open with warmth** to the tie you find, and ask him about a person whose form of address no prior message settles.
    **State only what the thread, the ask, or a source you actually read establishes, a reaction or verdict about the recipient or a third party included, even as the natural warm line to fill a gap.** When the draft would point to what an email or document says, open the source first.
-   **Open an attachment's links, not just its text.** A PDF's extracted text drops the targets behind its hyperlinks, so read the annotations too (a figure's source link usually sits there) before asking the recipient where a claim came from.
    A routing choice or other logistic the ask left open follows `message-rules`' **When unsure**.
    **When the message reports on work you're doing yourself, finish that work first.** Draft the status update only once every action it describes is actually done, including a step only moments from finishing, since a draft written in parallel ends up describing something as upcoming that should already be done by the time the message goes out.
    **Check that every time-bound statement will still hold when Russell sends.**
