@@ -380,37 +380,48 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-# An interpreter followed directly by a path under the plugin cache. No part of
-# the path may start with a dot, so a wildcard can't reach `..` and leave it.
+# An interpreter followed directly by a path under the plugin cache. No part
+# below the cache folder may start with a dot, so a wildcard can't reach `..`
+# and leave that folder.
 _PLUGIN_CACHE_SCRIPT = re.compile(
     r'^(\s*(?:python3?|py|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
 
 
-def _newest_first_key(path):
-    """Order paths so that version 1.10.0 sorts after 1.9.0."""
-    return [int(part) if part.isdigit() else part for part in re.split(r'(\d+)', path)]
+def _newest_copy(paths):
+    """The path with the highest version number, when `paths` are copies of one
+    script that differ only in the version folder of
+    cache/<marketplace>/<plugin>/<version>/..., else None."""
+    versions, scripts_named = {}, set()
+    for path in paths:
+        parts = path.split('/plugins/cache/', 1)[1].split('/')
+        if len(parts) < 4 or not re.fullmatch(r'\d+(\.\d+)*', parts[2]):
+            return None
+        versions[tuple(map(int, parts[2].split('.')))] = path
+        scripts_named.add((*parts[:2], *parts[3:]))
+    return versions[max(versions)] if len(scripts_named) == 1 else None
 
 
 def _pin_plugin_cache_glob(seg):
     """Return `seg` with a `*` script path under ~/.claude/plugins/cache replaced
     by the one file it matches, so the call is judged as bash will run it.
 
-    Skills spell their scripts this way to skip the version folder. A path that
-    matches several cached versions records a block naming the newest: bash
-    passes them all, so the first would run with the rest as its arguments."""
+    Skills spell their scripts this way to skip the marketplace and version
+    folders. A path that matches several cached versions of one script records a
+    block naming the newest: bash passes them all, so the first would run with
+    the rest as its arguments. Any other set of matches prompts."""
     match = _PLUGIN_CACHE_SCRIPT.match(seg)
     home = bash_words('~')
     if not match or '*' not in match[2] or not home:
         return seg
     base = local_script_path(home[0])
     found = glob.glob(glob.escape(base) + match[2]) if base else []
-    if not found:
-        return seg
-    newest = max(found, key=_newest_first_key).replace('\\', '/')
-    if len(found) > 1:
+    found = [path.replace('\\', '/') for path in found]
+    if len(found) == 1:
+        return match[1] + shlex.quote(found[0]) + seg[match.end():]
+    newest = _newest_copy(found) if found else None
+    if newest:
         _record_ambiguous_script(f'~{match[2]}', len(found), newest)
-        return seg
-    return match[1] + shlex.quote(newest) + seg[match.end():]
+    return seg
 
 
 def _check_segment(seg, command, language):

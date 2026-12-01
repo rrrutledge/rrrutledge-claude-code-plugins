@@ -204,9 +204,7 @@ CASES = [
     {"id": "close_session_plugin_script", "tool": "Bash",
      "command": "python \"{HOME}/.claude/plugins/cache/rrrutledge-claude-code-plugins/drainer/1.39.0/skills/drainer/scripts/close-session.py\"",
      "expect": "ALLOW"},
-    # Skills spell a cached script with `*` for the marketplace and version
-    # folders. One match names the script that runs; several get a block that
-    # names the newest.
+    # Plugin-cache `*` script paths, per the _pin_plugin_cache_glob docstring.
     {"id": "plugin_cache_glob_one_match", "tool": "Bash",
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint SKILL.md",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n"},

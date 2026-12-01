@@ -52,6 +52,6 @@ The refit needs PyMC (`pip install pymc`) and samples with nutpie when it's inst
 ## The session's part: rate coverage at mint
 
 The one input only the session holds is the reviewer's rule coverage rating and uncertain spots, so they ride on the mint that already ends the review loop.
-Add `--rule-coverage <1-5> --uncertain-spots-file <file>` to the mint command in `writing-review`'s step 6.
+Invoke `writing-review` for its step 6 mint command, and add `--rule-coverage <1-5> --uncertain-spots-file <file>` to it.
 `--rule-coverage` is the final round's rule coverage rating, and `--uncertain-spots-file` holds its list of spots the rules didn't settle (write the list to a file first).
 The gate reads both off the receipt when the draft is staged.
