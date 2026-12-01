@@ -25,9 +25,9 @@ All keys are optional; defaults are empty, which means "trust nothing extra"
 (curl is then limited to localhost and read-only GETs, no MCP server is
 blanket-allowed, etc.).
 
-`trusted_commands` is your private/company trust - it is never promoted to the
-shared PR. `learned_sync_exclude` blocklists additional command names that the
-AI might learn but should never be shared publicly (e.g. an internal tool name).
+`trusted_commands` is your private/company trust, and `learned_sync_exclude` names
+more programs and subcommands to keep private; tools/sync_learned.py proposes no
+rule for a name in either list.
 
 `workflow_blanket_names` auto-allows Workflow tool calls by their saved
 workflow name (`tool_input.name` - a built-in workflow or one saved under

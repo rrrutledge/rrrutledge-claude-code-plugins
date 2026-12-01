@@ -54,7 +54,7 @@ def _vertex_token():
         return None
 
 
-def _build_request(prompt, max_tokens):
+def _build_request(prompt, max_tokens, model, effort):
     """Build an urllib Request for Vertex or the Anthropic API, or None."""
     vertex_project = os.environ.get('ANTHROPIC_VERTEX_PROJECT_ID')
     vertex_region = os.environ.get('CLOUD_ML_REGION', 'us-east5')
@@ -68,11 +68,11 @@ def _build_request(prompt, max_tokens):
         if not token:
             return None
         url = (f'https://{vertex_region}-aiplatform.googleapis.com/v1/projects/{vertex_project}'
-               f'/locations/{vertex_region}/publishers/anthropic/models/{MODEL}:rawPredict')
+               f'/locations/{vertex_region}/publishers/anthropic/models/{model}:rawPredict')
         data = json.dumps({
             'anthropic_version': 'vertex-2023-10-16',
             'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
-            'output_config': {'effort': 'low'},
+            'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
         return urllib.request.Request(url, data=data, headers={
@@ -82,9 +82,9 @@ def _build_request(prompt, max_tokens):
 
     if anthropic_key:
         data = json.dumps({
-            'model': MODEL,
+            'model': model,
             'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
-            'output_config': {'effort': 'low'},
+            'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
         return urllib.request.Request(
@@ -100,18 +100,19 @@ def _build_request(prompt, max_tokens):
     return None
 
 
-def ask(prompt, max_tokens=10):
-    """Send `prompt` to Haiku and return the response text as-is (stripped), or
-    None if AI is disabled, unconfigured, the request fails, or the reply has no
-    text. The reply may run past `max_tokens` (see _MIN_MAX_TOKENS), so callers
-    match the leading word case-insensitively (e.g. `text.upper().startswith('SAFE')`)."""
+def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
+    """Send `prompt` to the model (Haiku unless the caller names another) and
+    return the response text as-is (stripped), or None if AI is disabled,
+    unconfigured, the request fails, or the reply has no text. The reply may run
+    past `max_tokens` (see _MIN_MAX_TOKENS), so callers match the leading word
+    case-insensitively (e.g. `text.upper().startswith('SAFE')`)."""
     if _ai_disabled():
         return None
     try:
-        req = _build_request(prompt, max_tokens)
+        req = _build_request(prompt, max_tokens, model, effort)
         if req is None:
             return None
-        with urllib.request.urlopen(req, timeout=15) as response:
+        with urllib.request.urlopen(req, timeout=timeout) as response:
             result = json.loads(response.read().decode('utf-8'))
             blocks = result.get('content', [])
             text = ''.join(b.get('text', '') for b in blocks if b.get('type') == 'text').strip()

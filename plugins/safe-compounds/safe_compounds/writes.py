@@ -8,6 +8,11 @@ suppress Claude Code's own prompt anyway. Below that, a file inside .tmp/ or
 a .claude config dir is approved *before* the temp-name check, so e.g.
 ".tmp/commit_tmp.txt" is allowed rather than redirected. A new file in system
 temp is redirected only when no allow rule approves it.
+
+Creating a non-dotfile directly in the home folder or a drive root is BLOCKed
+with a redirect to .tmp/ or a git repo (paths.is_stray_root_file gives the
+reason). A trusted destination dir takes new files only; the reason sits
+beside that check in decide_write_edit.
 """
 import os
 import re
@@ -18,7 +23,7 @@ from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, claude_temp_dirs, convert_msys_path_to_windows, is_in_git_repo, is_path_within_allowed_edits,
     is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
-    is_within_claude_jobs_dir, path_under, resolve_against_cwd,
+    is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under, resolve_against_cwd,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -153,18 +158,14 @@ def decide_write_edit(file_path):
     if is_within_claude_jobs_dir(file_path):
         return 'block', _blocked_dir_reason(file_path, JOBS_DIR_ENTRY)
 
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd()).replace('\\', '/')
-    if not cwd.endswith('/'):
-        cwd += '/'
-    normalized = file_path.replace('\\', '/')
-    if normalized.startswith(cwd):
-        normalized = normalized[len(cwd):]
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
-    if normalized.startswith('.tmp/') or '/.tmp/' in normalized:
+    # Both checks resolve `..` first, so `.tmp/../x` is read as the x it lands on.
+    if is_within_any_tmp_dir(file_path):
         return 'allow', None
 
-    full_norm = file_path.replace('\\', '/')
-    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', full_norm):
+    resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
+    if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
         return 'allow', None
 
     if looks_like_temp_file_by_name(file_path):

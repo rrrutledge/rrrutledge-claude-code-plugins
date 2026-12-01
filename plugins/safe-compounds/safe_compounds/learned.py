@@ -1,15 +1,17 @@
-"""Machine-local store of commands the AI judged safe.
+"""Machine-local store of curl endpoints the AI judged to be read-only queries.
 
-Replaces the previous design where the hook rewrote its own source file. That
-caused OneDrive sync-conflict copies and could not survive a plugin update
-(plugin files are overwritten on update). Learned approvals now live in a
-plain JSON file outside the plugin, one per machine, never synced.
+Only curl_judge.py writes here, under one key, so a remembered verdict covers one
+exact endpoint and body shape on this machine (the curl_judge.py docstring says
+why that one is safe to remember). The file lives outside the plugin, so it
+survives plugin updates and never syncs.
 
 Schema:
     {
-      "commands":    ["webpack", ...],          # top-level CLI tools
-      "subcommands": {"NPM_TRUSTED_SUBCOMMANDS": ["foo"], "GH_AI_TRUSTED_PAIRS": ["pr:merge"]}
+      "subcommands": {"CURL_AI_TRUSTED_ENDPOINTS": ["https://host/path?#digest"]}
     }
+
+Every other key was written by earlier versions; the hook ignores them, and
+tools/sync_learned.py turns them into rule proposals once and then removes them.
 """
 import json
 import os
@@ -29,12 +31,11 @@ def load_learned():
             data = json.load(f)
     except Exception:
         data = {}
-    data.setdefault('commands', [])
     data.setdefault('subcommands', {})
     return data
 
 
-def _save(data):
+def save_learned(data):
     try:
         with open(_path(), 'w', encoding='utf-8') as f:
             json.dump(data, f, indent=2, sort_keys=True)
@@ -44,22 +45,8 @@ def _save(data):
         return False
 
 
-def learned_commands():
-    return set(load_learned().get('commands', []))
-
-
 def learned_subcommands(category):
     return set(load_learned().get('subcommands', {}).get(category, []))
-
-
-def add_learned_command(name):
-    data = load_learned()
-    if name not in data['commands']:
-        data['commands'].append(name)
-        data['commands'].sort()
-        _save(data)
-        log_debug(f"Learned safe command: {name}")
-    return True
 
 
 def add_learned_subcommand(category, value):
@@ -68,6 +55,6 @@ def add_learned_subcommand(category, value):
     if value not in bucket:
         bucket.append(value)
         bucket.sort()
-        _save(data)
+        save_learned(data)
         log_debug(f"Learned subcommand {category}: {value}")
     return True

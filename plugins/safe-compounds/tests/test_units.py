@@ -16,6 +16,7 @@ from safe_compounds.shell import (  # noqa: E402
 )
 from safe_compounds.approve import is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
     is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
@@ -1679,10 +1680,14 @@ class TestBashWords(object):
     def test_line_continuation_disappears(self):
         assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
 
+    def test_dollar_before_closing_double_quote_is_literal(self):
+        assert bash_words('node x.js --target="^a$" "b$"c "$"') == [
+            'node', 'x.js', '--target=^a$', 'b$c', '$']
+
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
-        'python "$OLDPWD/x.py"',
+        'python "$OLDPWD/x.py"', 'python "a$$"', 'python $"a"', 'python "a$',
     ])
     def test_unsure_reading_returns_none(self, seg, monkeypatch):
         monkeypatch.delenv('SC_NO_SUCH_VAR', raising=False)
@@ -2503,3 +2508,36 @@ class TestCdCompoundBlocking:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         reason = enforce_bash("cd /other/dir")
         assert reason is None
+
+
+class TestUnknownCommandJudge:
+    """The AI judges one command from an unknown program and remembers nothing."""
+
+    @pytest.fixture(autouse=True)
+    def _isolate(self, monkeypatch, tmp_path):
+        set_config()
+        self.store = tmp_path / "learned.json"
+        monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(self.store))
+        monkeypatch.delenv("SAFE_COMPOUNDS_TRUSTED_JSON", raising=False)
+        monkeypatch.setattr(trust, "load_trusted_from_settings", set)
+        self.prompts = []
+        self.verdict = (True, None)
+
+        def fake_ai(prompt):
+            self.prompts.append(prompt)
+            return self.verdict
+        monkeypatch.setattr(ai, "call_ai", fake_ai)
+
+    def test_safe_verdict_approves_only_the_command_judged(self):
+        assert is_segment_trusted("frobnicate list", get_trusted()) is True
+        self.verdict = (False, None)
+        assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
+        assert len(self.prompts) == 2
+        assert "frobnicate delete everything" in self.prompts[1]
+        assert not self.store.exists()
+
+    def test_names_in_an_old_learned_store_are_not_trusted(self):
+        self.store.write_text('{"commands": ["frobnicate"]}', encoding="utf-8")
+        assert "frobnicate" not in get_trusted()
+        self.verdict = (None, None)
+        assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False

@@ -32,7 +32,7 @@
 //   create-draft: { "subject": "...", "body": "<html>", "to": ["a@b.com"], "cc": [], "bodyType": "HTML" }
 //   create-reply: { "comment": "<html new text>" }   // placed ABOVE the quoted original
 //
-// Default is DRAFT-ONLY: create-draft/create-reply never send. Sending requires send-draft --yes.
+// create-draft/create-reply produce drafts. Sending requires send-draft --yes.
 // All commands auto-acquire/refresh the token. JSON goes to stdout (except `token`, a status line).
 // Errors go to stderr with a non-zero exit.
 
@@ -171,11 +171,11 @@ async function cmdCreateReply(id, jsonPath) {
   process.stdout.write(JSON.stringify({ draftId: draft.Id, webLink: d.WebLink, folder: 'Drafts', sent: false }) + '\n');
 }
 
-// send-draft: SENDS an existing draft. Gated - refuses without --yes. Sending mail is in the
-// "requires Russell's OK" set; default everywhere else is draft-only.
+// send-draft: SENDS an existing draft. Gated - refuses without --yes. When a message may send is
+// the document-authoring skill's "When a message sends".
 async function cmdSendDraft(id, confirmed) {
   if (!id) throw new Error('send-draft needs the draft <id>');
-  if (!confirmed) throw new Error('send-draft refuses without --yes (sending mail requires explicit OK; default is draft-only)');
+  if (!confirmed) throw new Error('send-draft refuses without --yes (pass it once document-authoring\'s "When a message sends" allows this send)');
   const res = await apiCall('POST', `/me/messages/${enc(id)}/send`, undefined);
   if (res.status !== 202 && res.status !== 200) throw new Error(`send-draft HTTP ${res.status}: ${res.body.slice(0, 400)}`);
   process.stdout.write(JSON.stringify({ sent: id }) + '\n');

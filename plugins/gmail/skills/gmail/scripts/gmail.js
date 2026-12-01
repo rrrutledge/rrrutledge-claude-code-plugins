@@ -108,8 +108,8 @@
 // Send a draft:  node gmail.js --send-draft --draft-id=<draft-id>
 //                (promotes one already-staged draft: sends it, then removes it from Drafts - Gmail files
 //                 the sent copy in Sent. The <draft-id> is what --reply / --draft-new printed when it
-//                 staged the draft; its last line is `sent-id: <Gmail id>` of the sent message. SENDS REAL MAIL - only invoke on Russ's explicit per-message say-so
-//                 after he has reviewed that exact draft.)
+//                 staged the draft; its last line is `sent-id: <Gmail id>` of the sent message. SENDS REAL MAIL - invoke only as the document-authoring
+//                 skill's "When a message sends" allows.)
 // Delete a draft: node gmail.js --delete-draft=<draft-id>
 //                (discards one staged draft that's no longer wanted - e.g. the outreach it belonged to
 //                 was abandoned. Removes it from Drafts entirely; drafts have no other home, so this isn't
@@ -946,8 +946,8 @@ async function draftNew() {
 
 async function sendDraft() {
   // Promote ONE staged draft to a real send: drafts.send transmits it and removes it from Drafts (Gmail
-  // files the sent copy in Sent). This is the only path that emits real mail - gated upstream on Russ's
-  // explicit per-message instruction after he reviewed this draft.
+  // files the sent copy in Sent). This is the only path that emits real mail; when it may run is the
+  // document-authoring skill's "When a message sends".
   if (!args['draft-id']) throw new Error('--send-draft requires --draft-id (the id printed when the draft was staged)');
   const draftId = String(args['draft-id']);
   let subject = '', rcpt = [];

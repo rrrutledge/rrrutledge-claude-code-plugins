@@ -5,7 +5,9 @@ description: Draft a message and NEVER send it. Three modes — `teams` (a Teams
 
 # message-draft
 
-Stage a **draft** and stop — a human reviews and sends. Pick a mode:
+Stage a **draft** and stop.
+Whether it goes out is `document-authoring`'s **When a message sends**.
+Pick a mode:
 
 - **`teams`** — a 1:1 or group Teams chat, staged in the web composer (you drive **browser-chauffeur**,
   never Playwright directly).
@@ -204,8 +206,8 @@ drainer item — its `channel` + `ts` + optional `threadTs` + permalink), the me
 
 Creates an Outlook **draft** for the WORK account via the **`ms-rest`** skill's REST API — no browser
 composer. The draft lands un-sent in **Drafts** (reviewable on web and mobile) with clickable links;
-for a reply, the quoted original sits below the new text. This skill never sends — `ms-rest send-draft`
-is gated separately and reserved for Russell's explicit OK.
+for a reply, the quoted original sits below the new text.
+This skill never sends; `ms-rest send-draft` follows `document-authoring`'s **When a message sends**.
 
 Two shapes:
 - **Reply** to an existing message — needs that message's Outlook REST `id`.

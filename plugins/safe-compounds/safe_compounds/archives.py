@@ -5,6 +5,12 @@ approved where cp may write, and creating reads its inputs from where cp may
 copy. Each checker allowlists the options it understands, so an option that
 deletes originals, runs another program, or lets an archive write outside the
 chosen folder goes to a manual prompt.
+
+Overwriting where cp may write is allowed, as it is for cp. A trusted
+destination dir (~/Downloads plus `trusted_destination_dirs`) is the
+exception: it takes only `unzip -n` (never overwrite), because the command
+doesn't show which files an archive would replace. These checkers outrank a
+configured `unzip`, `tar`, or `zip` entry.
 """
 import os
 

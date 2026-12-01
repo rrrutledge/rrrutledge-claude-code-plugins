@@ -38,7 +38,7 @@ This section adds the message-specific mechanics on top of it.
 
 Anchor by format:
 - **Confluence**: `<a href="URL">descriptive text</a>` inside the sentence.
-- **Teams**: anchor via the link dialog (Ctrl+K).
+- **Teams**: anchor via the link dialog (Ctrl+K) in the composer, and with `<a href="URL">descriptive text</a>` in a `send --html` body file.
 - **Slack**: anchor with mrkdwn `<URL|descriptive text>`.
 - **Word / email / Markdown / PRs**: anchor to natural words.
   Email is always rich text: a staged email body is Markdown the stage script renders to HTML, so anchor with `[text](URL)` and use any other Markdown formatting the message needs.
@@ -290,8 +290,8 @@ A single clear sentence ending in a question is usually the whole message — re
   They want the result, not the story of what was wrong, how you found it, which options you ruled out and why - even when a ruled-out option was genuinely worth investigating - background color on whatever you researched, or a closing "so this means…" they can draw themselves.
   When you're answering a question rather than proposing an action, the explanation itself is the whole reply: skip the "I looked into it / I dug into it" preamble and open on the finding, unless they asked you to check something (see **Leave out the internal mechanics** in Core voice).
   When the question hands you a framework, checklist, or taxonomy and asks which of it applies, answer from the actual situation - say plainly that most of it doesn't apply and name only the few things that are real - rather than working through the supplied categories one by one as if each existed.
-  End a completed-action report on the result itself; the reader infers anything the action already implies.
-  Don't append a question of any kind ("sound right?", "OK to book it that way?") about the next step of work that's routinely theirs to carry out - that closing belongs to the domain-expert case where you're genuinely putting a decision to them, not to a plain answer that already stands.
+  **Leave the reader's next step to them:** end a completed-action report on the result itself, since they infer anything the action already implies, and when the step is routinely theirs, cut any request that they take it, however softly worded, and any question about it (this applies **No helper tail** in `authoring-rules`; **Close with "let me know"** in Core voice drops an implied ask the same way).
+  A question about that step stays in the domain-expert case, where you're genuinely putting a decision to them, an unverified fix keeps its request to retry (see **Confirming a root cause or closing out an inquiry with an outside party** under **Asks**), and a deliverable handed over for their reaction closes as **Handing off a finished deliverable** sets.
   **Exception - the completed task changed how the recipient themselves is represented (their bio, quote, or wording):** close with a direct confirming question ("Looks good?") anyway. Its accuracy is inherently their call, the same domain-expert case as above, not a routine report being relayed to them.
   Give a plan as one plain line and a decision on your own side as a bare fact - the timing mechanics behind the plan and the parenthetical justifying the decision both come out.
   When that plan hangs on an appointment of your own, name its timing roughly ("early next week"), since the exact date is detail the recipient doesn't need.
@@ -348,7 +348,8 @@ The specifics that most often separate a message that reads as Russell's from on
   "I can send you the file if that'd help", not "Happy to send you the file if that'd help." Russell doesn't talk this way; it reads as generic AI phrasing.
   **An offer whose delivery rests on a third party's willingness is hedged ("I may be able to introduce you").**
 - **Adding a new item mid-thread: lead into it, don't tack it on cold — but don't reuse one fixed opener every time.** The bridge phrasing varies by relationship and occasion: "found one more", "one more thing", "if it's not too much trouble, I have one other similar ask", or no bridge line at all when the item flows naturally from what's already in the thread or is a self-contained share or update whose own first words announce it.
-  Scope: tacking a new point onto something you already sent, answered or not; on a still-unanswered one, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
+  Scope: tacking a new point onto something you already sent, answered or not, plus the further-favor case below; on a still-unanswered message, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
+  **Lead into a further favor, asked while the reader is still helping with an earlier one, as one more way they can help,** which takes the place of the no-bridge option, including in your first message after a live talk where they took the earlier one on.
   When several points are compiled into one message from the start (e.g. a batch of edit requests on the same document), skip the discovery framing entirely and just list them — there's nothing to "find" mid-message.
 - **Adding a new recipient to an existing thread: state the action, don't address them.**
   "Adding Mei directly here as well." is the whole line - it speaks to the thread, so the greeting, the reason, and any closing question aimed at the new person all come out.
@@ -670,6 +671,8 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - Lead with the person's name, then hand them the thing plainly with the link anchored to its title.
 - Frame as helpful and low-pressure; invite a look.
 - **Share event news through the reader:** for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
+  **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
+  When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).

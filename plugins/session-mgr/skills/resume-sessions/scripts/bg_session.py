@@ -12,8 +12,8 @@ Two facts about background sessions shape this module:
     The daemon runs on demand: when none is running, the `claude --bg` call starts one, and that
     daemon copies the launch command's environment for its whole life. Most launches come from
     inside a background session, whose env is the previous daemon's, so a stale value would pass
-    from daemon to daemon indefinitely. The launch env therefore re-reads the User variables from
-    the registry (_launch_env), where the PowerShell profile promotes every credential.
+    from daemon to daemon indefinitely. The launch env therefore re-reads the User variables,
+    credentials among them, from the registry (_launch_env).
   - There is one daemon per Claude account (CLAUDE_CONFIG_DIR), and `claude agents` lists only the
     sessions of the account it runs under. So a launch passes the current account explicitly
     (_launch_env), and anything counting or checking sessions reads every account (claude_agents).

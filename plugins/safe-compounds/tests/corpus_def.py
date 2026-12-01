@@ -15,6 +15,8 @@ test_characterization.py. Tests run with AI disabled, the trusted set pinned to
 fixtures/trusted_commands.json, and config from fixtures/config.json
 (curl_domains=["example.org"], mcp_blanket_servers=["myserver"]).
 """
+import json
+import os
 
 CASES = [
     # --- trusted bash -------------------------------------------------------
@@ -63,6 +65,28 @@ CASES = [
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
     {"id": "git_clean_dry", "tool": "Bash", "command": "git clean -n", "expect": "ALLOW"},
+    {"id": "git_apply_check_piped", "tool": "Bash", "command": "git diff main feat -- a.py | git apply -3 --check -v 2>&1 | tail -5", "expect": "ALLOW"},
+    {"id": "git_apply_stat", "tool": "Bash", "command": "git apply --stat p.diff", "expect": "ALLOW"},
+    {"id": "git_apply_writes", "tool": "Bash", "command": "git apply p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_modifier_only", "tool": "Bash", "command": "git apply -3 p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_apply", "tool": "Bash", "command": "git apply --check --apply p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_no_check", "tool": "Bash", "command": "git apply --check --no-check p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_fake_ancestor", "tool": "Bash", "command": "git apply --check --build-fake-ancestor=x p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_unsafe_abbrev", "tool": "Bash", "command": "git apply --check --unsafe p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_check_brace", "tool": "Bash", "command": "git apply --check {p.diff,--apply}", "expect": "PROMPT"},
+    {"id": "git_apply_check_absolute_path", "tool": "Bash", "command": "git apply --check C:/work/my-fix.patch", "expect": "ALLOW"},
+    {"id": "git_apply_here_string_flag", "tool": "Bash", "command": "git apply p.diff <<< --check", "expect": "PROMPT"},
+    {"id": "git_apply_continued_flag", "tool": "Bash", "command": "git apply --check p.diff \\\n--apply", "expect": "PROMPT"},
+    {"id": "git_apply_continued_quoted_flag", "tool": "Bash", "command": "git apply --check \"\\\n--apply\" p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_unsplittable_quoted_flag", "tool": "Bash", "command": "git -C $'a\\'b' apply --check \"--apply\" p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2--check", "expect": "PROMPT"},
+    {"id": "git_apply_quoted_flag_in_redirect_target", "tool": "Bash", "command": "git apply p.diff >&2\"--check\"", "expect": "PROMPT"},
+    {"id": "git_clean_flag_in_redirect_target", "tool": "Bash", "command": "git clean -fd >&2-n", "expect": "PROMPT"},
+    {"id": "git_apply_carriage_return_flag", "tool": "Bash", "command": "git apply p.diff x\r--check", "expect": "PROMPT"},
+    {"id": "git_apply_home_expansion_flag", "tool": "Bash", "command": "export HOME=--apply && git apply --check ~ p.diff", "expect": "PROMPT"},
+    {"id": "git_apply_form_feed_flag", "tool": "Bash", "command": "git -c $'a.b=\\'' apply p.diff x\f--check", "expect": "PROMPT"},
+    {"id": "git_apply_other_folder", "tool": "Bash", "command": "git -C .claude/worktrees/x apply --check p.diff 2>/dev/null", "expect": "ALLOW"},
+    {"id": "stream_merge_before_crlf", "tool": "Bash", "command": "powershell -NoProfile -Command \"[System.Environment]::GetEnvironmentVariable('PATH')\" 2>&1\r\nls", "expect": "ALLOW"},
 
     # --- gh -----------------------------------------------------------------
     {"id": "gh_pr_list", "tool": "Bash", "command": "gh pr list", "expect": "ALLOW"},
@@ -79,6 +103,8 @@ CASES = [
     {"id": "gh_repo_flag_pr_create", "tool": "Bash", "command": "gh --repo owner/repo pr create --title x --body y", "expect": "ALLOW"},
     {"id": "gh_R_flag_pr_list", "tool": "Bash", "command": "gh -R owner/repo pr list", "expect": "ALLOW"},
     {"id": "gh_repo_flag_issue_view", "tool": "Bash", "command": "gh --repo owner/repo issue view 5", "expect": "ALLOW"},
+    {"id": "gh_repo_flag_equals_prompts", "tool": "Bash", "command": "gh --repo=owner/repo repo delete owner/repo --yes", "expect": "PROMPT"},
+    {"id": "gh_unknown_flag_before_group_prompts", "tool": "Bash", "command": "gh -C dir secret set X", "expect": "PROMPT"},
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
     # Editing a file's bytes through the Contents API is always the wrong
@@ -109,6 +135,8 @@ CASES = [
 
     # --- package managers ---------------------------------------------------
     {"id": "npm_install", "tool": "Bash", "command": "npm install", "expect": "ALLOW"},
+    {"id": "npm_prefix_install", "tool": "Bash", "command": "npm --prefix plugins/x install", "expect": "ALLOW"},
+    {"id": "npm_prefix_exec_prompts", "tool": "Bash", "command": "npm --prefix plugins/x exec cowsay hi", "expect": "PROMPT"},
     {"id": "yarn_build", "tool": "Bash", "command": "yarn build:all", "expect": "ALLOW"},
     {"id": "pip_list", "tool": "Bash", "command": "pip list", "expect": "ALLOW"},
 
@@ -239,7 +267,7 @@ CASES = [
     {"id": "inline_node", "tool": "Bash", "command": "node -e \"console.log(1)\"", "expect": "BLOCK"},
     {"id": "powershell_cmdlet", "tool": "Bash", "command": "Get-ChildItem", "expect": "BLOCK"},
     # Every spelling of the PowerShell executables is sent back to bash, so a
-    # learned or settings-trusted name can't approve whatever command it runs.
+    # configured or settings-trusted name can't approve whatever command it runs.
     {"id": "pwsh_in_bash", "tool": "Bash",
      "command": 'pwsh -NoProfile -Command "Remove-Item -Recurse -Force C:/Users/x/Documents"', "expect": "BLOCK"},
     {"id": "pwsh_exe_path_in_bash", "tool": "Bash",
@@ -365,6 +393,17 @@ CASES = [
      "command": 'cat ~/.claude/CLAUDE.md | head -5; mkdir -p /c/Users/russe/.claude/jobs/cd7048a0/tmp',
      "expect": "BLOCK"},
     {"id": "mkdir_tmp_ok", "tool": "Bash", "command": "mkdir -p .tmp/x", "expect": "ALLOW"},
+    # --- programs safe in only some forms (program_forms.py) --------------
+    {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
+    {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},
+    {"id": "rm_same_command_worktree_prompts", "tool": "Bash",
+     "command": "git worktree add ../docs main; rm -rf ../docs", "expect": "PROMPT"},
+    {"id": "tee_home_prompts", "tool": "Bash", "command": "echo x | tee ~/.bashrc", "expect": "PROMPT"},
+    {"id": "awk_system_prompts", "tool": "Bash", "command": "awk 'BEGIN{system(\"id\")}'", "expect": "PROMPT"},
+    {"id": "kill_pid_prompts", "tool": "Bash", "command": "kill -9 1234", "expect": "PROMPT"},
+    {"id": "kill_job_ok", "tool": "Bash", "command": "kill %1", "expect": "ALLOW"},
+    {"id": "claude_skip_permissions_prompts", "tool": "Bash",
+     "command": 'claude -p "x" --dangerously-skip-permissions', "expect": "PROMPT"},
     {"id": "cat_global_claude_md", "tool": "Bash", "command": "cat ~/.claude/CLAUDE.md", "expect": "BLOCK"},
     {"id": "cat_global_claude_md_home_var", "tool": "Bash",
      "command": 'cat "$HOME/.claude/CLAUDE.md" | head', "expect": "BLOCK"},
@@ -380,6 +419,8 @@ CASES = [
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_outside", "tool": "Bash", "command": "python src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
 
     # --- direct script execution (.py/.js as the command) -------------------
     {"id": "direct_py_tmp", "tool": "Bash", "command": ".tmp/run.py",
@@ -479,3 +520,7 @@ CASES = [
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]
+
+# Examples carried by the rules tools/sync_learned.py proposed and a person merged.
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "rule_cases.json"), encoding="utf-8") as _f:
+    CASES += json.load(_f)
