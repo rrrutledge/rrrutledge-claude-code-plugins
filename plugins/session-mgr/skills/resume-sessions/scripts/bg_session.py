@@ -650,27 +650,12 @@ INJECTED_PREFIXES = ("<local-command-", "<task-notification>", "[Request interru
 ORPHAN_WAKE_LEAD = "The drainer woke this session."
 
 
-def typed_text(record):
-    """The text a person or another session typed in a transcript record, or None for anything else
-    (a tool result, a meta record, a compaction summary, text Claude Code injected, the assistant's own
-    output)."""
-    if record.get("type") != "user" or record.get("isMeta") or record.get("isCompactSummary"):
-        return None
-    content = (record.get("message") or {}).get("content")
-    if isinstance(content, str):
-        texts = [content]
-    else:
-        texts = [b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
-    texts = [t.strip() for t in texts if t.strip() and not t.strip().startswith(INJECTED_PREFIXES)
-             and ORPHAN_WAKE_LEAD not in t]
-    return "\n\n".join(texts) or None
-
-
 def human_turns(session_guid):
-    """How many messages a person (or another session) has typed into the session: transcript records
-    carrying typed_text, as opposed to tool results and text Claude Code injects. A wake or a stop
-    appends neither, so this count moves only when someone actually talks to the session. 0 when there
-    is no readable transcript."""
+    """How many messages a person (or another session) has typed into the session: user records carrying
+    text, as opposed to tool results, meta records, compaction summaries, text Claude Code injects
+    (INJECTED_PREFIXES), and the drainer's wake pointer (ORPHAN_WAKE_LEAD). A wake or a stop appends
+    none of those, so this count moves only when someone actually talks to the session. 0 when there is
+    no readable transcript."""
     path = transcript_file(session_guid)
     if not path:
         return 0
@@ -684,7 +669,14 @@ def human_turns(session_guid):
                     record = json.loads(line)
                 except ValueError:
                     continue
-                if isinstance(record, dict) and typed_text(record):
+                if (not isinstance(record, dict) or record.get("type") != "user" or record.get("isMeta")
+                        or record.get("isCompactSummary")):
+                    continue
+                content = (record.get("message") or {}).get("content")
+                texts = [content] if isinstance(content, str) else [
+                    b.get("text", "") for b in content or [] if isinstance(b, dict) and b.get("type") == "text"]
+                if any(t.strip() and not t.strip().startswith(INJECTED_PREFIXES) and ORPHAN_WAKE_LEAD not in t
+                       for t in texts):
                     count += 1
     except OSError:
         return 0
@@ -739,17 +731,23 @@ def record_note(session_guid, turns):
     _update_record(NOTES_PATH, mutate)
 
 
+def wake_count(entry):
+    """The message count a wakes.json entry was logged at: its `typed`, else its `turns`. A `turns` entry
+    counted injected text too, so it reads at or above today's count and keeps the session's backoff
+    until Russell types past it."""
+    return entry.get("typed", entry.get("turns", 0))
+
+
 def record_wake(session_guid):
     """Log an automated wake of `session_guid`. `untouched` counts the wakes in a row that Russell
-    never answered: it resets to 0 when he has typed into the session since the previous wake, and
-    otherwise goes up by one. The count is kept as `typed`, since an entry's older `turns` was counted
-    with injected text included and can't be compared with human_turns. A log that can't be written
-    only means the next wake is not held back."""
+    never answered: it resets to 0 when he has typed into the session since the previous wake
+    (wake_count), and otherwise goes up by one. A log that can't be written only means the next wake
+    is not held back."""
     typed = human_turns(session_guid)
 
     def mutate(wakes):
         prev = wakes.get(session_guid) or {}
-        untouched = prev.get("untouched", -1) + 1 if "typed" in prev and typed <= prev["typed"] else 0
+        untouched = prev.get("untouched", -1) + 1 if prev and typed <= wake_count(prev) else 0
         wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                "typed": typed, "untouched": untouched}
     _update_record(WAKES_PATH, mutate)
@@ -949,7 +947,7 @@ def forget_session(session_guid):
 DUPLICATE_CHECK_HEADING = "## Before you start, check where the work stands and that no other session has it"
 STATUS_CHECK = ("First check where the work stands now: re-read the live state of whatever it acts on, at "
                 "its source, since Russell or another session may have moved it forward, finished it, or made "
-                "it unnecessary since this was written.")
+                "it unnecessary since the work was last touched.")
 DUPLICATE_CHECK = """
 
 ---

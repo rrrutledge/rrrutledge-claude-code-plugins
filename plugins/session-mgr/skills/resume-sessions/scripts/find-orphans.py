@@ -11,7 +11,7 @@ those sessions in two places:
     `claude stop`) ended cleanly, so every job that isn't live and wasn't stopped is an orphan,
     bounded by JOBS_SINCE and held back by the wake backoff for a session Russell keeps leaving
     untouched (wake_backoff). A session the drainer already woke and sent the orphan wake note
-    (bg_session.orphan_wake_note), and that retired again blocked or done, is left alone until
+    (bg_session.orphan_wake_note), and that retired again blocked, is left alone until
     Russell types into it. A job whose transcript is gone is skipped, since there is nothing to
     resume. A registry entry that has a job record is judged by the job record alone.
 It also repairs live blocked or done background sessions whose job record has lost its
@@ -243,13 +243,13 @@ def wake_backoff(session_id, wakes, turns=None):
     """How long after its latest retirement `session_id` waits before it is woken again. Zero unless
     an earlier automated wake (bg_session.record_wake) found it and Russell has typed nothing into it
     since: then WAKE_BACKOFF_BASE, doubled for each earlier wake he also left untouched, up to
-    WAKE_BACKOFF_CAP. Any message from him resets it to zero, and so does an entry logged before the
-    count was kept as `typed` (record_wake says why). `turns` is the session's human_turns when the
-    caller already has it."""
+    WAKE_BACKOFF_CAP. Any message from him resets it to zero. An entry's count is its `typed`, else its
+    `turns` (bg_session.wake_count says why). `turns` is the session's human_turns when the caller
+    already has it."""
     entry = wakes.get(session_id)
-    if not isinstance(entry, dict) or "typed" not in entry:
+    if not isinstance(entry, dict):
         return timedelta(0)
-    if (bg_session.human_turns(session_id) if turns is None else turns) > entry["typed"]:
+    if (bg_session.human_turns(session_id) if turns is None else turns) > bg_session.wake_count(entry):
         return timedelta(0)
     return min(WAKE_BACKOFF_BASE * (2 ** min(int(entry.get("untouched", 0)), 16)), WAKE_BACKOFF_CAP)
 
@@ -292,13 +292,13 @@ def retired_job_orphans(jobs, active, now=None):
             continue
         if sid in wakes or sid in notes:
             # human_turns reads the whole transcript; like the verdict it only moves with updatedAt.
-            # Cached as `typed`, so a count cached under `turns` before injected text was left out is redone.
+            # A verdict with no `typed` count gets one.
             if "typed" not in verdict:
                 verdict["typed"] = bg_session.human_turns(sid)
             turns = verdict["typed"]
-            # The hold covers a session that stopped to wait; one retired mid-work after the note is
-            # resumed as usual.
-            if sid in notes and turns <= notes[sid].get("turns", 0) and job.get("state") in ("blocked", "done"):
+            # The hold covers a session that stopped on the `blocked:` line the note asks for; one retired
+            # in any other state after the note is resumed as usual, under the wake backoff.
+            if sid in notes and turns <= notes[sid].get("turns", 0) and job.get("state") == "blocked":
                 continue
             if now - ended < wake_backoff(sid, wakes, turns):
                 continue

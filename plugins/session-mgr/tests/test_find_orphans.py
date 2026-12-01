@@ -421,20 +421,20 @@ def test_wake_backoff():
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(sid, [said("one")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=3))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
         bg_session.record_wake(sid)
         check("first wake counted as touched", bg_session.load_wakes()[sid]["untouched"] == 0,
               bg_session.load_wakes())
         check("untouched since the wake -> held 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=13))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=13))
         check("past 12h -> orphan again", sid in orphan_ids())
         bg_session.record_wake(sid)
         check("second untouched wake counted", bg_session.load_wakes()[sid]["untouched"] == 1,
               bg_session.load_wakes())
         check("second round held past 12h", sid not in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=25))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=25))
         check("past 24h -> orphan again", sid in orphan_ids())
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=3))
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, updated=ago(hours=3))
         write_transcript(sid, [said("one"), said("two")])
         check("a new message lifts the backoff", sid in orphan_ids())
         bg_session.record_wake(sid)
@@ -442,13 +442,9 @@ def test_wake_backoff():
               bg_session.load_wakes())
 
 
-def by_id(sid):
-    return next((o for o in find_orphans.find_confirmed_orphans() if o["session_id"] == sid), None)
-
-
 def test_noted_session_left_alone_until_answered():
-    print("test: a session the drainer woke and sent its wake note is left alone while it waits (blocked or "
-          "done) until a new message reaches it, but one retired mid-work comes back")
+    print("test: a session the drainer woke and sent its wake note is left alone while it waits on the "
+          "blocked: line until a new message reaches it; one retired in any other state comes back")
     sid = new_id()
     with sandbox([]) as (_, write_transcript, _b):
         pointer = ('<cross-session-message from="uds:x">\n' + bg_session.ORPHAN_WAKE_LEAD
@@ -458,14 +454,12 @@ def test_noted_session_left_alone_until_answered():
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=9))
         bg_session.record_note(sid, 1)
         check("noted and unanswered -> left alone; the pointer and injected text aren't typed messages",
-              by_id(sid) is None)
+              sid not in orphan_ids())
         write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=8))
-        check("relabeled done, still unanswered -> left alone", by_id(sid) is None)
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="working", updated=ago(hours=7, minutes=30))
-        check("retired mid-work after the note -> reported", by_id(sid) is not None)
+        check("retired done after the note (its turn ended on other work) -> reported", sid in orphan_ids())
+        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="blocked", updated=ago(hours=7, minutes=30))
         write_transcript(sid, [said("one"), said(pointer), said("done, thanks")])
-        write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="done", updated=ago(hours=7))
-        check("answered -> reported again", by_id(sid) is not None)
+        check("blocked but answered since the note -> reported again", sid in orphan_ids())
 
 
 def test_deleted_transcript_drops_cached_orphan():
@@ -485,6 +479,8 @@ def test_backoff_capped():
     with sandbox([]) as (_, write_transcript, _b):
         write_transcript(sid, [said("one")])
         wakes = {sid: {"woken_at": ago(days=30), "typed": 1, "untouched": 40}}
+        check("an entry logged with the older `turns` count still holds",
+              find_orphans.wake_backoff(sid, {sid: {"turns": 3, "untouched": 0}}) == find_orphans.WAKE_BACKOFF_BASE)
         check("capped", find_orphans.wake_backoff(sid, wakes) == find_orphans.WAKE_BACKOFF_CAP)
 
 

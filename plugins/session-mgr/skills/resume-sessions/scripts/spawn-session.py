@@ -128,7 +128,7 @@ def _append_duplicate_check(brief):
         agents = claude_agents()
         with open(brief, encoding="utf-8") as f:
             body = f.read()
-        if DUPLICATE_CHECK_HEADING in body:
+        if DUPLICATE_CHECK_HEADING.split(",")[0] in body:  # "## Before you start", in any heading's wording
             return
         section = duplicate_check_section(agents, os.environ.get("CLAUDE_CODE_SESSION_ID"))
         if not section:

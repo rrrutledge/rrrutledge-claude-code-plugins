@@ -4,8 +4,10 @@ Its scheduled form runs the keeper (keeper.py): a long-running process whose fee
 --feed cycle (enumerate -> drop seen -> judge -> file fyi/junk -> write needs-you and auto-handle items to the
 pending list, pending.py) and whose dispatch loop runs dispatch_pass over that list about once a minute
 (cap -> dispatch -> record). Both are deterministic algorithms, so they live here in Python - cheaper and
-more reliable than asking an AI to follow it each cycle. Where AI is used, and when this script clears a
-source item, are in engine/poller-core.md, the contract this script implements.
+more reliable than asking an AI to follow it each cycle. Where AI is used (triage into the four buckets,
+the security screen, the worker, the routed-item delivery call, plus the Teams mark-read batch worker and
+the diagnostic sessions), and when this script clears a source item, are in engine/poller-core.md, the
+contract this script implements.
 
 The orchestration below is **provider-agnostic**: it reads which providers are enabled from
 `.claude/drainer.local.md` and drives each through a small adapter (provider_base.ProviderBase).
@@ -1574,7 +1576,7 @@ def wake_baseline(session_id):
     """`(guid, pointers, typed)` for the session a wake of `session_id` resumes, read before the wake: an
     orphan continued earlier under a new id resumes the newest (latest_session), and the counts are what its
     transcript holds now, so the note's arrival and any later reply show as increases."""
-    resumed = getattr(bg_session, "latest_session", lambda guid: guid)(session_id)
+    resumed = bg_session.latest_session(session_id)
     return resumed, _notes_in_transcript(resumed), bg_session.human_turns(resumed)
 
 
@@ -1595,7 +1597,7 @@ def owe_wake_note(runtime_dir, short_id, it, agents, baseline):
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
 
 
-def deliver_wake_notes(runtime_dir, repo, agents, now=None):
+def deliver_wake_notes(runtime_dir, repo, agents, now):
     """Send the wake-note pointer to the woken sessions still owed their wake note that are reachable now, at most
     WAKE_NOTE_SENDS_PER_PASS per pass, since each send is a `claude -p` call made under the dispatch lock.
     An entry is settled once the note shows up in the session's transcript, so a send whose confirmation
@@ -1606,8 +1608,7 @@ def deliver_wake_notes(runtime_dir, repo, agents, now=None):
     owed = _load_wake_notes_owed(runtime_dir)
     if not owed:
         return
-    now = now or datetime.now(timezone.utc)
-    kept, sends = {}, 0
+    kept, retry_last, sends = {}, {}, 0
     for short_id, entry in owed.items():
         if not (isinstance(entry, dict) and {"session_id", "item", "note_file"} <= entry.keys()):
             continue
@@ -1629,14 +1630,18 @@ def deliver_wake_notes(runtime_dir, repo, agents, now=None):
             with contextlib.suppress(OSError):
                 os.remove(entry["note_file"])
             continue
-        # A confirmed send is given until the TTL to show up in the transcript before it is sent again.
+        # A confirmed send waits for the transcript check until the TTL; only an unconfirmed send is retried.
         address = (session_address(short_id, agents)
                    if agents and not entry.get("sent") and sends < WAKE_NOTE_SENDS_PER_PASS else None)
         if address:
             sends += 1
             pointer = prompt_seed(entry["note_file"].replace("\\", "/"), lead=WAKE_MARK)
             entry["sent"] = send_note(address, pointer, repo)  # settled by the transcript check later
+            if not entry["sent"]:  # a failed send goes behind the others, so it can't hold the pass's slot
+                retry_last[short_id] = entry
+                continue
         kept[short_id] = entry
+    kept.update(retry_last)
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), kept)
 
 
@@ -2919,7 +2924,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 slots -= 1
                 continue
             try:  # the note goes out from a later pass, once the session is reachable
-                owe_wake_note(runtime_dir, short_id, it, agents, baseline)
+                owe_wake_note(runtime_dir, short_id, it, peers, baseline)  # peers: the scan plus this pass's launches
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
