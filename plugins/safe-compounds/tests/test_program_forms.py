@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import paths, program_forms, trust
+from safe_compounds import paths, procs, program_forms, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -16,6 +16,7 @@ def repo(tmp_path, monkeypatch):
     monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
     monkeypatch.chdir(root)
     monkeypatch.setattr(paths, '_ALLOWED_EDIT_DIRS', {str(tmp_path / 'granted')})
+    monkeypatch.setattr(procs, 'windows_pid_for_bash_pid', lambda pid: None)
     set_config()
     return root
 
@@ -111,6 +112,15 @@ def test_rule_holds_when_settings_trust_the_name(monkeypatch):
     monkeypatch.delenv('SAFE_COMPOUNDS_TRUSTED_JSON', raising=False)
     assert is_segment_trusted('rm -rf ~/Documents', trust.get_trusted()) is False
     assert is_segment_trusted('kill 1234', trust.get_trusted()) is False
+
+
+def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypatch):
+    monkeypatch.setattr(procs, 'windows_pid_for_bash_pid', lambda pid: {1234: 51234, 99: 50099}.get(pid))
+    monkeypatch.setattr(procs, 'is_own_descendant', lambda pid: pid == 51234)
+    assert program_forms.is_program_form_safe('kill', 'kill -9 1234') is True
+    assert program_forms.is_program_form_safe('kill', 'kill 1234 %1') is True
+    assert program_forms.is_program_form_safe('kill', 'kill 1234 99') is False
+    assert program_forms.is_program_form_safe('kill', 'kill 777') is False
 
 
 def test_no_name_with_a_rule_is_on_the_trusted_list():

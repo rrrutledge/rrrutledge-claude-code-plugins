@@ -15,6 +15,7 @@ path. rm gets the narrower set in _deletable.
 import os
 import re
 
+from . import procs
 from .commands import _dest_allowed
 from .paths import (
     is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
@@ -294,13 +295,22 @@ _JOB_SPEC = re.compile(r'^%(\d+|%|\+|-|\??\w+)$')
 
 
 def _kill_ok(args):
-    """Signal only this shell's own background jobs (`kill %1`), or list signal
-    names. A numeric PID prompts: Git Bash's PIDs aren't Windows PIDs, so the
-    hook can't tell whether the process is one this session started."""
+    """Signal only this shell's own background jobs (`kill %1`) or processes
+    this session started, or list signal names. A numeric PID is a Git Bash
+    process number, so it is turned into its Windows PID and approved only
+    when that process descends from this session's claude.exe, the proof
+    `taskkill` uses (procs.is_own_descendant). Any other PID prompts."""
     if args[:1] in (['-l'], ['-L'], ['--list']):
         return True
     opts, targets = _options(args, {'-s', '-n'})
-    return bool(targets) and all(_JOB_SPEC.match(t) for t in targets)
+    return bool(targets) and all(_JOB_SPEC.match(t) or _is_own_bash_pid(t) for t in targets)
+
+
+def _is_own_bash_pid(target):
+    if not target.isdigit():
+        return False
+    windows_pid = procs.windows_pid_for_bash_pid(int(target))
+    return windows_pid is not None and procs.is_own_descendant(windows_pid)
 
 
 # -------------------------------------------------------------- fsutil --------

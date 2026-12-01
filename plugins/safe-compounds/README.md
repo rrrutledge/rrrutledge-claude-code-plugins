@@ -204,7 +204,8 @@ safe_compounds/
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
-                         backs the taskkill checker's tab-host and own-descendant proofs,
+                         backs the taskkill checker's tab-host and own-descendant proofs
+                         and the kill rule's own-descendant proof,
                          and treats a PID already gone from the process table as safe
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules for programs safe in only some forms
