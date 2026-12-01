@@ -30,6 +30,8 @@ def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
     monkeypatch.delenv("ANTHROPIC_HOOK_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    for name in [n for n in os.environ if n.startswith("GMAIL_SIGNATURE_HTML")]:
+        monkeypatch.delenv(name)
 
 
 def run_cli(args):
