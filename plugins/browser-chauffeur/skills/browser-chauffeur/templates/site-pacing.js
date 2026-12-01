@@ -29,7 +29,7 @@ const PACED_SITES = { 'amazon.com': 8000 };
 
 const PACING_DIR = path.join(os.homedir(), '.claude', 'browser-chauffeur', 'pacing');
 const LOCK_STALE_MS = 5000;
-const MAX_QUEUED = 10;
+const MAX_AHEAD_MS = 15 * 60 * 1000;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -76,11 +76,12 @@ async function waitForSiteSlot(url) {
       try {
         next = Number(JSON.parse(fs.readFileSync(file, 'utf8')).next) || 0;
       } catch { /* first load, or unreadable */ }
-      // Capped at MAX_QUEUED gaps ahead, so a clock step back or a corrupt
-      // file can't stall every load on the site.
-      const gap = PACED_SITES[site];
-      slot = Math.min(Math.max(Date.now(), next), Date.now() + MAX_QUEUED * gap);
-      fs.writeFileSync(file, JSON.stringify({ next: slot + gap }));
+      // A slot further ahead than any real queue reaches comes from a clock
+      // step back or a corrupt file, so it restarts from now rather than
+      // stalling every load on the site.
+      if (next > Date.now() + MAX_AHEAD_MS) next = 0;
+      slot = Math.max(Date.now(), next);
+      fs.writeFileSync(file, JSON.stringify({ next: slot + PACED_SITES[site] }));
     } finally {
       if (locked) try { fs.rmdirSync(lock); } catch { /* already broken as stale */ }
     }

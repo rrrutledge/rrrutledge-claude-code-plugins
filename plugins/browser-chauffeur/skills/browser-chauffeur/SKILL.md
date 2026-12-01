@@ -409,7 +409,7 @@ Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as
 
 ### Sites that answer bursts with a human check
 
-Some sites put up a human check after a run of back-to-back page loads, and only the user can clear it.
+Some sites put up a human check (see **User Intervention**) after a run of back-to-back page loads.
 Keep the page count on those sites low:
 
 - **Get data from outside the browser first.**
@@ -418,9 +418,6 @@ Keep the page count on those sites low:
   Call `waitForSiteSlot(url)` per `HELPERS.md`.
 - **Budget the wait in the run's timeout.**
   A load on a paced site waits its turn behind every session's loads (`templates/site-pacing.js` holds each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
-- **Close your tab once the check is cleared.**
-  After the user clears a human check in a tab you opened, close it per Phase 3 **Tab cleanup** when its work is done.
-
 ---
 
 ## Phase 3: Wrap Up
@@ -441,7 +438,7 @@ Keep the page count on those sites low:
    **Why:** Other Claude sessions may be using other tabs. The user may need to review the results. Only close tabs you explicitly created for this specific task. `openTab`/`closeTab` bundle registration so it can't be forgotten: if this script crashes before `finally`, the Phase 0 **Automatic tab sweep** reclaims the orphaned tab once its session ends. `closeTab` also parks on `about:blank` instead of closing when it's the last tab, so it never exits the persistent browser. The `script-template.js` reference already wires this in.
    
    **When to leave tabs open:**
-   - User needs to log in (can't automate)
+   - User needs to log in or clear a human check (can't automate) - once they have, the tab closes when its work is done
    - User needs to review/approve something
    - User asked you to "open" something for them
    - Tab was already open when you started (you found it, didn't create it)
