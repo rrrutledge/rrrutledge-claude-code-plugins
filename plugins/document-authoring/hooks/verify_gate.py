@@ -172,28 +172,47 @@ _SHELL_PUNCTUATION = "();<>|&\n"
 _REDIRECTS = {">", ">>", "<", "<<", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>"}
 
 
+def strip_comments(command):
+    """`command` with its bash comments removed: a `#` that is unquoted and starts a word
+    runs to the end of its line, newline kept. A `#` inside a word (`--channel=#general`),
+    in quotes, or escaped is literal."""
+    out, quote, i = [], None, 0
+    while i < len(command):
+        c = command[i]
+        if c == "\\" and quote != "'":
+            out.append(command[i:i + 2])
+            i += 2
+            continue
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c == "#" and (i == 0 or command[i - 1] in " \t\n;&|()"):
+            while i < len(command) and command[i] != "\n":
+                i += 1
+            continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def command_segments(command):
     """The simple commands in `command`, as one token list each, split wherever the shell
     starts a new command: `;`, `&&`, `||`, `|`, `&`, a newline, or a subshell paren, glued to a
-    word or not. A `#` that starts a word comments out the rest of its line, as in bash; one
-    inside a word (`--channel=#general`) is literal. Returns None when the command doesn't
+    word or not, after bash comments are stripped. Returns None when the command doesn't
     parse (an unbalanced quote, or quoting bash accepts and shlex doesn't)."""
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=_SHELL_PUNCTUATION)
+    lexer = shlex.shlex(strip_comments(command), posix=True,
+                        punctuation_chars=_SHELL_PUNCTUATION)
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
     lexer.commenters = ""
-    segments, current, in_comment = [], [], False
+    segments, current = [], []
     try:
         for tok in lexer:
             if tok and all(c in _SHELL_PUNCTUATION for c in tok) and tok not in _REDIRECTS:
-                if in_comment and "\n" not in tok:
-                    continue
-                in_comment = False
                 if current:
                     segments.append(current)
                 current = []
-            elif in_comment or tok.startswith("#"):
-                in_comment = True
             else:
                 current.append(tok)
     except ValueError:
@@ -205,9 +224,8 @@ def command_segments(command):
 
 def find_stages(segments):
     """Every stage command among a command's `segments`, in order, as {"script", "verb",
-    "args", "tokens", "body_path", "position", "alone"}. `script` is None for a
-    browser-chauffeur composer run, `position` counts the simple commands that run before
-    this one in the same Bash call, and `alone` says it is the call's only command.
+    "args", "tokens", "body_path", "alone"}. `script` is None for a browser-chauffeur
+    composer run, and `alone` says it is the Bash call's only command.
 
     Two shapes count as a stage command. A named script (a `STAGE_SCRIPTS` entry)
     carrying its compose verb and body flag is one. A browser-chauffeur
@@ -218,40 +236,51 @@ def find_stages(segments):
     run that carries no `--body-file` (a screenshot, a scrape) is not a stage command and
     passes straight through."""
     stages = []
-    for position, tokens in enumerate(segments):
+    for tokens in segments:
         stage = _segment_stage(tokens)
         if stage:
-            stages.append({**stage, "tokens": tokens, "position": position,
-                           "alone": len(segments) == 1})
+            stages.append({**stage, "tokens": tokens, "alone": len(segments) == 1})
     return stages
 
 
+# A token that hands the rest of its command to another shell or interpreter to run:
+# `bash -c` / `-lc` / `-ec`, `node -e` / `--eval`, `cmd /c`, `pwsh -Command`.
+_RUNS_STRING_FLAG = re.compile(r"^(-[a-z]*c[a-z]*|-e|--eval|//?c|-[Cc]ommand)$")
+
+
 def hidden_direct_send(command, segments):
-    """True when `command` names a direct send the segment parse can't reach: the whole
-    command failed to parse, or the send sits inside a string that a `-c` flag or `eval` runs
-    as a command of its own."""
+    """True when `command` names a direct send the segment parse can't vouch for: the whole
+    command failed to parse, or a segment that runs a string as a command of its own
+    (`eval`, `xargs`, a `-c`-style flag) names one anywhere in its words."""
     def names_send(text):
         return any(re.search(rf"(?<![\w.-]){re.escape(script)}\b.*?(?<![\w-])"
                              rf"{re.escape(verb)}(?![\w-])", text, re.S)
                    for script, verb in DIRECT_SEND_VERBS)
     if segments is None:
         return names_send(command)
-    return any(names_send(tok) for tokens in segments for j, tok in enumerate(tokens)
-               if (j > 0 and tokens[j - 1] == "-c") or tokens[0] == "eval")
+    return any(names_send(" ".join(tokens)) for tokens in segments
+               if tokens[0] in ("eval", "xargs")
+               or any(_RUNS_STRING_FLAG.match(t) for t in tokens))
 
 
 def _segment_stage(tokens):
+    """The segment's stage, if it runs one. A direct-send verb anywhere in the arguments
+    makes it a direct send whatever else is there (slack.js sends on `--send` even beside
+    `--create-draft`), and `--verb=value` counts as the verb, as the scripts read it. A direct
+    send with no literal body value (`--body-file <(...)`, xargs supplying it) still counts,
+    with body_path None, so the gate denies it rather than missing it."""
     for i, tok in enumerate(tokens):
         base = tok.replace("\\", "/").rsplit("/", 1)[-1]
         spec = STAGE_SCRIPTS.get(base)
         if not spec:
             continue
         rest = tokens[i + 1:]
-        verb = next((t for t in rest if t in spec["verbs"]), None)
-        if not verb:
+        verbs = [t.split("=", 1)[0] for t in rest if t.split("=", 1)[0] in spec["verbs"]]
+        if not verbs:
             continue
+        verb = next((v for v in verbs if (base, v) in DIRECT_SEND_VERBS), verbs[0])
         path = extract_flag_value(rest, spec["body_flag"])
-        if path:
+        if path or (base, verb) in DIRECT_SEND_VERBS:
             return {"script": base, "verb": verb, "args": rest, "body_path": path}
     if any(t == "--cdp-port" or t.startswith("--cdp-port=") for t in tokens):
         path = extract_flag_value(tokens, "--body-file")
@@ -260,16 +289,15 @@ def _segment_stage(tokens):
     return None
 
 
-def resolve_body_path(raw, cwd):
-    """The absolute path the shell hands the stage script for `raw`, or None when the gate
+def resolve_body_path(path, cwd):
+    """The absolute path the shell hands the stage script for `path`, or None when the gate
     can't know it: a shell variable, command substitution, or glob the shell expands at run
     time, stdin (`-`), a leading `~` (bash expands it in `--flag ~/x` but not `--flag=~/x`,
     and the parsed token no longer says which form it came from), or on Windows a POSIX path
     Git Bash maps somewhere the gate can't see. Git Bash's `/c/...` drive form becomes
     `C:/...`, matching what node receives after MSYS converts it."""
-    if not raw or raw == "-" or raw.startswith("~") or any(c in raw for c in "$`*?["):
+    if not path or path == "-" or path.startswith("~") or any(c in path for c in "$`*?["):
         return None
-    path = raw
     if os.name == "nt" and path.startswith("/"):
         drive = re.match(r"^/([a-zA-Z])(/|$)", path)
         if not drive:
@@ -638,6 +666,8 @@ def unchecked_send_reason(stage, command, body_path):
     flag = STAGE_SCRIPTS[stage["script"]]["body_flag"]
     if sum(t == flag or t.startswith(flag + "=") for t in stage["args"]) > 1:
         return f"{flag} is given more than once, and the send may read a different one"
+    if not stage["body_path"]:
+        return f"{flag} has no literal value the gate can read"
     if body_path is None:
         return (f"the body path {stage['body_path']} is a shell variable, `~`, glob, or "
                 "path the gate can't resolve to a file")

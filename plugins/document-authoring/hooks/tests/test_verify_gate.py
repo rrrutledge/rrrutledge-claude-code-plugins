@@ -1156,6 +1156,28 @@ def test_send_the_parse_cannot_reach_is_blocked(tmp_path, command):
     assert gate(tmp_path, command)[0] == "DENY"
 
 
+@pytest.mark.parametrize("command", [
+    "node slack.js --create-draft --send --channel=D1 --body-file=$F",
+    "node slack.js --send=1 --channel=D1 --body-file=new.md",
+    "node mail.js --send-self=1 --subject=x --body-file=new.md",
+    "node teams-chat.js send 19:abc --body-file <(cat new.md)",
+    "node slack.js --send --channel=D1 --body-file=<(cat new.md)",
+    "eval cp new.md msg.md\\; " + SEND + "msg.md",
+    "bash -lc 'cp new.md msg.md; " + SEND + "msg.md'",
+    "node slack.js --send --channel=D1 '#note' --body-file=new.md",
+])
+def test_send_review_round_two_gaps_are_blocked(tmp_path, command):
+    minted_body(tmp_path, "msg.md", "Theo - the fix is live.")
+    write_body(tmp_path, "new.md", "Unreviewed replacement text.")
+    assert gate(tmp_path, command)[0] == "DENY"
+
+
+def test_quoted_hash_word_does_not_hide_a_draft(tmp_path):
+    write_body(tmp_path, "new.md", "Unreviewed draft text.")
+    cmd = 'node gmail.js --draft-new --to=x --subject "#1 update" --body-file=new.md'
+    assert gate(tmp_path, cmd)[0] == "DENY"
+
+
 def test_send_with_body_flag_twice_is_blocked(tmp_path):
     minted_body(tmp_path, "a.md", "Theo - the fix is live.")
     write_body(tmp_path, "b.md", "Unreviewed text.")
