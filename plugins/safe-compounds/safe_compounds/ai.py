@@ -122,22 +122,30 @@ def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
         return None
 
 
-def call_ai(prompt):
+def call_ai(prompt, effort='low'):
     """Classify a SAFE/DANGEROUS prompt. Returns (verdict, reason): verdict is
     True (SAFE), False (DANGEROUS), or None (could not decide); reason is the
-    one-line explanation when the prompt asks for `DANGEROUS: <reason>` and the
-    model supplies one, else None. Callers that only need the verdict can ignore
-    the reason - generating it costs nothing on a one-word SAFE reply."""
-    text = ask(prompt, max_tokens=80)
+    one-line explanation after `SAFE:` or `DANGEROUS:` when the model gives one,
+    else None.
+
+    The verdict is the reply's leading word, read past any markdown emphasis
+    (`**SAFE:**`), so a SAFE reason that mentions danger stays SAFE. A reply
+    leading with neither word is DANGEROUS when it names DANGEROUS anywhere
+    (failing closed), else undecided."""
+    return parse_verdict(ask(prompt, max_tokens=80, effort=effort))
+
+
+def parse_verdict(text):
+    """(verdict, reason) from a judge's reply text, as call_ai describes; None text is undecided."""
     if text is None:
         return None, None
-    upper = text.upper()
-    if 'DANGEROUS' in upper:
-        reason = text.split(':', 1)[1].strip() if ':' in text else ''
+    lead = text.lstrip('*_`# ').upper()
+    reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
+    if lead.startswith('DANGEROUS') or (not lead.startswith('SAFE') and 'DANGEROUS' in lead):
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
-    if upper.startswith('SAFE'):
+    if lead.startswith('SAFE'):
         log_debug(f"AI response: {text} -> SAFE")
-        return True, None
+        return True, (reason or None)
     log_debug(f"AI response: {text} -> undecided")
     return None, None

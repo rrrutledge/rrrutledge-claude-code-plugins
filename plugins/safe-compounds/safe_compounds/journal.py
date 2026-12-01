@@ -25,14 +25,17 @@ def journal_path():
     return os.environ.get('SAFE_COMPOUNDS_JOURNAL', JOURNAL_FILE)
 
 
-def record(program, command, verdict):
-    """Append one AI verdict (True SAFE, False DANGEROUS); an undecided call is not kept."""
+def record(program, command, verdict, reason=None):
+    """Append one AI verdict (True SAFE, False DANGEROUS) with the judge's
+    one-line reason, so a later reader sees why without asking again; an
+    undecided call is not kept."""
     if verdict is None:
         return
     entry = {
         'program': program,
         'command': command[:_MAX_COMMAND_CHARS],
         'verdict': 'SAFE' if verdict else 'DANGEROUS',
+        'reason': reason or '',
         'time': int(time.time()),
     }
     try:

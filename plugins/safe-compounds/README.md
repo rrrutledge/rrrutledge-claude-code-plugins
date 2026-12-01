@@ -30,6 +30,9 @@ they sit.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
+When no rule covers a command or a script, an AI judge applies this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), and records the reason for its verdict.
+Run `tools/judge_eval.py` before changing that text; its docstring says how.
+
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
@@ -168,7 +171,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 ## Proposed rules
 
 When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
-The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
+The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
@@ -231,6 +234,7 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
+  standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read at session end
   rules.py               per-program rules from tool_rules.json
@@ -255,6 +259,7 @@ safe_compounds/
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    session-end rule proposer (SessionEnd hook + on demand): journal -> PR
+tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.

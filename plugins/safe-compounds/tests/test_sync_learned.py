@@ -193,7 +193,7 @@ def test_rule_allows_reads_the_rules_file(env, monkeypatch):
 
 # ---------------------------------------------------------------- journal ---
 def test_judge_command_records_and_never_remembers(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (True, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (True, None))
     assert commands.judge_command("npm", "npm exec cowsay hi")
     entries = sl._read_lines(journal.journal_path())
     assert entries[0]["program"] == "npm" and entries[0]["verdict"] == "SAFE"
@@ -201,7 +201,7 @@ def test_judge_command_records_and_never_remembers(env, monkeypatch):
 
 
 def test_undecided_verdict_not_recorded(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (None, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (None, None))
     assert not commands.judge_command("foo", "foo bar")
     assert not os.path.exists(journal.journal_path())
 
