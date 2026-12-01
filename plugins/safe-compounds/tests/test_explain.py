@@ -28,62 +28,103 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv('SAFE_COMPOUNDS_LEDGER', str(tmp_path / 'ledger.jsonl'))
     monkeypatch.delenv('SAFE_COMPOUNDS_NO_LAUNCH')
     monkeypatch.setattr(explain, 'LOCK_FILE', str(tmp_path / 'explain.lock'))
+    monkeypatch.setattr(journal, '_last', None)
+    started = []
+    monkeypatch.setattr(prompts.session_mgr, 'load_module',
+                        lambda name: type('L', (), {'spawn_background': staticmethod(started.append)}))
     config.reset()
-    journal.reset()
-    yield repo
+    yield started
     config.reset()
 
 
 def bash_entry(command, segment=None):
     return {'time': int(time.time()), 'tool': 'Bash', 'cwd': 'C:/work',
-            'input': json.dumps({'command': command}), 'segment': segment or command,
+            'input': {'command': command}, 'segment': segment or command,
             'reason': 'segment not trusted', 'judge': None}
 
 
 @pytest.mark.parametrize('entry, shape', [
     (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST'),
+    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST'),
+    (bash_entry('http --method=put example.com'), 'http PUT'),
+    (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run'),
     (bash_entry('"C:/Program Files/Tool/tool.exe" export --out x'), 'tool export'),
     (bash_entry('foo --verbose'), 'foo'),
-    ({'tool': 'Edit', 'input': json.dumps({'file_path': 'C:\\Users\\x\\Notes\\a.md'})}, 'Edit c:/users/x/notes'),
-    ({'tool': 'mcp__srv__delete_thing', 'input': '{}'}, 'mcp__srv__delete_thing'),
+    ({'tool': 'Edit', 'input': {'file_path': 'C:\\Users\\x\\Notes\\a.md'}}, 'Edit c:/users/x/notes'),
+    ({'tool': 'mcp__srv__delete_thing', 'input': {}}, 'mcp__srv__delete_thing'),
 ])
 def test_shape_key(entry, shape):
     assert explain.shape_key(entry) == shape
 
 
-def test_record_defer_queues_the_call_and_starts_the_launcher(env, monkeypatch):
-    started = []
-    monkeypatch.setattr(prompts.session_mgr, 'load_module',
-                        lambda name: type('L', (), {'spawn_background': staticmethod(started.append)}))
-    prompts.set_call({'tool_name': 'Bash', 'tool_input': {'command': 'foo bar'}, 'session_id': 's1', 'cwd': 'C:/w'})
+def test_slugs_of_similar_shapes_differ():
+    assert explain.slug('Edit c:/a/b-c') != explain.slug('Edit c:/a-b/c')
+
+
+def call(command, session='s1'):
+    prompts.set_call({'tool_name': 'Bash', 'tool_input': {'command': command},
+                      'session_id': session, 'cwd': 'C:/w'})
+
+
+def test_record_defer_queues_the_call_and_starts_the_launcher(env):
+    call('foo bar')
     prompts.record_defer('segment not trusted: foo bar', 'foo bar')
-    entry = explain.read_lines(prompts.queue_path())[0]
+    entry = prompts.read_lines(prompts.queue_path())[0]
     assert (entry['tool'], entry['segment'], entry['session_id']) == ('Bash', 'foo bar', 's1')
-    assert started and started[0][-1] == 'launch'
+    assert env and env[0][-1] == 'launch'
+
+
+def test_record_defer_keeps_a_long_input_as_valid_json(env):
+    call('foo ' + 'x' * 10000)
+    prompts.record_defer('segment not trusted', 'foo')
+    entry = prompts.read_lines(prompts.queue_path())[0]
+    assert len(entry['input']['truncated']) == 4000
+
+
+def test_record_defer_skips_an_investigation_sessions_own_calls(env):
+    explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
+    call('git push -u origin lesson', session='inv-1')
+    prompts.record_defer('segment not trusted', 'git push -u origin lesson')
+    assert not os.path.exists(prompts.queue_path())
 
 
 def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path):
     monkeypatch.setenv('SAFE_COMPOUNDS_CONFIG_JSON', str(tmp_path / 'missing.json'))
     config.reset()
-    prompts.set_call({'tool_name': 'Bash', 'tool_input': {'command': 'foo'}})
+    call('foo')
     prompts.record_defer('segment not trusted: foo', 'foo')
     assert not os.path.exists(prompts.queue_path())
 
 
 def test_launch_starts_one_session_per_new_shape(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or True)
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
     for command in ('foo bar 1', 'foo bar 2', 'baz list'):
         explain.append(prompts.queue_path(), bash_entry(command))
-    explain.append(explain.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt'})
     explain.launch()
     assert [shape for shape, _ in launched] == ['foo bar']
     with open(launched[0][1], encoding='utf-8') as f:
         assert '## Calls (2)' in f.read()
+    assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'sid'
     assert not os.path.exists(prompts.queue_path())
     explain.append(prompts.queue_path(), bash_entry('foo bar 3'))
     explain.launch()
     assert len(launched) == 1
+
+
+def test_a_failed_shape_does_not_stop_the_others(env, monkeypatch):
+    def spawn(repo, shape, brief):
+        if shape == 'foo':
+            raise TimeoutError
+        return 'sid'
+    monkeypatch.setattr(explain, 'spawn', spawn)
+    explain.append(prompts.queue_path(), bash_entry('foo'))
+    explain.append(prompts.queue_path(), bash_entry('bar'))
+    explain.launch()
+    statuses = {e['shape']: e['status'] for e in prompts.read_lines(prompts.ledger_path())}
+    assert statuses == {'foo': 'launch-failed', 'bar': 'launched'}
+    assert not os.path.exists(explain.LOCK_FILE)
 
 
 @pytest.mark.parametrize('last, settled', [

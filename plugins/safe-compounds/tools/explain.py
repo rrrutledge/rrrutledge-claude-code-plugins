@@ -6,32 +6,37 @@ session runs (plugins/safe-compounds/investigate-prompt.md says when).
 
 launch
     Takes the lock, then claims the queue by renaming it, so calls queued
-    meanwhile wait for the next pass, and repeats until the queue is empty.
-    Groups the claimed calls by command shape (`shape_key`): a burst of one
-    command starts one session. Skips a shape the ledger already holds, unless
-    its last entry is a launch older than STALE_LAUNCH_SECONDS or a failed
-    launch. For each other shape it writes a brief, and each call's input as a
-    JSON file, under `<repo>/.tmp/safe-compounds-investigations/`, starts a
-    Sonnet session on the brief through session-mgr's spawn-session.py, and
-    records the launch in the ledger. There is no cap: every new shape gets its
-    session at once.
+    meanwhile wait for the next pass, and repeats until the queue is empty. A
+    claim a crashed pass left behind is picked up too. Groups the claimed calls
+    by command shape (`shape_key`): a burst of one command starts one session.
+    Skips a shape the ledger already holds, unless its last entry is a launch
+    older than STALE_LAUNCH_SECONDS or a failed launch. For each other shape it
+    writes a brief, and each call as a JSON file, under
+    `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on the
+    brief through session-mgr's spawn-session.py, and records the launch and the
+    new session's id in the ledger. Every new shape gets its session at once.
+    The lock holds the launcher's pid and is refreshed per shape, so only a
+    launcher that has stopped is treated as stale.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS.
 
-trace CALL_FILE [--no-ai]
+trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, and cwd) through
     this checkout's hook.py and prints its decision with the hook's debug log
     for that call, so a session sees which check refused it, and whether the
-    code it is on already allows it.
+    code it is on already allows it. The replay's AI verdicts go to a throwaway
+    journal, so a trace proposes no rules.
 
-The ledger (~/.claude/safe-compounds-explained.jsonl, or SAFE_COMPOUNDS_LEDGER)
-holds one JSON line per launch or verdict. The queue and the briefs hold the
-full calls, private paths included, so they stay on this machine: the queue in
-~/.claude and the briefs in the repo's gitignored `.tmp/`.
+The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
+queue and the briefs hold the full calls, private paths included, so they stay
+on this machine: the queue in ~/.claude and the briefs in the repo's gitignored
+`.tmp/`.
 """
 import argparse
 import datetime
+import glob
+import hashlib
 import json
 import os
 import re
@@ -46,27 +51,14 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
-from safe_compounds.prompts import queue_path  # noqa: E402
+from safe_compounds.prompts import ledger_path, queue_path, read_lines  # noqa: E402
 
-LEDGER_FILE = os.path.expanduser('~/.claude/safe-compounds-explained.jsonl')
 LOCK_FILE = os.path.expanduser('~/.claude/safe-compounds-explain.lock')
-STALE_LOCK_SECONDS = 600
+STALE_LOCK_SECONDS = 900
 STALE_LAUNCH_SECONDS = 6 * 3600
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
-METHOD_FLAGS = ('-X', '--method')
-
-
-def ledger_path():
-    return os.environ.get('SAFE_COMPOUNDS_LEDGER', LEDGER_FILE)
-
-
-def read_lines(path):
-    try:
-        with open(path, encoding='utf-8') as f:
-            return [json.loads(line) for line in f if line.strip()]
-    except OSError:
-        return []
+WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
 def append(path, entry):
@@ -82,37 +74,47 @@ def _words(text):
         return text.split()
 
 
+def _method(words):
+    for i, word in enumerate(words):
+        m = re.match(r'^(?:-X|--method=?)(.*)$', word)
+        if m:
+            value = m.group(1) or (words[i + 1] if i + 1 < len(words) else '')
+            return value.upper()
+    return None
+
+
 def shape_key(entry):
     """The command shape a call belongs to: program, subcommand, and HTTP method
-    for a Bash segment (`glab api POST`); the tool and folder for Write/Edit;
+    for a Bash segment (`glab api POST`), past any leading NAME=value words and
+    wrappers such as `sudo` or `timeout 5`; the tool and folder for Write/Edit;
     the tool name for any other tool."""
     tool = entry.get('tool', '')
-    try:
-        tool_input = json.loads(entry.get('input') or '{}')
-    except ValueError:
-        tool_input = {}
+    tool_input = entry.get('input') or {}
     if tool == 'Bash':
         words = _words(entry.get('segment') or tool_input.get('command', ''))
+        while words and (re.match(r'^[A-Za-z_]\w*=', words[0]) or words[0] in WRAPPERS
+                         or re.match(r'^\d+[smhd]?$', words[0])):
+            words = words[1:]
         if not words:
             return 'Bash'
         program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[0].replace('\\', '/')).lower())
         parts = [program]
-        rest = words[1:]
-        if rest and re.match(r'^[A-Za-z][\w:.-]*$', rest[0]):
-            parts.append(rest[0])
-        for i, word in enumerate(rest[:-1]):
-            if word in METHOD_FLAGS:
-                parts.append(rest[i + 1].upper())
-                break
+        if len(words) > 1 and re.match(r'^[A-Za-z][\w:.-]*$', words[1]):
+            parts.append(words[1])
+        method = _method(words[1:])
+        if method:
+            parts.append(method)
         return ' '.join(parts)
     if tool in ('Write', 'Edit'):
-        folder = os.path.dirname(tool_input.get('file_path', '').replace('\\', '/')).lower()
+        folder = os.path.dirname(str(tool_input.get('file_path', '')).replace('\\', '/')).lower()
         return f'{tool} {folder}'
     return tool
 
 
 def slug(shape):
-    return re.sub(r'[^a-z0-9]+', '-', shape.lower()).strip('-')[:60] or 'call'
+    """A file and branch name for a shape: readable words plus a short hash, so two shapes never share one."""
+    words = re.sub(r'[^a-z0-9]+', '-', shape.lower()).strip('-')[:48] or 'call'
+    return f"{words}-{hashlib.sha1(shape.encode('utf-8')).hexdigest()[:6]}"
 
 
 def is_settled(shape, ledger, now):
@@ -127,7 +129,7 @@ def is_settled(shape, ledger, now):
 
 
 # ------------------------------------------------------------------ launch ---
-def _central(ts):
+def _local_time(ts):
     when = datetime.datetime.fromtimestamp(ts).astimezone()
     return when.strftime('%b %d, %I:%M %p ') + (when.tzname() or 'local')
 
@@ -149,15 +151,16 @@ def write_brief(repo, shape, calls):
         call_file = os.path.join(folder, f'{name}.call{i}.json')
         with open(call_file, 'w', encoding='utf-8') as f:
             json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'),
-                       'tool_input': json.loads(call.get('input') or '{}')}, f, indent=2)
+                       'tool_input': call.get('input') or {}}, f, indent=2)
         judge = call.get('judge')
+        verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
         lines += [
             '',
-            f'### {i}. {_central(call.get("time", 0))} - {call.get("tool")}',
+            f'### {i}. {_local_time(call.get("time", 0))} - {call.get("tool")}',
             f'- Call file (for `explain.py trace`): `{call_file}`',
             f'- Working directory: `{call.get("cwd")}`',
             f'- Why the hook deferred: {call.get("reason") or "not recorded"}',
-            f'- AI judge: {judge["verdict"] + " - " + judge.get("reason", "") if judge else "not asked"}',
+            f'- AI judge on the refused segment: {verdict}',
         ]
     brief = os.path.join(folder, f'{name}.md')
     with open(brief, 'w', encoding='utf-8') as f:
@@ -165,17 +168,12 @@ def write_brief(repo, shape, calls):
     return brief
 
 
-def spawn_session_path(repo):
-    sibling = os.path.join(repo, 'plugins', 'session-mgr', 'skills', 'resume-sessions',
-                           'scripts', 'spawn-session.py')
-    return sibling if os.path.exists(sibling) else session_mgr.script_path('spawn-session.py')
-
-
 def spawn(repo, shape, brief):
-    script = spawn_session_path(repo)
+    """Start the session; return its full session id, or None when the launch failed."""
+    script = session_mgr.script_path('spawn-session.py')
     if script is None:
         log_debug('explain: session-mgr is missing, so no investigation started')
-        return False
+        return None
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     result = subprocess.run(
         [sys.executable, script, '--title', f'safe-compounds: why `{shape}` prompted'[:80],
@@ -183,7 +181,12 @@ def spawn(repo, shape, brief):
         env=env, capture_output=True, text=True, timeout=180)
     if result.returncode != 0:
         log_debug(f'explain: launch failed for {shape}: {(result.stderr or result.stdout)[-300:]}')
-    return result.returncode == 0
+        return None
+    try:
+        with open(f'{brief}.session', encoding='utf-8') as f:
+            return f.read().strip()
+    except OSError:
+        return ''
 
 
 def take_lock():
@@ -193,13 +196,29 @@ def take_lock():
     except OSError:
         pass
     try:
-        os.close(os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
-        return True
+        fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except OSError:
         return False
+    os.write(fd, str(os.getpid()).encode())
+    os.close(fd)
+    return True
+
+
+def release_lock():
+    try:
+        with open(LOCK_FILE, encoding='utf-8') as f:
+            mine = f.read().strip() == str(os.getpid())
+        if mine:
+            os.remove(LOCK_FILE)
+    except OSError:
+        pass
 
 
 def claim_queue():
+    """A claimed queue file to work on: a leftover claim first, else the queue, renamed."""
+    leftover = sorted(glob.glob(f'{glob.escape(queue_path())}.claim-*'))
+    if leftover:
+        return leftover[0]
     claimed = f'{queue_path()}.claim-{os.getpid()}'
     try:
         os.replace(queue_path(), claimed)
@@ -208,10 +227,25 @@ def claim_queue():
     return claimed
 
 
+def launch_shape(repo, shape, calls):
+    try:
+        os.utime(LOCK_FILE)
+        session = spawn(repo, shape, write_brief(repo, shape, calls))
+    except Exception as e:
+        log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
+        session = None
+    entry = {'time': int(time.time()), 'shape': shape,
+             'status': 'launch-failed' if session is None else 'launched'}
+    if session:
+        entry['session_id'] = session
+    append(ledger_path(), entry)
+
+
 def launch():
     repo = config.get_config().get('auto_explain_repo')
     if not repo or not take_lock():
         return
+    repo = os.path.abspath(os.path.expanduser(repo))
     try:
         while True:
             claimed = claim_queue()
@@ -223,14 +257,11 @@ def launch():
             ledger = read_lines(ledger_path())
             now = time.time()
             for shape, calls in by_shape.items():
-                if is_settled(shape, ledger, now):
-                    continue
-                ok = spawn(repo, shape, write_brief(repo, shape, calls))
-                append(ledger_path(), {'time': int(time.time()), 'shape': shape,
-                                       'status': 'launched' if ok else 'launch-failed'})
+                if not is_settled(shape, ledger, now):
+                    launch_shape(repo, shape, calls)
             os.remove(claimed)
     finally:
-        os.remove(LOCK_FILE)
+        release_lock()
 
 
 # ------------------------------------------------------------ record/trace ---
@@ -244,12 +275,12 @@ def record(args):
 def trace(args):
     with open(args.call_file, encoding='utf-8') as f:
         call = json.load(f)
-    log = tempfile.NamedTemporaryFile(suffix='.log', delete=False)
-    log.close()
-    env = dict(os.environ, SAFE_COMPOUNDS_LOG=log.name, SAFE_COMPOUNDS_NO_LAUNCH='1',
+    scratch = tempfile.mkdtemp()
+    log = os.path.join(scratch, 'hook.log')
+    env = dict(os.environ, SAFE_COMPOUNDS_LOG=log, SAFE_COMPOUNDS_NO_LAUNCH='1',
+               SAFE_COMPOUNDS_JOURNAL=os.path.join(scratch, 'journal.jsonl'),
+               SAFE_COMPOUNDS_LEARNED_JSON=os.path.join(scratch, 'learned.json'),
                CLAUDE_CWD=call.get('cwd') or os.getcwd())
-    if args.no_ai:
-        env['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
     result = subprocess.run([sys.executable, os.path.join(PLUGIN_DIR, 'hook.py')],
                             input=json.dumps(call), env=env, capture_output=True, text=True,
                             timeout=120)
@@ -260,9 +291,11 @@ def trace(args):
             print(f"Reason: {decision['permissionDecisionReason']}")
     except (ValueError, KeyError):
         print('Decision: prompt (the hook gave no verdict)')
-    with open(log.name, encoding='utf-8') as f:
-        print('Hook log:\n' + f.read())
-    os.remove(log.name)
+    try:
+        with open(log, encoding='utf-8') as f:
+            print('Hook log:\n' + f.read())
+    except OSError:
+        print('Hook log: empty')
 
 
 def main():
@@ -277,7 +310,6 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
-    tr.add_argument('--no-ai', action='store_true')
     args = parser.parse_args()
     if args.command == 'launch':
         try:

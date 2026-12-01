@@ -33,12 +33,6 @@ def last():
     return _last
 
 
-def reset():
-    """Forget the last entry; hook.py calls this at the start of every run."""
-    global _last
-    _last = None
-
-
 def record(program, command, verdict):
     """Append one AI verdict (True SAFE, False DANGEROUS); an undecided call is not kept."""
     global _last

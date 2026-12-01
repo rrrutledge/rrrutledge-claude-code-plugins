@@ -152,6 +152,7 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call ([Investigating prompts](#investigating-prompts)) |
 
 ### Environment variables
 
@@ -162,6 +163,9 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
   verbatim (used by tests to pin behavior).
 - `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
+- `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
+- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the deferred-call queue and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - queue nothing and start no investigation (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -186,7 +190,7 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
 The hook queues the call with why it deferred and starts `tools/explain.py` in the background, which starts one Sonnet session per new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
-That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, so each shape is investigated once.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, which `launch` checks before starting a session for a shape.
 
 ## Adding a safe command
 
@@ -297,12 +301,12 @@ python -m pytest plugins/safe-compounds
 hook must produce (`expect`). `test_characterization.py` runs the hook as a
 subprocess (exactly how the harness invokes it) over the corpus and asserts each
 decision; `test_units.py` covers the parsing/classification helpers. Everything
-is hermetic - AI disabled and the learned store in a temp file for every test
-(the autouse fixture in `tests/conftest.py`), the trusted set pinned (generated from `trust.py` at
+is hermetic - the autouse fixture in `tests/conftest.py` keeps every test off
+this machine's `~/.claude` files and the AI -, the trusted set pinned (generated from `trust.py` at
 test time, so it can't drift), config from a fixture, temp working dirs. There's
 no CI; run these locally when you change the hook.
 
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
-- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py`.
+- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py` and the [investigation sessions](#investigating-prompts).

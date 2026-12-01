@@ -33,7 +33,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, journal, paths, prompts, scripts  # noqa: E402
+from safe_compounds import config, paths, prompts, scripts  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
@@ -70,8 +70,7 @@ def deny(reason):
 
 def defer(reason='', segment=None):
     """No output, so Claude Code prompts. With auto_explain_repo set, the call is
-    queued for an investigation first (prompts.py); that step never changes
-    the decision."""
+    queued for an investigation first (prompts.py)."""
     if reason:
         prompts.record_defer(reason, segment)
     sys.exit(0)
@@ -131,12 +130,11 @@ def main():
         dispatch(data)
     except Exception:
         log_debug(f"HOOK CRASHED, deferring to normal permission flow:\n{traceback.format_exc()}")
-        defer()
+        defer(f'the hook crashed: {traceback.format_exc(limit=1).strip()[-300:]}')
 
 
 def dispatch(data):
     config.reset()
-    journal.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
@@ -160,7 +158,7 @@ def dispatch(data):
         }:
             log_debug(f"DECISION: Allow Read from .claude/{m.group(2)}/: {file_path[:100]}")
             allow()
-        defer()
+        defer('Read outside the .claude folders the hook approves')
 
     if tool in ('Write', 'Edit'):
         file_path = tool_input.get('file_path', '')
