@@ -11,7 +11,7 @@ The Bash hook blocks any command that touches the installed plugin cache (`~/.cl
 When a listed path still sits under the cache, find where that plugin's source repo is checked out on this machine and use the same `plugins/<plugin>/skills/<skill>/...` path inside it, spelled out in full: run plugin scripts, read plugin source, and make any plugin edit there.
 The cache is overwritten on every plugin update, so an edit to a plugin lands in the checkout through a handoff (§3) or a lesson (§7), as a PR.
 
-You are working ONE item to completion in your own context.
+You are working ONE item to completion in your own context, or one batch of like items when your seed lists several (see "Working a batch").
 Read the shared brain → situational-check → DO the action → contact the person in the user's voice → learn from the send → advance the item.
 
 **You and Russell are one unit working this item - reason about "us," not "you" vs. "him."**
@@ -50,6 +50,22 @@ Russell's red lines - the actions a flag guards against - are in `context.md`.
 
 This file is the **needs-you** flow (steps 0-7).
 An `auto-handle` item runs autonomously instead and follows `engine/auto-handle.md`, which its seed prompt names directly and which names the parts of this file it uses.
+
+## Working a batch
+A seed that lists several captured items is a batch: needs-you items the poller launched together because they share a conversation key, typically the same kind of message going to many people (poller-core, "One conversation, one worker").
+Run steps 0-7 across the batch in this shape:
+
+1. **Check every item before drafting any.**
+   Run step 2's situational check on each item first, so you know which ones are routine and which carry news.
+2. **Draft each kind of message once.**
+   Group the items by the kind of message each needs, draft each kind once, then stage one draft per item, addressed and personalized from that item's own record.
+3. **Handle the exceptions on their own.**
+   An item whose check turned up a reply, or anything else that breaks the pattern, gets its own handling within the batch, and the final message leads with those items, ahead of the routine ones.
+   When one needs a long piece of work of its own, hand that one item off through step 3's handoff, which keeps it live under the handoff session.
+4. **Report the batch as one table.**
+   The final message (step 1) is one table with a row per item: the item and its deep link, what the check found, its staged draft's link, and what Russell needs to do.
+5. **Clear each item as its send is confirmed.**
+   Run each item's own CLEAR as Russell confirms that item went out, so a partly sent batch records exactly the items that went out and the rest come back for a new batch.
 
 ## 0. Read first (shared brain)
 - your machine's **`context.md`** - the user's world: who they're tied to, the organizations they run, the systems they act in, where things live, and their standing personal dispositions (which senders and lists they value, how a specific account's mail is handled).
