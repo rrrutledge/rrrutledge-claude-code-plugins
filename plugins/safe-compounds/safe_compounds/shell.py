@@ -107,17 +107,29 @@ _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 
+# Commands that change the working directory.
+CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
+
 # Commands that can set or clear a shell variable (or the working directory)
 # for the segments after them.
 VARIABLE_SETTERS = frozenset({
     ASSIGNMENT_ONLY, 'export', 'unset', 'read', 'source', '.', 'declare', 'typeset', 'local',
-    'readonly', 'eval', 'mapfile', 'readarray', 'cd', 'pushd', 'popd',
-})
+    'readonly', 'eval', 'mapfile', 'readarray',
+}) | CD_WORDS
+
+# Shell keywords that introduce a command on the same segment (`then git status`).
+SHELL_BODY_KEYWORDS = frozenset({'do', 'then', 'else', 'elif', 'if', 'while', 'until', 'time', '!'})
+# Shell keywords that only shape the command list, running nothing themselves.
+# `case` is left out: its arms run commands written on the same line as it,
+# which nothing reads, so a case statement prompts.
+SHELL_STRUCTURE_ONLY = frozenset({'for', 'done', 'fi', 'esac', 'select', 'in'})
+# Every bash reserved word. One trusted by name, from config or settings,
+# would approve whatever command follows it, so approve.py prompts on these.
+SHELL_RESERVED_WORDS = (SHELL_BODY_KEYWORDS | SHELL_STRUCTURE_ONLY
+                        | {'case', 'coproc', 'function'}) - {'!'}
 
 # Words that can come before a command in a segment without being the command.
-_COMMAND_PREFIXES = frozenset({
-    'then', 'else', 'elif', 'do', 'if', 'while', 'until', '!', 'command', 'builtin', 'time',
-})
+_COMMAND_PREFIXES = SHELL_BODY_KEYWORDS | {'command', 'builtin'}
 
 
 def sets_variables(segment):

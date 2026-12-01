@@ -24,11 +24,12 @@ from .commands import (
 from .log import log_debug
 from .paths import (
     PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
-    read_script_file, resolve_against_cwd,
+    path_under, read_script_file, resolve_against_cwd,
 )
+from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
-    ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, first_word, has_unquoted_windows_drive_path, shell_tokenize, split_segments,
     strip_var_assignment,
 )
 
@@ -291,30 +292,44 @@ def detect_cd_cwd_prefix(command):
 
 
 def detect_cd_compound(command):
-    """Return the cd target if the command starts with `cd <dir>` followed by more
-    commands (via &&, ;, or newline) and the target differs from the current working directory.
-
-    This function receives the FULL command string before split_segments() splits it.
-    Newlines are preserved in the string, so we need to detect both inline compound forms
-    (cd && cmd, cd ; cmd) and newline-separated forms (cd\\ncmd).
-    """
+    """Return the target of a cd, pushd or popd anywhere in a command with
+    more commands after it, unless it names the current working directory:
+    first, after another command, inside a group, or joined by `||` or a pipe.
+    Every path check judges relative paths against the working directory, so a
+    cd would make them judge the wrong folder."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-
-    # Match: cd <dir> followed by &&, ;, or newline, then more content
-    # Using re.MULTILINE so we can match newlines properly
-    m = re.match(
-        r'^cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))(?:\s*(?:&&|;)|\s*$)',
-        command.strip(),
-        re.MULTILINE
-    )
-    if m:
-        target = m.group(2) or m.group(3) or m.group(4)
-        # Check if there's actual content after the cd line
-        rest = command.strip()[m.end():].strip()
-        if rest:  # More commands follow
-            if os.path.normpath(os.path.expanduser(target)).lower() != os.path.normpath(cwd).lower():
-                return target
-
+    segments = [seg for seg in split_segments(command) if seg.strip()]
+    for seg in segments[:-1]:
+        text = seg.strip().lstrip('({').strip()
+        # A keyword or `builtin` in front still runs the cd. `time` is left to
+        # the wrapper check below, which also steps over its options.
+        words = text.split()
+        while words and (words[0] in SHELL_BODY_KEYWORDS - {'time'} or words[0] == 'builtin'):
+            words = words[1:]
+        text = ' '.join(words)
+        # A cd run through a wrapper (`time -p cd`, `\command -- cd`) changes
+        # folder too; its target isn't read.
+        runs = unwrap(shell_tokenize(text))
+        if runs and any(run.tokens[0] in CD_WORDS for run in runs):
+            return text
+        # The command word unquoted, as bash reads it: "cd" and \cd are cd too.
+        word, rest = (re.split(r'\s', text, maxsplit=1) + [''])[:2]
+        word = (shell_tokenize(word) or [''])[0]
+        if word not in CD_WORDS:
+            continue
+        # pushd and popd with no folder switch to one on the directory stack.
+        if word != 'cd' and not rest.strip():
+            return word
+        # A target read raw, so an unquoted C:\... keeps its backslashes. Any
+        # option or extra word means the target can't be read, so it counts as
+        # another folder.
+        m = re.fullmatch(r'\s*(?:("([^"]+)"|\'([^\']+)\'|([^\s-]\S*)))?\s*', rest)
+        if not m:
+            return rest.strip()
+        target = m.group(2) or m.group(3) or m.group(4) or '~'
+        # Equal both ways, so any spelling of the working directory (`.`, /c/...) passes.
+        if not (path_under(target, cwd) and path_under(cwd, resolve_against_cwd(target), resolve_cwd=False)):
+            return target
     return None
 
 
