@@ -75,6 +75,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
 
+- **One decision's two points stay one ask**, worded as two short questions (the split rule under **Warm, direct, humble** in **Core voice**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
 - **If you have options to resolve, pick the one you'd recommend and ask about that** — let the reader counter if they disagree.
@@ -266,7 +267,7 @@ A single clear sentence ending in a question is usually the whole message — re
   When the primary ask is a harder commitment (money, sponsorship), pair it with an explicit lower-commitment fallback framed as a floor — "at the very least, X" — so declining the main ask still leaves an easy yes on the table.
   **A significant or touchy ask — money is one example, a real chunk of someone's time is another — calls for going soft and gentle rather than barreling through the specifics.** State the general need plainly (it's time to renew, we could use a hand with X) and let the amount, the time commitment, or the mechanism surface in their reply, instead of restating the dollar figure, the hours, or the specific portal or process yourself — even ones already agreed or used before, since leading with all the specifics reads as forward for an ask sizable enough to feel like an imposition.
   **In a reply answering questions from someone still deciding whether to take part, leave out the confirm-by date and project milestones they didn't ask about,** and keep the dates of any work they'd do.
-  A "Please" request lands softer than a direct question for a small internal or family favor; prefer "can" over "should", "let's", or a wished-for "it would be great to" in a joint ask - except a closing question about a decision the two of you share, which takes "Should we bring X over?" so the decision stays joint instead of landing on the reader with the work - and frame a call Russell has already made as an option open to the group ("we can skip X"), since "let's" reads as a command.
+  A "Please" request lands softer than a direct question for a small internal or family favor; prefer "can" over "should", "let's", or a wished-for "it would be great to" in a joint ask - except a question about a decision the two of you share, which takes "Should we bring X over?" so the decision stays joint instead of landing on the reader with the work - and frame a call Russell has already made as an option open to the group ("we can skip X"), since "let's" reads as a command.
   **Ask someone to create a deliverable on whether they're able to,** as a question or as an if-clause that says it would be welcome.
   **As with a call he has already made, declining an idea others floated in a group channel opens by acknowledging the suggestion, states the reason as his current lean ("My feeling now is..."), and leaves out the apology because the idea stays open.**
   Name each group the reason covers, and name the goal the decline serves as a result the group wants.
@@ -480,7 +481,8 @@ The specifics that most often separate a message that reads as Russell's from on
   Plain words, short sentences.
   When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
   The exception is parallel verdicts on items from the same list: a verdict on each of two items someone sent is one idea, so they share one sentence joined by "and".
-  **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas.
+  A question whose trailing clause adds a second point of the same decision for the reader to settle also splits, into two short questions.
+  **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas and for that two-point question.
 - **Banned words in a drafted message.**
   Russell doesn't use these, and they read as AI, so write the plain alternative.
   - "nudge", as a noun or a verb: name what the message does - "follow up", "check back", "reminder", or "pointing that out" when thanking someone.
