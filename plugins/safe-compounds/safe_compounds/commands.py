@@ -435,8 +435,11 @@ GH_REVERSIBLE_API_PATTERNS = [
 ]
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
-    'pr:checkout', 'pr:update-branch', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
-    'release:download', 'repo:set-default', 'run:watch',
+    'help:*',
+    'issue:list', 'issue:status', 'issue:view',
+    'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
+    'workflow:list', 'workflow:view',
 }
 
 

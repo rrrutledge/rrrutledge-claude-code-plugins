@@ -178,5 +178,23 @@
   "tool": "Bash",
   "command": "pip download pkg",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_4",
+  "tool": "Bash",
+  "command": "gh help",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_5",
+  "tool": "Bash",
+  "command": "gh pr view 123",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gh_allow_6",
+  "tool": "Bash",
+  "command": "gh run list",
+  "expect": "ALLOW"
  }
 ]
