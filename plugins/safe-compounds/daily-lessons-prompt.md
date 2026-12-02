@@ -14,14 +14,16 @@ Run `python -m pytest plugins/safe-compounds -q` until it passes, then commit an
 
 ## 2. Review it
 
-Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
+Run the reviews the `git-workflow` skill requires before a PR opens or updates: `pr-code-review` for the code and `writing-review` for the prose.
 The investigation sessions wrote this code unreviewed, so read each lesson against [Philosophy](README.md#philosophy) as well: drop any rule that approves a form that isn't read-only or surely reversible.
 
 ## 3. Open the PR
 
 When the branch holds no change from main (the brief lists only verdicts), open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
 
-Otherwise open one draft PR from the branch to main, titled `safe-compounds: lessons from <date>`.
+Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
+When one is open, today's lessons are already pushed to it: add a comment with the sections below for today's lessons and skip the rest of this step.
+When none is open, open one draft PR from the branch to main, titled `safe-compounds: lessons from <date>`.
 Its body has:
 
 - **One section per lesson**: the rule, why it is safe, and a generic example command.

@@ -453,6 +453,18 @@ def test_branch_and_no_pr_options(monkeypatch):
     assert sl.BRANCH == "safe-compounds-lessons/2026-12-01" and sl.NO_PR
 
 
+def test_no_pr_run_prepares_its_branch_even_with_nothing_to_propose(monkeypatch, capsys):
+    prepared = []
+    monkeypatch.setattr(sl, "NO_PR", True)
+    monkeypatch.setattr(sl.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(sl, "can_push", lambda: True)
+    monkeypatch.setattr(sl, "prepare_branch", lambda: prepared.append(sl.BRANCH))
+    monkeypatch.setattr(sl, "claim_journal", lambda: ([], []))
+    monkeypatch.setattr(sl, "load_learned", lambda: {})
+    sl.run()
+    assert prepared == [sl.BRANCH]
+
+
 def test_no_pr_publish_commits_without_opening_or_commenting(monkeypatch):
     monkeypatch.setattr(sl, "NO_PR", True)
     monkeypatch.setattr(sl, "apply_proposals", lambda proposals, files: (files, ["- `foo`: whole program - r"], []))

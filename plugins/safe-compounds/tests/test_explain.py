@@ -200,7 +200,7 @@ def daily_env(env, monkeypatch, tmp_path):
     state.git = FakeGit()
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
-    monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch: str(tmp_path / 'wt'))
+    monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
     monkeypatch.setattr(explain, 'start_session',
                         lambda repo, title, brief: state.sessions.append((title, brief)) or 'daily-sid')
     return state
@@ -255,7 +255,7 @@ def test_daily_brief_carries_verdicts_questions_and_the_rolling_branch(daily_env
     daily_env.sync = 'Proposed:\n- `baz`: whole program - reason'
     explain.daily()
     text = brief_text(daily_env)
-    assert 'carried onto the day branch: yes' in text
+    assert 'carried onto the lessons branch: yes' in text
     assert '`safe-compounds-lesson/aaa`: allow-rule - read-only' in text
     assert '`bar`: stays-prompt - deletes' in text
     assert 'Allow foo?' in text and '`baz`: whole program' in text

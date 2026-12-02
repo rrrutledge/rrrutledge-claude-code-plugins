@@ -26,8 +26,9 @@ trace CALL_FILE
 
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
-    onto the day branch `safe-compounds-lessons/<date>` with no PR, then, in a
-    fresh worktree on that branch, merges every origin lesson branch not on main
+    onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
+    it again from main once its PR has merged), then, in a fresh worktree on
+    that branch, merges every origin lesson branch not on main
     (and the rolling `safe-compounds-learned` branch when it is unmerged), lists
     any that conflict, and pushes. Writes the lessons session's brief under
     `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
@@ -68,6 +69,7 @@ VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
+LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
 NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
@@ -281,26 +283,26 @@ def git(repo, *args):
                           encoding='utf-8', timeout=300)
 
 
-def run_sync(day_branch):
-    """Run sync_learned for the day branch, with no PR; return what it printed."""
+def run_sync(branch):
+    """Run sync_learned for the lessons branch, with no PR; return what it printed."""
     result = subprocess.run(
         [sys.executable, os.path.join(PLUGIN_DIR, 'tools', 'sync_learned.py'),
-         '--branch', day_branch, '--no-pr'],
+         '--branch', branch, '--no-pr'],
         capture_output=True, text=True, encoding='utf-8', timeout=600)
     return (result.stdout or '').strip()
 
 
-def fresh_worktree(repo, day_branch):
-    """Re-create the day's worktree on the day branch (from origin's copy when
+def fresh_worktree(repo, branch, date):
+    """Re-create the day's worktree on the lessons branch (from origin's copy when
     it exists, else from origin/main); return its path. Each day has its own
     path, so the lessons session still open on yesterday's keeps its folder."""
-    path = os.path.join(repo, f'{WORKTREE_DIR}-{day_branch.rsplit("/", 1)[-1]}')
+    path = os.path.join(repo, f'{WORKTREE_DIR}-{date}')
     git(repo, 'worktree', 'remove', '--force', path)
     shutil.rmtree(path, ignore_errors=True)
     git(repo, 'worktree', 'prune')
-    start = f'origin/{day_branch}' if git(repo, 'rev-parse', '--verify', '--quiet',
-                                          f'origin/{day_branch}').returncode == 0 else 'origin/main'
-    added = git(repo, 'worktree', 'add', '-f', '-B', day_branch, path, start)
+    start = f'origin/{branch}' if git(repo, 'rev-parse', '--verify', '--quiet',
+                                      f'origin/{branch}').returncode == 0 else 'origin/main'
+    added = git(repo, 'worktree', 'add', '-f', '--detach', path, start)
     if added.returncode != 0:
         raise RuntimeError(f'worktree add failed: {added.stderr.strip()}')
     return path
@@ -336,16 +338,16 @@ def since_last_marker(ledger):
     return ledger[last + 1:]
 
 
-def write_daily_brief(repo, date, day_branch, path, merged, conflicting, carried, sync_output, new_entries):
+def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
     by_branch = {e['branch']: e for e in new_entries if e.get('branch')}
     lines = [
         f'# safe-compounds lessons from {date}',
         '',
         'Follow `plugins/safe-compounds/daily-lessons-prompt.md` in this repo.',
         '',
-        f'Day branch: `{day_branch}` (pushed to origin)',
+        f'Lessons branch: `{branch}` (pushed to origin)',
         f'Worktree: `{path}`',
-        f'Rolling `safe-compounds-learned` branch (find its open PR with `gh pr list --head safe-compounds-learned`) carried onto the day branch: {"yes" if carried else "no"}',
+        f'Rolling `safe-compounds-learned` branch (find its open PR with `gh pr list --head safe-compounds-learned`) carried onto the lessons branch: {"yes" if carried else "no"}',
         '',
         f'## Lessons merged ({len(merged)})',
     ]
@@ -377,8 +379,7 @@ def daily():
         return
     repo = os.path.abspath(os.path.expanduser(repo))
     date = datetime.date.today().isoformat()
-    day_branch = f'safe-compounds-lessons/{date}'
-    sync_output = run_sync(day_branch)
+    sync_output = run_sync(LESSONS_BRANCH)
     fetched = git(repo, 'fetch', 'origin', '--prune')
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
@@ -389,13 +390,13 @@ def daily():
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
     if not (lessons or carried or proposed or verdicts):
         return
-    path = fresh_worktree(repo, day_branch)
+    path = fresh_worktree(repo, LESSONS_BRANCH, date)
     merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
     carried = 'origin/' + LEARNED_BRANCH in merged
-    pushed = git(path, 'push', '-u', 'origin', day_branch)
+    pushed = git(path, 'push', 'origin', f'HEAD:refs/heads/{LESSONS_BRANCH}')
     if pushed.returncode != 0:
         raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
-    brief = write_daily_brief(repo, date, day_branch, path, [b for b in merged if b in lessons],
+    brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
                               conflicting, carried, sync_output, new_entries)
     session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
     if session is None:
@@ -403,7 +404,7 @@ def daily():
     for branch in merged:
         if branch in lessons:
             git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
-    marker = {'status': 'daily', 'time': int(time.time()), 'branch': day_branch}
+    marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
     if session:
         marker['session_id'] = session
     append(ledger_path(), marker)

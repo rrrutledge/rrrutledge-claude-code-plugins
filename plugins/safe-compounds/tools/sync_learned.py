@@ -690,12 +690,23 @@ def propose(groups, exclude):
     return True, "Proposed:\n" + "\n".join(lines) + (f"\n\nPR: {url}/changes" if url else "")
 
 
+def ensure_branch():
+    """Get BRANCH ready on origin: created from main when missing, started again
+    from main once its PR has merged, main merged in otherwise. A `--no-pr` run
+    (the daily lessons run) does this even with nothing to propose, since the
+    run goes on to merge lessons onto the branch."""
+    if subprocess.run(["gh", "--version"], capture_output=True).returncode == 0 and can_push():
+        prepare_branch()
+
+
 def run():
     entries, claimed = claim_journal()
     store = load_learned()
     old = has_old_entries(store)
     done = False
     try:
+        if NO_PR:
+            ensure_branch()
         exclude = share_exclusions()
         groups = group_by_program(entries + (old_store_entries(store) if old else []), exclude)
         if groups:
