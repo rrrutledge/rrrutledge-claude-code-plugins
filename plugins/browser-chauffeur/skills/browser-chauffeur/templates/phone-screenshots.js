@@ -7,59 +7,75 @@
 // Zooming doesn't help, because the detail was never captured.
 //
 // This helper instead:
-//   - lays the page out at a phone-like width (default 480 CSS px) at 2x
-//     device pixels, so the page's own responsive layout applies and text is
+//   - lays the page out at a phone-like width (480 CSS px) at 2x device
+//     pixels, so the page's own responsive layout applies and text is
 //     captured sharp - a 960px-wide image shown across a ~390pt phone screen
 //     puts 14px text at ~11pt;
 //   - hides position: fixed / sticky elements, so a pinned header, logo bar,
-//     or cookie banner never sits on top of a field;
-//   - cuts the page into sections no taller than `maxHeight` CSS px, placing
-//     each cut in a gap between content (never through a field or a line of
-//     text) and, where one falls in the lower half of the window, just above a
+//     or cookie banner never sits on top of a field - except one holding a
+//     form control, such as a modal that holds the form itself;
+//   - cuts the page into sections no taller than 1400 CSS px, placing each
+//     cut in a gap between content (never through a field or a line of text)
+//     and, where one falls in the lower half of the window, just above a
 //     heading, so each image tends to be one form section;
 //   - restores the page's own width, device scale, and hidden elements after.
+//
+// It captures the main document only: a form inside an iframe or inside an
+// inner scrolling pane is cut off, so point the page at the iframe's src or
+// capture such a pane another way.
 //
 // RECOMMENDED USAGE: Import instead of copying:
 //
 //   const { capturePhoneSections } = require('browser-chauffeur-helpers');
 //
-//   const paths = await capturePhoneSections(page, '.tmp/staged-form');
+//   const paths = await capturePhoneSections(page, '.tmp/staged-form', { selector: 'form' });
 //   // -> ['.tmp/staged-form-1.png', '.tmp/staged-form-2.png', ...]
 //
 // Options:
-//   width     (default 480)  - layout width in CSS px.
-//   scale     (default 2)    - device pixels per CSS px in the saved image.
-//   maxHeight (default 1400) - tallest section in CSS px (2800px image at 2x).
-//   selector  (optional)     - capture only the vertical span of the first
-//                              element matching it (e.g. 'form'), instead of
-//                              the whole page.
+//   selector (optional) - capture only the vertical span of the element
+//                         matching it that holds the most form controls (so
+//                         'form' finds the application, not a search box),
+//                         instead of the whole page.
 
 const fs = require('fs');
 const { hideFixedAndStickyElements } = require('./fullpage-screenshot');
 
-async function waitForLayoutStable(page, { maxAttempts = 20, pollMs = 150 } = {}) {
+const WIDTH = 480;
+const SCALE = 2;
+const MAX_HEIGHT = 1400;
+const CONTROLS = 'input, select, textarea';
+
+// A label usually sits closer to its own field than to the field above it, so
+// cutting only in gaps at least this tall (CSS px) keeps a label with its field.
+const MIN_SECTION_GAP = 16;
+
+async function waitForLayoutStable(page) {
   let previous = -1;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const height = await page.evaluate(() => document.documentElement.scrollHeight);
     if (height === previous) return;
     previous = height;
-    await new Promise(r => setTimeout(r, pollMs));
+    await new Promise(r => setTimeout(r, 150));
   }
 }
 
 // Returns the span to capture and the occupied content bands inside it, in
 // document coordinates. A band is a merged run of visible leaf boxes (form
 // controls, images, and any element holding its own text), so a gap between
-// bands is a line no field or text crosses.
+// bands is a line no field or text crosses. A box taller than a section (a
+// background image, a container with a stray text node) is left out, since it
+// would merge everything beside it into one band with no gap to cut in.
 async function measureLayout(page, selector) {
-  return page.evaluate((sel) => {
+  return page.evaluate(({ sel, controls, maxHeight }) => {
     const docTop = (r) => r.top + window.scrollY;
     let top = 0;
     let bottom = document.documentElement.scrollHeight;
     if (sel) {
-      const root = document.querySelector(sel);
-      if (!root) throw new Error(`capturePhoneSections: no element matches ${sel}`);
+      const matches = [...document.querySelectorAll(sel)];
+      if (!matches.length) throw new Error(`capturePhoneSections: no element matches ${sel}`);
+      const root = matches.reduce((best, el) =>
+        el.querySelectorAll(controls).length > best.querySelectorAll(controls).length ? el : best);
       const r = root.getBoundingClientRect();
       top = Math.max(0, Math.floor(docTop(r)));
       bottom = Math.ceil(docTop(r) + r.height);
@@ -74,7 +90,7 @@ async function measureLayout(page, selector) {
       const isHeading = HEADING.test(el.tagName);
       if (!ownText && !isHeading && !LEAF_TAGS.has(el.tagName.toUpperCase())) continue;
       const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) continue;
+      if (r.width === 0 || r.height === 0 || r.height > maxHeight) continue;
       const style = getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none') continue;
       const box = [docTop(r), docTop(r) + r.height];
@@ -91,36 +107,35 @@ async function measureLayout(page, selector) {
       else bands.push([s, e]);
     }
     return { top, bottom, bands, headings };
-  }, selector || null);
+  }, { sel: selector || null, controls: CONTROLS, maxHeight: MAX_HEIGHT });
 }
-
-// A label usually sits closer to its own field than to the field above it, so
-// cutting only in gaps at least this tall (CSS px) keeps a label with its field.
-const MIN_SECTION_GAP = 16;
 
 // Picks section boundaries: each cut lands mid-gap between bands, preferring
 // the gap just above a heading in the lower half of the window, otherwise the
 // last gap of at least MIN_SECTION_GAP that fits, otherwise the last gap that
-// fits. With no gap in the window (one huge block), it cuts at maxHeight.
-function planSections({ top, bottom, bands, headings }, maxHeight) {
+// fits. With no gap in the window (one huge block), it cuts at MAX_HEIGHT.
+function planSections({ top, bottom, bands, headings }) {
   const gaps = [];
   for (let i = 1; i < bands.length; i++) {
     if (bands[i][0] > bands[i - 1][1]) {
-      gaps.push({ cut: Math.round((bands[i - 1][1] + bands[i][0]) / 2), next: bands[i][0], size: bands[i][0] - bands[i - 1][1] });
+      gaps.push({
+        cut: Math.round((bands[i - 1][1] + bands[i][0]) / 2),
+        size: bands[i][0] - bands[i - 1][1],
+        beforeHeading: headings.some(h => h >= bands[i][0] - 1 && h <= bands[i][0] + 8),
+      });
     }
   }
-  const headingStarts = new Set(headings.map(Math.round));
 
   const sections = [];
   let start = top;
   while (start < bottom) {
-    const limit = start + maxHeight;
+    const limit = start + MAX_HEIGHT;
     if (limit >= bottom) {
       sections.push([start, bottom]);
       break;
     }
-    const fitting = gaps.filter(g => g.cut > start + maxHeight / 4 && g.cut <= limit);
-    const beforeHeading = fitting.filter(g => g.cut > start + maxHeight / 2 && headingStarts.has(Math.round(g.next)));
+    const fitting = gaps.filter(g => g.cut > start + MAX_HEIGHT / 4 && g.cut <= limit);
+    const beforeHeading = fitting.filter(g => g.cut > start + MAX_HEIGHT / 2 && g.beforeHeading);
     const wide = fitting.filter(g => g.size >= MIN_SECTION_GAP);
     const pick = beforeHeading[beforeHeading.length - 1] || wide[wide.length - 1] || fitting[fitting.length - 1];
     const end = pick ? pick.cut : limit;
@@ -131,44 +146,56 @@ function planSections({ top, bottom, bands, headings }, maxHeight) {
 }
 
 async function capturePhoneSections(page, outPrefix, opts = {}) {
-  const { width = 480, scale = 2, maxHeight = 1400, selector } = opts;
   const cdp = await page.context().newCDPSession(page);
   const viewport = page.viewportSize();
   const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
   let restoreFixed = null;
   const paths = [];
   try {
-    await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: scale, mobile: false });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: SCALE, mobile: false });
     await waitForLayoutStable(page);
-    restoreFixed = await hideFixedAndStickyElements(page);
-    await waitForLayoutStable(page);
+    restoreFixed = await hideFixedAndStickyElements(page, CONTROLS);
 
-    const sections = planSections(await measureLayout(page, selector), maxHeight);
+    const layout = await measureLayout(page, opts.selector);
+    if (layout.bottom <= layout.top) {
+      throw new Error(`capturePhoneSections: ${opts.selector || 'the page'} has no height to capture`);
+    }
+    const sections = planSections(layout);
     for (let i = 0; i < sections.length; i++) {
       const [y, end] = sections[i];
       const { data } = await cdp.send('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: true,
-        clip: { x: 0, y, width, height: end - y, scale: 1 },
+        clip: { x: 0, y, width: WIDTH, height: end - y, scale: 1 },
       });
       const outPath = `${outPrefix}-${i + 1}.png`;
       fs.writeFileSync(outPath, Buffer.from(data, 'base64'));
       paths.push(outPath);
     }
   } finally {
-    if (restoreFixed) await restoreFixed();
-    await cdp.send('Emulation.clearDeviceMetricsOverride');
-    await cdp.detach();
-    // Clearing the override (and detaching the session) also drops
-    // Playwright's own viewport emulation on a page from a context with
-    // `viewport` set. Playwright skips re-sending an override it believes is
-    // unchanged, so step the height by 1px and back to make it re-apply. A
-    // page reached over connectOverCDP has no emulated viewport and needs none.
-    if (viewport) {
-      await page.setViewportSize({ width: viewport.width, height: viewport.height + 1 });
-      await page.setViewportSize(viewport);
+    // Each step runs even when an earlier one throws (the page navigated
+    // away mid-capture), so the user's tab never stays at phone width, and
+    // the capture's own error is the one that surfaces.
+    const cleanup = [
+      () => restoreFixed && restoreFixed(),
+      () => cdp.send('Emulation.clearDeviceMetricsOverride'),
+      () => cdp.detach(),
+      // Clearing the override (and detaching the session) also drops
+      // Playwright's own viewport emulation on a page from a context with
+      // `viewport` set. Playwright skips re-sending an override it believes
+      // is unchanged, so step the height by 1px and back to make it
+      // re-apply. A page reached over connectOverCDP has no emulated
+      // viewport and needs none.
+      async () => {
+        if (!viewport) return;
+        await page.setViewportSize({ width: viewport.width, height: viewport.height + 1 });
+        await page.setViewportSize(viewport);
+      },
+      () => page.evaluate(({ x, y }) => window.scrollTo(x, y), scroll),
+    ];
+    for (const step of cleanup) {
+      try { await step(); } catch (err) { console.error(`capturePhoneSections cleanup: ${err.message}`); }
     }
-    await page.evaluate(({ x, y }) => window.scrollTo(x, y), scroll);
   }
   return paths;
 }

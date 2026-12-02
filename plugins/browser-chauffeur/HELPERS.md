@@ -102,7 +102,7 @@ When to use it: SKILL.md Common Patterns, **Evidence Screenshots**.
 Screenshots a long page for reading on a phone, one image per section.
 When to use it: SKILL.md Common Patterns, **Screenshots for the User's Phone**.
 
-- **Parameters**: `page` - a Playwright page; `outPrefix` - the path each image's `-N.png` suffix is appended to; `opts` - `width` (layout width in CSS px, default 480), `scale` (device pixels per CSS px, default 2), `maxHeight` (tallest section in CSS px, default 1400), `selector` (capture only the vertical span of the first matching element, such as `'form'`)
+- **Parameters**: `page` - a Playwright page; `outPrefix` - the path each image's `-N.png` suffix is appended to; `opts.selector` - optional; capture only the vertical span of the matching element that holds the most form controls, such as `'form'`
 - **Returns**: Promise<string[]> - the saved image paths, top to bottom
 
 ### `cancelScriptWatchdog()`
