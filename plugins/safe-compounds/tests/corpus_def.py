@@ -604,6 +604,12 @@ CASES = [
      "expect": "PROMPT"},
     {"id": "workflow_no_name_or_script", "tool": "Workflow", "expect": "PROMPT"},
 
+    # --- TaskStop -------------------------------------------------------------
+    {"id": "taskstop_by_id", "tool": "TaskStop", "task_id": "abc123", "expect": "ALLOW"},
+    {"id": "taskstop_no_id", "tool": "TaskStop", "expect": "PROMPT"},
+    {"id": "taskstop_extra_input", "tool": "TaskStop", "task_id": "abc123",
+     "extra_input": {"force": True}, "expect": "PROMPT"},
+
     # --- Read ---------------------------------------------------------------
     {"id": "read_claude_rules", "tool": "Read", "file_path": "{CWD}/.claude/rules/architecture.md", "expect": "ALLOW"},
     {"id": "read_claude_teams", "tool": "Read", "file_path": "{CWD}/.claude/teams/bugfix-squad/agent-04b.md", "expect": "ALLOW"},
