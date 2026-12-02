@@ -50,6 +50,9 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    A reaction has its own command: for Slack, the proposal in `send-confidence.md`, **Reactions**, which adds the reaction at once when send-confidence releases it, and for Gmail, the `gmail` skill's `gmail.js --react`, which stages a draft.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in a plain fenced code block rather than a blockquote - a blockquote's per-line `>` prefix rides along when Russell copies the text and corrupts the paste into the destination composer.
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
+   **An email address on file beats LinkedIn.**
+   Before drafting a message to a person as LinkedIn text, search for their email address in Russell's personal Outlook (`ms-graph`'s `mail.js --search` and `contacts.js --search`) and in the ISC Gmail (the `gmail` skill's `gmail.js --search`).
+   When an address turns up, the message goes by email, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
    The learning session it spawns does the rest, filling any gap in the rules in one PR.
 
