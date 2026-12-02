@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(PLUGIN_DIR, "tools"))
 sys.path.insert(0, PLUGIN_DIR)
 
 import sync_learned as sl  # noqa: E402
-from safe_compounds import commands, journal, rules  # noqa: E402
+from safe_compounds import commands, journal, rules, session_mgr  # noqa: E402
 
 TRUST = "TRUSTED_COMMANDS = {\n    'awk',\n    'cat', 'cd',\n    'ls',\n}\n"
 CMDS = "NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci'}\nGH_AI_TRUSTED_PAIRS_BASE = {\n    'label:*',\n}\n"
@@ -33,23 +33,23 @@ def env(tmp_path, monkeypatch):
 
 # ----------------------------------------------------------------- detach ---
 def test_detach_starts_the_run_through_session_mgr(env, monkeypatch):
-    launcher = sl.background_process()
+    launcher = session_mgr.load_module("background_process")
     started = []
     monkeypatch.setattr(launcher, "spawn_background", started.append)
-    monkeypatch.setattr(sl, "background_process", lambda: launcher)
+    monkeypatch.setattr(session_mgr, "load_module", lambda name: launcher)
     sl.detach()
     assert started == [[sys.executable, os.path.abspath(sl.__file__)]]
 
 
 @pytest.mark.parametrize("versions,newest", [([], None), (["1.9.0", "1.10.1"], "1.10.1")])
-def test_background_process_picks_the_highest_installed_version(tmp_path, monkeypatch, versions, newest):
+def test_session_mgr_picks_the_highest_installed_version(tmp_path, monkeypatch, versions, newest):
     for version in versions:
         scripts = tmp_path / "session-mgr" / version / "skills" / "resume-sessions" / "scripts"
         scripts.mkdir(parents=True)
         (scripts / "background_process.py").write_text(f"VERSION = '{version}'\n", encoding="utf-8")
-    monkeypatch.setattr(sl, "PLUGIN_DIR", str(tmp_path / "safe-compounds" / "2.0.0"))
+    monkeypatch.setattr(session_mgr, "PLUGIN_DIR", str(tmp_path / "safe-compounds" / "2.0.0"))
     (tmp_path / "safe-compounds" / "2.0.0").mkdir(parents=True)
-    module = sl.background_process()
+    module = session_mgr.load_module("background_process")
     assert (module and module.VERSION) == newest
 
 
