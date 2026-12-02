@@ -201,8 +201,8 @@ The goal is that the message reads like Russell wrote it.
 
 ### Register: personal friend vs. professional contact
 
-Before drafting, read the thread for relationship signals.
-If it carries personal content — asking about family by name, sharing life milestones, the other person sharing personal updates in return — the contact is a personal friend, and the register shifts significantly: drop the salutation entirely, in any form that opens on their name rather than the reaction itself (email keeps a bare name-first form - see below), go much more casual, use emoji freely, and skip structured acknowledgment phrases.
+Look for relationship signals in the conversation the `document-authoring` drafting loop's **Read** step has you read.
+If that conversation carries personal content — asking about family by name, sharing life milestones, the other person sharing personal updates in return — the contact is a personal friend, and the register shifts significantly: drop the salutation entirely, in any form that opens on their name rather than the reaction itself (email keeps a bare name-first form - see below), go much more casual, use emoji freely, and skip structured acknowledgment phrases.
 In Slack or Teams, a personal friend gets "Yup - no problem 👍", not "Hi Theo - Thanks for the update. I'll look forward to hearing from you next week!"
 This holds over email too, ahead of the email-keeps-its-greeting default in **Core voice**'s "1:1s often open with no greeting" bullet, which is for a professional/arms-length email thread, not a personal-friend one — except the greeting word itself: a personal friend over email still gets a bare name-first greeting ("Hey Sam," rather than a fully dropped "Yup - no problem"), just never the formal "Hi Name -" address form.
 A personal-friend reply that shares a life update of your own closes on a question about their situation ("Are you still in the old neighborhood?").
@@ -361,7 +361,7 @@ The specifics that most often separate a message that reads as Russell's from on
   "I can send you the file if that'd help", not "Happy to send you the file if that'd help." Russell doesn't talk this way; it reads as generic AI phrasing.
   **An offer whose delivery rests on a third party's willingness is hedged ("I may be able to introduce you").**
 - **Adding a new item mid-thread: lead into it, don't tack it on cold — but don't reuse one fixed opener every time.** The bridge phrasing varies by relationship and occasion: "found one more", "one more thing", "if it's not too much trouble, I have one other similar ask", or no bridge line at all when the item flows naturally from what's already in the thread or is a self-contained share or update whose own first words announce it.
-  Scope: tacking a new point onto something you already sent, answered or not, plus the further-favor case below; on a still-unanswered message, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
+  Scope: tacking a new point onto something you already sent, answered or not, a new channel post continuing a run of your own recent posts of the same kind, plus the further-favor case below; on a still-unanswered message, a new share or update rides along as an add-on to what's pending and leaves the pending ask unrestated (see **Follow-up nudges**' "Let the thread carry the context").
   **Lead into a further favor, asked while the reader is still helping with an earlier one, as one more way they can help,** which takes the place of the no-bridge option, including in your first message after a live talk where they took the earlier one on.
   When several points are compiled into one message from the start (e.g. a batch of edit requests on the same document), skip the discovery framing entirely and just list them — there's nothing to "find" mid-message.
 - **Adding a new recipient to an existing thread: state the action, don't address them.**
@@ -536,9 +536,9 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Document a sequence as short bullets, and open with the current status** — not a defensive framing line.
   This is for a chronological record proving you acted (what happened and when), not a recap of supporting facts about one topic offered as context, or a few simple actions on one item asked of a family member or other personal recipient, which stay a flowing paragraph per **Keep a short message plain** above.
   Let the record carry the point; skip the "I've been responsive" editorializing.
-- **Open groups with "Hey guys / folks / everyone"** — but skip the group greeting when replying to a specific quoted message directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it.
-  The greeting alone is what drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
-  A post that continues his own run opens with a short continuation marker, as the mid-thread bridge rule below describes, and re-introduces nothing.
+- **Open groups with "Hey guys / folks / everyone"** - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it.
+  When replying or continuing a thread, the greeting alone is what drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
+  A post that continues his own run opens per **Adding a new item mid-thread** above.
 - **Deliver difficult words as your own experience or a suggestion.**
   Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
 - **When someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis.** A screenshot or description is evidence, not proof — a genuine "How did you get to that page?" finds the real cause and reads as curious, not defensive, where a stated conclusion ("that page is misconfigured") can turn out wrong and commits you to it in writing.
