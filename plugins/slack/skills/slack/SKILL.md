@@ -52,10 +52,9 @@ Under `scripts/` (run with `node`):
   - Search: `node slack.js --search=<query> [--top=20] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
     Takes Slack's search syntax.
   - **Mentions in what these commands print.**
-    Every read command except `--sent-since` prints mention chips as the names Slack shows: `@Real Name` for a person, `#name` for a channel, `@handle` for a usergroup, and `@here`/`@channel`/`@everyone`.
+    Every read command except `--sent-since` and `--list-drafts` prints mention chips as names.
     A chip Slack could not resolve stays raw, like `<@U040TBXNFJT>`.
     Run `--resolve-name=<id>` on it before saying who it is, and when that also returns only the id, report the id as unknown.
-    The surrounding thread, email, or meeting context names someone else too often to stand in for the lookup.
   - History: `node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]` — recent
     messages, oldest first: a whole thread (`conversations.replies`) when `--thread-ts` is given, else
     the channel/DM/group-DM timeline (`conversations.history`). Use this for a situational check — a
@@ -117,7 +116,7 @@ Under `scripts/` (run with `node`):
   - Open a DM by user ID: `node slack.js --open-dm=<user ID> [--json]` - `conversations.open` on a Slack
     user ID you already have, printing the DM channel id.
     Use this over `--find-dm` when you're resolving a batch of known member IDs rather than searching by name.
-  - Resolve an id to a name: `node slack.js --resolve-name=<user, DM, channel, or group DM id> [--json]` - prints the person's name (a DM gives the other member), or the channel's name, and the id itself when Slack has nothing more.
+  - Resolve an id to a name: `node slack.js --resolve-name=<user, usergroup, DM, channel, or group DM id> [--json]` - prints the person's name (a DM gives the other member), the usergroup's `@handle`, or the channel's name, and the id itself when Slack has nothing more.
   - Find a channel by name: `node slack.js --find-channel=<name fragment> [--json]` - lists every public channel, private channel, and group DM you belong to whose name contains the fragment, each with its id, its name, and whether it is private.
     A group DM's name is Slack's `mpdm-<username>--<username>-1` slug, so find one by a single member's Slack username.
     When several match, read each one's `--history` to pick the right one.

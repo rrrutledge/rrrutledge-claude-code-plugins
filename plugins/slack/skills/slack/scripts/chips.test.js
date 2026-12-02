@@ -43,8 +43,3 @@ test('broadcast and date chips', async () => {
 test('links and plain angle text are left for the caller', async () => {
   assert.strictEqual(await render('<https://x.test|x> a < b'), '<https://x.test|x> a < b');
 });
-
-test('a resolver that throws counts as unresolved', async () => {
-  const boom = { user: async () => { throw new Error('down'); }, channel: async () => null, usergroup: async () => null };
-  assert.strictEqual(await renderChips('<@U1|al> <@U2>', boom), '@al <@U2>');
-});

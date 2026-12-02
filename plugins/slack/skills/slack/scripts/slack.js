@@ -41,7 +41,7 @@
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
 //                 Read-only)
 // Every read command above prints message text with its mention chips rendered as names (chips.js);
-// --sent-since alone keeps the raw mrkdwn, since it is matched against staged draft bodies.
+// --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
 // Resolve name:  node slack.js --resolve-name=<U|D|C|G id> [--json]
 //                (the person's or channel's display name for an id; a DM resolves to the other member;
 //                 prints the id unchanged when the lookup fails. Read-only)
@@ -225,15 +225,18 @@ const fileMeta = (files) => (files || []).map(f => ({
 const userCache = new Map();
 async function userInfo(id) {
   if (userCache.has(id)) return userCache.get(id);
-  let info = { name: id, isBot: false };
   try {
     const r = await call('users.info', { user: id });
     const u = r.user || {};
-    info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
-             isBot: !!u.is_bot || id === 'USLACKBOT' };
-  } catch { /* fall back to the id */ }
-  userCache.set(id, info);
-  return info;
+    const info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
+                   isBot: !!u.is_bot || id === 'USLACKBOT' };
+    userCache.set(id, info);
+    return info;
+  } catch {
+    // Fall back to the id, uncached, so one rate-limited lookup doesn't leave the person
+    // unnamed for the rest of the run.
+    return { name: id, isBot: false };
+  }
 }
 async function userName(id) {
   if (!id) return '?';
@@ -293,22 +296,23 @@ async function mutedSet() {
   }
 }
 
-// The usergroups' handles by id, fetched once per run on the first usergroup chip.
+// The usergroups' handles by id, fetched once per run on the first usergroup chip. The pending fetch
+// is what's cached, so messages rendered side by side all wait on the one list.
 let groupHandles = null;
 async function usergroupHandle(id) {
-  if (!groupHandles) {
-    groupHandles = new Map();
-    try {
-      for (const g of (await call('usergroups.list')).usergroups || []) groupHandles.set(g.id, g.handle);
-    } catch { /* unresolved chips fall back to their label */ }
-  }
-  return groupHandles.get(id) || null;
+  groupHandles ??= call('usergroups.list')
+    .then(r => new Map((r.usergroups || []).map(g => [g.id, g.handle])))
+    .catch(() => new Map());  // unresolved chips fall back to their label
+  return (await groupHandles).get(id) || null;
 }
 
 // The lookups chips.js renders mention chips with; each returns null when Slack knows nothing more.
 const chipResolvers = {
   user: async (id) => { const n = await userName(id); return n === id ? null : n; },
-  channel: async (id) => { const r = await convName(id, await convInfo(id)); return r.kind === 'id' ? null : r.name; },
+  channel: async (id) => {
+    const r = await convName(id, await convInfo(id));
+    return r.kind === 'channel' || r.kind === 'mpim' ? r.name || null : null;
+  },
   usergroup: usergroupHandle,
 };
 
@@ -628,7 +632,7 @@ async function search() {
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
       ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),
-      from: hit.user ? await userName(hit.user) : hit.username || '', fromId: hit.user || '',
+      from: hit.user ? await userName(hit.user) : hit.username || '',
       sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
     });
   }
@@ -1065,8 +1069,11 @@ async function openDm() {
 async function resolveName() {
   const id = String(args['resolve-name']);
   let name = id;
-  if (/^U[A-Z0-9]+$/.test(id)) {
+  if (/^[UW][A-Z0-9]+$/.test(id)) {
     name = await userName(id);
+  } else if (/^S[A-Z0-9]+$/.test(id)) {
+    const handle = await usergroupHandle(id);
+    name = handle ? `@${handle}` : id;
   } else {
     const r = await convName(id, await convInfo(id));
     name = r.kind === 'channel' ? `#${r.name}` : (r.name || id);
