@@ -1,8 +1,9 @@
 """Machine-local journal of the commands the AI judged during sessions.
 
 When no rule covers a command, the hook asks the AI about that one call and
-appends the command, its verdict, and the judge's one-line reason here. The verdict never becomes trust: the
-hook never reads this file. At session end tools/sync_learned.py reads it and
+appends the command, its verdict, and the judge's one-line reason here. The
+verdict never becomes trust: the hook never reads this file. Each day
+tools/sync_learned.py reads it and
 proposes rules, at whichever scope fits, in a PR for a person to review.
 
 Both verdicts are kept, because a DANGEROUS call shows how narrow a rule for

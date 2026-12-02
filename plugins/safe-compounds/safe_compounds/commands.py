@@ -135,8 +135,9 @@ def judge_command(program, full_segment):
     The verdict covers this exact command: a command's safety can turn on its
     arguments, so one approved call says nothing about the next. The verdict
     goes into the journal with the judge's one-line reason, from which
-    tools/sync_learned.py proposes rules for a person to review. The judge
-    applies the README's Philosophy as standard.py states it.
+    tools/sync_learned.py proposes rules in the daily lessons PR for a person
+    to review. The judge applies the README's Philosophy as standard.py states
+    it.
     """
     prompt = judge_prompt(full_segment, os.environ.get('CLAUDE_CWD', os.getcwd()))
     verdict, reason = ai.call_ai(prompt, effort=JUDGE_EFFORT)
