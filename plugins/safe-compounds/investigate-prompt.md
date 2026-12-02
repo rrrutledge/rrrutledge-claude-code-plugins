@@ -33,8 +33,11 @@ Pick one:
   Put it where the "Adding a safe command" table says its form belongs.
 - **Block rule redirecting to approvable form**: the shape is safe only in a form the hook can approve.
   Add a BLOCK whose message tells the agent to use that form, so the next call of the shape is rewritten and approved.
-- **Stays a prompt, no change**: the shape is irreversible, or its safety can't be proven from its text.
-  Make no change.
+- **Discuss with Russell**: the shape looks irreversible, or its safety can't be proven from its text.
+  Make no change and decide nothing yourself.
+  Tell Russell the shape, why it looks unsafe, and what would make it approvable (for example, that the paths it deletes are scratch files), then talk it through with him in this session.
+  Stay open until he decides.
+  Record `stays-prompt` only when he says the shape stays a prompt; when he picks an allow or block rule, make it as below.
 
 For an allow or block rule:
 
