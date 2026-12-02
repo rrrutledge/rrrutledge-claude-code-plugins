@@ -4,13 +4,12 @@
 //
 // Every command takes --doc-id=<id> and an optional --tab=<tab id or title>. A doc is always fetched
 // with includeTabsContent=true, which moves each tab's body to tabs[].documentTab.body (doc.body is
-// then empty); with no --tab, commands act on the first tab, and every range and location in a
+// then empty); with no --tab, commands act on the first tab (--replace-all covers every tab), and every range and location in a
 // batchUpdate carries that tab's tabId.
 //
 // Text style: a cell or paragraph write copies the text style of the text it replaces or follows
 // onto the new text. The Docs API gives inserted text the style of the paragraph mark (or character)
-// it lands next to, and a cell's mark often lacks the run-level style its text carried (e.g. a
-// table whose text is 8.5pt over an 11pt mark), so without the copy, new text comes out in the
+// it lands next to, and a cell's mark often lacks the run-level style its text carried, so without the copy, new text comes out in the
 // mark's style. --bold sets bold on top of the copied style and changes nothing else.
 // replaceAllText already keeps the style of the text it replaces, so --replace-all needs no copy.
 //
@@ -53,7 +52,9 @@ async function loadDoc(ctx) {
   const tabs = flattenTabs(res.data.tabs);
   let entry = tabs[0];
   if (ctx.tab) {
-    entry = tabs.find(t => t.tab.tabProperties.tabId === ctx.tab) || tabs.find(t => t.tab.tabProperties.title === ctx.tab);
+    const byTitle = tabs.filter(t => t.tab.tabProperties.title === ctx.tab);
+    if (byTitle.length > 1) throw new Error(`${byTitle.length} tabs are titled "${ctx.tab}" - pass a tab id: ${byTitle.map(t => t.tab.tabProperties.tabId).join(', ')}`);
+    entry = tabs.find(t => t.tab.tabProperties.tabId === ctx.tab) || byTitle[0];
     if (!entry) throw new Error(`No tab "${ctx.tab}" - tabs: ${tabs.map(t => `${t.tab.tabProperties.tabId} "${t.tab.tabProperties.title}"`).join(', ')}`);
   }
   return {
@@ -171,18 +172,15 @@ async function appendRow(ctx, tableIndex, rowValues) {
 
   // 3. Fill cells rightmost-first so each insertText's target index is still valid when it runs -
   // an insert only shifts indices strictly after it, and we've already handled everything after the
-  // cell we're about to fill. Each cell takes the style of the cell above it.
+  // cell we're about to fill. Each cell's style comes from cellStyle.
   const requests = [];
   for (let col = newRow.tableCells.length - 1; col >= 0; col--) {
     const text = String(rowValues[col] ?? '');
-    if (!text) continue;
     const insertAt = newRow.tableCells[col].content[0].startIndex;
-    requests.push(
-      { insertText: { location: { index: insertAt, tabId: d2.tabId }, text } },
-      styleRequest(span(d2.tabId, insertAt, insertAt + text.length + 1), cellStyle(table2, newRowIndex, col)),
-    );
+    if (text) requests.push({ insertText: { location: { index: insertAt, tabId: d2.tabId }, text } });
+    requests.push(styleRequest(span(d2.tabId, insertAt, insertAt + text.length + 1), cellStyle(table2, newRowIndex, col)));
   }
-  if (requests.length) await batchUpdate(ctx, requests);
+  await batchUpdate(ctx, requests);
 }
 
 async function deleteRows(ctx, tableIndex, rowIndices) {
@@ -360,6 +358,7 @@ async function showStyle(ctx, tableIndex, rowIndex, colIndex, match, count) {
     out.push(`[table ${tableIndex} row ${r} col ${c}]`);
     for (const el of cell.content) if (el.paragraph) out.push(describeParagraph(el));
   }));
+  if (!out.length) throw new Error(`No cell at row ${rowIndex ?? 'any'}, col ${colIndex ?? 'any'} in table ${tableIndex}`);
   return out.join('\n');
 }
 
@@ -382,21 +381,22 @@ async function deleteParagraphs(ctx, match, count) {
   const end = run[run.length - 1].endIndex;
   const next = list[i + count];
   const prev = list[i - 1];
-  const requests = [{ deleteContentRange: { range: span(d.tabId, start, end) } }];
+  let range = span(d.tabId, start, end);
+  const fixups = [];
   let note = '';
   if (!next || !next.paragraph) {
     if (prev?.paragraph) {
-      requests[0].deleteContentRange.range = span(d.tabId, prev.endIndex - 1, end - 1);
+      range = span(d.tabId, prev.endIndex - 1, end - 1);
       if (!prev.paragraph.bullet && run[run.length - 1].paragraph.bullet) {
-        requests.push({ deleteParagraphBullets: { range: span(d.tabId, prev.startIndex, prev.endIndex) } });
+        fixups.push({ deleteParagraphBullets: { range: span(d.tabId, prev.startIndex, prev.endIndex) } });
       }
     } else {
-      requests[0].deleteContentRange.range = span(d.tabId, start, end - 1);
+      range = span(d.tabId, start, end - 1);
       note = ' (no paragraph before it to merge into, so one empty paragraph remains)';
     }
   }
-  const { range } = requests[0].deleteContentRange;
-  if (range.endIndex > range.startIndex) await batchUpdate(ctx, requests, d.revisionId);
+  if (range.endIndex <= range.startIndex) throw new Error('The matched paragraph is the only, empty one in its body or cell - nothing to delete');
+  await batchUpdate(ctx, [{ deleteContentRange: { range } }, ...fixups], d.revisionId);
   return run.map(el => paragraphText(el.paragraph).replace(/\n$/, '')).concat(note);
 }
 
@@ -412,8 +412,7 @@ async function insertAfterParagraph(ctx, match, text) {
   await batchUpdate(ctx, requests, d.revisionId);
 }
 
-// replaceAllText keeps the style of each occurrence it replaces. With --tab it is limited to that
-// tab; without, it covers every tab.
+// With --tab, replaceAllText is limited to that tab; without, it covers every tab.
 async function replaceAll(ctx, find, replace, matchCase) {
   const req = { containsText: { text: find, matchCase }, replaceText: replace };
   if (ctx.tab) req.tabsCriteria = { tabIds: [(await loadDoc(ctx)).tabId] };
@@ -421,7 +420,19 @@ async function replaceAll(ctx, find, replace, matchCase) {
   return res.data.replies[0].replaceAllText.occurrencesChanged || 0;
 }
 
-const intArg = name => (args[name] === undefined || args[name] === true ? null : parseInt(args[name], 10));
+// A flag that takes a value, or null when absent; a bare flag with no `=value` is an error rather
+// than silently meaning "absent".
+function valueArg(name) {
+  if (args[name] === true) throw new Error(`--${name} needs a value: --${name}=<value>`);
+  return args[name] ?? null;
+}
+
+function intArg(name) {
+  const v = valueArg(name);
+  if (v === null) return null;
+  if (!/^\d+$/.test(v)) throw new Error(`--${name} must be a whole number, got "${v}"`);
+  return parseInt(v, 10);
+}
 
 function requireCell() {
   if (intArg('row-index') === null) throw new Error('--row-index required');
@@ -434,7 +445,7 @@ function requireCell() {
   const ctx = {
     docs: google.docs({ version: 'v1', auth: getAuthedClient() }),
     docId: args['doc-id'],
-    tab: typeof args['tab'] === 'string' ? args['tab'] : null,
+    tab: valueArg('tab'),
   };
   const tableIndex = intArg('table-index') ?? 0;
   const count = intArg('count') ?? 1;
@@ -474,7 +485,7 @@ function requireCell() {
   } else if (args['copy-cell-style']) {
     if (intArg('col-index') === null) throw new Error('--col-index required');
     if (intArg('from-col') === null) throw new Error('--from-col required');
-    const rows = typeof args['row-index'] === 'string' ? args['row-index'].split(',').map(s => parseInt(s.trim(), 10)) : null;
+    const rows = valueArg('row-index')?.split(',').map(s => parseInt(s.trim(), 10)) ?? null;
     const { restyled, skipped } = await copyCellStyle(ctx, tableIndex, intArg('col-index'), intArg('from-col'), rows);
     console.log(`Restyled ${restyled} cell(s) in col ${args['col-index']} to match col ${args['from-col']}.`);
     if (skipped.length) console.log(`Skipped row(s) ${skipped.join(', ')}: the col ${args['from-col']} cell has no text to copy a style from.`);
