@@ -435,7 +435,7 @@ function tableTemplate(source) {
   });
   return {
     header: { ...sample(rows[0]), text: copyableStyle(rows[0].tableCells.map(firstRun).find(Boolean)?.textStyle) },
-    body: body.length ? sample(body[0]) : sample(rows[0]),
+    body: body.length ? sample(body[0]) : { cell: {}, row: {}, para: () => ({}) },
     bodyText: col => copyableStyle((body.map(r => r.tableCells[col] && firstRun(r.tableCells[col])).find(Boolean) || anyBodyRun)?.textStyle),
     pinHeader: !!rows[0].tableRowStyle?.tableHeader,
     widths: source.tableStyle?.tableColumnProperties || [],
@@ -509,12 +509,12 @@ async function fillTable(ctx, start, rows, template, align) {
     }
     if (template.pinHeader && rows.length > 1) requests.push({ pinTableHeaderRows: { tableStartLocation, pinnedHeaderRowsCount: 1 } });
     const { widths } = template;
-    const fixed = widths.length > 0 && widths.every(w => w.width?.magnitude);
+    const fixed = widths.length > 0 && widths.every(w => w.widthType === 'FIXED_WIDTH' && w.width?.magnitude);
     for (let c = 0; c < columns && (fixed || widths.length === columns); c++) {
       const props = widths.length === columns
         ? pick(widths[c], widths[c].widthType === 'FIXED_WIDTH' ? ['widthType', 'width'] : ['widthType'])
         : { widthType: 'FIXED_WIDTH', width: { magnitude: Math.max(5, Math.round((widths.reduce((s, w) => s + w.width.magnitude, 0) / columns) * 100) / 100), unit: 'PT' } };
-      requests.push({ updateTableColumnProperties: { tableStartLocation, columnIndices: [c], tableColumnProperties: props, fields: Object.keys(props).join(',') } });
+      if (props.widthType) requests.push({ updateTableColumnProperties: { tableStartLocation, columnIndices: [c], tableColumnProperties: props, fields: Object.keys(props).join(',') } });
     }
   }
   await batchUpdate(ctx, requests, d.revisionId);
