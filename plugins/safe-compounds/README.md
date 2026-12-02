@@ -194,6 +194,7 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for each new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, which `explain.py launch` checks before starting a session for a shape.
+For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
 ## Daily lessons PR
 
