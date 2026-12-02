@@ -40,8 +40,11 @@
 //                 channel, sender, sent time, text, and permalink. Takes Slack's search syntax, so a
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
 //                 Read-only)
-// Resolve name:  node slack.js --resolve-name=<U|D|C|G id> [--json]
-//                (the person's or channel's display name for an id; a DM resolves to the other member;
+// Every read command above prints message text with its mention chips rendered as names (chips.js);
+// --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
+// Resolve name:  node slack.js --resolve-name=<U|W|S|D|C|G id> [--json]
+//                (the person's or channel's display name for an id, or a usergroup's @handle; a DM
+//                 resolves to the other member;
 //                 prints the id unchanged when the lookup fails. Read-only)
 // Read cursor:   node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]
 //                (your last_read ts on the conversation, plus on the thread when --thread-ts is given;
@@ -200,6 +203,8 @@ async function call(method, params = {}, _isRetry = false) {
   return json;
 }
 
+const { renderChips } = require('./chips');
+
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 const tsToIso = (ts) => new Date(parseFloat(ts) * 1000).toISOString();
 const newer = (a, b) => parseFloat(a) > parseFloat(b || '0');
@@ -221,15 +226,20 @@ const fileMeta = (files) => (files || []).map(f => ({
 const userCache = new Map();
 async function userInfo(id) {
   if (userCache.has(id)) return userCache.get(id);
-  let info = { name: id, isBot: false };
   try {
     const r = await call('users.info', { user: id });
     const u = r.user || {};
-    info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
-             isBot: !!u.is_bot || id === 'USLACKBOT' };
-  } catch { /* fall back to the id */ }
-  userCache.set(id, info);
-  return info;
+    const info = { name: u.real_name || (u.profile && u.profile.real_name) || u.name || id,
+                   isBot: !!u.is_bot || id === 'USLACKBOT' };
+    userCache.set(id, info);
+    return info;
+  } catch (e) {
+    // Fall back to the id. A rate-limited lookup stays uncached so a later message retries it; any
+    // other failure (a bot id, a deleted or external user) is cached, since retrying can't fix it.
+    const info = { name: id, isBot: false };
+    if (!/ratelimited/.test(e.message)) userCache.set(id, info);
+    return info;
+  }
 }
 async function userName(id) {
   if (!id) return '?';
@@ -289,12 +299,31 @@ async function mutedSet() {
   }
 }
 
-// Resolve <@U...> mentions in message text to readable @Name, keeping the message's line breaks.
+// The usergroups' handles by id, disabled groups included, fetched once per run on the first usergroup
+// chip. The pending fetch is what's cached, so messages rendered side by side all wait on the one list;
+// a failed fetch is dropped so the next chip retries, and meanwhile chips fall back to their label.
+let groupHandles = null;
+async function usergroupHandle(id) {
+  groupHandles ??= call('usergroups.list', { include_disabled: 'true' })
+    .then(r => new Map((r.usergroups || []).map(g => [g.id, g.handle])))
+    .catch(() => { groupHandles = null; return new Map(); });
+  return (await groupHandles).get(id) || null;
+}
+
+// The lookups chips.js renders mention chips with; each returns null when Slack knows nothing more.
+const chipResolvers = {
+  user: async (id) => { const n = await userName(id); return n === id ? null : n; },
+  channel: async (id) => {
+    const r = await convName(id, await convInfo(id));
+    return r.kind === 'channel' ? r.name : null;
+  },
+  usergroup: usergroupHandle,
+};
+
+// Render every mention chip in message text as the name Slack shows (see chips.js), keeping the
+// message's line breaks.
 async function renderText(text) {
-  let out = text || '';
-  const ids = [...new Set([...out.matchAll(/<@([A-Z0-9]+)>/g)].map(m => m[1]))];
-  for (const id of ids) out = out.replaceAll(`<@${id}>`, `@${await userName(id)}`);
-  return out.trim();
+  return (await renderChips(text, chipResolvers)).trim();
 }
 
 // Bot/app posts (the GitHub app, CI, forms) usually carry an empty `text` and put the readable content
@@ -329,8 +358,9 @@ function blockLines(m) {
 // `<url|label>` link markup is reduced to the label.
 async function messageText(m) {
   const base = await renderText(m.text);
-  const extra = attachmentLines(m);
-  if (!base) extra.push(...blockLines(m));
+  const lines = attachmentLines(m);
+  if (!base) lines.push(...blockLines(m));
+  const extra = await Promise.all(lines.map(renderText));
   const flat = clean(base);
   const joined = [base, ...extra.filter(l => l !== flat)].filter(Boolean).join('\n');
   return joined.replace(/<([^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1');
@@ -595,6 +625,12 @@ async function sentSince() {
   }
 }
 
+// A search hit's sender: the person's name, else the Slack handle the hit carries, else the id.
+async function searchSender(hit) {
+  const name = hit.user ? await userName(hit.user) : '';
+  return name && name !== hit.user ? name : hit.username || hit.user || '';
+}
+
 async function search() {
   if (typeof args.search !== 'string' || !args.search.trim()) throw new Error('--search takes a query: --search=<query>');
   const query = args.search;
@@ -606,8 +642,9 @@ async function search() {
   for (const hit of (r.messages || {}).matches || []) {
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
-      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink), from: hit.username || hit.user || '',
-      sent: tsToIso(hit.ts), text: hit.text || '', permalink: hit.permalink || '',
+      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),
+      from: await searchSender(hit),
+      sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
     });
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
@@ -1043,8 +1080,11 @@ async function openDm() {
 async function resolveName() {
   const id = String(args['resolve-name']);
   let name = id;
-  if (/^U[A-Z0-9]+$/.test(id)) {
+  if (/^[UW][A-Z0-9]+$/.test(id)) {
     name = await userName(id);
+  } else if (/^S[A-Z0-9]+$/.test(id)) {
+    const handle = await usergroupHandle(id);
+    name = handle ? `@${handle}` : id;
   } else {
     const r = await convName(id, await convInfo(id));
     name = r.kind === 'channel' ? `#${r.name}` : (r.name || id);
