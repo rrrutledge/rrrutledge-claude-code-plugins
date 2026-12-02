@@ -176,4 +176,4 @@ async function captureFullPageScreenshot(page, outPath, opts = {}) {
   return { width, height };
 }
 
-module.exports = { captureFullPageScreenshot };
+module.exports = { captureFullPageScreenshot, hideFixedAndStickyElements };

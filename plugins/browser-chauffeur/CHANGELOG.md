@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.24.0] - 2026-12-01
+
+### Added
+- **Phone-readable screenshots of a long page.**
+  `capturePhoneSections` lays the page out at a phone width at 2x pixels, hides pinned headers, and saves one image per section, cut between fields.
+  A staged form sent to the user's phone now reads at phone size, where one full-page image of it was too small and blurry to read even zoomed.
+  SKILL.md **Screenshots for the User's Phone** says when to use it.
+
 ## [1.23.0] - 2026-12-01
 
 ### Added

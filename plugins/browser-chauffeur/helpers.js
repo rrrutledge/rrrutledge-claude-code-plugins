@@ -20,6 +20,7 @@ const { waitForSiteSlot } = require('./skills/browser-chauffeur/templates/site-p
 const { captureFullPageScreenshot } = require('./skills/browser-chauffeur/templates/fullpage-screenshot');
 const { connectBrowser } = require('./skills/browser-chauffeur/templates/connect-browser');
 const { captureEvidence } = require('./skills/browser-chauffeur/templates/evidence-screenshot');
+const { capturePhoneSections } = require('./skills/browser-chauffeur/templates/phone-screenshots');
 
 // --- Process guard (installed on require) ---
 // A chauffeur script connects to the browser over a live CDP WebSocket, and that
@@ -95,4 +96,5 @@ module.exports = {
   cancelScriptWatchdog,
   captureFullPageScreenshot,
   captureEvidence,
+  capturePhoneSections,
 };

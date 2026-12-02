@@ -67,7 +67,7 @@ Reserve a launched session (a separate background session) for fan-out: many ind
 A browser subagent ends by returning one of two structured results, and it never prompts the user itself.
 
 - **`DONE`** - the task finished.
-  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, a screenshot of the staged state (staged as below).
+  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, a screenshot of the staged state (staged as below; taken per **Screenshots for the User's Phone** when the user reviews it from their phone).
 - **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA, MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
   Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
   Leave the tab open on the correct page.
@@ -663,6 +663,11 @@ Fix without asking: a violation is always wrong.
 Capture each one with `captureEvidence(page, { text } | { selector }, outPath)` from `browser-chauffeur-helpers`, which draws a red box around the target.
 Aim the box at the smallest target that is the problem itself.
 Take one image per problem, and Read each before handing it over to confirm the box sits on the problem.
+
+**Screenshots for the User's Phone** - A screenshot the user reviews from their phone, such as a staged form before they press Submit, comes from `capturePhoneSections(page, outPrefix, opts)` in `browser-chauffeur-helpers`.
+A full-page screenshot of a long form is unreadable on a phone.
+For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold the fields and none of the page around them.
+Send every image it returns, in order, and Read each first to confirm it shows the fields it should.
 
 **Virtualized Grid Scrolling** - To render off-screen rows in a virtualized grid/list (Vaadin Grid, react-window, ag-grid, and similar - they mount only visible rows and recycle DOM nodes as you scroll), call the component's own scroll-to API directly via `page.evaluate()`: `grid.scrollToIndex(n)` for Vaadin Grid, or the analogous method on whichever virtualization library the page uses. Verify the target content actually appears in `document.body.innerText` afterward before moving on. Scroll, locate the row's control, and click it with a locator all in the same script run - a virtualized grid's scroll position and recycled row contents can shift between runs, so measuring a position in one script and clicking it in the next can land on a different row than intended. When the resulting action is destructive or hard to undo, read back its confirmation dialog (or resulting state) to confirm it names the item you meant before proceeding.
 
