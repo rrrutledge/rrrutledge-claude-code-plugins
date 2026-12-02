@@ -666,7 +666,7 @@ Take one image per problem, and Read each before handing it over to confirm the 
 
 **Screenshots for the User's Phone** - A screenshot the user reviews from their phone, such as a staged form before they press Submit, comes from `capturePhoneSections(page, outPrefix, opts)` in `browser-chauffeur-helpers`.
 A full-page screenshot of a long form is unreadable on a phone.
-For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold the fields and none of the page around them.
+For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold just the form's fields.
 Send every image it returns, in order, and Read each first to confirm it shows the fields it should.
 
 **Virtualized Grid Scrolling** - To render off-screen rows in a virtualized grid/list (Vaadin Grid, react-window, ag-grid, and similar - they mount only visible rows and recycle DOM nodes as you scroll), call the component's own scroll-to API directly via `page.evaluate()`: `grid.scrollToIndex(n)` for Vaadin Grid, or the analogous method on whichever virtualization library the page uses. Verify the target content actually appears in `document.body.innerText` afterward before moving on. Scroll, locate the row's control, and click it with a locator all in the same script run - a virtualized grid's scroll position and recycled row contents can shift between runs, so measuring a position in one script and clicking it in the next can land on a different row than intended. When the resulting action is destructive or hard to undo, read back its confirmation dialog (or resulting state) to confirm it names the item you meant before proceeding.

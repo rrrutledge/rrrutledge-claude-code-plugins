@@ -12,8 +12,8 @@
 //     captured sharp - a 960px-wide image shown across a ~390pt phone screen
 //     puts 14px text at ~11pt;
 //   - hides position: fixed / sticky elements, so a pinned header, logo bar,
-//     or cookie banner never sits on top of a field - except one holding a
-//     form control, such as a modal that holds the form itself;
+//     or cookie banner never sits on top of a field - except a dialog, which
+//     may hold the form itself;
 //   - cuts the page into sections no taller than 1400 CSS px, placing each
 //     cut in a gap between content (never through a field or a line of text)
 //     and, where one falls in the lower half of the window, just above a
@@ -22,7 +22,10 @@
 //
 // It captures the main document only: a form inside an iframe or inside an
 // inner scrolling pane is cut off, so point the page at the iframe's src or
-// capture such a pane another way.
+// capture such a pane another way. A form in a fixed dialog on a scrolled page
+// may also come out offset.
+//
+// Each run first deletes the images an earlier run left at the same prefix.
 //
 // RECOMMENDED USAGE: Import instead of copying:
 //
@@ -34,16 +37,18 @@
 // Options:
 //   selector (optional) - capture only the vertical span of the element
 //                         matching it that holds the most form controls (so
-//                         'form' finds the application, not a search box),
+//                         'form' finds the page's main form over a search box),
 //                         instead of the whole page.
 
 const fs = require('fs');
+const path = require('path');
 const { hideFixedAndStickyElements } = require('./fullpage-screenshot');
 
 const WIDTH = 480;
 const SCALE = 2;
 const MAX_HEIGHT = 1400;
 const CONTROLS = 'input, select, textarea';
+const DIALOGS = 'dialog, [role="dialog"], [aria-modal="true"]';
 
 // A label usually sits closer to its own field than to the field above it, so
 // cutting only in gaps at least this tall (CSS px) keeps a label with its field.
@@ -90,7 +95,7 @@ async function measureLayout(page, selector) {
       const isHeading = HEADING.test(el.tagName);
       if (!ownText && !isHeading && !LEAF_TAGS.has(el.tagName.toUpperCase())) continue;
       const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0 || r.height > maxHeight) continue;
+      if (r.width <= 1 || r.height <= 1 || r.height > maxHeight) continue;
       const style = getComputedStyle(el);
       if (style.visibility === 'hidden' || style.display === 'none') continue;
       const box = [docTop(r), docTop(r) + r.height];
@@ -145,7 +150,19 @@ function planSections({ top, bottom, bands, headings }) {
   return sections;
 }
 
+function clearOldImages(outPrefix) {
+  const dir = path.dirname(outPrefix);
+  const base = path.basename(outPrefix);
+  fs.mkdirSync(dir, { recursive: true });
+  for (const name of fs.readdirSync(dir)) {
+    if (name.startsWith(`${base}-`) && /^\d+\.png$/.test(name.slice(base.length + 1))) {
+      fs.unlinkSync(path.join(dir, name));
+    }
+  }
+}
+
 async function capturePhoneSections(page, outPrefix, opts = {}) {
+  clearOldImages(outPrefix);
   const cdp = await page.context().newCDPSession(page);
   const viewport = page.viewportSize();
   const scroll = await page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
@@ -154,7 +171,18 @@ async function capturePhoneSections(page, outPrefix, opts = {}) {
   try {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: WIDTH, height: 900, deviceScaleFactor: SCALE, mobile: false });
     await waitForLayoutStable(page);
-    restoreFixed = await hideFixedAndStickyElements(page, CONTROLS);
+    restoreFixed = await hideFixedAndStickyElements(page, DIALOGS);
+    // A style change can take a frame or two to reach the compositor (see
+    // waitForPaintStable in fullpage-screenshot.js), and the first section
+    // would show the header. Playwright's own page.screenshot re-applies its
+    // viewport, so the same check runs here through this CDP session.
+    let previous = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
+      if (data === previous) break;
+      previous = data;
+      await new Promise(r => setTimeout(r, 150));
+    }
 
     const layout = await measureLayout(page, opts.selector);
     if (layout.bottom <= layout.top) {
