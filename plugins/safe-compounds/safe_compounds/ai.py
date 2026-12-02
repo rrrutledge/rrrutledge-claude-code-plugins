@@ -8,6 +8,7 @@ returns None, so callers must treat None as "could not decide".
 """
 import json
 import os
+import re
 import subprocess
 import urllib.error
 import urllib.request
@@ -18,8 +19,10 @@ from .log import log_debug
 MODEL = 'claude-haiku-5-5'
 
 # Haiku 5.5 thinks by default and thinking counts toward max_tokens, so a
-# one-word verdict cap would be spent before any text; leave room for it.
-_MIN_MAX_TOKENS = 1024
+# one-word verdict cap would be spent before any text; leave room for it, and
+# more at medium effort, where the judges think through a long script first.
+_MIN_MAX_TOKENS = {'low': 1024, 'medium': 4096}
+_TIMEOUT = {'low': 15, 'medium': 25}
 
 
 def _ai_disabled():
@@ -71,7 +74,7 @@ def _build_request(prompt, max_tokens, model, effort):
                f'/locations/{vertex_region}/publishers/anthropic/models/{model}:rawPredict')
         data = json.dumps({
             'anthropic_version': 'vertex-2023-10-16',
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -83,7 +86,7 @@ def _build_request(prompt, max_tokens, model, effort):
     if anthropic_key:
         data = json.dumps({
             'model': model,
-            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS),
+            'max_tokens': max(max_tokens, _MIN_MAX_TOKENS.get(effort, _MIN_MAX_TOKENS['low'])),
             'output_config': {'effort': effort},
             'messages': [{'role': 'user', 'content': prompt}],
         }).encode('utf-8')
@@ -104,8 +107,8 @@ def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
     """Send `prompt` to the model (Haiku unless the caller names another) and
     return the response text as-is (stripped), or None if AI is disabled,
     unconfigured, the request fails, or the reply has no text. The reply may run
-    past `max_tokens` (see _MIN_MAX_TOKENS), so callers match the leading word
-    case-insensitively (e.g. `text.upper().startswith('SAFE')`)."""
+    past `max_tokens` (see _MIN_MAX_TOKENS); a SAFE/DANGEROUS reply is read by
+    parse_verdict."""
     if _ai_disabled():
         return None
     try:
@@ -122,22 +125,34 @@ def ask(prompt, max_tokens=10, model=MODEL, effort='low', timeout=15):
         return None
 
 
-def call_ai(prompt):
+def call_ai(prompt, effort='low', model=MODEL):
     """Classify a SAFE/DANGEROUS prompt. Returns (verdict, reason): verdict is
     True (SAFE), False (DANGEROUS), or None (could not decide); reason is the
-    one-line explanation when the prompt asks for `DANGEROUS: <reason>` and the
-    model supplies one, else None. Callers that only need the verdict can ignore
-    the reason - generating it costs nothing on a one-word SAFE reply."""
-    text = ask(prompt, max_tokens=80)
+    one-line explanation after `SAFE:` or `DANGEROUS:` when the model gives one,
+    else None.
+
+    The verdict is the reply's leading word, read past any markdown emphasis
+    (`**SAFE:**`) and matched as a whole word (`Safety: DANGEROUS` is not
+    SAFE). A reply naming the verdict word DANGEROUS, in capitals, anywhere is
+    DANGEROUS, a SAFE-led one included, so a self-contradicting reply fails
+    closed; a SAFE reason saying "nothing dangerous" stays SAFE. Medium effort thinks
+    first, so it gets a longer timeout."""
+    timeout = _TIMEOUT.get(effort, _TIMEOUT['low'])
+    return parse_verdict(ask(prompt, max_tokens=80, model=model, effort=effort, timeout=timeout))
+
+
+def parse_verdict(text):
+    """(verdict, reason) from a judge's reply text, as call_ai describes; None text is undecided."""
     if text is None:
         return None, None
-    upper = text.upper()
-    if 'DANGEROUS' in upper:
-        reason = text.split(':', 1)[1].strip() if ':' in text else ''
+    lead = text.lstrip('*_`# ').upper()
+    is_safe = re.match(r'SAFE\b', lead)
+    reason = text.split(':', 1)[1].strip(' *_`') if ':' in text else ''
+    if 'DANGEROUS' in text or (not is_safe and 'DANGEROUS' in lead):
         log_debug(f"AI response: {text} -> DANGEROUS")
         return False, (reason or None)
-    if upper.startswith('SAFE'):
+    if is_safe:
         log_debug(f"AI response: {text} -> SAFE")
-        return True, None
+        return True, (reason or None)
     log_debug(f"AI response: {text} -> undecided")
     return None, None

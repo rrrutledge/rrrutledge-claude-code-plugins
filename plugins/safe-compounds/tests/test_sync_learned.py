@@ -193,7 +193,7 @@ def test_rule_allows_reads_the_rules_file(env, monkeypatch):
 
 # ---------------------------------------------------------------- journal ---
 def test_judge_command_records_and_never_remembers(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (True, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (True, None))
     assert commands.judge_command("npm", "npm exec cowsay hi")
     entries = sl._read_lines(journal.journal_path())
     assert entries[0]["program"] == "npm" and entries[0]["verdict"] == "SAFE"
@@ -201,7 +201,7 @@ def test_judge_command_records_and_never_remembers(env, monkeypatch):
 
 
 def test_undecided_verdict_not_recorded(env, monkeypatch):
-    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt: (None, None))
+    monkeypatch.setattr(commands.ai, "call_ai", lambda prompt, **_: (None, None))
     assert not commands.judge_command("foo", "foo bar")
     assert not os.path.exists(journal.journal_path())
 
@@ -444,3 +444,31 @@ def test_fresh_claim_is_not_taken_as_stale(env):
     _, first = sl.claim_journal()
     entries, second = sl.claim_journal()
     assert first and not second and not entries
+
+
+def test_branch_and_no_pr_options(monkeypatch):
+    monkeypatch.setattr(sl, "BRANCH", sl.BRANCH)
+    monkeypatch.setattr(sl, "NO_PR", False)
+    sl.read_options(["--branch", "safe-compounds-lessons/2026-12-01", "--no-pr"])
+    assert sl.BRANCH == "safe-compounds-lessons/2026-12-01" and sl.NO_PR
+
+
+def test_no_pr_run_prepares_its_branch_even_with_nothing_to_propose(monkeypatch, capsys):
+    prepared = []
+    monkeypatch.setattr(sl, "NO_PR", True)
+    monkeypatch.setattr(sl.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(sl, "can_push", lambda: True)
+    monkeypatch.setattr(sl, "prepare_branch", lambda: prepared.append(sl.BRANCH))
+    monkeypatch.setattr(sl, "claim_journal", lambda: ([], []))
+    monkeypatch.setattr(sl, "load_learned", lambda: {})
+    sl.run()
+    assert prepared == [sl.BRANCH]
+
+
+def test_no_pr_publish_commits_without_opening_or_commenting(monkeypatch):
+    monkeypatch.setattr(sl, "NO_PR", True)
+    monkeypatch.setattr(sl, "apply_proposals", lambda proposals, files: (files, ["- `foo`: whole program - r"], []))
+    monkeypatch.setattr(sl, "commit_files", lambda *a: None)
+    monkeypatch.setattr(sl, "gh_cli", lambda *a: pytest.fail("no PR call expected"))
+    lines, url = sl.publish([], "tip", 7, None, {})
+    assert lines == ["- `foo`: whole program - r"] and url is None

@@ -223,7 +223,7 @@ def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():
 
 @pytest.mark.parametrize('word', ['case', 'coproc', 'function'])
 def test_shell_keyword_is_never_asked_about_or_learned(word, monkeypatch):
-    monkeypatch.setattr(ai, 'call_ai', lambda prompt: pytest.fail('AI asked about a keyword'))
+    monkeypatch.setattr(ai, 'call_ai', lambda prompt, **_: pytest.fail('AI asked about a keyword'))
     assert is_segment_trusted(f'{word} rm -rf ~', TRUSTED) is False
 
 

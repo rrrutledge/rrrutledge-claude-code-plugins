@@ -244,4 +244,6 @@ instructions: |-
     spawned session's handoff doc), and closes now via `end-session.py --pause`; the other session runs the
     captured command when its work is done. Read that doc when a session needs to pause on a
     specific in-flight session rather than on Russell in this session.
+  - **Third-party wait** (`third-party-wait.md`) is the pattern for a session whose next step waits
+    on a third party.
 ---

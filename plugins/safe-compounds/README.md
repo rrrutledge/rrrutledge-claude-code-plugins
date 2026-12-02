@@ -30,6 +30,9 @@ they sit.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
+When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
+`tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
+
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
@@ -174,12 +177,12 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 ## Proposed rules
 
 When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
-The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
+The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-At session end a `SessionEnd` hook starts `tools/sync_learned.py` in the background, which turns the journal into proposed rules in one rolling `safe-compounds-learned` PR.
+Once the [daily task](#daily-lessons-pr) is installed, `tools/sync_learned.py` runs each day and turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
 The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
-Run **`/safe-compounds:sync-learned`** to propose rules on demand.
+Run **`/safe-compounds:sync-learned`** to propose rules on demand, in the rolling `safe-compounds-learned` PR.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
 
@@ -192,6 +195,15 @@ With `auto_explain_repo` set in your config, every call the hook defers to a pro
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for each new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, which `explain.py launch` checks before starting a session for a shape.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
+
+## Daily lessons PR
+
+Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed, and the rolling `safe-compounds-learned` branch when it is unmerged.
+It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR (or adds the day's lessons to the one still open), and stays open so you can ask it questions.
+The branch starts again from main once its PR merges.
+The `explain.py` docstring gives the steps.
+
+Run `python plugins/safe-compounds/tools/explain.py daily` from a scheduled task; the plugin registers none, so each machine uses its own scheduler.
 
 ## Adding a safe command
 
@@ -229,7 +241,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the session-end proposals land there for that reason.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the daily proposals land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
@@ -244,8 +256,9 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
+  standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
-  journal.py             machine-local journal of AI verdicts, read at session end
+  journal.py             machine-local journal of AI verdicts, read by the daily run
   prompts.py             records each deferred call and starts its investigation
   session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
@@ -269,9 +282,11 @@ safe_compounds/
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    session-end rule proposer (SessionEnd hook + on demand): journal -> PR
-tools/explain.py         starts an investigation per deferred command shape; its ledger and trace
+tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
+tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
+tools/explain.py         starts an investigation per deferred command shape, and the daily lessons run; its ledger and trace
 investigate-prompt.md    what an investigation session does
+daily-lessons-prompt.md  what the daily lessons session does
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
@@ -310,4 +325,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
-- The `session-mgr` plugin, to start the [session-end run](#proposed-rules) of `tools/sync_learned.py` and the [investigation sessions](#investigating-prompts).
+- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts) and the [daily lessons session](#daily-lessons-pr).
