@@ -1,6 +1,6 @@
 ---
 name: google-docs
-description: Read/write Google Docs content (table rows, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab of a doc as text, list its tabs, insert text after a paragraph, replace text, delete whole paragraphs, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print the text style of cells or paragraphs to check a write, and insert a new table styled like the doc's others. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API. Use when editing a Google Doc's content programmatically instead of pasting by hand or driving a browser.
+description: Read/write Google Docs content (tables, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab of a doc as text, list its tabs, insert text after a paragraph, replace text, delete whole paragraphs, insert a table styled like the doc's others, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print the text style of cells or paragraphs to check a write. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API. Use when editing a Google Doc's content programmatically instead of pasting by hand or driving a browser.
 ---
 
 # Google Docs - Programmatic Content Edits via the Docs API
@@ -26,7 +26,7 @@ Claude Code installs the script dependencies (`googleapis`, `google-auth-library
 ## Commands - `google-docs.js`
 
 Every command takes `--doc-id=<id>` (the doc id from its URL, `docs.google.com/document/d/<id>/edit`) and an optional `--tab=<tab id or title>`; without `--tab`, a command acts on the doc's first tab, except as `--replace-all` notes.
-Table commands take an optional `--table-index=0` (which table in the tab, when it has more than one; default the first).
+Table commands other than `--insert-table-after` take an optional `--table-index=0` (which table in the tab, when it has more than one; default the first).
 `--insert-after`, `--insert-table-after`, `--delete-paragraph`, `--copy-cell-style`, and the three `--set-cell-*` commands reject the batch when someone edits the doc between the command's own fetch and its write - re-run the command.
 
 **Reading**
@@ -58,8 +58,7 @@ Table commands take an optional `--table-index=0` (which table in the tab, when 
 - **Insert a table after a paragraph:** `node google-docs.js --insert-table-after --doc-id=<id> --match="paragraph starts with" --rows-file=<path to JSON> [--style-from-table=<n>] [--align='[null,"right"]']`
   `rows-file` is a JSON array of rows of equal length, first row the header.
   The table goes after the first body paragraph that starts with `--match`, followed by one empty paragraph.
-  It copies the style of the tab's table `--style-from-table` (default the first table): header and body cell background, borders, and padding, the header's text style, each column's body text style, cell paragraph spacing, a repeating header row, and the column widths, or the source's total width split evenly when the column counts differ.
-  With no table in the tab to copy, the header is bold.
+  It copies the style of the tab's table `--style-from-table` (default the first table).
   `--align` holds one entry per column, `"left"`, `"right"`, `"center"`, or `null` for the source's alignment; right-align numeric columns.
   Prints the new table's index, for `--show-style --table-index=<n>`.
 - **Append rows to a table:** `node google-docs.js --append-rows --doc-id=<id> --rows-file=<path to JSON>`
