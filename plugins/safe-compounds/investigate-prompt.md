@@ -1,8 +1,8 @@
 # Investigate why safe-compounds prompted
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
-Find out whether a code change would have let the hook decide, and make that change on a branch.
-Push the branch and stop there; the daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
+Bring Russell the result of tracing the call and judging its shape; when he picks an allow or block rule, make it on a branch, push the branch, and stop there.
+The daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -17,36 +17,37 @@ Enter a worktree on the branch the brief names, cut from `origin/main`, and work
 Run `explain.py trace <call file>` on each call file the brief lists.
 The log names the check that refused the call, and the AI judge's reason when the judge ran.
 
-When the trace says allow, main already covers the call: record `fixed-on-main` (step 5) and stop.
-When the refusal turned on timing (a path that an earlier command in the same turn created), record `timing` and stop.
+The trace shows one of three results: main already covers the call (it says allow), the refusal turned on timing (a path that an earlier command in the same turn created), or main still refuses the call.
 
 ## 3. Judge the call yourself
 
 Decide whether the call meets the Philosophy, apart from what the hook or its AI judge decided.
 Judge the command shape: a rule approves every call of its form.
 
-## 4. Make the fix
+## 4. Bring the result to Russell
 
-Pick one:
+Tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
+The outcome is one of:
 
-- **Allow rule for a provable shape**: the shape is safe and provable from its text.
-  Put it where the "Adding a safe command" table says its form belongs.
-- **Block rule redirecting to approvable form**: the shape is safe only in a form the hook can approve.
-  Add a BLOCK whose message tells the agent to use that form, so the next call of the shape is rewritten and approved.
-- **Stays a prompt, no change**: the shape is irreversible, or its safety can't be proven from its text.
-  Make no change.
+- **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
+- **Block rule**: the shape is safe only in a form the hook can approve, so a BLOCK whose message names that form rewrites the next call into an approved one.
+- **Stays a prompt**: no rule makes every call of the shape reversible or provable, so nothing changes.
+- **Fixed on main** or **timing**: nothing to change.
 
-For an allow or block rule:
+Talk it through with him in this session and stay open until he decides or says to leave a question open.
+
+## 5. Carry out his decision
+
+When he picks an allow or block rule:
 
 1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, or in `enforce.py` for a block rule, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
 3. Commit and push the branch.
    Write the commit, comments, and corpus cases with generic commands and paths, since the repo is public.
-
-## 5. Record the verdict
+## 6. Record the verdict
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `stays-prompt`, `timing`, or `fixed-on-main`.
-When the fix turns on something only Russell can settle, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
+When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.
