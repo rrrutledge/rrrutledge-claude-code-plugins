@@ -91,6 +91,7 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
   Watch the deploy with `gh run watch`.
 - **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, work in that repo's checkout under `~/Dev/`, make changes with normal file tools, commit, and push.
   Use the existing checkout when there is one; otherwise clone the repo to `~/Dev/<owner>/<repo>`.
+  Branch from main in a worktree there, per "Always branch new work from main" above.
   For a contribution the repo's maintainers will review, see "Before opening a PR" above.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
 - **PR links use the PR's own owner/repo.**
