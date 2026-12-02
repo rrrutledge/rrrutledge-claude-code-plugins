@@ -1,7 +1,7 @@
 {
   "name": "google-docs",
-  "version": "1.2.0",
-  "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks) via the Docs API - no browser. Read a doc as text, insert text after a paragraph, replace text, append or delete table rows, and set a cell to plain text, a bulleted list, or a short clickable hyperlink. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API.",
+  "version": "1.3.0",
+  "description": "Read/write Google Docs content (table rows, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab as text, insert text after a paragraph, replace text, delete paragraphs, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print text style to check a write. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API.",
   "author": {
     "name": "Russell Rutledge"
   },
