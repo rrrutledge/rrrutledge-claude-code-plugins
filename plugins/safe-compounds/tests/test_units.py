@@ -1,6 +1,7 @@
 """Unit tests for the pure parsing/classification helpers - the pieces most
 prone to subtle regression during refactoring."""
 import os
+import re
 import sys
 import tempfile
 
@@ -1466,35 +1467,49 @@ class TestTrustedScriptDirsAreAnchored:
         (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
         assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
 
+    @staticmethod
+    def _worktree(main, name, wt):
+        """Lay out a linked worktree the way `git worktree add` does."""
+        admin = main / '.git' / 'worktrees' / name
+        admin.mkdir(parents=True)
+        wt.mkdir(parents=True)
+        (wt / '.git').write_text(f'gitdir: {admin}\n', encoding='utf-8')
+        (admin / 'gitdir').write_text(f'{wt / ".git"}\n', encoding='utf-8')
+        return wt
+
     def test_main_checkout_trusts_every_worktree_tmp(self, tmp_path):
         set_config()
         main = self._repo(tmp_path)
         for name, wt in (('a', main / '.worktrees' / 'a'), ('b', main / '.claude' / 'worktrees' / 'b'),
                          ('c', tmp_path / 'elsewhere' / 'c')):
-            (main / '.git' / 'worktrees' / name).mkdir(parents=True)
-            wt.mkdir(parents=True)
-            (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/{name}\n', encoding='utf-8')
+            self._worktree(main, name, wt)
             assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'click.js')) is True, name
             assert paths.is_in_trusted_script_dir(str(wt / 'src' / '.tmp' / 'x.js')) is False, name
             assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'x.js')) is False, name
 
+    def test_worktree_tmp_given_as_msys_path_is_trusted(self, tmp_path):
+        set_config()
+        main = self._repo(tmp_path)
+        wt = self._worktree(main, 'a', main / '.worktrees' / 'a')
+        script = str(wt / '.tmp' / 'click.js').replace('\\', '/')
+        if re.match(r'^[A-Za-z]:/', script):
+            script = '/' + script[0].lower() + script[2:]
+        assert paths.is_in_trusted_script_dir(script) is True
+
     def test_other_repos_worktree_tmp_is_not_trusted(self, tmp_path):
         set_config()
         self._repo(tmp_path)
-        other = tmp_path / 'other'
-        (other / '.git' / 'worktrees' / 'w').mkdir(parents=True)
-        wt = tmp_path / 'other-wt'
-        wt.mkdir()
-        (wt / '.git').write_text(f'gitdir: {other}/.git/worktrees/w\n', encoding='utf-8')
+        wt = self._worktree(tmp_path / 'other', 'w', tmp_path / 'other-wt')
         assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'x.js')) is False
         assert paths.is_in_trusted_script_dir(str(tmp_path / 'plain' / '.tmp' / 'x.js')) is False
 
-    def test_git_file_naming_a_missing_worktree_is_not_trusted(self, tmp_path):
+    def test_git_file_reusing_a_real_worktree_name_is_not_trusted(self, tmp_path):
         set_config()
         main = self._repo(tmp_path)
+        self._worktree(main, 'a', main / '.worktrees' / 'a')
         fake = tmp_path / 'unzipped'
         fake.mkdir()
-        (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/nope\n', encoding='utf-8')
+        (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/a\n', encoding='utf-8')
         assert paths.is_in_trusted_script_dir(str(fake / '.tmp' / 'x.js')) is False
 
     def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):

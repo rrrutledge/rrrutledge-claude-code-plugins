@@ -5,6 +5,7 @@ C:/Users/... - every comparison here normalizes both forms to a canonical
 lowercase forward-slash Windows path so the two compare equal.
 """
 import fnmatch
+import glob
 import itertools
 import json
 import os
@@ -420,16 +421,11 @@ def _session_repo_roots():
     """The repo the session works in: the git root above CLAUDE_CWD and, for a
     linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
     any repo."""
-    return _repo_roots_above(os.environ.get('CLAUDE_CWD', os.getcwd()))
-
-
-def _repo_roots_above(start):
-    """The git root at or above `start` and, for a linked worktree whose
-    admin folder under the main checkout's .git/worktrees/ exists, that main
-    checkout too. Empty when `start` is outside any repo."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     if os.name == 'nt':
-        start = convert_msys_path_to_windows(start)
-    path = os.path.abspath(start)
+        cwd = convert_msys_path_to_windows(cwd)
+    cwd = os.path.abspath(cwd)
+    path = cwd
     while True:
         dot_git = os.path.join(path, '.git')
         if os.path.isdir(dot_git):
@@ -441,7 +437,7 @@ def _repo_roots_above(start):
                     gitdir = f.read().strip().removeprefix('gitdir:').strip()
                 gitdir = os.path.normpath(os.path.join(path, convert_msys_path_to_windows(gitdir)))
                 main, sep, _ = gitdir.replace('\\', '/').partition('/.git/worktrees/')
-                if sep and os.path.isdir(gitdir):
+                if sep:
                     roots.append(main)
             except OSError:
                 pass
@@ -452,25 +448,24 @@ def _repo_roots_above(start):
         path = parent
 
 
-def _is_in_any_checkout_tmp(path):
-    """True if `path` is in the .tmp/ at the root of any checkout of the
-    session's repo: its main checkout or any of its linked worktrees, wherever
-    that worktree lives. Every checkout's .tmp/ is the same Claude scratch, so
-    a session in the main checkout trusts a worktree's .tmp/ as it trusts its
-    own."""
+def _is_in_any_worktree_tmp(path):
+    """True if `path` is in the .tmp/ at the root of any linked worktree of
+    the session's repo, wherever that worktree lives. Every worktree's .tmp/
+    is the same Claude scratch, so a session in the main checkout trusts a
+    worktree's .tmp/ as it trusts its own. The worktrees come from git's own
+    record of them (.git/worktrees/*/gitdir in the main checkout), so a .git
+    file planted elsewhere earns no trust."""
     session = _session_repo_roots()
     if not session:
         return False
-    main = _canonical(session[-1])
-    parts = re.split(r'[/\\]', os.path.normpath(path))
-    for i, part in enumerate(parts):
-        if part != '.tmp' or i + 1 == len(parts):
+    for record in glob.glob(os.path.join(glob.escape(session[-1]), '.git', 'worktrees', '*', 'gitdir')):
+        try:
+            with open(record, encoding='utf-8') as f:
+                dot_git = f.read().strip()
+        except OSError:
             continue
-        checkout = os.sep.join(parts[:i])
-        if not checkout or checkout.endswith(':'):
-            checkout += os.sep
-        roots = _repo_roots_above(checkout)
-        if roots and _canonical(roots[0]) == _canonical(checkout) and _canonical(roots[-1]) == main:
+        worktree = os.path.dirname(os.path.join(os.path.dirname(record), dot_git))
+        if path_under(path, os.path.join(worktree, '.tmp'), resolve_cwd=False):
             return True
     return False
 
@@ -480,7 +475,8 @@ def _is_in_any_checkout_tmp(path):
 # unzipped download) gets no trust from its name.
 # Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
 # config, and its plugins/ and scripts/ code. The worktrees under .claude/ are
-# left out, since each holds a whole checkout plus whatever lands in it.
+# left out, since each holds a whole checkout plus whatever lands in it; only
+# each worktree's root .tmp/ is trusted, by _is_in_any_worktree_tmp.
 REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
 
 
@@ -535,7 +531,7 @@ def is_in_trusted_script_dir(filename):
         return True
     if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
         return True
-    if _is_in_any_checkout_tmp(path):
+    if _is_in_any_worktree_tmp(path):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
         path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)
