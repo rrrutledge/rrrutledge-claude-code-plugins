@@ -80,6 +80,7 @@ Under `scripts/` (run with `node`):
     writing-review gate read and receipt the exact bytes that go out.
     Run it only as **Sending** below allows.
     **Mentions:** a person's mention id is the `fromId` of a message they wrote (printed as `<@U…>` after their name by `--show` and `--history`), or the user id `--find-dm` prints after their name.
+    A channel's id comes from `--find-channel`.
     Add `--file=<path>` to attach local files, comma-separated for several (`--file=a.png,b.png`).
     It uploads each file via `files.getUploadURLExternal`, then one `files.completeUploadExternal` call posts
     them all as a single message with the `--body-file` text as the caption.

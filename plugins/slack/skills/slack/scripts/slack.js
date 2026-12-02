@@ -625,6 +625,12 @@ async function sentSince() {
   }
 }
 
+// A search hit's sender: the person's name, else the Slack handle the hit carries, else the id.
+async function searchSender(hit) {
+  const name = hit.user ? await userName(hit.user) : '';
+  return name && name !== hit.user ? name : hit.username || hit.user || '';
+}
+
 async function search() {
   if (typeof args.search !== 'string' || !args.search.trim()) throw new Error('--search takes a query: --search=<query>');
   const query = args.search;
@@ -637,7 +643,7 @@ async function search() {
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
       ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),
-      from: hit.user ? await userName(hit.user) : hit.username || '',
+      from: await searchSender(hit),
       sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
     });
   }

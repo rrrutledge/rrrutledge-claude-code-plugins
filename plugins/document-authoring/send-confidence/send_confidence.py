@@ -525,7 +525,8 @@ def _plain_text(text):
     equal to the plain text the sent item reads back as. Slack's `<url|label>` link, `<@U123>`
     mention, `<#C123>` channel, `<!subteam^S123>` usergroup, and `<!date^...|text>` tokens become
     the `label`, `@Name`, `#name`, `@handle`, and `text` a Slack read-back (`slack.js --show`)
-    shows, so the markup strip keeps their words."""
+    shows, so the markup strip keeps their words. A token Slack can't resolve reads differently
+    here than in `--show`; both sides of a comparison pass through this function, so they still match."""
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
     text = re.sub(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>", lambda m: "@" + _slack_display_name(m.group(1)), text)
     text = re.sub(r"<#([CG][A-Z0-9]+)(?:\|([^>]*))?>",
