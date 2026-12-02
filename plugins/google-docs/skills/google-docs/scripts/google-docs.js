@@ -1,6 +1,7 @@
 // Read and edit a Google Doc's content via the official `googleapis` Docs v1 client (OAuth path -
 // see google-docs-oauth.js). Built for a board-secretary sensitive-docs tracking table, but generic
-// to any doc. SKILL.md lists every command; each command's behavior is described on its function.
+// to any doc. SKILL.md lists every command and what it does; a function's comment covers how it
+// does it where the Docs API makes that non-obvious.
 //
 // Every command takes --doc-id=<id> and an optional --tab=<tab id or title>. A doc is always fetched
 // with includeTabsContent=true, which moves each tab's body to tabs[].documentTab.body (doc.body is
@@ -99,8 +100,8 @@ function getCell(d, tableIndex, rowIndex, colIndex) {
   return cell;
 }
 
-// A text run's style, minus a hyperlink and the blue underline Docs paints on one, so copying the
-// style of a linked label never turns new text into a link.
+// A text run's style, minus a hyperlink and the blue underline Docs paints on one, so text styled
+// from a linked label comes out as plain text.
 function copyableStyle(textStyle) {
   const style = { ...(textStyle || {}) };
   if (style.link) {
@@ -121,8 +122,9 @@ function textRuns(content) {
 
 // The style new text in a cell takes: the cell's own first text run, else (for a body row) the
 // nearest body-row cell with text in the same column, rows above first so a fresh appended row
-// matches the row above it, else the cell's own paragraph mark. Row 0 lends its style only to
-// itself, since a header row is often styled apart from the body.
+// matches the row above it. Header row 0 styles itself alone, since a header row is often styled
+// apart from the body: an empty header cell takes its own paragraph mark's style, and a body cell
+// with no body-row text to copy takes the named-style default.
 function cellStyle(table, rowIndex, colIndex) {
   const rows = table.tableRows;
   const order = [rowIndex];
@@ -134,7 +136,8 @@ function cellStyle(table, rowIndex, colIndex) {
     const run = textRuns(rows[r]?.tableCells[colIndex]?.content)[0];
     if (run) return copyableStyle(run.textStyle);
   }
-  const content = rows[rowIndex].tableCells[colIndex].content;
+  if (rowIndex > 0) return {};
+  const content = rows[0].tableCells[colIndex].content;
   const mark = content[content.length - 1].paragraph?.elements.at(-1)?.textRun;
   return copyableStyle(mark?.textStyle);
 }
@@ -210,18 +213,19 @@ async function deleteRows(ctx, tableIndex, rowIndices) {
 // matches.
 async function rewriteCell(ctx, tableIndex, rowIndex, colIndex, text, extra = () => []) {
   const d = await loadDoc(ctx);
-  const style = cellStyle(getTable(d, tableIndex).table, rowIndex, colIndex);
   const cell = getCell(d, tableIndex, rowIndex, colIndex);
+  const style = cellStyle(getTable(d, tableIndex).table, rowIndex, colIndex);
   const startIndex = cell.content[0].startIndex;
   const endIndex = cell.content[cell.content.length - 1].endIndex;
-  if (endIndex - startIndex > 1) {
-    await batchUpdate(ctx, [{ deleteContentRange: { range: span(d.tabId, startIndex, endIndex - 1) } }]);
+  const clear = endIndex - startIndex > 1;
+  if (clear) {
+    await batchUpdate(ctx, [{ deleteContentRange: { range: span(d.tabId, startIndex, endIndex - 1) } }], d.revisionId);
   }
   await batchUpdate(ctx, [
     { insertText: { location: { index: startIndex, tabId: d.tabId }, text } },
     styleRequest(span(d.tabId, startIndex, startIndex + text.length + 1), style),
     ...extra(span(d.tabId, startIndex, startIndex + text.length)),
-  ]);
+  ], clear ? undefined : d.revisionId);
 }
 
 async function setCellBullets(ctx, tableIndex, rowIndex, colIndex, items) {
@@ -366,9 +370,8 @@ async function showStyle(ctx, tableIndex, rowIndex, colIndex, match, count) {
 // included. The Docs API refuses to delete the last paragraph mark of a body or cell and the mark
 // right before a table, so when the run ends a body/cell or sits right before a table, the range
 // instead runs from the previous paragraph's mark to just before the run's last mark: the previous
-// paragraph then ends with that last mark. The API keeps the first paragraph's named style and text
-// style when two merge; when the run's last paragraph is bulleted and the previous one is not, the
-// batch also clears the bullet. With no previous paragraph to merge into, the run's text is cleared and one empty paragraph stays.
+// paragraph then ends with that last mark. When two paragraphs merge, the API keeps the first one's
+// named style, bullet, and text style. With no previous paragraph to merge into, the run's text is cleared and one empty paragraph stays.
 async function deleteParagraphs(ctx, match, count) {
   const d = await loadDoc(ctx);
   const { list, i } = findParagraph(d, match);
@@ -382,21 +385,17 @@ async function deleteParagraphs(ctx, match, count) {
   const next = list[i + count];
   const prev = list[i - 1];
   let range = span(d.tabId, start, end);
-  const fixups = [];
   let note = '';
   if (!next || !next.paragraph) {
     if (prev?.paragraph) {
       range = span(d.tabId, prev.endIndex - 1, end - 1);
-      if (!prev.paragraph.bullet && run[run.length - 1].paragraph.bullet) {
-        fixups.push({ deleteParagraphBullets: { range: span(d.tabId, prev.startIndex, prev.endIndex) } });
-      }
     } else {
       range = span(d.tabId, start, end - 1);
       note = ' (no paragraph before it to merge into, so one empty paragraph remains)';
     }
   }
   if (range.endIndex <= range.startIndex) throw new Error('The matched paragraph is the only, empty one in its body or cell - nothing to delete');
-  await batchUpdate(ctx, [{ deleteContentRange: { range } }, ...fixups], d.revisionId);
+  await batchUpdate(ctx, [{ deleteContentRange: { range } }], d.revisionId);
   return run.map(el => paragraphText(el.paragraph).replace(/\n$/, '')).concat(note);
 }
 
@@ -420,18 +419,20 @@ async function replaceAll(ctx, find, replace, matchCase) {
   return res.data.replies[0].replaceAllText.occurrencesChanged || 0;
 }
 
-// A flag that takes a value, or null when absent; a bare flag with no `=value` is an error rather
-// than silently meaning "absent".
+// A flag that takes a value, or null when absent; a bare flag with no `=value` is an error.
 function valueArg(name) {
-  if (args[name] === true) throw new Error(`--${name} needs a value: --${name}=<value>`);
+  if (args[name] === true || args[name] === '') throw new Error(`--${name} needs a value: --${name}=<value>`);
   return args[name] ?? null;
+}
+
+function toInt(name, v) {
+  if (!/^\d+$/.test(v)) throw new Error(`--${name} must be a whole number, got "${v}"`);
+  return parseInt(v, 10);
 }
 
 function intArg(name) {
   const v = valueArg(name);
-  if (v === null) return null;
-  if (!/^\d+$/.test(v)) throw new Error(`--${name} must be a whole number, got "${v}"`);
-  return parseInt(v, 10);
+  return v === null ? null : toInt(name, v);
 }
 
 function requireCell() {
@@ -485,7 +486,7 @@ function requireCell() {
   } else if (args['copy-cell-style']) {
     if (intArg('col-index') === null) throw new Error('--col-index required');
     if (intArg('from-col') === null) throw new Error('--from-col required');
-    const rows = valueArg('row-index')?.split(',').map(s => parseInt(s.trim(), 10)) ?? null;
+    const rows = valueArg('row-index')?.split(',').map(s => toInt('row-index', s.trim())) ?? null;
     const { restyled, skipped } = await copyCellStyle(ctx, tableIndex, intArg('col-index'), intArg('from-col'), rows);
     console.log(`Restyled ${restyled} cell(s) in col ${args['col-index']} to match col ${args['from-col']}.`);
     if (skipped.length) console.log(`Skipped row(s) ${skipped.join(', ')}: the col ${args['from-col']} cell has no text to copy a style from.`);
