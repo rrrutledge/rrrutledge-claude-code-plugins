@@ -477,7 +477,35 @@ def attachment_text(path):
         return None
     text = "\n".join(re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines())
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return text[:ATTACHMENT_TEXT_LIMIT] if text else None
+    text = text[:ATTACHMENT_TEXT_LIMIT] if text else ""
+    links = _attachment_links(path, ext)
+    if links:
+        text += "\n\nLinks in this file:\n" + "\n".join(f"- {u}" for u in links)
+    return text.strip() or None
+
+
+def _attachment_links(path, ext):
+    """The hyperlink targets inside a PDF or .docx, which the extracted text drops (a figure's source link
+    is usually only a link behind its words). Deduplicated in file order; empty for other kinds."""
+    try:
+        if ext == ".pdf":
+            from pypdf import PdfReader
+            urls = []
+            for page in PdfReader(path).pages:
+                for ref in page.get("/Annots") or []:
+                    action = ref.get_object().get("/A")
+                    uri = action.get_object().get("/URI") if action else None
+                    if uri:
+                        urls.append(str(uri))
+        elif ext == ".docx":
+            with zipfile.ZipFile(path) as z:
+                rels = z.read("word/_rels/document.xml.rels").decode("utf-8", "replace")
+            urls = [html.unescape(m) for m in re.findall(r'Target="([^"]+)"[^>]*TargetMode="External"', rels)]
+        else:
+            return []
+    except Exception:  # noqa: BLE001 - links are a bonus; an unreadable structure just yields none
+        return []
+    return list(dict.fromkeys(urls))
 
 
 def attachments_section(att_dir):
@@ -861,7 +889,17 @@ class ProviderBase:
         launching a second worker on it, so one conversation has one live worker, and the ack sweep keys
         its ledger on it. `<source>|<conversation>`, namespaced by provider so two sources' ids never
         collide; the ack ledger stores this form, so it stays fixed. None (the default) means the source
-        has no conversation to key on, so its items always dispatch on their own."""
+        has no conversation to key on, so its items always dispatch on their own.
+        Pending needs-you items sharing a key in one dispatch pass launch together as one batch worker,
+        so a source can also key a batch of like items on it."""
+        return None
+
+    def batch_title(self, items):
+        """The subject part of a batch worker's session title, given the batch's items as enumerated,
+        lead first; called only for a launch holding more than one item. The poller puts the source label
+        in front, as it does for one item's subject. A subject also marks the conversation as a named batch,
+        which forwarding caps (see BATCH_MAX in run-poller.py). None (the default) titles the launch by its
+        lead item's title plus "(+N more)"."""
         return None
 
     def stable_id(self, item):
