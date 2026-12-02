@@ -671,6 +671,14 @@ def test_slack_sent_file_holding_the_raw_mention_token_is_sent_as_is(tmp_path, m
     assert result["disposition"] == "sent-as-is"
 
 
+def test_staged_slack_channel_and_usergroup_tokens_read_as_the_sent_names(monkeypatch):
+    names = {"C08DBR454UB": "#board-and-ed-only", "S0BOARD": "@board"}
+    monkeypatch.setattr(sc, "_slack_display_name", lambda slack_id: names.get(slack_id, slack_id))
+    assert sc._plain_text("see <#C08DBR454UB> and <#C999|general>, <!subteam^S0BOARD> "
+                          "<!subteam^S0NONE|@ops> by <!date^1392734382^{date_short}|Feb 18>") == \
+        "see #board-and-ed-only and #general, @board @ops by Feb 18"
+
+
 @pytest.mark.parametrize("sent", [
     "Here is the <https://example.com/doc|draft plan> for you",
     "Here is the draft plan for you",
