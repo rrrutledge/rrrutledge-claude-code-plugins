@@ -194,7 +194,7 @@ CASES = [
     {"id": "glab_api_graphql_mutation", "tool": "Bash", "command": "glab api graphql -f query='mutation { destroyNote(input: {id: 1}) { errors } }'", "expect": "PROMPT"},
     {"id": "glab_non_api_goes_to_ai", "tool": "Bash", "command": "glab variable update NAME", "expect": "PROMPT"},
     # Editing a file's bytes through the Contents API is always the wrong
-    # mechanism per CLAUDE.md ("clone, don't API") -- blocked outright with a
+    # mechanism per the git-workflow skill ("Writing files to other repos") -- blocked outright with a
     # rewrite hint rather than left to the reversibility-based approve layer.
     {"id": "gh_api_contents_put_blocked", "tool": "Bash",
      "command": 'gh api repos/o/r/contents/path/file.md -X PUT --input payload.json', "expect": "BLOCK"},

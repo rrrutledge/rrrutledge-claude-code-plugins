@@ -2453,8 +2453,8 @@ class TestClaudeDirBlocking:
 
 class TestGhApiContentsWriteBlocking:
     """`gh api` writing straight to the Contents API is always the wrong
-    mechanism for editing a file in another repo (CLAUDE.md: clone, don't
-    API) -- blocked outright, not left to the reversibility-based approve
+    mechanism for editing a file in another repo (the git-workflow skill,
+    "Writing files to other repos") -- blocked outright, not left to the reversibility-based approve
     layer that governs other gh api write methods."""
 
     def test_detects_put(self):
@@ -2478,7 +2478,8 @@ class TestGhApiContentsWriteBlocking:
         reason = enforce_bash(cmd)
         assert reason is not None
         assert 'Contents API' in reason
-        assert 'clone' in reason.lower()
+        assert '~/Dev/' in reason
+        assert 'branch from main' in reason
 
 
 class TestRawTrelloWriteBlocking:
