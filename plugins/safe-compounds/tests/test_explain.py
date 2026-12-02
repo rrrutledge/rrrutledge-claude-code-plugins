@@ -269,13 +269,3 @@ def test_daily_leaves_everything_for_a_retry_when_the_launch_fails(daily_env, mo
     explain.daily()
     assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') not in daily_env.git.calls
     assert prompts.read_lines(prompts.ledger_path()) == []
-
-
-def test_install_daily_registers_a_pythonw_task(monkeypatch, capsys):
-    seen = []
-    monkeypatch.setattr(explain.subprocess, 'run',
-                        lambda cmd, **kw: seen.append(cmd) or type('R', (), {'returncode': 0, 'stdout': 'ok', 'stderr': ''})())
-    assert explain.install_daily('18:00') == 0
-    cmd = seen[0]
-    assert cmd[:3] == ['schtasks', '/create', '/f'] and 'SafeCompoundsDailyLessons' in cmd
-    assert 'pythonw' in cmd[-1].lower() and cmd[-1].endswith(' daily')

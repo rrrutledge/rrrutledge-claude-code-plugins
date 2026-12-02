@@ -25,7 +25,7 @@ trace CALL_FILE
     journal, so a trace proposes no rules.
 
 daily
-    Runs once a day (a scheduled task, see install-daily). Runs sync_learned
+    Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
     onto the day branch `safe-compounds-lessons/<date>` with no PR, then, in a
     fresh worktree on that branch, merges every origin lesson branch not on main
     (and the rolling `safe-compounds-learned` branch when it is unmerged), lists
@@ -36,10 +36,6 @@ daily
     to retry. The next run reports the ledger's verdicts and questions after the
     last marker. Starts nothing when there is no lesson branch, proposal,
     verdict, or question.
-
-install-daily [--at HH:MM]
-    Registers the Windows scheduled task SafeCompoundsDailyLessons that runs
-    `daily` with pythonw, so no console window opens.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -74,7 +70,6 @@ DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LEARNED_BRANCH = 'safe-compounds-learned'
 NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
-TASK_NAME = 'SafeCompoundsDailyLessons'
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -414,18 +409,6 @@ def daily():
     append(ledger_path(), marker)
 
 
-def install_daily(at):
-    """Register the Windows scheduled task that runs `daily`, with pythonw so no console window opens."""
-    pythonw = os.path.join(os.path.dirname(sys.executable), 'pythonw.exe')
-    if not os.path.exists(pythonw):
-        pythonw = 'pythonw.exe'
-    command = f'"{pythonw}" "{os.path.abspath(__file__)}" daily'
-    result = subprocess.run(['schtasks', '/create', '/f', '/sc', 'daily', '/tn', TASK_NAME,
-                             '/st', at, '/tr', command], capture_output=True, text=True)
-    print((result.stdout or result.stderr).strip())
-    return result.returncode
-
-
 # ------------------------------------------------------------ record/trace ---
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
@@ -474,8 +457,6 @@ def main():
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
     sub.add_parser('daily')
-    inst = sub.add_parser('install-daily')
-    inst.add_argument('--at', default='18:00')
     args = parser.parse_args()
     if args.command == 'launch':
         try:
@@ -487,8 +468,6 @@ def main():
             daily()
         except Exception as e:
             log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
-    elif args.command == 'install-daily':
-        sys.exit(install_daily(args.at))
     elif args.command == 'record':
         record(args)
     else:

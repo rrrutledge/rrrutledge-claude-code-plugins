@@ -198,13 +198,7 @@ Once a day `tools/explain.py daily` gathers everything learned that day onto one
 It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR, and stays open so you can ask it questions.
 The `explain.py` docstring gives the steps.
 
-Install the scheduled task once, from a terminal:
-
-```
-python plugins/safe-compounds/tools/explain.py install-daily --at 18:00
-```
-
-It registers the Windows task `SafeCompoundsDailyLessons`.
+Run `python plugins/safe-compounds/tools/explain.py daily` from a scheduled task; the plugin registers none, so each machine uses its own scheduler.
 
 ## Adding a safe command
 
