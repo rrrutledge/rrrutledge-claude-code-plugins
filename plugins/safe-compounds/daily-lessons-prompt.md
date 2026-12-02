@@ -28,7 +28,7 @@ Its body has:
 
 - **One section per lesson**: the rule, why it is safe, and a generic example command.
   Commands from the brief stay out of it, since the repo is public.
-- **Stays a prompt**: each shape the investigations recorded as `stays-prompt` after Russell decided it stays, with the one-line reason.
+- **Stays a prompt**: each shape the investigations recorded as `stays-prompt`, with the one-line reason.
 - **Questions for Russell**: each question the brief carries, put as one direct question.
 
 When the brief says the rolling `safe-compounds-learned` PR was carried onto the branch, close that PR with `gh pr close <n> --delete-branch` and link the new one in its closing comment.
