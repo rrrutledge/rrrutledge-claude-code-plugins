@@ -322,7 +322,7 @@ CASES = [
      "expect": "BLOCK"},
     {"id": "plugin_cache_glob_no_match", "tool": "Bash",
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint SKILL.md",
-     "expect": "PROMPT"},
+     "expect": "BLOCK"},
     {"id": "plugin_cache_glob_climbs_out", "tool": "Bash",
      "command": "python ~/.claude/plugins/cache/*/../../../../Downloads/x.py",
      "home_files": {".claude/plugins/cache/mp/readme.txt": "x", "Downloads/x.py": "print('hi')\n"},

@@ -1351,6 +1351,27 @@ class TestPluginCacheGlobBlock:
         assert 'matches 3 cached copies' in reason
         assert '/mp/p/1.10.0/run.py"' in reason
 
+    def test_no_match_blocks_with_a_request_to_check_the_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        (tmp_path / '.claude' / 'plugins' / 'cache').mkdir(parents=True)
+        set_config()
+        reset_block_reason()
+        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert 'matches no file' in get_block_reason()
+
+    def test_home_folder_spelling_is_judged_like_tilde(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        script = tmp_path / '.claude' / 'plugins' / 'cache' / 'mp' / 'p' / '1.0.0' / 'run.py'
+        script.parent.mkdir(parents=True)
+        script.write_text('print(1)\n')
+        set_config()
+        home = str(tmp_path).replace('\\', '/')
+        reset_block_reason()
+        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
+        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
+        assert 'matches no file' in get_block_reason()
+
     @pytest.mark.parametrize('copies', [
         ('aa-mp/p/2.0.0', 'zz-mp/p/1.0.0'),
         ('mp/p/1.0.0', 'mp/p/unknown'),
