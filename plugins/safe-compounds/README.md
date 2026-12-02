@@ -61,6 +61,13 @@ For each tool call the hook produces one of:
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection.
 
+A call goes to PROMPT or BLOCK by one test.
+When the hook can't clear the call's effects as safe, it prompts, so you decide.
+That includes a script or Workflow the AI judges unsafe: you see the normal prompt, and Claude is told the judge's reason.
+When the call is written in a form the hook can't read and an equivalent form it can read exists, it blocks, so Claude rewrites it and you never see it.
+A block overrides your `Bash(...)` allow rules in settings, while a prompt honors them, so an allow rule you add for a command that prompts takes effect.
+The `hook.py` docstring states the same test.
+
 ## What it does
 
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
@@ -93,6 +100,7 @@ For each tool call the hook produces one of:
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+  A Python script is judged with the source of each module it imports from a trusted folder, such as the `trello` skill's `trello_utils.py` in the plugin cache, so a script that only reads through it passes (the `trusted_imported_modules` docstring says which imports are followed).
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
@@ -117,7 +125,7 @@ For each tool call the hook produces one of:
   built in and approved by full name.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
-- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved or BLOCKed by the AI, which reads the prompts it hands to `agent()` on each run, and prompts when the AI can't decide.
+- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration
