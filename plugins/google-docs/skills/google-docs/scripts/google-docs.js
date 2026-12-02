@@ -3,10 +3,9 @@
 // to any doc. SKILL.md lists every command and what it does; a function's comment covers how it
 // does it where the Docs API makes that non-obvious.
 //
-// Every command takes --doc-id=<id> and an optional --tab=<tab id or title>. A doc is always fetched
-// with includeTabsContent=true, which moves each tab's body to tabs[].documentTab.body (doc.body is
-// then empty); with no --tab, commands act on the first tab (--replace-all covers every tab), and every range and location in a
-// batchUpdate carries that tab's tabId.
+// A doc is always fetched with includeTabsContent=true, which moves each tab's body to
+// tabs[].documentTab.body (doc.body is then empty), and every range and location in a batchUpdate
+// carries the resolved tab's tabId.
 //
 // Text style: a cell or paragraph write copies the text style of the text it replaces or follows
 // onto the new text. The Docs API gives inserted text the style of the paragraph mark (or character)
@@ -411,7 +410,6 @@ async function insertAfterParagraph(ctx, match, text) {
   await batchUpdate(ctx, requests, d.revisionId);
 }
 
-// With --tab, replaceAllText is limited to that tab; without, it covers every tab.
 async function replaceAll(ctx, find, replace, matchCase) {
   const req = { containsText: { text: find, matchCase }, replaceText: replace };
   if (ctx.tab) req.tabsCriteria = { tabIds: [(await loadDoc(ctx)).tabId] };
