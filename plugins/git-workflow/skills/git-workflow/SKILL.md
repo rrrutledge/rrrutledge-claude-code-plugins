@@ -83,7 +83,7 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
 - **Reach for the built-in `gh` subcommand first, then git, then `gh api`.**
   A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
-  Change a repo's files with git, per "Writing files to other repos" below.
+  Change another repo's files with git, per "Writing files to other repos" below.
   `gh api` covers whatever neither one does.
 - **GitHub Pages - enable once in the Settings UI, then let a workflow deploy.**
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
