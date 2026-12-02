@@ -6,16 +6,13 @@ other subcommands are what an investigation session runs
 (plugins/safe-compounds/investigate-prompt.md says when).
 
 launch CALL_FILE
-    Waits for the lock, so a burst of calls is checked one at a time. Skips a
-    call whose command shape (`shape_key`) the ledger already holds, unless its
+    Skips a call whose command shape (`shape_key`) the ledger already holds, unless its
     last entry is a launch older than STALE_LAUNCH_SECONDS or a failed launch,
     and a call from an investigation session. Otherwise writes a brief, and
     the call as a JSON file, under `<repo>/.tmp/safe-compounds-investigations/`,
     starts a Sonnet session on the brief through session-mgr's spawn-session.py,
     and records the launch and the new session's id in the ledger. Removes
     CALL_FILE either way.
-    The lock holds the launcher's pid and is refreshed before the launch, so
-    only a launcher that has stopped is treated as stale.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS.
@@ -51,10 +48,7 @@ from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
 
-LOCK_FILE = os.path.expanduser('~/.claude/safe-compounds-explain.lock')
-STALE_LOCK_SECONDS = 900
-LOCK_WAIT_SECONDS = 240
-STALE_CALL_SECONDS = LOCK_WAIT_SECONDS + STALE_LOCK_SECONDS
+STALE_CALL_SECONDS = 3600
 STALE_LAUNCH_SECONDS = 6 * 3600
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
@@ -215,47 +209,8 @@ def spawn(repo, shape, brief):
         return ''
 
 
-def take_lock():
-    try:
-        if time.time() - os.path.getmtime(LOCK_FILE) > STALE_LOCK_SECONDS:
-            # Renaming is atomic, so only one waiting launcher clears a stale lock.
-            aside = f'{LOCK_FILE}.stale-{os.getpid()}'
-            os.replace(LOCK_FILE, aside)
-            os.remove(aside)
-    except OSError:
-        pass
-    try:
-        fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-    except OSError:
-        return False
-    os.write(fd, str(os.getpid()).encode())
-    os.close(fd)
-    return True
-
-
-def release_lock():
-    try:
-        with open(LOCK_FILE, encoding='utf-8') as f:
-            mine = f.read().strip() == str(os.getpid())
-        if mine:
-            os.remove(LOCK_FILE)
-    except OSError:
-        pass
-
-
-def wait_for_lock():
-    """Take the lock, polling for up to LOCK_WAIT_SECONDS while another launcher holds it."""
-    deadline = time.time() + LOCK_WAIT_SECONDS
-    while not take_lock():
-        if time.time() > deadline:
-            return False
-        time.sleep(0.5)
-    return True
-
-
 def launch_shape(repo, shape, call):
     try:
-        os.utime(LOCK_FILE)
         session = spawn(repo, shape, write_brief(repo, shape, call))
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
@@ -270,9 +225,9 @@ def launch_shape(repo, shape, call):
 def launch(call_file):
     """Start an investigation for the call in `call_file`, unless its shape is
     settled or the call came from an investigation, then remove the file, even
-    after a failure. The lock makes the ledger check and the launch one step, so
-    two calls of one shape never start two sessions. Also removes call files an
-    earlier launcher left behind when it was killed."""
+    after a failure. Two calls of one shape that arrive within seconds of each
+    other can each start a session; that costs one extra investigation. Also
+    removes call files an earlier launcher left behind when it was killed."""
     try:
         for name in os.listdir(calls_dir()):
             old = os.path.join(calls_dir(), name)
@@ -283,16 +238,13 @@ def launch(call_file):
     try:
         repo = config.get_config().get('auto_explain_repo')
         entry = read_lines(call_file)[0]
-        if not repo or not wait_for_lock():
+        if not repo:
             return
-        try:
-            ledger = read_lines(ledger_path())
-            shape = shape_key(entry)
-            if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
-                    and not is_settled(shape, ledger, time.time())):
-                launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
-        finally:
-            release_lock()
+        ledger = read_lines(ledger_path())
+        shape = shape_key(entry)
+        if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
+                and not is_settled(shape, ledger, time.time())):
+            launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:
