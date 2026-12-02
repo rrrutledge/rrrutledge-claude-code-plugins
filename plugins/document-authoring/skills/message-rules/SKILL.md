@@ -465,6 +465,8 @@ The specifics that most often separate a message that reads as Russell's from on
   This covers work in the recipient's own role, whether stuck in their internal process or still due from them, even when you asked for it; a favor or task outside that role follows the favor bullet below, and a pending hiring decision follows the recruiter exception under **Register**.
   Reaching out at all is what reminds them.
   On the first touch a bare acknowledgment or reaction is a complete message, and a check-in that says more asks one thing about the work: what they need from you for it.
+  A first touch that points back at your own earlier explanation frames it as hoping that explanation made sense, since the thread holds no prior nudge for "again" to refer to.
+  A first touch to a warm sponsor or partner closes per **Energizing close**.
   Once a second touch is actually due, ask directly: a short, plain status question ("What did the colleague say?") is the natural worded follow-up here, not a softened restatement of the original ask or a re-explanation of the offer.
   For this work these two touches govern over the other follow-up bullets' question forms, the repeat-nudge binary release included, since the open item is their work's progress.
   An unanswered specific factual question, something you sent them to receive or review, and a reminder prompted by someone else's progress keep their own bullets above.
@@ -663,7 +665,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
   These skip-exceptions apply only when Russell doesn't lead the recipient — where he does, the close holds regardless of what the message is about (subject to the mid-conversation question carve-out in Register's warm-by-default bullet above), including as a bare, meeting-specific line naming the call itself on a reply that's otherwise just confirming a booked call.
   **Difficult words keep a warm close through every skip above.**
   **Exception — a sponsor or partner relationship may carry an offer of further help in its warm close, except in a reply to critical feedback (see **Core voice**).**
-  In a sponsor or partner close the offer counts as warmth, and genuine personal warmth about the relationship may accompany it or stand in its place.
+  In a sponsor or partner close the offer counts as warmth, and genuine personal warmth about the relationship that fits the moment may accompany it or stand in its place, a first nudge included.
   **Exception to that latitude - when the sponsor or partner is uncertain about renewing, the close is a direct question about how to make the engagement more valuable to their organization, after the no-pressure release per **Core voice**.**
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
   Respond to the concrete detail they mentioned (where they're job-hunting, what they're building) rather than a generic well-wish, and swap "let me know how it goes" for real forward-looking interest when you care how it turns out — especially in a follow-up, where the latest message may already name the forward path.
