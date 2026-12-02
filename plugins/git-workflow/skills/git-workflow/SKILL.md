@@ -83,13 +83,13 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
 - **Reach for the built-in `gh` subcommand first, then git, then `gh api`.**
   A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
-  Read and write a repo's files with git, per "Writing files to other repos" below.
+  Change a repo's files with git, per "Writing files to other repos" below.
   `gh api` covers whatever neither one does.
 - **GitHub Pages - enable once in the Settings UI, then let a workflow deploy.**
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
   Watch the deploy with `gh run watch`.
-- **Writing files to other repos: clone**: When a task requires reading or modifying files in a repository other than the current working directory, clone (or sparse-checkout) that repo to `.tmp/`, read and change them with normal file tools, commit, and push.
+- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, clone (or sparse-checkout) that repo to `.tmp/`, make changes with normal file tools, commit, and push.
   Check first whether the repo is already checked out under `~/Dev/`; if so, work there directly.
   For a contribution the repo's maintainers will review, see "Before opening a PR" above.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
