@@ -34,10 +34,9 @@ Pick one:
 - **Block rule redirecting to approvable form**: the shape is safe only in a form the hook can approve.
   Add a BLOCK whose message tells the agent to use that form, so the next call of the shape is rewritten and approved.
 - **Discuss with Russell**: the shape looks irreversible, or its safety can't be proven from its text.
-  Make no change and decide nothing yourself.
-  Tell Russell the shape, why it looks unsafe, and what would make it approvable (for example, that the paths it deletes are scratch files), then talk it through with him in this session.
+  Tell Russell the shape, why it looks unsafe, and what would make every call of that shape reversible or provable from its text, then talk it through with him in this session.
   Stay open until he decides.
-  Record `stays-prompt` only when he says the shape stays a prompt; when he picks an allow or block rule, make it as below.
+  When he says the shape stays a prompt, make no change and record `stays-prompt`; when he picks an allow or block rule, make it as below.
 
 For an allow or block rule:
 
@@ -50,6 +49,6 @@ For an allow or block rule:
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `stays-prompt`, `timing`, or `fixed-on-main`.
-When the fix turns on something only Russell can settle, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
+When a question is still open as the session ends, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.
