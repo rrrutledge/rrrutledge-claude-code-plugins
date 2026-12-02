@@ -70,7 +70,8 @@ Table commands take an optional `--table-index=0` (which table in the tab, when 
 
 ## Check the style after a write
 
-After a write that changes text in a styled place - a table cell, a heading, or formatted body text - run `--show-style` on the written spot and on a neighbor that should match it - for a cell, a cell in the same row whose style it should share; for a paragraph, the paragraph beside it - and compare font, size, and bold before reporting the edit done.When a cell differs, repair it with `--copy-cell-style --from-col=<that cell's column>`; when a paragraph differs, tell Russell which paragraph and how its style differs, so he can fix it in the editor.
+After a write that changes text in a styled place - a table cell, a heading, or formatted body text - run `--show-style` on the written spot and on a neighbor that should match it - for a cell, a cell in the same row whose style it should share; for a paragraph, the paragraph beside it - and compare font, size, and bold before reporting the edit done.
+When a cell differs, repair it with `--copy-cell-style --from-col=<that cell's column>`; when a paragraph differs, tell Russell which paragraph and how its style differs, so he can fix it in the editor.
 
 ## Auth-error handling
 
