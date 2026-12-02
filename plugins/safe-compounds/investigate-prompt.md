@@ -1,6 +1,6 @@
 # Investigate why safe-compounds prompted
 
-The safe-compounds hook gave no verdict on the calls in your brief, so Claude Code asked Russell about each one.
+The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
 Find out whether a code change would have let the hook decide, and make that change on a branch.
 Push the branch and stop there; Russell reviews it in a PR.
 

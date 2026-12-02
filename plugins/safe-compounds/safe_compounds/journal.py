@@ -29,7 +29,7 @@ _last = None
 
 
 def last():
-    """The entry this hook run last recorded, or None; prompts.py queues it with a deferred call."""
+    """The entry this hook run last recorded, or None; prompts.py records it with a deferred call."""
     return _last
 
 

@@ -70,7 +70,7 @@ def deny(reason):
 
 def defer(reason='', segment=None):
     """No output, so Claude Code prompts. With auto_explain_repo set, the call is
-    queued for an investigation first (prompts.py)."""
+    recorded for an investigation first (prompts.py)."""
     if reason:
         prompts.record_defer(reason, segment)
     sys.exit(0)

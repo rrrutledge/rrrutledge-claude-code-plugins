@@ -1,4 +1,4 @@
-"""The deferred-call queue (prompts.py) and its launcher (tools/explain.py), with launches faked."""
+"""The deferred-call files (prompts.py) and its launcher (tools/explain.py), with launches faked."""
 import importlib.util
 import json
 import os
@@ -24,7 +24,7 @@ def env(tmp_path, monkeypatch):
     cfg = tmp_path / 'config.json'
     cfg.write_text(json.dumps({'auto_explain_repo': str(repo)}), encoding='utf-8')
     monkeypatch.setenv('SAFE_COMPOUNDS_CONFIG_JSON', str(cfg))
-    monkeypatch.setenv('SAFE_COMPOUNDS_PROMPTS', str(tmp_path / 'prompts.jsonl'))
+    monkeypatch.setenv('SAFE_COMPOUNDS_PROMPTS', str(tmp_path / 'calls'))
     monkeypatch.setenv('SAFE_COMPOUNDS_LEDGER', str(tmp_path / 'ledger.jsonl'))
     monkeypatch.delenv('SAFE_COMPOUNDS_NO_LAUNCH')
     monkeypatch.setattr(explain, 'LOCK_FILE', str(tmp_path / 'explain.lock'))
@@ -73,15 +73,15 @@ def call(command, session='s1'):
                       'session_id': session, 'cwd': 'C:/w'})
 
 
-def queued(path=None):
-    """The one call file the hook wrote, as its entry."""
-    files = os.listdir(prompts.queue_path()) if os.path.isdir(prompts.queue_path()) else []
-    return [prompts.read_lines(os.path.join(prompts.queue_path(), f))[0] for f in files]
+def queued():
+    """The entry in each call file the hook wrote."""
+    files = os.listdir(prompts.calls_dir()) if os.path.isdir(prompts.calls_dir()) else []
+    return [prompts.read_lines(os.path.join(prompts.calls_dir(), f))[0] for f in files]
 
 
 def write_call(entry):
-    os.makedirs(prompts.queue_path(), exist_ok=True)
-    path = os.path.join(prompts.queue_path(), f'{time.time_ns()}.json')
+    os.makedirs(prompts.calls_dir(), exist_ok=True)
+    path = os.path.join(prompts.calls_dir(), f'{time.time_ns()}.json')
     explain.append(path, entry)
     return path
 
@@ -125,7 +125,7 @@ def test_launch_starts_a_session_for_a_new_shape_once(env, monkeypatch):
         explain.launch(path)
     assert [shape for shape, _ in launched] == ['foo bar']
     with open(launched[0][1], encoding='utf-8') as f:
-        assert '## Calls (1)' in f.read()
+        assert '## Call: ' in f.read()
     assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'sid'
     assert queued() == []
     assert not os.path.exists(explain.LOCK_FILE)
@@ -148,6 +148,15 @@ def test_launch_waits_for_a_held_lock(env, monkeypatch):
     monkeypatch.setattr(explain.time, 'sleep', lambda s: None)
     explain.launch(write_call(bash_entry('foo')))
     assert launched == ['foo']
+
+
+def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypatch):
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
+    orphan = write_call(bash_entry('old'))
+    long_ago = time.time() - explain.STALE_CALL_SECONDS - 60
+    os.utime(orphan, (long_ago, long_ago))
+    explain.launch(write_call(bash_entry('foo')))
+    assert not os.path.exists(orphan)
 
 
 def test_launch_skips_an_investigation_sessions_call(env, monkeypatch):

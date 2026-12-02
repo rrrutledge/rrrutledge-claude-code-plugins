@@ -49,11 +49,12 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
-from safe_compounds.prompts import ledger_path, read_lines  # noqa: E402
+from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
 
 LOCK_FILE = os.path.expanduser('~/.claude/safe-compounds-explain.lock')
 STALE_LOCK_SECONDS = 900
 LOCK_WAIT_SECONDS = 240
+STALE_CALL_SECONDS = LOCK_WAIT_SECONDS + STALE_LOCK_SECONDS
 STALE_LAUNCH_SECONDS = 6 * 3600
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
@@ -163,36 +164,30 @@ def _local_time(ts):
     return when.strftime('%b %d, %I:%M %p ') + (when.tzname() or 'local')
 
 
-def write_brief(repo, shape, calls):
+def write_brief(repo, shape, call):
     folder = os.path.join(repo, BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
     name = slug(shape)
+    call_file = os.path.join(folder, f'{name}.call.json')
+    tool_input = call.get('input') or {}
+    with open(call_file, 'w', encoding='utf-8') as f:
+        json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'), 'tool_input': tool_input}, f, indent=2)
+    judge = call.get('judge')
+    verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
     lines = [
         f'# Why the safe-compounds hook prompted: `{shape}`',
         '',
-        'Follow `plugins/safe-compounds/investigate-prompt.md` in this repo for the calls below.',
+        'Follow `plugins/safe-compounds/investigate-prompt.md` in this repo for the call below.',
         f'Shape (pass it exactly to `explain.py record --shape`): `{shape}`',
         f'Branch: `safe-compounds-lesson/{branch_id(shape)}`',
         '',
-        f'## Calls ({len(calls)})',
+        f'## Call: {_local_time(call.get("time", 0))} - {call.get("tool")}',
+        f'- Call file (for `explain.py trace`): `{call_file}`'
+        + (' (input cut short, so a trace replays only its start)' if tool_input.get('truncated') else ''),
+        f'- Working directory: `{call.get("cwd")}`',
+        f'- Why the hook deferred: {call.get("reason") or "not recorded"}',
+        f'- AI judge on the refused segment: {verdict}',
     ]
-    for i, call in enumerate(calls, 1):
-        call_file = os.path.join(folder, f'{name}.call{i}.json')
-        tool_input = call.get('input') or {}
-        with open(call_file, 'w', encoding='utf-8') as f:
-            json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'),
-                       'tool_input': tool_input}, f, indent=2)
-        judge = call.get('judge')
-        verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
-        lines += [
-            '',
-            f'### {i}. {_local_time(call.get("time", 0))} - {call.get("tool")}',
-            f'- Call file (for `explain.py trace`): `{call_file}`'
-            + (' (input cut short, so a trace replays only its start)' if tool_input.get('truncated') else ''),
-            f'- Working directory: `{call.get("cwd")}`',
-            f'- Why the hook deferred: {call.get("reason") or "not recorded"}',
-            f'- AI judge on the refused segment: {verdict}',
-        ]
     brief = os.path.join(folder, f'{name}.md')
     with open(brief, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
@@ -223,7 +218,10 @@ def spawn(repo, shape, brief):
 def take_lock():
     try:
         if time.time() - os.path.getmtime(LOCK_FILE) > STALE_LOCK_SECONDS:
-            os.remove(LOCK_FILE)
+            # Renaming is atomic, so only one waiting launcher clears a stale lock.
+            aside = f'{LOCK_FILE}.stale-{os.getpid()}'
+            os.replace(LOCK_FILE, aside)
+            os.remove(aside)
     except OSError:
         pass
     try:
@@ -255,10 +253,10 @@ def wait_for_lock():
     return True
 
 
-def launch_shape(repo, shape, calls):
+def launch_shape(repo, shape, call):
     try:
         os.utime(LOCK_FILE)
-        session = spawn(repo, shape, write_brief(repo, shape, calls))
+        session = spawn(repo, shape, write_brief(repo, shape, call))
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
@@ -273,7 +271,15 @@ def launch(call_file):
     """Start an investigation for the call in `call_file`, unless its shape is
     settled or the call came from an investigation, then remove the file, even
     after a failure. The lock makes the ledger check and the launch one step, so
-    two calls of one shape never start two sessions."""
+    two calls of one shape never start two sessions. Also removes call files an
+    earlier launcher left behind when it was killed."""
+    try:
+        for name in os.listdir(calls_dir()):
+            old = os.path.join(calls_dir(), name)
+            if time.time() - os.path.getmtime(old) > STALE_CALL_SECONDS:
+                os.remove(old)
+    except OSError:
+        pass
     try:
         repo = config.get_config().get('auto_explain_repo')
         entry = read_lines(call_file)[0]
@@ -284,7 +290,7 @@ def launch(call_file):
             shape = shape_key(entry)
             if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
                     and not is_settled(shape, ledger, time.time())):
-                launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, [entry])
+                launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
         finally:
             release_lock()
     except Exception as e:

@@ -25,7 +25,7 @@ import time
 from . import config, journal, session_mgr
 from .log import log_debug
 
-QUEUE_DIR = os.path.expanduser('~/.claude/safe-compounds-prompts')
+CALLS_DIR = os.path.expanduser('~/.claude/safe-compounds-prompts')
 LEDGER_FILE = os.path.expanduser('~/.claude/safe-compounds-explained.jsonl')
 _MAX_INPUT_CHARS = 4000
 _EXPLAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'explain.py')
@@ -33,9 +33,9 @@ _EXPLAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 _call = None
 
 
-def queue_path():
+def calls_dir():
     """The folder holding one JSON file per deferred call, until its launcher has handled it."""
-    return os.environ.get('SAFE_COMPOUNDS_PROMPTS', QUEUE_DIR)
+    return os.environ.get('SAFE_COMPOUNDS_PROMPTS', CALLS_DIR)
 
 
 def ledger_path():
@@ -99,10 +99,10 @@ def record_defer(reason, segment=None):
         if launcher is None:
             log_debug('prompts: session-mgr is missing, so no investigation started')
             return
-        os.makedirs(queue_path(), exist_ok=True)
-        call_file = os.path.join(queue_path(), f'{time.time_ns()}-{os.getpid()}.json')
+        os.makedirs(calls_dir(), exist_ok=True)
+        call_file = os.path.join(calls_dir(), f'{time.time_ns()}-{os.getpid()}.json')
         with open(call_file, 'w', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')
         launcher.spawn_background([sys.executable, _EXPLAIN, 'launch', call_file])
     except Exception as e:
-        log_debug(f'prompts: could not queue the deferred call: {type(e).__name__}: {e}')
+        log_debug(f'prompts: could not record the deferred call: {type(e).__name__}: {e}')
