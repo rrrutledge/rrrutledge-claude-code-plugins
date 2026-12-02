@@ -82,8 +82,8 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
 - **Reach for the built-in `gh` subcommand first, reads included.**
-  A subcommand has a fixed, readable shape: the safe-compounds hook pre-approves the common ones (`gh pr`, `gh issue`, `gh run`, `gh repo view`/`edit`/`list`), and Russell can judge any of them at a glance.
-  A `gh api` call can reach any endpoint with any method, so the hook approves only reads and a few reversible writes and prompts Russell on the rest, and a prompted `gh api` call is hard for him to judge.
+  A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
+  A `gh api` call can reach any endpoint with any method, so the hook prompts on most `gh api` writes, and Russell finds those prompts hard to judge.
   [`gh api` calls and the commands that replace them](#gh-api-calls-and-the-commands-that-replace-them) below maps the calls sessions make most often.
   When no subcommand covers a write, pick the route that keeps moving: push a GitHub Actions workflow to do the job in CI, toggle the setting in the repo's Settings UI via browser-chauffeur, or clone-and-push for file changes (see below).
   When `gh api` is the only route, use its read (GET) form wherever one exists.
