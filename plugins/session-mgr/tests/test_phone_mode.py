@@ -151,11 +151,23 @@ t = FakeTrello()
 out = park(t, card="C1")
 check("order", [c[0] for c in t.calls], ["comment", "update"])
 check("dated comment carries the description",
-      (t.calls[0][2].startswith("Parked for phone mode, 20"), t.calls[0][2].endswith("\n\nthe description")),
+      (t.calls[0][2].startswith("Parked, 20"), t.calls[0][2].endswith("\n\nthe description")),
       (True, True))
 check("only Start moves, an hour out",
       (t.calls[1][1], list(t.calls[1][2]), an_hour_out(t.calls[1][2]["start"])), ("C1", ["start"], True))
 check("prints the card link", "https://trello.com/c/old" in out, True)
+
+print("\npark --on: Start at 8:00 AM local on that day")
+want = phone_mode.start_on("2026-12-03").strftime("%Y-%m-%dT%H:%M:%S.000Z")
+local = phone_mode.start_on("2026-12-03").astimezone()
+check("8:00 AM local on the day", (local.date().isoformat(), local.hour, local.minute), ("2026-12-03", 8, 0))
+t = FakeTrello()
+out = park(t, card="C1", on="2026-12-03")
+check("an existing card's Start", t.calls[1][2]["start"], want)
+check("prints the date", "starts 2026-12-03 08:00" in out, True)
+t = FakeTrello()
+park(t, board="B", name="n", on="2026-12-03")
+check("a new card's Start", t.calls[0][2]["start"], want)
 
 print("\nthe trello plugin's own writers keep the hour, not just the day")
 trello = phone_mode.load_trello()

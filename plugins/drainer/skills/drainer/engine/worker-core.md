@@ -405,7 +405,7 @@ A Trello card whose Start has arrived follows the trello provider's DUE-CARD sec
 
 **Waiting on someone else → tracker card.**
 The delegation case from the framing above.
-The close checklist holds this rule, in its third-party case (`~/OneDrive/Claude/scripts/close-check-reminder.md`).
+The rule lives in `session-mgr`'s `skills/resume-sessions/third-party-wait.md`.
 
 **Blocked on another in-flight session's work → resume-on-completion, don't sit open.**
 The test: **if my next step cannot start until a session I launched or a named peer finishes, I hand that session the resume command and close paused now.**

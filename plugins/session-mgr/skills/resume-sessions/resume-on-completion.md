@@ -20,7 +20,7 @@ Reach for resume-on-completion only when a **specific, identifiable session** is
 - **An existing peer session** already doing the blocking work is the variant (find it with `ListAgents`): Russell redirects a worker to let that pre-existing session finish first, then it comes back.
   It gets the same resume instruction.
 
-When the blocker is instead a **third party**, use the **tracker-card** pattern, the third-party case in the close checklist (`~/OneDrive/Claude/scripts/close-check-reminder.md`).
+When the blocker is instead a **third party**, use the **tracker-card** pattern in `third-party-wait.md`.
 Resume-on-completion supplements that pattern for the identifiable-session case, and files its own backstop card when no card tracks the work (step 3).
 
 ## The steps
