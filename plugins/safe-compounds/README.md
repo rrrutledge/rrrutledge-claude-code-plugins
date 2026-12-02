@@ -53,9 +53,9 @@ on - a separate idea.)
 For each tool call the hook produces one of:
 
 - **ALLOW** - auto-approve (read-only or surely-reversible).
-- **PROMPT** - stay silent and let Claude Code's normal permission flow ask you.
+- **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
-  Your allow rules in settings still apply, so an allow rule you add for a call that prompts takes effect, and a broad one such as `Bash(python *)` also runs a script the AI judged unsafe.
+  Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -
@@ -95,7 +95,7 @@ For each tool call the hook produces one of:
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-  A Python script is judged with the source of each module it imports from a trusted folder, so a script that only reads through it passes (the `trusted_imported_modules` docstring says which imports are followed).
+  A Python script is judged with the source of each module it imports from a trusted folder, so a script that only reads through those modules passes (the `trusted_imported_modules` docstring says which imports are followed).
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.

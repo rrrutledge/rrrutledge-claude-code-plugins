@@ -116,7 +116,8 @@ def handle_bash(command):
             deny(block)
         unsafe = scripts.get_unsafe_reason()
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
-        defer(unsafe or f'segment not trusted: {untrusted[:300]}', untrusted, context=unsafe)
+        defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
+              untrusted, context=unsafe)
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
     # command containing a $() / backtick substitution before this point, so by
@@ -189,7 +190,7 @@ def dispatch(data):
             log_debug(f"DECISION: Allow Workflow {tool_input.get('name')}")
             allow()
         unsafe = workflow.get_unsafe_reason()
-        defer(unsafe or 'Workflow script the AI could not decide on', context=unsafe)
+        defer(f"Workflow script the AI {'judged unsafe' if unsafe else 'could not decide on'}", context=unsafe)
 
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)

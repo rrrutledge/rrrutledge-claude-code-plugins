@@ -24,8 +24,8 @@ from .log import log_debug
 from .paths import read_script_file, resolve_against_cwd
 from .scripts import ask_ai_about_workflow_script
 
-# Mirrors scripts.py's unsafe-reason note: an AI verdict of DANGEROUS still
-# prompts the user, and hook.py hands Claude this reason alongside the prompt.
+# Mirrors scripts.py's unsafe-reason note: an AI verdict of DANGEROUS prompts the
+# user, and hook.py hands Claude this reason alongside the prompt.
 # Reset at the start of every hook invocation by hook.py.
 _last_unsafe_reason = None
 

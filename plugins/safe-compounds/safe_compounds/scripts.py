@@ -10,8 +10,8 @@ A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read,
 such as code piped in on stdin, prompts, except where
 `approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
-A script the AI judges unsafe prompts too, and Claude is told why; the comment
-above `_last_block_reason` says which findings block instead.
+A script the AI judges unsafe prompts too, and Claude is told why; the README's
+"Three decisions" says which findings block instead.
 
 (Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
 which can be read and checked; other inline forms such as `node -p` are judged.)
@@ -23,6 +23,7 @@ access of its own - see its docstring.
 """
 import ast
 import glob
+import importlib.machinery
 import json
 import os
 import pkgutil
@@ -321,10 +322,11 @@ def _fence(text):
     return '`' * max(3, 1 + max((len(run) for run in re.findall(r'`+', text)), default=0))
 
 
-def _sys_path_insert(node):
-    """The folder a `sys.path.insert(0, '<dir>')` call puts first on the
-    import path, when it is a string literal, optionally wrapped in
+def _sys_path_insert(stmt):
+    """The folder a top-level `sys.path.insert(0, '<absolute dir>')` statement
+    puts first on the import path, the literal optionally wrapped in
     os.path.expanduser; else None."""
+    node = stmt.value if isinstance(stmt, ast.Expr) else None
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr == 'insert' and ast.unparse(node.func.value) == 'sys.path'
             and len(node.args) == 2 and ast.unparse(node.args[0]) == '0'):
@@ -333,12 +335,24 @@ def _sys_path_insert(node):
     if isinstance(arg, ast.Call) and ast.unparse(arg.func) == 'os.path.expanduser' and arg.args:
         arg = arg.args[0]
     if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-        return os.path.expanduser(arg.value)
+        folder = local_script_path(os.path.expanduser(arg.value))
+        return folder if folder and os.path.isabs(os.path.expanduser(arg.value)) else None
     return None
 
 
-def _holds_module(folder, name):
-    return os.path.isfile(os.path.join(folder, name + '.py')) or os.path.isdir(os.path.join(folder, name))
+# Names that change where an import is found, or load code by name; a script
+# using any of them gets no module shown.
+_IMPORT_CHANGERS = {
+    'site', 'importlib', 'runpy', 'meta_path', 'path_hooks', 'path_importer_cache',
+    'addsitedir', 'chdir', '__import__',
+}
+
+
+def _module_files(folder, name):
+    """Every entry in `folder` Python could import as `name`: a package folder,
+    or a file with any import suffix (.py, .pyc, an extension module)."""
+    found = [s for s in importlib.machinery.all_suffixes() if os.path.isfile(os.path.join(folder, name + s))]
+    return found + ['/'] * os.path.isdir(os.path.join(folder, name))
 
 
 def trusted_imported_modules(script, filename):
@@ -350,37 +364,61 @@ def trusted_imported_modules(script, filename):
     one could not. The hook runs a script in those folders without judging it,
     so showing its code to the judge trusts it no further.
 
-    Only a folder the script puts first on the import path with
-    `sys.path.insert(0, '<literal>')` is searched, since a folder appended
-    after site-packages can be shadowed by an installed package. A module is
-    shown only when exactly one of those folders and the script's own folder
-    (which Python searches first) holds it, and that one is trusted; any other
-    case could import a copy the judge never saw. Any other use of sys.path,
-    such as a folder built at run time, leaves every module unseen."""
+    A module is shown only when the hook can tell it is the file Python
+    imports; any doubt shows none, and the script is judged as before:
+    - the folders searched are the script's own folder, which Python searches
+      first, and each absolute folder a top-level
+      `sys.path.insert(0, '<literal>')` puts ahead of site-packages;
+    - every non-standard import comes after the last of those inserts, and
+      sys.path is used nowhere else;
+    - no name in _IMPORT_CHANGERS appears, and sys is not imported under
+      another name;
+    - exactly one of the folders holds the module, as a lone `name.py`."""
     try:
         tree = ast.parse(script)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return {}
-    names, dirs, path_uses = set(), [], 0
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names.update(alias.name.split('.')[0] for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            names.add(node.module.split('.')[0])
-        elif isinstance(node, ast.Attribute) and ast.unparse(node) == 'sys.path':
-            path_uses += 1
-        folder = _sys_path_insert(node)
+    dirs, last_insert = [], 0
+    for stmt in tree.body:
+        folder = _sys_path_insert(stmt)
         if folder:
-            dirs.append(local_script_path(folder))
+            dirs.append(folder)
+            last_insert = stmt.lineno
+    names, path_uses = set(), 0
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            if node.level or node.module == 'sys' or any(a.name in _IMPORT_CHANGERS for a in node.names):
+                return {}
+            imported = [(node.module.split('.')[0], None)]
+        elif isinstance(node, ast.Import):
+            imported = [(a.name.split('.')[0], a.asname) for a in node.names]
+        else:
+            imported = []
+        for top, asname in imported:
+            if top in _IMPORT_CHANGERS or (top == 'sys' and asname):
+                return {}
+            if top not in sys.stdlib_module_names:
+                if node.lineno < last_insert:
+                    return {}
+                names.add(top)
+        if isinstance(node, ast.Name) and node.id in _IMPORT_CHANGERS:
+            return {}
+        elif isinstance(node, ast.Attribute):
+            if node.attr in _IMPORT_CHANGERS:
+                return {}
+            path_uses += ast.unparse(node) == 'sys.path'
     own = local_script_path(filename)
-    if not dirs or None in dirs or len(dirs) != path_uses or not own:
+    if not dirs or len(dirs) != path_uses or not own:
         return {}
     dirs.append(os.path.dirname(own))
     modules, total = {}, 0
-    for name in sorted(names - set(sys.stdlib_module_names)):
-        holders = [d for d in dirs if _holds_module(d, name)]
-        path = len(holders) == 1 and os.path.join(holders[0], name + '.py')
-        if not path or not is_in_trusted_script_dir(path):
+    for name in sorted(names):
+        holders = [(d, _module_files(d, name)) for d in dirs]
+        holders = [(d, files) for d, files in holders if files]
+        if len(holders) != 1 or holders[0][1] != ['.py']:
+            continue
+        path = os.path.join(holders[0][0], name + '.py')
+        if not is_in_trusted_script_dir(path):
             continue
         source = read_script_file(path)
         if source is None or total + len(source) > _MAX_MODULE_CHARS:

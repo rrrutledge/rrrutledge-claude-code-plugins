@@ -135,6 +135,25 @@ class TestTrustedImportedModules:
         (tmp_path / 'outside' / 'trello_utils.py').write_text('print(1)\n', encoding='utf-8')
         assert scripts.trusted_imported_modules(text, script) == {}
 
+    @pytest.mark.parametrize('text', [
+        "import trello_utils\nimport sys\nsys.path.insert(0, {lib!r})\n",
+        "import sys\nfrom sys import path\npath.insert(0, '/x')\nsys.path.insert(0, {lib!r})\nimport trello_utils\n",
+        "import sys, os\nos.chdir('/x')\nsys.path.insert(0, {lib!r})\nimport trello_utils\n",
+        "import sys\nif False:\n    sys.path.insert(0, {lib!r})\nimport trello_utils\n",
+        "import sys\nsys.path.insert(0, 'lib')\nimport trello_utils\n",
+    ], ids=['import-before-insert', 'sys-alias', 'chdir', 'nested-insert', 'relative-folder'])
+    def test_doubt_about_which_copy_loads_shows_none(self, tmp_path, cwd, text):
+        lib = self._lib(tmp_path)
+        set_config(trusted_script_dirs=[str(lib)])
+        assert self._modules(tmp_path, text.format(lib=lib.as_posix())) == {}
+
+    def test_package_beside_the_module_shows_none(self, tmp_path, cwd):
+        lib = self._lib(tmp_path)
+        (lib / 'trello_utils').mkdir()
+        set_config(trusted_script_dirs=[str(lib)])
+        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
+        assert self._modules(tmp_path, text) == {}
+
     def test_judge_sees_the_module_source(self, tmp_path, cwd, judge):
         lib = self._lib(tmp_path)
         set_config(trusted_script_dirs=[str(lib)])
