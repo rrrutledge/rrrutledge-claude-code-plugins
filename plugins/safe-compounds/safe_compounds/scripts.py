@@ -32,7 +32,8 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_tracked_in_dev_repo, is_untracked_in_git_repo,
+    is_within_any_tmp_dir,
     local_script_path, path_under, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
@@ -505,6 +506,9 @@ def _check_script_file(filename, seg, language):
     # different path, so such a name gets no trust from its folder.
     if not re.search(r'[$%]|^~', filename) and is_in_trusted_script_dir(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
+        return True
+    if not re.search(r'[$%]|^~', filename) and is_tracked_in_dev_repo(filename):
+        log_debug(f"Script tracked in a repo under ~/Dev, allowing: {filename}")
         return True
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.
