@@ -458,13 +458,17 @@ def _is_in_any_worktree_tmp(path):
     - the worktree is one git records in the main checkout's .git/worktrees/,
       and its own .git file points back to that record, so neither a .git
       file planted elsewhere nor a deleted worktree's leftover record counts;
-    - its .tmp is a real folder, not a link a branch could commit;
+    - the file, once every link is resolved, is still inside that worktree's
+      own .tmp/, so a link a branch commits as .tmp or inside it leads
+      nowhere trusted;
     - git doesn't track the file."""
     if '.tmp' not in re.split(r'[/\\]', path):
         return False
     session = _session_repo_roots()
-    if not session:
+    local = local_script_path(path)
+    if not session or local is None:
         return False
+    real = os.path.realpath(local)
     admin_root = os.path.join(session[-1], '.git', 'worktrees')
     try:
         names = os.listdir(admin_root)
@@ -474,17 +478,26 @@ def _is_in_any_worktree_tmp(path):
         admin = os.path.join(admin_root, name)
         try:
             with open(os.path.join(admin, 'gitdir'), encoding='utf-8') as f:
-                dot_git = os.path.join(admin, convert_msys_path_to_windows(f.read().strip()))
+                dot_git = os.path.join(admin, _git_recorded_path(f.read()))
             with open(dot_git, encoding='utf-8') as f:
-                back = f.read().strip().removeprefix('gitdir:').strip()
+                back = _git_recorded_path(f.read().strip().removeprefix('gitdir:'))
         except OSError:
             continue
-        back = os.path.join(os.path.dirname(dot_git), convert_msys_path_to_windows(back))
-        tmp = os.path.join(os.path.dirname(dot_git), '.tmp')
-        if (_canonical(back) == _canonical(admin) and path_under(path, tmp, resolve_cwd=False)
-                and not os.path.islink(tmp) and not os.path.isjunction(tmp)):
-            return is_untracked_in_git_repo(path)
+        worktree = os.path.dirname(dot_git)
+        back = os.path.join(worktree, back)
+        tmp = os.path.realpath(os.path.join(worktree, '.tmp'))
+        if (_canonical(os.path.realpath(back)) == _canonical(os.path.realpath(admin))
+                and _canonical(tmp) == _canonical(os.path.join(os.path.realpath(worktree), '.tmp'))
+                and path_under(real, tmp, resolve_cwd=False)):
+            return is_untracked_in_git_repo(real)
     return False
+
+
+def _git_recorded_path(text):
+    """A path as git wrote it in a worktree record, for this OS: on Windows an
+    MSYS-built git may write /c/... for C:/..."""
+    text = text.strip()
+    return convert_msys_path_to_windows(text) if os.name == 'nt' else text
 
 
 # Folders whose scripts run without being read, each tied to a fixed place, so
@@ -527,8 +540,9 @@ def _expand_vars(path):
 
 def is_in_trusted_script_dir(filename):
     """True if the script lives in a trusted folder: one of
-    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd or at
-    the root of any worktree of the session's repo,
+    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
+    untracked scratch in the .tmp/ at the root of any worktree of the
+    session's repo (_is_in_any_worktree_tmp says which),
     ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
     scratch), the harness session scratchpad, or a "trusted_script_dirs"
     config entry. An absolute config entry is that folder; a relative one is

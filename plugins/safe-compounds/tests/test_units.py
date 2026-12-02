@@ -1642,6 +1642,22 @@ class TestWorktreeTmpIsTrusted:
         (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/a\n', encoding='utf-8')
         assert paths.is_in_trusted_script_dir(str(_scratch(fake))) is False
 
+    def test_link_out_of_worktree_tmp_is_not_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        wt = self._worktree(main, main / '.worktrees' / 'a')
+        outside = tmp_path / 'downloads'
+        _git('init', '-q', outside)
+        (outside / 'install.js').write_text('1', encoding='utf-8')
+        (wt / '.tmp').mkdir()
+        try:
+            os.symlink(outside, wt / '.tmp' / 'deps', target_is_directory=True)
+        except OSError:
+            if os.name != 'nt':
+                pytest.skip('this machine cannot create symlinks')
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(wt / '.tmp' / 'deps'))
+        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'deps' / 'install.js')) is False
+
     def test_deleted_worktrees_leftover_record_is_not_trusted(self, tmp_path):
         main = self._main(tmp_path)
         wt = self._worktree(main, tmp_path / 'gone')
