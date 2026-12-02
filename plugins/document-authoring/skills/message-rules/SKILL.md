@@ -214,9 +214,10 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
   **This is a close, not every turn in an active exchange - a question that's still mid-conversation or one of a running series of questions, expecting a reply, skips the forward-looking note and ends on the question or a "let me know", unless another rule names a release or a closing thanks for that message.** "Did you hear anything from Priya?" stands alone; the note is for landing or wrapping something, not for keeping a back-and-forth going.
   Exception: a nudge to a recruiter or interviewer chasing a hiring decision on a role Russell is pursuing adds one sentence of genuine interest in the work or the company after the question, since it is his one live touch with them.
   **A question to a recruiter about preparing for an upcoming round, once rapport is warm, gets a warm open and close.** Open with one line of genuine looking-forward to that round, then ask, and close with the single "Thank you!" from **A single closing "Thank you!" when nothing was thanked at the open**.
-  **A reply to a recruiter's rejection that asks for feedback, once rapport is warm, gets a warm open and the single closing "Thank you!".**
+  **A reply to a rejection from a recruiter or the hiring manager who made the call, once rapport is warm, that asks for feedback gets a warm open and the single closing "Thank you!".**
   This decline, and the same news told to the referrer below, may carry a new ask (the accept-and-stop rule under **Asks** otherwise holds), and the neutral exception below governs a rejection from someone with no rapport on record.
-  Thank them for the news, name their specific effort on his behalf, and add one gracious line about the fit or the team.
+  State the news plainly: who told him and that they chose another candidate.
+  Thank them for the news, name their specific effort on his behalf, and add one gracious line about the fit or the team, which may be a congratulation on the hire they made.
   Then ask, scoped to their own evaluation of his skills and fit, with a one-clause human reason the insight helps him, and close on the single "Thank you!".
   **The same shape covers telling the referrer who vouched for him about the rejection and asking them to pass along whatever they hear, once rapport with them is warm.**
   The opener's thanks names the vouching as the bigger-favor rule requires, so the close is the single "Thank you!" for the ask alone.
