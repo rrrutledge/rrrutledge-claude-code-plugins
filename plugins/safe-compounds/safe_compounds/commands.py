@@ -18,7 +18,7 @@ from .paths import (
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import bash_words, get_subcommands, shell_tokenize, split_options
+from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -847,7 +847,7 @@ def is_powershell_safe(seg):
     taken from a settings.json allow entry. A PowerShell run
     behind a trusted wrapper (`env pwsh ...`) slips past the block, the same
     wrapper gap `approve.runs_unvetted_copy` describes."""
-    return bool(POWERSHELL_ENV_PATTERN.match(strip_safe_redirections(seg).strip()))
+    return bool(POWERSHELL_ENV_PATTERN.match(seg.strip()))
 
 
 # ------------------------------------------------------------ taskkill --------
@@ -1006,63 +1006,25 @@ def check_cwd_file_command(seg, command):
 
 # ----------------------------------------------- output redirection ----------
 def is_output_redirection_safe(segment):
-    """True if any > / >> redirect targets a relative path, .tmp/, or /dev/null.
-
-    Quoted spans are masked (length-preserving, so match positions still line
-    up with the original string) before scanning for the '>' operator, so a
-    literal '>' inside a quoted argument (e.g. a grep pattern like ">$886")
-    isn't mistaken for a real redirect operator. The target is then read back
-    from the original (unmasked) string, so a genuinely quoted redirect
-    target like `> ".tmp/foo.txt"` still extracts correctly."""
-    masked = re.sub(
-        r'"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'',
-        lambda m: '\0' * len(m.group(0)),
-        segment,
-    )
-    match = re.search(r'(?:^|[;\|&]|\s)(>>?)\s*([^\s;&|]+)', masked)
-    if not match:
-        return True
-    target = segment[match.start(2):match.end(2)].strip().strip('"\'')
-    if target == '/dev/null':
-        return True
-    # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
-    return is_path_within_cwd(target) or is_within_any_tmp_dir(target)
-
-
-# Stream merges and discards (2>&1, >&2, 2>/dev/null, >/dev/null, ...) write to
-# no new location. The target must end the word, at an operator, a blank, or a
-# line ending: bash reads `>&2name` as one redirect to a file, so `name` is no
-# argument of the command.
-_SAFE_REDIRECT_CLAUSE = re.compile(r'(?:^|\s)\d*>>?\s*(?:/dev/null|&\d+)(?=[ \t\n;|&<>()]|\r\n|\r?$)')
-
-
-def strip_safe_redirections(segment):
-    """Remove stream-merge/discard redirect clauses from a segment string.
-
-    Per-command checkers (is_start_safe, check_cwd_file_command, ...) tokenize
-    a segment and look at positional arguments (last token, first non-flag
-    arg). A trailing clause like "2>&1" left in the string reads as a real
-    argument - e.g. "start file.html 2>&1" picks "2>&1" as the launch target
-    instead of "file.html", failing a check that would otherwise pass. These
-    clauses never write to a new location, so they're always safe to drop
-    before positional analysis runs.
-    """
-    masked = re.sub(
-        r'"[^"\\]*(?:\\.[^"\\]*)*"|\'[^\'\\]*(?:\\.[^\'\\]*)*\'',
-        lambda m: '\0' * len(m.group(0)),
-        segment,
-    )
-    spans = [m.span() for m in _SAFE_REDIRECT_CLAUSE.finditer(masked)]
-    if not spans:
-        return segment
-    parts = []
-    last = 0
-    for start, end in spans:
-        parts.append(segment[last:start])
-        parts.append(' ')
-        last = end
-    parts.append(segment[last:])
-    return ''.join(parts)
+    """True if every redirection that writes a file (find_redirections in
+    shell.py reads them) targets a path in the working directory, .tmp/, or
+    /dev/null. A target bash would expand or split, or a redirection with no
+    target, is not safe."""
+    found = find_redirections(segment)
+    if found is None:
+        return False
+    for redirection in found:
+        if not redirection.writes_file():
+            continue
+        target = redirection.word()
+        if target is None:
+            return False
+        if target == '/dev/null':
+            continue
+        # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
+        if not (is_path_within_cwd(target) or is_within_any_tmp_dir(target)):
+            return False
+    return True
 
 
 # --------------------------------------------------- unknown commands --------

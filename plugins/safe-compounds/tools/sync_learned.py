@@ -44,7 +44,6 @@ Each run prints its outcome: the rules it proposed and the PR link, or why it
 proposed none.
 """
 import glob
-import importlib.util
 import json
 import os
 import re
@@ -55,7 +54,7 @@ import time
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
-from safe_compounds import ai, rules  # noqa: E402
+from safe_compounds import ai, rules, session_mgr  # noqa: E402
 from safe_compounds.approve import has_own_checker  # noqa: E402
 from safe_compounds.commands import GH_SPECIALS, GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
 from safe_compounds.journal import journal_path  # noqa: E402
@@ -711,28 +710,11 @@ def run():
             clear_old_store()
 
 
-def background_process():
-    """session-mgr's `background_process` module, which starts every plugin's
-    background processes: the repo sibling, else the highest installed version.
-    None when no installed session-mgr has it."""
-    tail = os.path.join("skills", "resume-sessions", "scripts", "background_process.py")
-    root = glob.escape(PLUGIN_DIR)
-    found = (glob.glob(os.path.join(root, "..", "session-mgr", tail))
-             or glob.glob(os.path.join(root, "..", "..", "session-mgr", "*", tail)))
-    if not found:
-        return None
-    newest = max(found, key=lambda p: [int(n) for n in re.findall(r"\d+", p[:-len(tail)])])
-    spec = importlib.util.spec_from_file_location("background_process", newest)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def detach():
     """Start this script again as a process that outlives the session, and return.
     It needs the session-mgr plugin; without it the journal waits for a run of
     `/safe-compounds:sync-learned`."""
-    launcher = background_process()
+    launcher = session_mgr.load_module("background_process")
     if launcher is None:
         log_debug("sync_learned: session-mgr is missing or out of date, so no background run started")
         return

@@ -25,10 +25,19 @@ def journal_path():
     return os.environ.get('SAFE_COMPOUNDS_JOURNAL', JOURNAL_FILE)
 
 
+_last = None
+
+
+def last():
+    """The entry this hook run last recorded, or None; prompts.py records it with a deferred call."""
+    return _last
+
+
 def record(program, command, verdict, reason=None):
     """Append one AI verdict (True SAFE, False DANGEROUS) with the judge's
     one-line reason, so a later reader sees why without asking again; an
     undecided call is not kept."""
+    global _last
     if verdict is None:
         return
     entry = {
@@ -38,6 +47,7 @@ def record(program, command, verdict, reason=None):
         'reason': reason or '',
         'time': int(time.time()),
     }
+    _last = entry
     try:
         with open(journal_path(), 'a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')

@@ -37,14 +37,15 @@ conversation dispatches:
                  launch marker, as spawn-session.py --resume-me gives them.
 The run ends with `on-demand:` lines, one per outcome:
     nothing to drain in <C>.
-    launched worker for <id> / launched auto-handle worker for <id>
+    launched worker for <id> [with <n> more in its batch] / launched auto-handle worker for <id>
     filed <id> as fyi|junk (nothing waits on Russell)
     held behind open worker <session id> on <C>.        (a live worker, or a session it handed off to, holds the conversation)
     held behind paused worker <session id> on <C>.      (a worker closed paused holds it)
     held - the session scan failed, ...                 (a holder can't be ruled out)
     held - another drainer dispatch pass is running, ... (the keeper's pass holds the dispatch lock)
     held <id> - <reason>                                (triage, screen, session scan, buffer, same person,
-                                                         a worker launched in the last few minutes)
+                                                         a worker launched in the last few minutes, a
+                                                         worker already holding BATCH_MAX items)
     drain failed - <reason>
     warning - no launch marker for session <id>, ...    (with --resume-me: close paused by hand)
 """
@@ -62,6 +63,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
@@ -223,7 +225,7 @@ def record_heartbeat(health):
 #
 # An unrecorded item re-enumerates every cycle. One waiting on the pending list with an unchanged listing
 # takes its verdicts from its entry; every other one that comes back to judging (its listing changed, its
-# entry was dropped while its source failed to list, its un-junk failed) would be triaged and screened all
+# entry file was unreadable, its source was disabled and enabled again, its un-junk failed) would be triaged and screened all
 # over again. Each real model verdict is persisted here, keyed by item id, so later cycles read it back. An entry
 # is good only while the text the model saw is unchanged (a chat whose unread span grew is a new question)
 # and only for VERDICT_TTL. Only verdicts a model actually returned are stored: the fail-safe default for a
@@ -1025,6 +1027,16 @@ def _worker_title(iid, json_file):
     return _session_title(title, f"drain:{iid}")
 
 
+def _batch_title(subject, more, iid, json_file):
+    """A batch worker's session `--name`: the source label in front of the provider's batch_title
+    `subject` when it gave one, else the lead item's title shortened to leave room for "(+`more` more)".
+    `iid` and `json_file` are the lead item's."""
+    if subject:
+        return _session_title(f"{_item_bits(json_file)[0] or 'Item'}: {subject}", f"drain:{iid}")
+    suffix = f" (+{more} more)"
+    return _worker_title(iid, json_file)[:50 - len(suffix)].rstrip() + suffix
+
+
 def _worker_summary(json_file):
     """A one-line item summary that LEADS the worker's seed prompt, so the first thing the session reads
     says what the item is. Lead with the CONTENT - the subject/card and who it's from - since that's
@@ -1306,8 +1318,8 @@ def _spawn_provider_auth_diagnostic(name, error, repo, runtime_dir, worker_model
                       worker_model)
 
 
-def write_worker_context(item, local_dir, json_file):
-    """Pre-gate `context.md` to this one item and write the slice the worker reads at step 0.
+def write_worker_context(item, local_dir, json_file, batch_items=()):
+    """Pre-gate `context.md` to this worker's items and write the slice the worker reads at step 0.
 
     `context.md` is embedded in every triage call AND read whole by every worker at step 0, where it then
     sits in that worker's context on all of its model calls. `_context_for_batch` already drops any `## `
@@ -1316,9 +1328,10 @@ def write_worker_context(item, local_dir, json_file):
     mail, Slack, GitHub and Fireflies section, keeping just the always-loaded rules. `item` is the raw
     enumerate item (carrying `_source`/`from`/`subject`, the fields a trigger matches), and `local_dir` is
     the merged-main config root (drainer_config resolves a relative one against the main-worktree), so the
-    worker still acts on merged context. Returns the slice's path, written beside the item's captured
+    worker still acts on merged context. A batch worker's slice is gated to every item it holds, the
+    rest of the batch given as `batch_items`. Returns the slice's path, written beside the item's captured
     json, or None when there is no `context.md` to gate."""
-    ctx = _context_for_batch(local_dir, [item])
+    ctx = _context_for_batch(local_dir, [item, *batch_items])
     if not ctx:
         return None
     base = json_file[:-5] if json_file.endswith(".json") else os.path.splitext(json_file)[0]
@@ -1376,7 +1389,12 @@ def _mark_launcher_resume(launcher_id, title, short_id):
 
 
 def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, config_repo, item, peers=None,
-                 resume_launcher=None):
+                 resume_launcher=None, batch=(), title=None):
+    """Launch one worker on the captured item at `json_file`, or on a batch: `batch` holds the
+    `(iid, json_file, item)` of every other item swept into this launch, and `title` names the batch
+    session. The seed lists every item, and each swept item gets a receipt naming the worker, as a
+    handed-over item does. True once the worker launched."""
+    title = title or _worker_title(iid, json_file)
     seeds = os.path.join(runtime_dir, "seeds")
     os.makedirs(seeds, exist_ok=True)
     prompt_file = os.path.join(seeds, f"{iid}.prompt.txt")
@@ -1393,13 +1411,26 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     except Exception:
         triage = kind = None
     auto_handle = os.path.join(SKILL_DIR, "engine", "auto-handle.md")
-    ctx_file = write_worker_context(item, local_dir, json_file)
+    ctx_file = write_worker_context(item, local_dir, json_file, [b[2] for b in batch])
+    its = "these items" if batch else "this item"
     with open(prompt_file, "w", encoding="utf-8") as f:
+        if batch:
+            paths = "".join(f"- `{p}`\n" for p in [json_file] + [b[1] for b in batch])
+            f.write(
+                f"You are a drainer worker handling a batch of {len(batch) + 1} items. Read "
+                f"`~/.claude/CLAUDE.md`, then read `{worker_core}` in full and follow it exactly - top to "
+                "bottom, including its closing rules and its \"Working a batch\" section - for every "
+                f"captured item below:\n{paths}"
+                "Each item's `source` field names its provider - read its `<source>-provider.md` (in "
+            )
+        else:
+            f.write(
+                "You are a drainer worker handling ONE item. Read `~/.claude/CLAUDE.md`, then read "
+                f"`{worker_core}` in full and follow it exactly - top to bottom, including its closing "
+                f"rules - for the single captured item at `{json_file}`.\n"
+                "The item's `source` field names the provider - read its `<source>-provider.md` (in "
+            )
         f.write(
-            "You are a drainer worker handling ONE item. Read `~/.claude/CLAUDE.md`, then read "
-            f"`{worker_core}` in full and follow it exactly - top to bottom, including its closing "
-            f"rules - for the single captured item at `{json_file}`.\n"
-            "The item's `source` field names the provider - read its `<source>-provider.md` (in "
             f"`{PROVIDERS_DIR}`, or `{local_providers}` for a machine-local provider) for its "
             "CLEAR and DRAFT-MODE and use them. Draft-only by default: send only as worker-core's "
             "\"Sending\" allows.\n"
@@ -1409,9 +1440,9 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
             # worker loads only the sections this item's source/shape fires instead of the whole file on
             # every model call; worker-core §0 reads it in place of context.md. None when there is no
             # context.md to gate - then the seed says nothing and §0 falls back to the full file.
-            + (f"Your step-0 shared brain (context.md) is pre-gated to this item at `{ctx_file}` - read "
+            + (f"Your step-0 shared brain (context.md) is pre-gated to {its} at `{ctx_file}` - read "
                "that file, not the full context.md; it holds every always-loaded rule plus the sections "
-               "this item triggers.\n" if ctx_file else "")
+               f"{its} {'trigger' if batch else 'triggers'}.\n" if ctx_file else "")
         )
         if triage == "auto-handle":
             f.write(
@@ -1420,9 +1451,10 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
                 "digest entry → close up), instead of the needs-you flow, unless it tells you to fall "
                 "back to needs-you.\n"
             )
-        elif kind == "work-then-reply":
+        elif kind == "work-then-reply" and not batch:
             # Triage read an ask the pod can carry out; say so in the seed so the worker does the ask
-            # before it drafts, instead of drafting a promise to do it (worker-core step 3).
+            # before it drafts, instead of drafting a promise to do it (worker-core step 3). A batch
+            # worker reads each item's own `kind` per worker-core's "Working a batch".
             f.write(
                 "Triage read an ask in this item (`kind` is `work-then-reply`). Per worker-core step 3, "
                 "carry the ask out yourself first, staging only its irreversible final button for Russell, "
@@ -1452,10 +1484,10 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     # A one-line summary leads the seed so the first thing the worker reads says what the item is.
     # Written to a sibling file too so anything reading the item's summary off disk still finds it.
     summary_file = os.path.join(seeds, f"{iid}.summary.txt")
-    summary_text = _worker_summary(json_file)
+    summary_text = title if batch else _worker_summary(json_file)
     with open(summary_file, "w", encoding="utf-8") as f:
         f.write(summary_text)
-    if resume_launcher and not _append_resume_launcher(prompt_file, resume_launcher, _worker_title(iid, json_file)):
+    if resume_launcher and not _append_resume_launcher(prompt_file, resume_launcher, title):
         # The launcher waits paused on this worker's resume instruction, so a worker without one stays unlaunched.
         print(f"spawn_worker {iid}: --resume-me could not build the resume command; not launched.")
         return False
@@ -1467,12 +1499,14 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     # A worker writes only scratch under the repo's `.tmp/` (draft bodies, scripts, its own items/<id>.json)
     # and hands any source change to a fresh session, so it launches scratch_only: no worktree just to
     # write a draft body.
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary_text), worker_model, repo, _worker_title(iid, json_file),
-                     scratch_only=True)
+    bg_id = spawn_bg(prompt_seed(prompt_file, summary_text), worker_model, repo, title, scratch_only=True)
     if bg_id:
-        write_receipt(prompt_file, bg_id)
+        ident = write_receipt(prompt_file, bg_id)
+        for other_iid, _, _ in batch:
+            with open(os.path.join(seeds, f"{other_iid}.prompt.txt.session"), "w", encoding="utf-8") as f:
+                f.write(ident)
         if resume_launcher:
-            _mark_launcher_resume(resume_launcher, _worker_title(iid, json_file), bg_id)
+            _mark_launcher_resume(resume_launcher, title, bg_id)
         return True
     print(f"spawn_worker {iid}: headless `claude --bg` launch returned no id; "
           "left unrecorded and pending for the next pass.")
@@ -1728,13 +1762,17 @@ def open_conversations(runtime_dir, live, paused):
     session runs, since a handoff session is no drainer worker to forward to, and one whose holder is
     paused waits for that worker to be resumed (see the needs loop in main). Read off the same
     live-session signal as open_correspondents, so a worker that has finished, or died, holds nothing
-    and the next item in its conversation launches normally. `paused` is paused_ids' set. Empty `live`
-    and `paused` yield `{}`."""
+    and the next item in its conversation launches normally. A named batch's conversation (`batch`) is
+    held by its own worker alone: a session it handed one item to carries that item, and the batch's
+    later items launch a new batch once the worker ends. `paused` is paused_ids' set. Empty `live` and
+    `paused` yield `{}`."""
     live = live or set()
     out = {}
     for hits, rec in _worker_items(runtime_dir, live | paused):
         key = rec.get("conversationKey")
-        if not key:
+        if rec.get("batch"):
+            hits = [h for h in hits if not h[1]]
+        if not key or not hits:
             continue
         own_live = next((i for i, depth in hits if not depth and i in live), None)
         handed = next((i for i, depth in reversed(hits) if depth and i in live), None)
@@ -2263,8 +2301,8 @@ def main():
     # broken deploy that won't self-heal, e.g. a missing dependency), or an auth failure a provider's OWN
     # transport already tried and failed to self-heal (kind="auth-unrecoverable" - see slack-adapter.py),
     # gets an immediate diagnostic session instead.
-    # offered: per source that listed cleanly, the ids it offered as new, which is what keeps an item on
-    # the pending list (see pending.prune).
+    # offered: per source that listed cleanly, the ids it offered as new, which is what keeps that source's
+    # items on the pending list (see feed_pending).
     all_new, seen_by_source, totals, offered = [], {}, {}, {}
     for provider in providers:
         try:
@@ -2342,7 +2380,7 @@ def main():
     if not all_new:
         print("0 new items across all sources. Nothing to dispatch.")
         if not args.dry_run and not args.channel:
-            feed_pending(cfg["runtime_dir"], offered, [], [])
+            feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), [], [])
             if args.once:
                 run_dispatch(cfg, {p.name: p for p in providers}, repo, config_repo)
         return
@@ -2577,7 +2615,7 @@ def main():
     # came back to judging only because its listing changed, so its stored verdicts no longer cover what
     # it says, and it waits off the list (fail-closed) until a cycle can judge it.
     held_unjudged = [it for it in ai_triage if it["_id"] in unjudged]
-    feed_pending(cfg["runtime_dir"], offered, auto + needs, others + correctly_junked + to_rescue + held_unjudged)
+    feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), auto + needs, others + correctly_junked + to_rescue + held_unjudged)
     if args.once:
         run_dispatch(cfg, prov, repo, config_repo)
 
@@ -2623,17 +2661,21 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     return True
 
 
-def feed_pending(runtime_dir, offered, keep, drop):
-    """Bring the pending list in line with this cycle: store every needs-you and auto-handle item, drop
-    the ones this cycle judged as needing no worker, and keep an entry only while a source that listed
-    cleanly this cycle still offers its item as new. So an entry goes once its item is dispatched,
-    archived, or handled by hand, and a source that failed to list or is no longer enabled dispatches
-    nothing until a clean listing puts its items back."""
+def feed_pending(runtime_dir, offered, enabled, keep, drop):
+    """Bring the pending list in line with this cycle: store every needs-you and auto-handle item, and drop
+    the ones this cycle judged as needing no worker.
+
+    A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
+    as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
+    from `enabled` loses all its entries. A source still enabled that failed to list this cycle keeps its
+    entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
+    a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
     removed = sum(pending.remove(runtime_dir, it["_source"], it["_id"]) for it in drop)
     entries = pending.load_all(runtime_dir)
     for source in {e["_source"] for e in entries}:
-        removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
+        if source in offered or source not in enabled:
+            removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
     print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 
@@ -2654,6 +2696,12 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None):
 # lives in LAUNCH_HOLDS_FILE so the keeper's passes and an on-demand run share it.
 LAUNCH_HOLD = timedelta(minutes=5)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
+# The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
+# key into one batch. Forwarding into a live worker on a batch its provider named (batch_title) holds two
+# kinds of item on the pending list: any item once that worker holds this many, until it ends, so one
+# session's context stays bounded; and an item whose correspondent has an open worker outside the batch,
+# until that other worker ends, so each person has one worker drafting to them.
+BATCH_MAX = 25
 
 
 def load_launch_holds(runtime_dir, now):
@@ -2803,7 +2851,11 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     peers = None if agents is None else list(agents)
 
     dispatched, auto_dispatched, held, held_corr, spawn_archived = 0, 0, 0, 0, 0
-    forwarded, held_conv, held_paused = 0, 0, 0
+    forwarded, held_conv, held_paused, held_cap, batched = 0, 0, 0, 0, 0
+    # How many items each conversation's live workers hold, whom they are from, and which conversations a
+    # batch worker holds, read once on the pass's first forward. Every item of a conversation's worker
+    # carries its key, so this is that worker's load for the BATCH_MAX cap and the correspondents it has.
+    conv_loads = conv_corrs = conv_batches = None
 
     def recorded(it, triage_label):
         _seen_record(runtime_dir, it["_source"], it["_id"], triage_label)
@@ -2812,7 +2864,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     def routed(it, provider, key):
         """Apply conversation_route to one item: True when the item is held or handed to its
         conversation's live worker (the caller moves on), False when it dispatches as usual."""
-        nonlocal forwarded, held, held_conv, held_paused
+        nonlocal forwarded, held, held_corr, held_conv, held_paused, held_cap, conv_loads, conv_corrs, conv_batches
         route = conversation_route(key, open_convs, claimed_convs, bool(it.get("_screen")))
         if route == "hold":
             held += 1  # stays pending: the next pass forwards it to the worker that claimed its conversation
@@ -2825,6 +2877,29 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             on_demand.append(f"held behind {_held_word(route)} worker {open_convs[key][0]} on {channel}.")
             return True
         if route == "forward":
+            if conv_loads is None:
+                conv_loads, conv_corrs, conv_batches = Counter(), {}, set()
+                for _, rec in _worker_items(runtime_dir, live):
+                    conv_loads[rec.get("conversationKey")] += 1
+                    conv_corrs.setdefault(rec.get("conversationKey"), set()).add(rec.get("correspondent"))
+                    if rec.get("batch"):
+                        conv_batches.add(rec.get("conversationKey"))
+            # The cap and the correspondent hold below apply to a batch its provider named; an ordinary
+            # conversation's worker takes every follow-up in it.
+            if key in conv_batches and conv_loads[key] >= BATCH_MAX:
+                held += 1  # stays pending until the full worker ends; then the next pass launches a new batch
+                held_cap += 1
+                on_demand.append(f"held {it['_id']} - the open worker on its conversation already holds "
+                                 f"{BATCH_MAX} items, retry once it ends")
+                return True
+            if key in conv_batches and (corr := provider.correspondent(it)) not in conv_corrs[key] \
+                    and held_for_correspondent(corr, active_correspondents):
+                # An item whose person already has an open worker outside this batch waits for that worker
+                # to finish, so one worker drafts to them.
+                held += 1
+                held_corr += 1
+                on_demand.append(f"held {it['_id']} - an open worker on the same person holds it, retry shortly")
+                return True
             holder = open_convs[key][0]
             # One attempt per holder: a send that timed out may still have landed, so a held item never
             # re-sends the same note to the same holder on a later pass.
@@ -2832,6 +2907,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     and route_to_live_worker(it, provider, key, holder, agents, runtime_dir, repo)):
                 pending.remove(runtime_dir, it["_source"], it["_id"])  # recorded seen by the hand-over
                 forwarded += 1
+                conv_loads[key] += 1
+                if key in conv_batches and corr:  # corr is set whenever the key is a batch's
+                    # So a later item this pass from the same person, on another conversation, waits.
+                    conv_corrs[key].add(corr)
+                    active_correspondents.add(corr)
+                    claim("corrs", corr)
                 on_demand.append(f"held behind open worker {holder} on {channel}.")
                 return True
             # The hand-over failed, so this item gets its own worker; its seed names the live session
@@ -2870,7 +2951,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # max_concurrent headroom left after the auto workers just opened. Decremented per dispatch below;
     # 0 when the session scan failed, so a failed scan holds every needs-you item (fail-closed).
     slots = open_slots(waiting, total, auto_dispatched, cfg)
-    for it in needs:
+    # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
+    running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
+    swept = set()  # items an earlier launch this pass took into its batch
+    for pos, it in enumerate(needs):
+        if (it["_source"], it["_id"]) in swept:
+            continue
         provider = prov[it["_source"]]
         iid = it["_id"]
         key = provider.conversation_key(it)
@@ -2919,6 +3005,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             # A failed resume stays unrecorded and pending, so the same orphan, whose id changes only when
             # it ends again, is tried again next pass.
             baseline = wake_baseline(it["session_id"])
+            if {it["session_id"], baseline[0]} & running:
+                # Its session is running again, under its own id or a successor's (resumed by hand while
+                # the orphan listing was down, say), so it is no longer an orphan: resuming it would open a
+                # second process on the same transcript.
+                pending.remove(runtime_dir, it["_source"], iid)
+                print(f"{iid}: its session is running again; dropped from the pending list without a resume.")
+                continue
             short_id = spawn_resume(it["session_id"], it["cwd"], repo)
             if not short_id:
                 slots -= 1
@@ -2928,20 +3021,59 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
                 print(f"wake note: {iid} - could not write it ({e}); the session was woken without one.")
         else:
-            model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
+            # The batch sweep (poller-core, "One conversation, one worker").
+            batch = []
+            if "conversationKey" in stamp:
+                for other in needs[pos + 1:]:
+                    if len(batch) + 1 >= BATCH_MAX:
+                        break
+                    if (other["_source"] != it["_source"] or other.get("_screen")
+                            or provider.conversation_key(other) != key):
+                        continue
+                    other_corr = provider.correspondent(other)
+                    if held_for_correspondent(other_corr, active_correspondents):
+                        continue
+                    other["_correspondent"] = other_corr
+                    batch.append(other)
+            # A batch the provider names (batch_title) is a batch of like items, stamped `batch` so
+            # forwarding into its conversation applies the cap and the correspondent hold.
+            subject = provider.batch_title([it, *batch]) if batch else None
+            named = {"batch": True} if subject else {}
+            batch_files = []
+            for other in batch:
+                other_json = provider.capture(other, other["_id"], runtime_dir)
+                _stamp_item_fields(other_json, conversationKey=key, **named,
+                                   **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
+                batch_files.append((other["_id"], other_json, other))
+            if named:
+                _stamp_item_fields(json_file, **named)
+            complex_ = any(b["_complexity"] == "complex" for b in [it, *batch])
+            model = cfg["worker_model_complex"] if complex_ else cfg["worker_model"]
+            title = _batch_title(subject, len(batch), iid, json_file) if batch else _worker_title(iid, json_file)
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
-                                   peers=peers, resume_launcher=launcher_id)
+                                   peers=peers, resume_launcher=launcher_id, batch=batch_files, title=title)
             if not spawned and channel:
                 on_demand.append(f"drain failed - the worker for {iid} did not launch")
                 continue  # left unrecorded and pending, so the next pass picks it up again
             if spawned:
-                on_demand.append(f"launched worker for {iid}")
+                on_demand.append(f"launched worker for {iid}" + (f" with {len(batch)} more in its batch"
+                                                                  if batch else ""))
                 claim("launches", iid)
                 if not it.get("_screen") and peers is not None:  # a flagged item's subject-built title stays out of other seeds
-                    peers.append(launched_peer(_worker_title(iid, json_file)))
+                    peers.append(launched_peer(title))
                 if "conversationKey" in stamp:
                     claimed_convs.add(key)
                     claim("convs", key)
+                # Each swept item is recorded and archived as its own launch is, under the one worker.
+                for other in batch:
+                    swept.add((other["_source"], other["_id"]))
+                    recorded(other, "needs-you")
+                    if provider.clear(other):
+                        spawn_archived += 1
+                    if other["_correspondent"]:
+                        active_correspondents.add(other["_correspondent"])
+                        claim("corrs", other["_correspondent"])
+                batched += len(batch)
         recorded(it, "needs-you")
         # Archive the one-message source NOW that a worker is open on it and the item is recorded seen, so
         # the open session is the tracker and the inbox holds only untriaged mail. Done last, and only on
@@ -2959,11 +3091,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     buf = ("scan failed" if wcounts is None
            else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
     print(f"dispatched {dispatched} worker(s) ({spawn_archived} source mail archived at spawn), "
+          f"{batched} more item(s) launched in those workers' batches, "
           f"{auto_dispatched} auto-handle worker(s), "
           f"{forwarded} handed to the live worker on their conversation, "
           f"held {held} (of which {held_corr} behind an open item from the same correspondent, "
           f"{held_conv} behind a worker launched this pass on the same conversation, "
-          f"{held_paused} behind a paused worker or handed-off session on their conversation) at "
+          f"{held_paused} behind a paused worker or handed-off session on their conversation, "
+          f"{held_cap} behind a worker already holding {BATCH_MAX} items) at "
           f"worker buffer {buf}. Workers clear needs-you on completion.")
     return dispatched + auto_dispatched
 
