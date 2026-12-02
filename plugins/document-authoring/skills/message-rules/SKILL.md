@@ -649,7 +649,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
   Skip the plural "Hi both" here too - the message is closing one relationship-thread and opening another, not addressing two people at once.
   **When the sender copies in a new person as the only other recipient and stays in the conversation, greet the sender alone on a standalone line and open on thanks for looping that person in**, as warm as **Register** allows and adding any history Russell has with the newcomer that a source shows; this takes precedence over every other multi-recipient case above, the skip-the-greeting-line ones included, even when the newcomer shares in this message's news.
 - **Email reply flow**: always **Reply All**, never plain Reply, to preserve every CC.
-  Reply into an existing thread on the same topic rather than composing new, even when it isn't a direct response to any single message.
+  Whether to reply into an existing thread follows `document-authoring`'s Read-step conversation check.
 - **Email sign-off**: `Russ` alone on its own line. The full mechanics - no valediction or fused closing word, the auto-appended-signature-block case, and the family, LDS, and third-party forms - live in **Core voice**'s sign-off rule.
 - **Email subject**: a short noun phrase naming the concrete topic, no trailing `?` even when the email asks a question. Name what the email is actually about ("Contoso renewal invoice") rather than a vague framing word (see **Plain words over corporate and AI filler** in `authoring-rules`).
   **An introduction ask's subject names the introduction: each person to be introduced, joined by "or" when the reader picks among them, and their company.**
