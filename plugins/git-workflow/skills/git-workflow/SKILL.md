@@ -89,9 +89,9 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
   Watch the deploy with `gh run watch`.
-- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, work in that repo's checkout under `~/Dev/`, make changes with normal file tools, commit, and push.
+- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, work in that repo's checkout under `~/Dev/`.
   Use the existing checkout when there is one; otherwise clone the repo to `~/Dev/<owner>/<repo>`.
-  Branch from main in a worktree there, per "Always branch new work from main" above.
+  Branch per "Always branch new work from main" above, then make changes with normal file tools, commit, and push.
   For a contribution the repo's maintainers will review, see "Before opening a PR" above.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
 - **PR links use the PR's own owner/repo.**
