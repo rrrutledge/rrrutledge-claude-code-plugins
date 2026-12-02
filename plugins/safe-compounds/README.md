@@ -95,7 +95,6 @@ For each tool call the hook produces one of:
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-  A Python script is judged with the source of each module it imports from a trusted folder, so a script that only reads through those modules passes (the `trusted_imported_modules` docstring says which imports are followed).
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
   The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.

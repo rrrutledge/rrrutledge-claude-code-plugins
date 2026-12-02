@@ -190,7 +190,9 @@ def dispatch(data):
             log_debug(f"DECISION: Allow Workflow {tool_input.get('name')}")
             allow()
         unsafe = workflow.get_unsafe_reason()
-        defer(f"Workflow script the AI {'judged unsafe' if unsafe else 'could not decide on'}", context=unsafe)
+        verdict = 'judged unsafe' if unsafe else 'could not decide on'
+        log_debug(f"DECISION: Defer (Workflow script the AI {verdict})")
+        defer(f"Workflow script the AI {verdict}", context=unsafe)
 
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)

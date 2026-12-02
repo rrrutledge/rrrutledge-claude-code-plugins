@@ -1,12 +1,11 @@
-"""A script the AI judges unsafe prompts the user instead of being denied, and
-a Python script is judged with the trusted modules it imports in view."""
+"""A script or Workflow the AI judges unsafe prompts the user instead of
+being denied, and Claude is told the judge's reason."""
 import json
-import os
 
 import pytest
 
 import hook
-from safe_compounds import ai, config, scripts, workflow
+from safe_compounds import ai, config, workflow
 
 
 def set_config(**kwargs):
@@ -88,77 +87,3 @@ def test_unsafe_workflow_defers_with_reason(judge, capsys):
     hso = out['hookSpecificOutput']
     assert 'permissionDecision' not in hso
     assert 'posts a comment on a card' in hso['additionalContext']
-
-
-class TestTrustedImportedModules:
-    def _lib(self, tmp_path, folder='lib'):
-        lib = tmp_path / folder
-        lib.mkdir()
-        (lib / 'trello_utils.py').write_text("def get_card(card_id):\n    return 'GET-ONLY-MARKER'\n",
-                                             encoding='utf-8')
-        return lib
-
-    def _modules(self, tmp_path, text):
-        return scripts.trusted_imported_modules(text, loose_script(tmp_path, text))
-
-    def test_module_on_literal_sys_path_in_trusted_folder_is_read(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nfrom trello_utils import get_card\n"
-        modules = self._modules(tmp_path, text)
-        assert [os.path.basename(p) for p in modules] == ['trello_utils.py']
-        assert 'GET-ONLY-MARKER' in next(iter(modules.values()))
-
-    def test_module_in_untrusted_folder_is_not_read(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        set_config()
-        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
-        assert self._modules(tmp_path, text) == {}
-
-    def test_appended_folder_is_not_followed(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        text = f"import sys\nsys.path.append({lib.as_posix()!r})\nimport trello_utils\n"
-        assert self._modules(tmp_path, text) == {}
-
-    def test_folder_built_at_run_time_is_not_followed(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        text = f"import sys, glob\nsys.path.insert(0, glob.glob({lib.as_posix()!r})[0])\nimport trello_utils\n"
-        assert self._modules(tmp_path, text) == {}
-
-    def test_copy_beside_the_script_hides_the_trusted_one(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
-        script = loose_script(tmp_path, text)
-        (tmp_path / 'outside' / 'trello_utils.py').write_text('print(1)\n', encoding='utf-8')
-        assert scripts.trusted_imported_modules(text, script) == {}
-
-    @pytest.mark.parametrize('text', [
-        "import trello_utils\nimport sys\nsys.path.insert(0, {lib!r})\n",
-        "import sys\nfrom sys import path\npath.insert(0, '/x')\nsys.path.insert(0, {lib!r})\nimport trello_utils\n",
-        "import sys, os\nos.chdir('/x')\nsys.path.insert(0, {lib!r})\nimport trello_utils\n",
-        "import sys\nif False:\n    sys.path.insert(0, {lib!r})\nimport trello_utils\n",
-        "import sys\nsys.path.insert(0, 'lib')\nimport trello_utils\n",
-    ], ids=['import-before-insert', 'sys-alias', 'chdir', 'nested-insert', 'relative-folder'])
-    def test_doubt_about_which_copy_loads_shows_none(self, tmp_path, cwd, text):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        assert self._modules(tmp_path, text.format(lib=lib.as_posix())) == {}
-
-    def test_package_beside_the_module_shows_none(self, tmp_path, cwd):
-        lib = self._lib(tmp_path)
-        (lib / 'trello_utils').mkdir()
-        set_config(trusted_script_dirs=[str(lib)])
-        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
-        assert self._modules(tmp_path, text) == {}
-
-    def test_judge_sees_the_module_source(self, tmp_path, cwd, judge):
-        lib = self._lib(tmp_path)
-        set_config(trusted_script_dirs=[str(lib)])
-        judge['verdict'] = (True, None)
-        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nfrom trello_utils import get_card\nget_card('x')\n"
-        script = loose_script(tmp_path, text)
-        assert scripts.check_python_segment(f'python "{script}"', 'python') is True
-        assert 'GET-ONLY-MARKER' in judge['prompts'][0]
