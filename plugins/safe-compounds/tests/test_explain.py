@@ -73,18 +73,31 @@ def call(command, session='s1'):
                       'session_id': session, 'cwd': 'C:/w'})
 
 
-def test_record_defer_queues_the_call_and_starts_the_launcher(env):
+def queued(path=None):
+    """The one call file the hook wrote, as its entry."""
+    files = os.listdir(prompts.queue_path()) if os.path.isdir(prompts.queue_path()) else []
+    return [prompts.read_lines(os.path.join(prompts.queue_path(), f))[0] for f in files]
+
+
+def write_call(entry):
+    os.makedirs(prompts.queue_path(), exist_ok=True)
+    path = os.path.join(prompts.queue_path(), f'{time.time_ns()}.json')
+    explain.append(path, entry)
+    return path
+
+
+def test_record_defer_writes_the_call_and_starts_the_launcher_on_it(env):
     call('foo bar')
     prompts.record_defer('segment not trusted: foo bar', 'foo bar')
-    entry = prompts.read_lines(prompts.queue_path())[0]
+    [entry] = queued()
     assert (entry['tool'], entry['segment'], entry['session_id']) == ('Bash', 'foo bar', 's1')
-    assert env and env[0][-1] == 'launch'
+    assert env and env[0][-2] == 'launch' and os.path.isfile(env[0][-1])
 
 
 def test_record_defer_keeps_a_long_input_as_valid_json(env):
     call('foo ' + 'x' * 10000)
     prompts.record_defer('segment not trusted', 'foo')
-    entry = prompts.read_lines(prompts.queue_path())[0]
+    [entry] = queued()
     assert len(entry['input']['command']) == 4000 and entry['input']['truncated']
 
 
@@ -92,7 +105,7 @@ def test_record_defer_skips_an_investigation_sessions_own_calls(env):
     explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
     call('git push -u origin lesson', session='inv-1')
     prompts.record_defer('segment not trusted', 'git push -u origin lesson')
-    assert not os.path.exists(prompts.queue_path())
+    assert queued() == []
 
 
 def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path):
@@ -100,38 +113,49 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
     config.reset()
     call('foo')
     prompts.record_defer('segment not trusted: foo', 'foo')
-    assert not os.path.exists(prompts.queue_path())
+    assert queued() == []
 
 
-def test_launch_starts_one_session_per_new_shape(env, monkeypatch):
+def test_launch_starts_a_session_for_a_new_shape_once(env, monkeypatch):
     launched = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
-    for command in ('foo bar 1', 'foo bar 2', 'baz list'):
-        explain.append(prompts.queue_path(), bash_entry(command))
+    first, second, settled = (write_call(bash_entry(c)) for c in ('foo bar 1', 'foo bar 2', 'baz list'))
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt'})
-    explain.launch()
+    for path in (first, second, settled):
+        explain.launch(path)
     assert [shape for shape, _ in launched] == ['foo bar']
     with open(launched[0][1], encoding='utf-8') as f:
-        assert '## Calls (2)' in f.read()
+        assert '## Calls (1)' in f.read()
     assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'sid'
-    assert not os.path.exists(prompts.queue_path())
-    explain.append(prompts.queue_path(), bash_entry('foo bar 3'))
-    explain.launch()
-    assert len(launched) == 1
-
-
-def test_a_failed_shape_does_not_stop_the_others(env, monkeypatch):
-    def spawn(repo, shape, brief):
-        if shape == 'foo':
-            raise TimeoutError
-        return 'sid'
-    monkeypatch.setattr(explain, 'spawn', spawn)
-    explain.append(prompts.queue_path(), bash_entry('foo'))
-    explain.append(prompts.queue_path(), bash_entry('bar'))
-    explain.launch()
-    statuses = {e['shape']: e['status'] for e in prompts.read_lines(prompts.ledger_path())}
-    assert statuses == {'foo': 'launch-failed', 'bar': 'launched'}
+    assert queued() == []
     assert not os.path.exists(explain.LOCK_FILE)
+
+
+def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
+    def spawn(repo, shape, brief):
+        raise TimeoutError
+    monkeypatch.setattr(explain, 'spawn', spawn)
+    explain.launch(write_call(bash_entry('foo')))
+    assert [e['status'] for e in prompts.read_lines(prompts.ledger_path())] == ['launch-failed']
+    assert queued() == [] and not os.path.exists(explain.LOCK_FILE)
+
+
+def test_launch_waits_for_a_held_lock(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    real_take, busy = explain.take_lock, iter([True, True, False])
+    monkeypatch.setattr(explain, 'take_lock', lambda: not next(busy) and real_take())
+    monkeypatch.setattr(explain.time, 'sleep', lambda s: None)
+    explain.launch(write_call(bash_entry('foo')))
+    assert launched == ['foo']
+
+
+def test_launch_skips_an_investigation_sessions_call(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
+    explain.launch(write_call(dict(bash_entry('foo'), session_id='inv-1')))
+    assert launched == []
 
 
 @pytest.mark.parametrize('last, settled', [

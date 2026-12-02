@@ -1,22 +1,21 @@
 """Start an investigation for every call the hook handed to the user, and keep their verdicts.
 
-The hook queues each deferred call (safe_compounds/prompts.py) and starts
-`launch` in the background. The other subcommands are what an investigation
-session runs (plugins/safe-compounds/investigate-prompt.md says when).
+The hook writes each deferred call to a file of its own
+(safe_compounds/prompts.py) and starts `launch` on it in the background. The
+other subcommands are what an investigation session runs
+(plugins/safe-compounds/investigate-prompt.md says when).
 
-launch
-    Takes the lock, then claims the queue by renaming it, so calls queued
-    meanwhile wait for the next pass, and repeats until the queue is empty. A
-    claim a crashed pass left behind is picked up too. Groups the claimed calls
-    by command shape (`shape_key`): a burst of one command starts one session.
-    Skips a shape the ledger already holds, unless its last entry is a launch
-    older than STALE_LAUNCH_SECONDS or a failed launch. For each other shape it
-    writes a brief, and each call as a JSON file, under
-    `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on the
-    brief through session-mgr's spawn-session.py, and records the launch and the
-    new session's id in the ledger.
-    The lock holds the launcher's pid and is refreshed per shape, so only a
-    launcher that has stopped is treated as stale.
+launch CALL_FILE
+    Waits for the lock, so a burst of calls is checked one at a time. Skips a
+    call whose command shape (`shape_key`) the ledger already holds, unless its
+    last entry is a launch older than STALE_LAUNCH_SECONDS or a failed launch,
+    and a call from an investigation session. Otherwise writes a brief, and
+    the call as a JSON file, under `<repo>/.tmp/safe-compounds-investigations/`,
+    starts a Sonnet session on the brief through session-mgr's spawn-session.py,
+    and records the launch and the new session's id in the ledger. Removes
+    CALL_FILE either way.
+    The lock holds the launcher's pid and is refreshed before the launch, so
+    only a launcher that has stopped is treated as stale.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS.
@@ -29,13 +28,12 @@ trace CALL_FILE
     journal, so a trace proposes no rules.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
-queue and the briefs hold the full calls, private paths included, so they stay
-on this machine: the queue in ~/.claude and the briefs in the repo's gitignored
-`.tmp/`.
+call files and the briefs hold the full calls, private paths included, so they
+stay on this machine: the call files in ~/.claude and the briefs in the repo's
+gitignored `.tmp/`.
 """
 import argparse
 import datetime
-import glob
 import hashlib
 import json
 import os
@@ -51,10 +49,11 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
-from safe_compounds.prompts import ledger_path, queue_path, read_lines  # noqa: E402
+from safe_compounds.prompts import ledger_path, read_lines  # noqa: E402
 
 LOCK_FILE = os.path.expanduser('~/.claude/safe-compounds-explain.lock')
 STALE_LOCK_SECONDS = 900
+LOCK_WAIT_SECONDS = 240
 STALE_LAUNCH_SECONDS = 6 * 3600
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
@@ -246,19 +245,14 @@ def release_lock():
         pass
 
 
-def claim_queue():
-    """A claimed queue file to work on: a leftover claim older than a live lock
-    could leave first, else the queue, renamed."""
-    leftover = sorted(p for p in glob.glob(f'{glob.escape(queue_path())}.claim-*')
-                      if time.time() - os.path.getmtime(p) > STALE_LOCK_SECONDS)
-    if leftover:
-        return leftover[0]
-    claimed = f'{queue_path()}.claim-{os.getpid()}'
-    try:
-        os.replace(queue_path(), claimed)
-    except OSError:
-        return None
-    return claimed
+def wait_for_lock():
+    """Take the lock, polling for up to LOCK_WAIT_SECONDS while another launcher holds it."""
+    deadline = time.time() + LOCK_WAIT_SECONDS
+    while not take_lock():
+        if time.time() > deadline:
+            return False
+        time.sleep(0.5)
+    return True
 
 
 def launch_shape(repo, shape, calls):
@@ -275,40 +269,28 @@ def launch_shape(repo, shape, calls):
     append(ledger_path(), entry)
 
 
-def launch_claim(repo, claimed):
-    """Launch the new shapes in one claimed file, then remove it, even after a failure."""
+def launch(call_file):
+    """Start an investigation for the call in `call_file`, unless its shape is
+    settled or the call came from an investigation, then remove the file, even
+    after a failure. The lock makes the ledger check and the launch one step, so
+    two calls of one shape never start two sessions."""
     try:
-        ledger = read_lines(ledger_path())
-        investigations = {e.get('session_id') for e in ledger if e.get('session_id')}
-        by_shape = {}
-        for entry in read_lines(claimed):
-            if entry.get('session_id') not in investigations:
-                by_shape.setdefault(shape_key(entry), []).append(entry)
-        now = time.time()
-        for shape, calls in by_shape.items():
-            if not is_settled(shape, ledger, now):
-                launch_shape(repo, shape, calls)
-    except Exception as e:
-        log_debug(f'explain: dropped a claimed queue after {type(e).__name__}: {e}')
-    finally:
-        os.remove(claimed)
-
-
-def launch():
-    """Work the queue until it is empty, checking once more after releasing the
-    lock, so a call queued while the lock was held isn't left waiting."""
-    repo = config.get_config().get('auto_explain_repo')
-    if not repo:
-        return
-    repo = os.path.abspath(os.path.expanduser(repo))
-    while take_lock():
+        repo = config.get_config().get('auto_explain_repo')
+        entry = read_lines(call_file)[0]
+        if not repo or not wait_for_lock():
+            return
         try:
-            while (claimed := claim_queue()) is not None:
-                launch_claim(repo, claimed)
+            ledger = read_lines(ledger_path())
+            shape = shape_key(entry)
+            if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
+                    and not is_settled(shape, ledger, time.time())):
+                launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, [entry])
         finally:
             release_lock()
-        if not os.path.exists(queue_path()):
-            return
+    except Exception as e:
+        log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
+    finally:
+        os.remove(call_file)
 
 
 # ------------------------------------------------------------ record/trace ---
@@ -348,7 +330,8 @@ def trace(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
-    sub.add_parser('launch')
+    launch_parser = sub.add_parser('launch')
+    launch_parser.add_argument('call_file')
     rec = sub.add_parser('record')
     rec.add_argument('--shape', required=True)
     rec.add_argument('--verdict', required=True, choices=VERDICTS)
@@ -360,7 +343,7 @@ def main():
     args = parser.parse_args()
     if args.command == 'launch':
         try:
-            launch()
+            launch(args.call_file)
         except Exception as e:
             log_debug(f'explain: launch failed: {type(e).__name__}: {e}')
     elif args.command == 'record':
