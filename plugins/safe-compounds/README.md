@@ -30,6 +30,9 @@ they sit.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
 
+When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
+`tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
+
 ## Vocabulary
 
 - **trusted** - the allowlist *data*: names that are pre-allowed. The bare
@@ -174,7 +177,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 ## Proposed rules
 
 When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
-The hook appends the command and the verdict to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
+The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 Once the [daily task](#daily-lessons-pr) is installed, `tools/sync_learned.py` runs each day and turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
@@ -252,6 +255,7 @@ safe_compounds/
   trust.py               the trusted command set (base + config + settings)
   config.py              consumer config (domains, servers, commands, dirs)
   ai.py                  single Claude Haiku request impl (fallback classifier)
+  standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
   prompts.py             records each deferred call and starts its investigation
@@ -278,6 +282,7 @@ safe_compounds/
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
+tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
 tools/explain.py         starts an investigation per deferred command shape, and the daily lessons run; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does

@@ -1,11 +1,11 @@
 """Propose command rules from the commands the AI judged, in one rolling PR for review.
 
 During a session the hook asks the AI about each command no rule covers, lets
-that verdict decide only that one call, and appends the command and verdict to
-the journal (safe_compounds/journal.py). This script turns the journal into
-rule proposals. `tools/explain.py daily` runs it once a day, and
-`/safe-compounds:sync-learned` runs it on demand; `--detach` starts it as a
-detached process and returns at once.
+that verdict decide only that one call, and appends the command, the verdict,
+and the judge's reason to the journal (safe_compounds/journal.py). This script
+turns the journal into rule proposals. `tools/explain.py daily` runs it once a
+day, and `/safe-compounds:sync-learned` runs it on demand; `--detach` starts it
+as a detached process and returns at once.
 
 Each run:
 1. Claims the journal by renaming it, so runs that overlap (the daily run
@@ -209,6 +209,8 @@ def group_by_program(entries, exclude):
         if key in SUBCOMMAND_SETS and any(w.lower() in exclude for w in words[1:3]):
             continue
         observed = {"command": e.get("command"), "verdict": e.get("verdict")}
+        if e.get("reason"):
+            observed["reason"] = e["reason"]
         if e.get("command") is None or e.get("from_old_store"):
             observed["note"] = "remembered by an older version; its arguments were not recorded"
         bucket = groups.setdefault(key, [])

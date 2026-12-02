@@ -1,8 +1,9 @@
 """Machine-local journal of the commands the AI judged during sessions.
 
 When no rule covers a command, the hook asks the AI about that one call and
-appends the command and its verdict here. The verdict never becomes trust: the
-hook never reads this file. Each day tools/sync_learned.py reads it and
+appends the command, its verdict, and the judge's one-line reason here. The
+verdict never becomes trust: the hook never reads this file. Each day
+tools/sync_learned.py reads it and
 proposes rules, at whichever scope fits, in a PR for a person to review.
 
 Both verdicts are kept, because a DANGEROUS call shows how narrow a rule for
@@ -33,8 +34,10 @@ def last():
     return _last
 
 
-def record(program, command, verdict):
-    """Append one AI verdict (True SAFE, False DANGEROUS); an undecided call is not kept."""
+def record(program, command, verdict, reason=None):
+    """Append one AI verdict (True SAFE, False DANGEROUS) with the judge's
+    one-line reason, so a later reader sees why without asking again; an
+    undecided call is not kept."""
     global _last
     if verdict is None:
         return
@@ -42,6 +45,7 @@ def record(program, command, verdict):
         'program': program,
         'command': command[:_MAX_COMMAND_CHARS],
         'verdict': 'SAFE' if verdict else 'DANGEROUS',
+        'reason': reason or '',
         'time': int(time.time()),
     }
     _last = entry
