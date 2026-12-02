@@ -68,8 +68,8 @@ def _record_unsafe(filename, language, reason):
     where = f'Script "{filename}"' if filename else f'This inline {language} script'
     detail = f': {reason}' if reason else ''
     _last_unsafe_reason = (
-        f'safe-compounds: {where} was judged unsafe to auto-run{detail}, so it went to the '
-        'normal permission flow instead of being auto-approved. If the user declines it, rewrite it so it only reads files, writes within the '
+        f'safe-compounds: {where} was judged unsafe to auto-run{detail}, so the '
+        'normal permission flow decides it. If the user declines it, rewrite it so it only reads files, writes within the '
         'project directory or .tmp/, and shells out only to trusted commands.'
     )
 
@@ -365,7 +365,7 @@ def trusted_imported_modules(script, filename):
     so showing its code to the judge trusts it no further.
 
     A module is shown only when the hook can tell it is the file Python
-    imports; any doubt shows none, and the script is judged as before:
+    imports; any doubt shows none, and the script is judged on its own source:
     - the folders searched are the script's own folder, which Python searches
       first, and each absolute folder a top-level
       `sys.path.insert(0, '<literal>')` puts ahead of site-packages;

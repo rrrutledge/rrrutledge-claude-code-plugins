@@ -43,9 +43,9 @@ def _record_unsafe(reason):
     global _last_unsafe_reason
     detail = f': {reason}' if reason else ''
     _last_unsafe_reason = (
-        f'safe-compounds: this Workflow script was judged unsafe to auto-run{detail}, so it went '
-        'to the normal permission flow instead of being auto-approved. If the user declines it, rewrite the agent() prompts so they '
-        'only read, investigate, and return data - no writes, commits, pushes, posts, or sends.'
+        f'safe-compounds: this Workflow script was judged unsafe to auto-run{detail}, so the '
+        'normal permission flow decides it. If the user declines it, rewrite the agent() prompts so they '
+        'only read, investigate, and return data.'
     )
 
 
