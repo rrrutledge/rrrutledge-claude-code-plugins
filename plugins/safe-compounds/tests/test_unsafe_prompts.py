@@ -102,7 +102,7 @@ class TestTrustedImportedModules:
         lib = self._lib(tmp_path)
         set_config(trusted_script_dirs=[str(lib)])
         text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nfrom trello_utils import get_card\n"
-        modules = scripts.trusted_imported_modules(text, loose_script(tmp_path, text))
+        modules = scripts.trusted_imported_modules(text)
         assert [os.path.basename(p) for p in modules] == ['trello_utils.py']
         assert 'GET-ONLY-MARKER' in next(iter(modules.values()))
 
@@ -110,13 +110,13 @@ class TestTrustedImportedModules:
         lib = self._lib(tmp_path)
         set_config()
         text = f"import sys\nsys.path.append({lib.as_posix()!r})\nimport trello_utils\n"
-        assert scripts.trusted_imported_modules(text, loose_script(tmp_path, text)) == {}
+        assert scripts.trusted_imported_modules(text) == {}
 
     def test_folder_built_at_run_time_is_not_followed(self, tmp_path, cwd):
         lib = self._lib(tmp_path)
         set_config(trusted_script_dirs=[str(lib)])
         text = f"import sys, glob\nsys.path.insert(0, glob.glob({lib.as_posix()!r})[0])\nimport trello_utils\n"
-        assert scripts.trusted_imported_modules(text, loose_script(tmp_path, text)) == {}
+        assert scripts.trusted_imported_modules(text) == {}
 
     def test_judge_sees_the_module_source(self, tmp_path, cwd, judge):
         lib = self._lib(tmp_path)

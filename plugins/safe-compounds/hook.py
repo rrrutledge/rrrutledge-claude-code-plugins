@@ -23,16 +23,9 @@ Decision order (preserved from the original single-file hook):
 
 Output uses the current hook schema: an allow/deny permissionDecision, or no
 decision at all to defer to the normal permission flow (a manual prompt).
-
-Which judgments deny and which defer: a deny is a redirect, for a call written
-in a form the hook can't check when an equivalent form it can check exists (a
-heredoc, `sed -i`, a misplaced script); Claude rewrites the call and the user
-never sees it. A call whose effects the hook can't clear as safe - including
-one the AI judges unsafe - defers, so the user decides in the normal prompt and
-their own allow rules in settings still apply. A hook deny overrides those
-rules, so denying such a call would leave the user no way to approve it. When a
-defer carries a reason Claude should know, it goes in additionalContext, which
-adds no decision.
+The README's "Three decisions" says which calls deny and which defer. A defer
+that carries a reason for Claude puts it in additionalContext, which adds no
+decision.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -196,10 +189,8 @@ def dispatch(data):
             log_debug(f"DECISION: Allow Workflow {tool_input.get('name')}")
             allow()
         unsafe = workflow.get_unsafe_reason()
-        if unsafe:
-            log_debug(f"DECISION: Defer (AI judged workflow script unsafe): {unsafe[:80]}")
-            defer('Workflow script the AI judged unsafe', context=unsafe)
-        defer('Workflow script the AI could not decide on')
+        defer('Workflow script the AI judged unsafe' if unsafe else 'Workflow script the AI could not decide on',
+              context=unsafe)
 
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)
