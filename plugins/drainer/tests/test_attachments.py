@@ -74,6 +74,30 @@ with tempfile.TemporaryDirectory() as d:
     check("section points at the saved image", f"Saved: {os.path.join(d, 'logo.png')}" in section, True)
 check("no directory -> no section", provider_base.attachments_section(os.path.join(HERE, "no-such-dir")), "")
 
+print("\nlinks behind a document's words")
+with tempfile.TemporaryDirectory() as d:
+    linked = os.path.join(d, "linked.docx")
+    write_docx(linked, ["See the study"])
+    with zipfile.ZipFile(linked, "a") as z:
+        z.writestr("word/_rels/document.xml.rels",
+                   '<Relationships><Relationship Id="r1" Type="x/hyperlink" Target="https://example.com/a?x=1&amp;y=2" '
+                   'TargetMode="External"/><Relationship Id="r2" Type="x/styles" Target="styles.xml"/></Relationships>')
+    check("docx external link is listed after its text", provider_base.attachment_text(linked),
+          "See the study\n\nLinks in this file:\n- https://example.com/a?x=1&y=2")
+    try:
+        from pypdf import PdfWriter
+        from pypdf.annotations import Link
+        w = PdfWriter()
+        w.add_blank_page(200, 200)
+        w.add_annotation(0, Link(rect=(10, 10, 100, 40), url="https://example.com/source"))
+        pdf = os.path.join(d, "linked.pdf")
+        with open(pdf, "wb") as f:
+            w.write(f)
+        check("pdf link annotation is listed", provider_base.attachment_text(pdf),
+              "Links in this file:\n- https://example.com/source")
+    except ImportError:
+        print("  skip pdf link test (pypdf not installed)")
+
 
 # --- capture ------------------------------------------------------------------------------------
 def _load_adapter(name):
