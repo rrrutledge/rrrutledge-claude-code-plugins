@@ -27,7 +27,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv('SAFE_COMPOUNDS_PROMPTS', str(tmp_path / 'calls'))
     monkeypatch.setenv('SAFE_COMPOUNDS_LEDGER', str(tmp_path / 'ledger.jsonl'))
     monkeypatch.delenv('SAFE_COMPOUNDS_NO_LAUNCH')
-    monkeypatch.setattr(explain, 'LOCK_FILE', str(tmp_path / 'explain.lock'))
     monkeypatch.setattr(journal, '_last', None)
     started = []
     monkeypatch.setattr(prompts.session_mgr, 'load_module',
@@ -128,7 +127,6 @@ def test_launch_starts_a_session_for_a_new_shape_once(env, monkeypatch):
         assert '## Call: ' in f.read()
     assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'sid'
     assert queued() == []
-    assert not os.path.exists(explain.LOCK_FILE)
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
@@ -137,17 +135,7 @@ def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch)
     monkeypatch.setattr(explain, 'spawn', spawn)
     explain.launch(write_call(bash_entry('foo')))
     assert [e['status'] for e in prompts.read_lines(prompts.ledger_path())] == ['launch-failed']
-    assert queued() == [] and not os.path.exists(explain.LOCK_FILE)
-
-
-def test_launch_waits_for_a_held_lock(env, monkeypatch):
-    launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
-    real_take, busy = explain.take_lock, iter([True, True, False])
-    monkeypatch.setattr(explain, 'take_lock', lambda: not next(busy) and real_take())
-    monkeypatch.setattr(explain.time, 'sleep', lambda s: None)
-    explain.launch(write_call(bash_entry('foo')))
-    assert launched == ['foo']
+    assert queued() == []
 
 
 def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypatch):
