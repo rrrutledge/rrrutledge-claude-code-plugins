@@ -81,12 +81,10 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
-- **Reach for the built-in `gh` subcommand first, reads included.**
+- **Reach for the built-in `gh` subcommand first, then git, then `gh api`.**
   A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
-  A `gh api` call can reach any endpoint with any method, so the hook prompts on most `gh api` writes, and Russell finds those prompts hard to judge.
-  [`gh api` calls and the commands that replace them](#gh-api-calls-and-the-commands-that-replace-them) below maps the calls sessions make most often.
-  When no subcommand covers a write, pick the route that keeps moving: push a GitHub Actions workflow to do the job in CI, toggle the setting in the repo's Settings UI via browser-chauffeur, or clone-and-push for file changes (see below).
-  When `gh api` is the only route, use its read (GET) form wherever one exists.
+  Read and write a repo's files with git, per "Writing files to other repos" below.
+  `gh api` covers whatever neither one does.
 - **GitHub Pages - enable once in the Settings UI, then let a workflow deploy.**
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
@@ -101,28 +99,3 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 - **Link PR and issue references descriptively.**
   Claude Code's terminal renders a bare `#N` as a clickable link to PR N of the session's own repo, so a bare `#N` naming another repo's PR opens the wrong page.
   Write every reference as `[<what the PR does>](https://github.com/<owner>/<repo>/pull/<n>/changes)` (`/issues/<n>` for an issue), built from the PR's real owner/repo.
-
-### `gh api` calls and the commands that replace them
-Each row is an endpoint sessions have called through `gh api`, paths relative to `repos/<owner>/<repo>` unless they start with `search/` or `orgs/`.
-
-| `gh api` call | Command to run |
-|---|---|
-| repo root, GET | `gh repo view <owner>/<repo> --json <fields>` |
-| repo root, PATCH | `gh repo edit` |
-| `contents/<path>`, PUT or DELETE | clone-and-push, per "Writing files to other repos" |
-| `git/trees/<ref>`, `commits`, `compare/<a>...<b>` | `git ls-tree -r`, `git log`, `git diff` in a clone |
-| `pulls`, GET or POST | `gh pr list`, `gh pr create` |
-| `pulls/<n>`, GET or PATCH | `gh pr view <n> --json <fields>`, `gh pr edit <n>` |
-| `pulls/<n>/files`, `/commits`, `/reviews`, GET | `gh pr view <n> --json files,commits,reviews`, or `gh pr diff <n> --name-only` |
-| `pulls/<n>/reviews`, POST | `gh pr review <n>` |
-| `pulls/<n>/merge`, PUT | the `ship-plugin` skill, once Russell says to merge |
-| `issues`, POST | `gh issue create` |
-| `issues/<n>` and `issues/<n>/comments`, GET | `gh issue view <n> --json <fields>,comments` (`gh pr view` for a PR) |
-| `issues/comments/<id>`, DELETE, on your own latest comment | `gh issue comment <n> --delete-last --yes` (`gh pr comment` for a PR) |
-| `commits/<sha>/check-runs`, `commits/<sha>/status`, for a PR's head commit | `gh pr checks <n>`, or `gh pr view <n> --json statusCheckRollup` |
-| `actions/workflows`, `actions/runs` | `gh workflow list`, `gh run list`, `gh run view` |
-| `releases` | `gh release list`, `gh release view` |
-| `search/code`, `search/issues` | `gh search code`, `gh search issues`, `gh search prs` |
-| `orgs/<org>/repos` | `gh repo list <org>` |
-
-These have no subcommand, so they stay `gh api` reads: a file's contents (`contents/<path>`, GET), a PR's inline review comments (`pulls/<n>/comments`), branch protection, GraphQL queries, and the Pages site.
