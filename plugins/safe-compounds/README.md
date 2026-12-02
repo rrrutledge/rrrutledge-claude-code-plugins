@@ -55,7 +55,7 @@ For each tool call the hook produces one of:
 - **ALLOW** - auto-approve (read-only or surely-reversible).
 - **PROMPT** - stay silent and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
-  Your allow rules in settings still apply, so an allow rule you add for a call that prompts takes effect.
+  Your allow rules in settings still apply, so an allow rule you add for a call that prompts takes effect, and a broad one such as `Bash(python *)` also runs a script the AI judged unsafe.
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -

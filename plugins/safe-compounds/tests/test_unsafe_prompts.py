@@ -98,25 +98,42 @@ class TestTrustedImportedModules:
                                              encoding='utf-8')
         return lib
 
+    def _modules(self, tmp_path, text):
+        return scripts.trusted_imported_modules(text, loose_script(tmp_path, text))
+
     def test_module_on_literal_sys_path_in_trusted_folder_is_read(self, tmp_path, cwd):
         lib = self._lib(tmp_path)
         set_config(trusted_script_dirs=[str(lib)])
         text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nfrom trello_utils import get_card\n"
-        modules = scripts.trusted_imported_modules(text)
+        modules = self._modules(tmp_path, text)
         assert [os.path.basename(p) for p in modules] == ['trello_utils.py']
         assert 'GET-ONLY-MARKER' in next(iter(modules.values()))
 
     def test_module_in_untrusted_folder_is_not_read(self, tmp_path, cwd):
         lib = self._lib(tmp_path)
         set_config()
+        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
+        assert self._modules(tmp_path, text) == {}
+
+    def test_appended_folder_is_not_followed(self, tmp_path, cwd):
+        lib = self._lib(tmp_path)
+        set_config(trusted_script_dirs=[str(lib)])
         text = f"import sys\nsys.path.append({lib.as_posix()!r})\nimport trello_utils\n"
-        assert scripts.trusted_imported_modules(text) == {}
+        assert self._modules(tmp_path, text) == {}
 
     def test_folder_built_at_run_time_is_not_followed(self, tmp_path, cwd):
         lib = self._lib(tmp_path)
         set_config(trusted_script_dirs=[str(lib)])
         text = f"import sys, glob\nsys.path.insert(0, glob.glob({lib.as_posix()!r})[0])\nimport trello_utils\n"
-        assert scripts.trusted_imported_modules(text) == {}
+        assert self._modules(tmp_path, text) == {}
+
+    def test_copy_beside_the_script_hides_the_trusted_one(self, tmp_path, cwd):
+        lib = self._lib(tmp_path)
+        set_config(trusted_script_dirs=[str(lib)])
+        text = f"import sys\nsys.path.insert(0, {lib.as_posix()!r})\nimport trello_utils\n"
+        script = loose_script(tmp_path, text)
+        (tmp_path / 'outside' / 'trello_utils.py').write_text('print(1)\n', encoding='utf-8')
+        assert scripts.trusted_imported_modules(text, script) == {}
 
     def test_judge_sees_the_module_source(self, tmp_path, cwd, judge):
         lib = self._lib(tmp_path)
