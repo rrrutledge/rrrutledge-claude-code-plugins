@@ -2,7 +2,7 @@
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
 Find out whether a code change would have let the hook decide, and make that change on a branch.
-Push the branch and stop there; Russell reviews it in a PR.
+Push the branch and stop there; the daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -47,6 +47,6 @@ For an allow or block rule:
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `stays-prompt`, `timing`, or `fixed-on-main`.
-When the fix turns on something only Russell can settle, add `--question "<the question>"` so the ledger holds it for Russell.
+When the fix turns on something only Russell can settle, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.

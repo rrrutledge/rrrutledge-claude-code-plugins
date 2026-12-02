@@ -2681,7 +2681,7 @@ class TestUnknownCommandJudge:
         self.prompts = []
         self.verdict = (True, None)
 
-        def fake_ai(prompt):
+        def fake_ai(prompt, **_):
             self.prompts.append(prompt)
             return self.verdict
         monkeypatch.setattr(ai, "call_ai", fake_ai)
