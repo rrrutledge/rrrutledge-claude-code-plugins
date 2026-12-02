@@ -102,6 +102,15 @@ def _record_ambiguous_script(pattern, count, newest):
     )
 
 
+def _record_unmatched_script(pattern):
+    global _last_block_reason
+    _last_block_reason = (
+        f'BLOCKED: "{pattern}" matches no file, so the script cannot run as written. Check the path '
+        '(the folders under the plugin\'s version folder may differ from what the call spells) and '
+        'tell the user the command you actually want to run.'
+    )
+
+
 def _record_mangled_path_block(filename, seg):
     global _last_block_reason
     _last_block_reason = (
@@ -392,8 +401,15 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # An interpreter followed directly by a path under the plugin cache. No part
 # below the cache folder may start with a dot, so a wildcard can't reach `..`
 # and leave that folder.
-_PLUGIN_CACHE_SCRIPT = re.compile(
-    r'^(\s*(?:python3?|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
+_PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)'
+
+
+def _plugin_cache_script_match(seg, home):
+    """Match an interpreter followed by a cache path written from `~` or from
+    the home folder itself (forward slashes, as a Windows session spells it)."""
+    home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
+    return re.match(r'^(\s*(?:python3?|node)\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
+                    seg, re.IGNORECASE)
 
 
 def _newest_copy(paths):
@@ -417,16 +433,22 @@ def _pin_plugin_cache_glob(seg):
     Skills spell their scripts this way to skip the marketplace and version
     folders. A path that matches several cached versions of one script records a
     block naming the newest: bash passes them all, so the first would run with
-    the rest as its arguments. Any other set of matches prompts."""
-    match = _PLUGIN_CACHE_SCRIPT.match(seg)
+    the rest as its arguments. A path that matches no file records a block asking
+    the caller to check the path, since bash would pass the pattern to the
+    interpreter as written and the interpreter could not open it either. Any
+    other set of matches prompts."""
     home = bash_words('~')
-    if not match or '*' not in match[2] or not home:
+    match = _plugin_cache_script_match(seg, home[0]) if home else None
+    if not match or '*' not in match[2]:
         return seg
     base = local_script_path(home[0])
     found = glob.glob(glob.escape(base) + match[2]) if base else []
     found = [path.replace('\\', '/') for path in found]
     if len(found) == 1:
         return match[1] + shlex.quote(found[0]) + seg[match.end():]
+    if not found and base:
+        _record_unmatched_script(f'~{match[2]}')
+        return seg
     newest = _newest_copy(found)
     if newest:
         _record_ambiguous_script(f'~{match[2]}', len(found), newest)
