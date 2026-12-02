@@ -447,12 +447,66 @@ def _session_repo_roots():
         path = parent
 
 
+def _is_in_any_worktree_tmp(path):
+    """True if `path` is an untracked file in the .tmp/ at the root of any
+    linked worktree of the session's repo, wherever that worktree lives. Every
+    worktree's .tmp/ is the same Claude scratch, so a session in the main
+    checkout trusts a worktree's .tmp/ as it trusts its own.
+
+    Only scratch Claude wrote counts, so a worktree of someone else's branch
+    can't bring trusted code with it:
+    - the worktree is one git records in the main checkout's .git/worktrees/,
+      and its own .git file points back to that record, so neither a .git
+      file planted elsewhere nor a deleted worktree's leftover record counts;
+    - the file, once every link is resolved, is still inside that worktree's
+      own .tmp/, so a link a branch commits as .tmp or inside it leads
+      nowhere trusted;
+    - git doesn't track the file."""
+    if '.tmp' not in re.split(r'[/\\]', path):
+        return False
+    session = _session_repo_roots()
+    local = local_script_path(path)
+    if not session or local is None:
+        return False
+    real = os.path.realpath(local)
+    admin_root = os.path.join(session[-1], '.git', 'worktrees')
+    try:
+        names = os.listdir(admin_root)
+    except OSError:
+        return False
+    for name in names:
+        admin = os.path.join(admin_root, name)
+        try:
+            with open(os.path.join(admin, 'gitdir'), encoding='utf-8') as f:
+                dot_git = os.path.join(admin, _git_recorded_path(f.read()))
+            with open(dot_git, encoding='utf-8') as f:
+                back = _git_recorded_path(f.read().strip().removeprefix('gitdir:'))
+        except OSError:
+            continue
+        worktree = os.path.dirname(dot_git)
+        back = os.path.join(worktree, back)
+        tmp = os.path.realpath(os.path.join(worktree, '.tmp'))
+        if (_canonical(os.path.realpath(back)) == _canonical(os.path.realpath(admin))
+                and _canonical(tmp) == _canonical(os.path.join(os.path.realpath(worktree), '.tmp'))
+                and path_under(real, tmp, resolve_cwd=False)):
+            return is_untracked_in_git_repo(real)
+    return False
+
+
+def _git_recorded_path(text):
+    """A path as git wrote it in a worktree record, for this OS: on Windows an
+    MSYS-built git may write /c/... for C:/..."""
+    text = text.strip()
+    return convert_msys_path_to_windows(text) if os.name == 'nt' else text
+
+
 # Folders whose scripts run without being read, each tied to a fixed place, so
 # a folder that merely shares one of these names (say a scripts/ folder in an
 # unzipped download) gets no trust from its name.
 # Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
 # config, and its plugins/ and scripts/ code. The worktrees under .claude/ are
-# left out, since each holds a whole checkout plus whatever lands in it.
+# left out, since each holds a whole checkout plus whatever lands in it; only
+# each worktree's root .tmp/ is trusted, by _is_in_any_worktree_tmp.
 REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
 
 
@@ -487,6 +541,8 @@ def _expand_vars(path):
 def is_in_trusted_script_dir(filename):
     """True if the script lives in a trusted folder: one of
     REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
+    untracked scratch in the .tmp/ at the root of any worktree of the
+    session's repo (_is_in_any_worktree_tmp says which),
     ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
     scratch), the harness session scratchpad, or a "trusted_script_dirs"
     config entry. An absolute config entry is that folder; a relative one is
@@ -505,6 +561,8 @@ def is_in_trusted_script_dir(filename):
     if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
         return True
     if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
+        return True
+    if _is_in_any_worktree_tmp(path):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
         path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)

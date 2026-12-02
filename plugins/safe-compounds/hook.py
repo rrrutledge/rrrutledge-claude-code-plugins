@@ -6,7 +6,8 @@ Decision order (preserved from the original single-file hook):
   Write / Edit     -> writes.decide_write_edit
   mcp__*           -> mcp.classify_mcp_tool
   Workflow         -> workflow.classify_workflow_tool (blanket-approved saved names,
-                       or an AI safety verdict on an inline script's agent() prompts)
+                       or an AI safety verdict on an inline script's agent() prompts;
+                       an unsafe verdict prompts)
   EnterWorktree    -> worktree_tool.classify_enter_worktree (approved only when creating
                        fresh with no path; any explicit path is denied with a redirect to
                        work the worktree directly instead, since Claude Code's own
@@ -21,7 +22,10 @@ Decision order (preserved from the original single-file hook):
   anything else    -> defer (no output)
 
 Output uses the current hook schema: an allow/deny permissionDecision, or no
-output at all to defer to the normal permission flow (a manual prompt).
+decision at all to defer to the normal permission flow (a manual prompt).
+The README's "Three decisions" says which calls deny and which defer. A defer
+that carries a reason for Claude puts it in additionalContext, which adds no
+decision.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -68,11 +72,14 @@ def deny(reason):
     sys.exit(0)
 
 
-def defer(reason='', segment=None):
-    """No output, so Claude Code prompts. With auto_explain_repo set, the call is
-    recorded for an investigation first (prompts.py)."""
+def defer(reason='', segment=None, context=None):
+    """No decision, so Claude Code prompts. With auto_explain_repo set, the call is
+    recorded for an investigation first (prompts.py). `context` is told to Claude."""
     if reason:
         prompts.record_defer(reason, segment)
+    if context:
+        print(json.dumps({'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse', 'additionalContext': context}}))
     sys.exit(0)
 
 
@@ -107,8 +114,10 @@ def handle_bash(command):
         if block:
             log_debug(f"DECISION: Deny (script check): {block[:80]}")
             deny(block)
-        log_debug("DECISION: Defer (not all segments trusted)")
-        defer(f'segment not trusted: {untrusted[:300]}', untrusted)
+        unsafe = scripts.get_unsafe_reason()
+        log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
+        defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
+              untrusted, context=unsafe)
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
     # command containing a $() / backtick substitution before this point, so by
@@ -139,7 +148,7 @@ def dispatch(data):
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
-    workflow.reset_block_reason()
+    workflow.reset_unsafe_reason()
 
     tool = data.get('tool_name')
     tool_input = data.get('tool_input', {})
@@ -180,11 +189,10 @@ def dispatch(data):
         if classify_workflow_tool(tool_input):
             log_debug(f"DECISION: Allow Workflow {tool_input.get('name')}")
             allow()
-        block = workflow.get_block_reason()
-        if block:
-            log_debug(f"DECISION: Deny (AI judged workflow script unsafe): {block[:80]}")
-            deny(block)
-        defer('Workflow script the AI could not decide on')
+        unsafe = workflow.get_unsafe_reason()
+        verdict = 'judged unsafe' if unsafe else 'could not decide on'
+        log_debug(f"DECISION: Defer (Workflow script the AI {verdict})")
+        defer(f"Workflow script the AI {verdict}", context=unsafe)
 
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)
