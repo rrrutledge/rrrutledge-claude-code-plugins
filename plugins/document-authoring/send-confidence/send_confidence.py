@@ -522,13 +522,18 @@ def _backfill_feedback(drafts):
 
 def _plain_text(text):
     """Strip HTML markup from a staged body, so a Gmail draft staged as `<p>...</p>` compares
-    equal to the plain text the sent item reads back as. Slack's `<url|label>` link,
-    `<@U123>` mention, and `<#C123|name>` channel tokens become the `label`, `@Name`, and
-    `#name` a Slack read-back shows, so the markup strip keeps their words."""
+    equal to the plain text the sent item reads back as. Slack's `<url|label>` link, `<@U123>`
+    mention, `<#C123>` channel, `<!subteam^S123>` usergroup, and `<!date^...|text>` tokens become
+    the `label`, `@Name`, `#name`, `@handle`, and `text` a Slack read-back (`slack.js --show`)
+    shows, so the markup strip keeps their words."""
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
     text = re.sub(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>", lambda m: "@" + _slack_display_name(m.group(1)), text)
-    text = re.sub(r"<#[CG][A-Z0-9]+\|([^>]+)>", r"#\1", text)
+    text = re.sub(r"<#([CG][A-Z0-9]+)(?:\|([^>]*))?>",
+                  lambda m: _slack_chip_name(m.group(1), m.group(2), "#"), text)
+    text = re.sub(r"<!subteam\^(S[A-Z0-9]+)(?:\|([^>]*))?>",
+                  lambda m: _slack_chip_name(m.group(1), m.group(2), "@"), text)
     text = re.sub(r"<!(here|channel|everyone)(?:\|[^>]*)?>", r"@\1", text)
+    text = re.sub(r"<!date\^[^|>]*\|([^>]*)>", r"\1", text)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", text)
     text = re.sub(r"<[^>]+>", "", text)
     return html.unescape(text).strip()
@@ -911,6 +916,15 @@ def _slack_display_name(slack_id):
         return slack_id
     name = (r.stdout or "").strip()
     return name if r.returncode == 0 and name else slack_id
+
+
+def _slack_chip_name(slack_id, label, sigil):
+    """A channel or usergroup token as `slack.js --show` prints it: the resolved name, which
+    `--resolve-name` already prefixes with `sigil`, else the token's label under that sigil."""
+    name = _slack_display_name(slack_id)
+    if name.startswith(sigil):
+        return name
+    return sigil + label.lstrip(sigil) if label else ""
 
 
 def _display_recipient(scored):

@@ -42,8 +42,9 @@
 //                 Read-only)
 // Every read command above prints message text with its mention chips rendered as names (chips.js);
 // --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
-// Resolve name:  node slack.js --resolve-name=<U|D|C|G id> [--json]
-//                (the person's or channel's display name for an id; a DM resolves to the other member;
+// Resolve name:  node slack.js --resolve-name=<U|W|S|D|C|G id> [--json]
+//                (the person's or channel's display name for an id, or a usergroup's @handle; a DM
+//                 resolves to the other member;
 //                 prints the id unchanged when the lookup fails. Read-only)
 // Read cursor:   node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]
 //                (your last_read ts on the conversation, plus on the thread when --thread-ts is given;
@@ -232,10 +233,12 @@ async function userInfo(id) {
                    isBot: !!u.is_bot || id === 'USLACKBOT' };
     userCache.set(id, info);
     return info;
-  } catch {
-    // Fall back to the id, uncached, so one rate-limited lookup doesn't leave the person
-    // unnamed for the rest of the run.
-    return { name: id, isBot: false };
+  } catch (e) {
+    // Fall back to the id. A rate-limited lookup stays uncached so a later message retries it; any
+    // other failure (a bot id, a deleted or external user) is cached, since retrying can't fix it.
+    const info = { name: id, isBot: false };
+    if (!/ratelimited/.test(e.message)) userCache.set(id, info);
+    return info;
   }
 }
 async function userName(id) {
@@ -296,13 +299,14 @@ async function mutedSet() {
   }
 }
 
-// The usergroups' handles by id, fetched once per run on the first usergroup chip. The pending fetch
-// is what's cached, so messages rendered side by side all wait on the one list.
+// The usergroups' handles by id, disabled groups included, fetched once per run on the first usergroup
+// chip. The pending fetch is what's cached, so messages rendered side by side all wait on the one list;
+// a failed fetch is dropped so the next chip retries, and meanwhile chips fall back to their label.
 let groupHandles = null;
 async function usergroupHandle(id) {
-  groupHandles ??= call('usergroups.list')
+  groupHandles ??= call('usergroups.list', { include_disabled: 'true' })
     .then(r => new Map((r.usergroups || []).map(g => [g.id, g.handle])))
-    .catch(() => new Map());  // unresolved chips fall back to their label
+    .catch(() => { groupHandles = null; return new Map(); });
   return (await groupHandles).get(id) || null;
 }
 
@@ -311,7 +315,7 @@ const chipResolvers = {
   user: async (id) => { const n = await userName(id); return n === id ? null : n; },
   channel: async (id) => {
     const r = await convName(id, await convInfo(id));
-    return r.kind === 'channel' || r.kind === 'mpim' ? r.name || null : null;
+    return r.kind === 'channel' ? r.name : null;
   },
   usergroup: usergroupHandle,
 };
@@ -354,8 +358,9 @@ function blockLines(m) {
 // `<url|label>` link markup is reduced to the label.
 async function messageText(m) {
   const base = await renderText(m.text);
-  const extra = attachmentLines(m);
-  if (!base) extra.push(...blockLines(m));
+  const lines = attachmentLines(m);
+  if (!base) lines.push(...blockLines(m));
+  const extra = await Promise.all(lines.map(renderText));
   const flat = clean(base);
   const joined = [base, ...extra.filter(l => l !== flat)].filter(Boolean).join('\n');
   return joined.replace(/<([^|>]+)\|([^>]+)>/g, '$2').replace(/<(https?:[^>]+)>/g, '$1');
