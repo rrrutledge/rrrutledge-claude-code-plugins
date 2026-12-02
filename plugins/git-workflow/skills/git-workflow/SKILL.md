@@ -82,8 +82,8 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
 - **Reach for the built-in `gh` subcommand first, reads included.**
-  `gh pr`, `gh issue`, `gh repo`, `gh run`, and the other subcommands have a fixed shape the safe-compounds hook recognizes, so they run without prompting.
-  A `gh api` call can reach any endpoint with any method, so the hook sends Russell a prompt for every write and for any call it can't prove is a read.
+  A subcommand has a fixed, readable shape: the safe-compounds hook pre-approves the common ones (`gh pr`, `gh issue`, `gh run`, `gh repo view`/`edit`/`list`), and Russell can judge any of them at a glance.
+  A `gh api` call can reach any endpoint with any method, so the hook approves only reads and a few reversible writes and prompts Russell on the rest, and a prompted `gh api` call is hard for him to judge.
   [`gh api` calls and the commands that replace them](#gh-api-calls-and-the-commands-that-replace-them) below maps the calls sessions make most often.
   When no subcommand covers a write, pick the route that keeps moving: push a GitHub Actions workflow to do the job in CI, toggle the setting in the repo's Settings UI via browser-chauffeur, or clone-and-push for file changes (see below).
   When `gh api` is the only route, use its read (GET) form wherever one exists.
@@ -118,8 +118,8 @@ Each row is an endpoint sessions have called through `gh api`, paths relative to
 | `pulls/<n>/merge`, PUT | the `ship-plugin` skill, once Russell says to merge |
 | `issues`, POST | `gh issue create` |
 | `issues/<n>` and `issues/<n>/comments`, GET | `gh issue view <n> --json <fields>,comments` (`gh pr view` for a PR) |
-| `issues/comments/<id>`, DELETE, on your own latest comment | `gh issue comment <n> --delete-last` (`gh pr comment` for a PR) |
-| `commits/<sha>/check-runs`, `commits/<sha>/status` | `gh pr checks <n>`, or `gh pr view <n> --json statusCheckRollup` |
+| `issues/comments/<id>`, DELETE, on your own latest comment | `gh issue comment <n> --delete-last --yes` (`gh pr comment` for a PR) |
+| `commits/<sha>/check-runs`, `commits/<sha>/status`, for a PR's head commit | `gh pr checks <n>`, or `gh pr view <n> --json statusCheckRollup` |
 | `actions/workflows`, `actions/runs` | `gh workflow list`, `gh run list`, `gh run view` |
 | `releases` | `gh release list`, `gh release view` |
 | `search/code`, `search/issues` | `gh search code`, `gh search issues`, `gh search prs` |
