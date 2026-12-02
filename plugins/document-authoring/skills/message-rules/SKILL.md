@@ -534,8 +534,9 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Document a sequence as short bullets, and open with the current status** — not a defensive framing line.
   This is for a chronological record proving you acted (what happened and when), not a recap of supporting facts about one topic offered as context, or a few simple actions on one item asked of a family member or other personal recipient, which stay a flowing paragraph per **Keep a short message plain** above.
   Let the record carry the point; skip the "I've been responsive" editorializing.
-- **Open groups with "Hey guys / folks / everyone"** — but skip the group greeting when replying to a specific quoted message or directly continuing an active conversation thread; the existing context replaces it.
+- **Open groups with "Hey guys / folks / everyone"** — but skip the group greeting when replying to a specific quoted message directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it.
   The greeting alone is what drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
+  A post that continues his own run opens with a short continuation marker, as the mid-thread bridge rule below describes, and re-introduces nothing.
 - **Deliver difficult words as your own experience or a suggestion.**
   Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
 - **When someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis.** A screenshot or description is evidence, not proof — a genuine "How did you get to that page?" finds the real cause and reads as curious, not defensive, where a stated conclusion ("that page is misconfigured") can turn out wrong and commits you to it in writing.
