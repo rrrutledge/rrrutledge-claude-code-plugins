@@ -608,15 +608,56 @@ def _glab_field_ok(flag, field):
     return name != 'description' or not any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
+# `glab mr note draft create|list`: the flags each takes a value for, and the
+# bare ones. `--attach` uploads a file at once, so it is left out and prompts.
+_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo'}
+_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list'}
+
+
+def _glab_draft_note_safe(words):
+    """True for `glab mr note draft create|list <id|branch> [flags]`. A draft
+    (pending review) comment is visible only to its author until `publish`, so
+    adding one is surely reversible; `publish`, `update` and `delete` prompt.
+    The body comes from `-m` or from stdin. An inline `-m` body prompts when a
+    line starts with `/`, which GitLab runs as a quick action once published."""
+    if len(words) < 5 or words[4] not in _GLAB_DRAFT_SUBCOMMANDS:
+        return False
+    rest = words[5:]
+    positionals = 0
+    i = 0
+    while i < len(rest):
+        word = rest[i]
+        if word in _GLAB_DRAFT_VALUE_FLAGS:
+            if i + 1 >= len(rest):
+                return False
+            value = rest[i + 1]
+            if word in ('-m', '--message') and any(line.lstrip().startswith('/') for line in value.splitlines()):
+                return False
+            i += 2
+        elif word.startswith('-'):
+            return False
+        else:
+            positionals += 1
+            i += 1
+    return positionals <= 1
+
+
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
-    closed. Its other writes prompt, and the AI judges every other glab command.
+    closed. Its other writes prompt, and the AI judges every other glab command,
+    except that adding or listing your own pending review comments is approved
+    (`_glab_draft_note_safe`).
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
     with such a word quoted, so a `$` outside a GraphQL query prompts too. So
     does `api` behind a leading flag, which nothing here reads."""
     tokens = shell_tokenize(seg)
+    if tokens[1:4] == ['mr', 'note', 'draft']:
+        words = bash_words(seg)
+        if words and not any('$' in word for word in words):
+            return _glab_draft_note_safe(words)
+        return False
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
