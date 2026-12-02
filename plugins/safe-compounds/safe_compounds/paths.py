@@ -424,7 +424,8 @@ def _session_repo_roots():
 
 
 def _repo_roots_above(start):
-    """The git root at or above `start` and, for a linked worktree, its main
+    """The git root at or above `start` and, for a linked worktree whose
+    admin folder under the main checkout's .git/worktrees/ exists, that main
     checkout too. Empty when `start` is outside any repo."""
     if os.name == 'nt':
         start = convert_msys_path_to_windows(start)
@@ -440,7 +441,7 @@ def _repo_roots_above(start):
                     gitdir = f.read().strip().removeprefix('gitdir:').strip()
                 gitdir = os.path.normpath(os.path.join(path, convert_msys_path_to_windows(gitdir)))
                 main, sep, _ = gitdir.replace('\\', '/').partition('/.git/worktrees/')
-                if sep:
+                if sep and os.path.isdir(gitdir):
                     roots.append(main)
             except OSError:
                 pass

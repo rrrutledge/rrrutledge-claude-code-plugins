@@ -1489,6 +1489,14 @@ class TestTrustedScriptDirsAreAnchored:
         assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'x.js')) is False
         assert paths.is_in_trusted_script_dir(str(tmp_path / 'plain' / '.tmp' / 'x.js')) is False
 
+    def test_git_file_naming_a_missing_worktree_is_not_trusted(self, tmp_path):
+        set_config()
+        main = self._repo(tmp_path)
+        fake = tmp_path / 'unzipped'
+        fake.mkdir()
+        (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/nope\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(fake / '.tmp' / 'x.js')) is False
+
     def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
         set_config()
         repo = self._repo(tmp_path)
