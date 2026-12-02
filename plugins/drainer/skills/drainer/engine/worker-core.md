@@ -405,12 +405,7 @@ A Trello card whose Start has arrived follows the trello provider's DUE-CARD sec
 
 **Waiting on someone else → tracker card.**
 The delegation case from the framing above.
-Decide by who's holding the conversation:
-- *They* initiated and you've now replied → the ball is in their court by default; you're done, no card.
-- *You* initiated, they replied, and you've replied again → the ball is back with them and it's easy to lose track.
-  Create a follow-up tracker card (the user's board, per `context.md`) before marking done, so it stays visible instead of relying on memory.
-  **If the follow-up is a step the rest of an existing card's process is fully blocked on, don't create a card:** record it as that card's next step (description plus a dated comment) and set the card's Start to when the step should be checked.
-  A separate deliverable, or a step that doesn't block the parent, still gets its own card.
+The close checklist holds this rule, in its third-party case (`~/OneDrive/Claude/scripts/close-check-reminder.md`).
 
 **Blocked on another in-flight session's work → resume-on-completion, don't sit open.**
 The test: **if my next step cannot start until a session I launched or a named peer finishes, I hand that session the resume command and close paused now.**
@@ -422,7 +417,7 @@ Instead, hand that other session the instruction to resume you when its work is 
 - the **resume-on-completion** pattern in `session-mgr` (`skills/resume-sessions/resume-on-completion.md`), then close via `close-session.py --pause`, which stops the session instead of removing it so the resume finds its worktree.
   **Leave the card un-cleared**, its Start untouched or moved to the check-back date per `resume-on-completion.md` step 3 (`providers/trello-provider.md`, CAPTURE and DUE-CARD outcome 4): the work isn't done, and the resumed session is what CLEARs it once it finishes.
   Only `--resume-me` on the launch plus `close-session.py --pause` makes the other session wake this one; a plain close removes it for good.
-  Use the tracker-card pattern above instead whenever the blocker is an external party or nothing specific can be resumed against.
+  Use the tracker-card pattern above instead whenever the blocker is a third party.
   **The resumed session is still this item's worker:** §3's routing and its context-reset rule apply to it exactly as they did before it paused.
 
 **Anything that isn't waiting on a third party is still work-for-us, and a card doesn't discharge it.**
