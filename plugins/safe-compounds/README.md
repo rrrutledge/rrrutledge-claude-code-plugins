@@ -164,8 +164,8 @@ A `trusted_script_dirs` entry adds one folder: an absolute path names that exact
 - `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
-- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the deferred-call queue and the investigation ledger (`prompts.py`).
-- `SAFE_COMPOUNDS_NO_LAUNCH=1` - queue nothing and start no investigation (used by the test suite).
+- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -189,7 +189,7 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 ## Investigating prompts
 
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
-The hook queues the call with why it deferred and starts `tools/explain.py` in the background, which starts one Sonnet session per new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
+The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for each new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), pushes an allow or block rule to its own branch, and records its verdict in a ledger on this machine, which `explain.py launch` checks before starting a session for a shape.
 
 ## Daily lessons PR
@@ -259,7 +259,7 @@ safe_compounds/
   ai.py                  single Claude Haiku request impl (fallback classifier)
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
-  prompts.py             queues each deferred call and starts its investigation
+  prompts.py             records each deferred call and starts its investigation
   session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)

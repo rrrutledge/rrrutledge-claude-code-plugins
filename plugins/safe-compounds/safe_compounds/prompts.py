@@ -1,12 +1,12 @@
-"""The calls the hook handed to the user, queued so each one gets investigated.
+"""The calls the hook handed to the user, recorded so each one gets investigated.
 
 When the hook defers a call to the normal permission prompt, it records the call
-here: the tool, its input, the session, the working directory, why the hook
-deferred it, and the AI judge's verdict when the judge ruled on the segment that
-was refused. It then starts `tools/explain.py launch` as a background process
-and exits, so the prompt appears without waiting on the investigation. That
-script starts one investigation session per new command shape; its docstring
-says how.
+in a file of its own: the tool, its input, the session, the working directory,
+why the hook deferred it, and the AI judge's verdict when the judge ruled on the
+segment that was refused. It then starts `tools/explain.py launch` on that file
+as a background process and exits, so the prompt appears without waiting on the
+investigation. That script starts an investigation session when the call's
+command shape is new; its docstring says how.
 
 Off until the config names the local checkout of this repo in
 `auto_explain_repo`, which is where investigations write their fixes. It is also
@@ -25,7 +25,7 @@ import time
 from . import config, journal, session_mgr
 from .log import log_debug
 
-QUEUE_FILE = os.path.expanduser('~/.claude/safe-compounds-prompts.jsonl')
+CALLS_DIR = os.path.expanduser('~/.claude/safe-compounds-prompts')
 LEDGER_FILE = os.path.expanduser('~/.claude/safe-compounds-explained.jsonl')
 _MAX_INPUT_CHARS = 4000
 _EXPLAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'explain.py')
@@ -33,8 +33,9 @@ _EXPLAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 _call = None
 
 
-def queue_path():
-    return os.environ.get('SAFE_COMPOUNDS_PROMPTS', QUEUE_FILE)
+def calls_dir():
+    """The folder holding one JSON file per deferred call, until its launcher has handled it."""
+    return os.environ.get('SAFE_COMPOUNDS_PROMPTS', CALLS_DIR)
 
 
 def ledger_path():
@@ -67,8 +68,8 @@ def _is_investigation(session_id):
 
 
 def record_defer(reason, segment=None):
-    """Queue the current call with why it deferred (and, for Bash, the segment
-    that wasn't trusted), and start the launcher."""
+    """Record the current call with why it deferred (and, for Bash, the segment
+    that wasn't trusted), and start the launcher on it."""
     try:
         if _call is None or os.environ.get('SAFE_COMPOUNDS_NO_LAUNCH') == '1':
             return
@@ -94,12 +95,14 @@ def record_defer(reason, segment=None):
             'segment': segment or '',
             'judge': judge,
         }
-        with open(queue_path(), 'a', encoding='utf-8') as f:
-            f.write(json.dumps(entry) + '\n')
         launcher = session_mgr.load_module('background_process')
         if launcher is None:
             log_debug('prompts: session-mgr is missing, so no investigation started')
             return
-        launcher.spawn_background([sys.executable, _EXPLAIN, 'launch'])
+        os.makedirs(calls_dir(), exist_ok=True)
+        call_file = os.path.join(calls_dir(), f'{time.time_ns()}-{os.getpid()}.json')
+        with open(call_file, 'w', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+        launcher.spawn_background([sys.executable, _EXPLAIN, 'launch', call_file])
     except Exception as e:
-        log_debug(f'prompts: could not queue the deferred call: {type(e).__name__}: {e}')
+        log_debug(f'prompts: could not record the deferred call: {type(e).__name__}: {e}')
