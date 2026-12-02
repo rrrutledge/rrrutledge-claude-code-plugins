@@ -14,7 +14,8 @@ Example ~/.claude/safe-compounds-config.json:
       "trusted_script_dirs": ["my-plugins/"],
       "learned_sync_exclude": ["my-internal-cli"],
       "workflow_blanket_names": ["code-review"],
-      "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
+      "trusted_destination_dirs": ["~/OneDrive/Deliverables"],
+      "auto_explain_repo": "~/Dev/rrrutledge-claude-code-plugins"
     }
 
 Every value here is a command *name* or path/domain string - a name-level
@@ -51,6 +52,10 @@ outside the repo, on top of the built-in default (`~/Downloads` - see
 treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
+
+`auto_explain_repo` is your local checkout of this repo. Setting it turns on
+investigations of the calls the hook defers to a prompt (prompts.py says how);
+it needs the session-mgr plugin.
 """
 import json
 import os
@@ -64,6 +69,7 @@ _DEFAULTS = {
     "learned_sync_exclude": [],
     "workflow_blanket_names": [],
     "trusted_destination_dirs": [],
+    "auto_explain_repo": "",
 }
 
 _CONFIG = None
