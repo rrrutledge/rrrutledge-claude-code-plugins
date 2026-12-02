@@ -11,8 +11,9 @@ environment it started with, so only a file reaches the sessions already running
 flips.
 
 `on` also sends a note to every other live session. `park` puts work on a Trello card whose Start is
-an hour from now, or 8:00 AM local on the `--on` day, so the ordinary Trello drain picks it up again. `remind` is the awareness hook: one
-line while the switch is on, nothing while it is off.
+an hour from now, or the start of the `--on` day (PARK_ON_HOUR local), so the ordinary Trello drain
+picks it up again. `remind` is the awareness hook: one line while the switch is on, nothing while it
+is off.
 """
 import argparse
 import datetime
@@ -91,8 +92,8 @@ def load_trello():
 
 
 def start_on(day):
-    """PARK_ON_HOUR local time on `day` (YYYY-MM-DD), as a UTC datetime."""
-    local = datetime.datetime.combine(datetime.date.fromisoformat(day), datetime.time(PARK_ON_HOUR))
+    """PARK_ON_HOUR local time on the date `day`, as a UTC datetime."""
+    local = datetime.datetime.combine(day, datetime.time(PARK_ON_HOUR))
     return local.astimezone().astimezone(datetime.timezone.utc)
 
 
@@ -133,7 +134,8 @@ def main(argv=None):
     p.add_argument("--name", help="the new card's name (with --board)")
     p.add_argument("--list", dest="list_name", help="the new card's list, when the board has none of the usual ones")
     p.add_argument("--desc-file", required=True, help="file holding the card description or comment")
-    p.add_argument("--on", metavar="YYYY-MM-DD", help="start at 8:00 AM local on this day instead of an hour out")
+    p.add_argument("--on", metavar="YYYY-MM-DD", type=datetime.date.fromisoformat,
+                   help=f"start at {PARK_ON_HOUR}:00 local on this day instead of an hour out")
     a = ap.parse_args(argv)
 
     if a.command == "on":

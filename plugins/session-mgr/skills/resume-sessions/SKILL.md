@@ -245,5 +245,5 @@ instructions: |-
     captured command when its work is done. Read that doc when a session needs to pause on a
     specific in-flight session rather than on Russell in this session.
   - **Third-party wait** (`third-party-wait.md`) is the pattern for a session whose next step waits
-    on a third party, such as reviewers on an MR or PR: it parks the rest on a tracker card and closes.
+    on a third party.
 ---
