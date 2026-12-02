@@ -5,7 +5,6 @@ C:/Users/... - every comparison here normalizes both forms to a canonical
 lowercase forward-slash Windows path so the two compare equal.
 """
 import fnmatch
-import glob
 import itertools
 import json
 import os
@@ -449,24 +448,42 @@ def _session_repo_roots():
 
 
 def _is_in_any_worktree_tmp(path):
-    """True if `path` is in the .tmp/ at the root of any linked worktree of
-    the session's repo, wherever that worktree lives. Every worktree's .tmp/
-    is the same Claude scratch, so a session in the main checkout trusts a
-    worktree's .tmp/ as it trusts its own. The worktrees come from git's own
-    record of them (.git/worktrees/*/gitdir in the main checkout), so a .git
-    file planted elsewhere earns no trust."""
+    """True if `path` is an untracked file in the .tmp/ at the root of any
+    linked worktree of the session's repo, wherever that worktree lives. Every
+    worktree's .tmp/ is the same Claude scratch, so a session in the main
+    checkout trusts a worktree's .tmp/ as it trusts its own.
+
+    Only scratch Claude wrote counts, so a worktree of someone else's branch
+    can't bring trusted code with it:
+    - the worktree is one git records in the main checkout's .git/worktrees/,
+      and its own .git file points back to that record, so neither a .git
+      file planted elsewhere nor a deleted worktree's leftover record counts;
+    - its .tmp is a real folder, not a link a branch could commit;
+    - git doesn't track the file."""
+    if '.tmp' not in re.split(r'[/\\]', path):
+        return False
     session = _session_repo_roots()
     if not session:
         return False
-    for record in glob.glob(os.path.join(glob.escape(session[-1]), '.git', 'worktrees', '*', 'gitdir')):
+    admin_root = os.path.join(session[-1], '.git', 'worktrees')
+    try:
+        names = os.listdir(admin_root)
+    except OSError:
+        return False
+    for name in names:
+        admin = os.path.join(admin_root, name)
         try:
-            with open(record, encoding='utf-8') as f:
-                dot_git = f.read().strip()
+            with open(os.path.join(admin, 'gitdir'), encoding='utf-8') as f:
+                dot_git = os.path.join(admin, convert_msys_path_to_windows(f.read().strip()))
+            with open(dot_git, encoding='utf-8') as f:
+                back = f.read().strip().removeprefix('gitdir:').strip()
         except OSError:
             continue
-        worktree = os.path.dirname(os.path.join(os.path.dirname(record), dot_git))
-        if path_under(path, os.path.join(worktree, '.tmp'), resolve_cwd=False):
-            return True
+        back = os.path.join(os.path.dirname(dot_git), convert_msys_path_to_windows(back))
+        tmp = os.path.join(os.path.dirname(dot_git), '.tmp')
+        if (_canonical(back) == _canonical(admin) and path_under(path, tmp, resolve_cwd=False)
+                and not os.path.islink(tmp) and not os.path.isjunction(tmp)):
+            return is_untracked_in_git_repo(path)
     return False
 
 
