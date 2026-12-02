@@ -276,6 +276,7 @@ A single clear sentence ending in a question is usually the whole message — re
   Write as though the outcome is still open and give room to say no: hedge with "may"/"wondering", include alternatives, and avoid pinning the person to a specific action.
   When the primary ask is a harder commitment (money, sponsorship), pair it with an explicit lower-commitment fallback framed as a floor — "at the very least, X" — so declining the main ask still leaves an easy yes on the table.
   **A significant or touchy ask — money is one example, a real chunk of someone's time is another — calls for going soft and gentle rather than barreling through the specifics.** State the general need plainly (it's time to renew, we could use a hand with X) and let the amount, the time commitment, or the mechanism surface in their reply, instead of restating the dollar figure, the hours, or the specific portal or process yourself — even ones already agreed or used before, since leading with all the specifics reads as forward for an ask sizable enough to feel like an imposition.
+  A nudge on such an ask keeps this softness, per **Let the thread carry the context** under Follow-up nudges.
   **In a reply answering questions from someone still deciding whether to take part, leave out the confirm-by date and project milestones they didn't ask about,** and keep the dates of any work they'd do.
   A "Please" request lands softer than a direct question for a small internal or family favor; prefer "can" over "should", "let's", or a wished-for "it would be great to" in a joint ask - except a question about a decision the two of you share, which takes "Should we bring X over?" so the decision stays joint instead of landing on the reader with the work - and frame a call Russell has already made as an option open to the group ("we can skip X"), since "let's" reads as a command.
   **Ask someone to create a deliverable on whether they're able to,** as a question or as an if-clause that says it would be welcome.
@@ -433,6 +434,7 @@ The specifics that most often separate a message that reads as Russell's from on
 
 - **Let the thread carry the context.**
   Ask the shortest open question that covers what you need, referring to a deliverable or prior exchange the recipient already knows by its plain name alone - each added detail is one more thing you could get wrong (see "Don't re-paste" for what a nudge omits and its exceptions).
+  **A nudge on a touchy ask (see "Keep asks open and tentative" under Asks) names the overall topic the ask belongs to instead of the particular document or process, trusting the recipient to know which one is meant.**
   **When the original message is auto-quoted in full below the reply (a threaded email) and it holds more than one ask, point at it generically** ("what did you think about the below?") **rather than restating each ask as its own question.** The quote already carries every specific, so this overrides the "nudge on all of them" pattern below once the quote itself makes every ask visible.
 - **A status-check nudge into a stalled thread, where it's unclear whose job the task was, skips Core voice's warmth opener.**
   Lead with the plain fact that prompted the check, not a credit or appreciative line, since this isn't a reply to something the other person just said or did.
@@ -468,6 +470,8 @@ The specifics that most often separate a message that reads as Russell's from on
   This covers work in the recipient's own role, whether stuck in their internal process or still due from them, even when you asked for it; a favor or task outside that role follows the favor bullet below, and a pending hiring decision follows the recruiter exception under **Register**.
   Reaching out at all is what reminds them.
   On the first touch a bare acknowledgment or reaction is a complete message, and a check-in that says more asks one thing about the work: what they need from you for it.
+  A first touch that points back at your own earlier explanation frames it as hoping that explanation made sense, since the thread holds no prior nudge for "again" to refer to.
+  A first touch to a warm sponsor or partner closes per **Energizing close**.
   Once a second touch is actually due, ask directly: a short, plain status question ("What did the colleague say?") is the natural worded follow-up here, not a softened restatement of the original ask or a re-explanation of the offer.
   For this work these two touches govern over the other follow-up bullets' question forms, the repeat-nudge binary release included, since the open item is their work's progress.
   An unanswered specific factual question, something you sent them to receive or review, and a reminder prompted by someone else's progress keep their own bullets above.
