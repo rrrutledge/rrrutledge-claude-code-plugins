@@ -23,7 +23,8 @@
 // It captures the main document only: a form inside an iframe or inside an
 // inner scrolling pane is cut off, so point the page at the iframe's src or
 // capture such a pane another way. A form in a fixed dialog on a scrolled page
-// may also come out offset.
+// may also come out offset, and a page that won't narrow below a fixed
+// minimum width loses everything past 480px.
 //
 // Each run first deletes the images an earlier run left at the same prefix.
 //
@@ -189,15 +190,12 @@ async function capturePhoneSections(page, outPrefix, opts = {}) {
       throw new Error(`capturePhoneSections: ${opts.selector || 'the page'} has no height to capture`);
     }
     const sections = planSections(layout);
-    // A page with a fixed minimum width overflows the phone width; capture
-    // its full width rather than drop the fields past 480px.
-    const width = Math.max(WIDTH, await page.evaluate(() => document.documentElement.scrollWidth));
     for (let i = 0; i < sections.length; i++) {
       const [y, end] = sections[i];
       const { data } = await cdp.send('Page.captureScreenshot', {
         format: 'png',
         captureBeyondViewport: true,
-        clip: { x: 0, y, width, height: end - y, scale: 1 },
+        clip: { x: 0, y, width: WIDTH, height: end - y, scale: 1 },
       });
       const outPath = `${outPrefix}-${i + 1}.png`;
       fs.writeFileSync(outPath, Buffer.from(data, 'base64'));
