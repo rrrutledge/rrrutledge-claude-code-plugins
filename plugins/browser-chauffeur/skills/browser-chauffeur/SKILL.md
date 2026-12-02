@@ -79,7 +79,7 @@ A code emailed to a mailbox under **Readable mailboxes** is fetched, not returne
 
 **The irreversible final act waits for the user.**
 The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there.
-Its staged-state screenshots show every filled field: a long form gets one image per section, readable at phone size, with no sticky header or logo covering a field.
+Its staged-state screenshots show every filled field: a long form gets one image per section, readable at phone size, with no sticky header or logo covering a field; take them per **Screenshots for the User's Phone**.
 In the same turn the subagent reports the flow staged, the orchestrator sends those screenshots, which carry the user's personal details, to the user alone with `SendUserFile` (display `render`) so the user can review every field from a phone, and sends fresh ones whenever the staged form changes.
 A run inside a subagent hands the paths up until a session with `SendUserFile` sends them; a session without the tool opens each file and gives its path.
 The user then presses the button, or says to press it.
@@ -666,6 +666,11 @@ Fix without asking: a violation is always wrong.
 Capture each one with `captureEvidence(page, { text } | { selector }, outPath)` from `browser-chauffeur-helpers`, which draws a red box around the target.
 Aim the box at the smallest target that is the problem itself.
 Take one image per problem, and Read each before handing it over to confirm the box sits on the problem.
+
+**Screenshots for the User's Phone** - A screenshot the user reviews from their phone, such as a staged form before they press Submit, comes from `capturePhoneSections(page, outPrefix, opts)` in `browser-chauffeur-helpers`.
+A full-page screenshot of a long form is unreadable on a phone.
+For a form, pass `{ selector: 'form' }` (or the selector of the element wrapping it) so the images hold just the form's fields.
+Send every image it returns, in order, and Read each first to confirm it shows the fields it should.
 
 **Virtualized Grid Scrolling** - To render off-screen rows in a virtualized grid/list (Vaadin Grid, react-window, ag-grid, and similar - they mount only visible rows and recycle DOM nodes as you scroll), call the component's own scroll-to API directly via `page.evaluate()`: `grid.scrollToIndex(n)` for Vaadin Grid, or the analogous method on whichever virtualization library the page uses. Verify the target content actually appears in `document.body.innerText` afterward before moving on. Scroll, locate the row's control, and click it with a locator all in the same script run - a virtualized grid's scroll position and recycled row contents can shift between runs, so measuring a position in one script and clicking it in the next can land on a different row than intended. When the resulting action is destructive or hard to undo, read back its confirmation dialog (or resulting state) to confirm it names the item you meant before proceeding.
 
