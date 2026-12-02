@@ -30,7 +30,8 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_tracked_in_git_repo, is_untracked_in_git_repo,
+    is_within_any_tmp_dir,
     local_script_path, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
@@ -206,6 +207,19 @@ def _pytest_stays_in_repo(args):
     return True
 
 
+def _node_tests_stay_in_repo(files):
+    """True when every file `node --test` is told to run is a git-tracked file
+    under CWD outside .tmp/. Like the pytest rule, the tests are the repo's own
+    committed code, so a scratch or untracked file, a directory, and a glob all
+    prompt."""
+    for target in files:
+        path = local_script_path(target)
+        if (path is None or not is_path_within_cwd(path) or is_within_any_tmp_dir(path)
+                or not is_tracked_in_git_repo(target)):
+            return False
+    return True
+
+
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD,
     with -q or --quiet the only options, and no module or package in CWD has a
@@ -230,6 +244,8 @@ def classify_interpreter_call(segment, command):
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
+      ('test-files', paths)   `node --test file...`: the named files run, with no
+                              option that writes a report file.
       ('unknown', None)       code runs that the hook can't name or read, such as
                               code piped in on stdin, an unrecognized option, a
                               command bash may read differently, or a command
@@ -281,7 +297,11 @@ def classify_interpreter_call(segment, command):
             return 'test-runner', None
         return 'unknown', None
     script = positional[0]
-    if script == '-' or (test_runner and len(positional) > 1):
+    if test_runner and not syntax_only:
+        if '-' in positional or any(w.partition('=')[0] == '--test-reporter-destination' for w in rest[:i]):
+            return 'unknown', None
+        return 'test-files', positional
+    if script == '-':
         return 'unknown', None
     if syntax_only:
         return 'no-code', None
@@ -441,6 +461,8 @@ def _check_segment(seg, command, language):
     kind, value = classify_interpreter_call(seg, command)
     if kind in ('no-code', 'test-runner'):
         return True
+    if kind == 'test-files':
+        return _node_tests_stay_in_repo(value)
     if kind == 'module':
         name, args = value
         if name == 'pip':

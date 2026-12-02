@@ -1764,6 +1764,28 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
 
+    def test_node_test_runs_only_tracked_files_in_the_repo(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / ".tmp").mkdir()
+        for name in ('lib/a.test.js', 'lib/b.test.js', 'lib/new.test.js', '.tmp/c.test.js'):
+            (repo / name).write_text("", encoding="utf-8")
+        git = ['git', '-C', str(repo)]
+        subprocess.run([*git, 'init', '-q'], check=True)
+        subprocess.run([*git, 'add', 'lib/a.test.js', 'lib/b.test.js', '-f', '.tmp/c.test.js'], check=True)
+        set_config()
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        for seg in ('node --test lib/a.test.js lib/b.test.js', 'node --test lib/a.test.js'):
+            assert is_segment_trusted(seg, set()) is True
+        for seg in (
+            'node --test lib/a.test.js lib/new.test.js', 'node --test .tmp/c.test.js', 'node --test lib',
+            'node --test "lib/*.test.js"', 'node --test ../x.test.js', 'node --test lib/missing.test.js',
+            'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
+        ):
+            assert is_segment_trusted(seg, set()) is False, seg
+
     @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])
     def test_py_compile_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
         (cwd / planted).parent.mkdir(exist_ok=True)

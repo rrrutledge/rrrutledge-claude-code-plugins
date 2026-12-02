@@ -352,6 +352,24 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
+def is_tracked_in_git_repo(filename):
+    """True if `filename` is an existing file that git tracks, asked of git itself
+    so a linked worktree counts. A missing file, a file outside any repo, and an
+    untracked file are all False."""
+    try:
+        path = local_script_path(filename)
+        if not os.path.isfile(path):
+            return False
+        result = subprocess.run(
+            ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],
+            capture_output=True, text=True, timeout=10,
+        )
+        return result.returncode == 0
+    except Exception as e:
+        log_debug(f"is_tracked_in_git_repo failed for {filename!r}: {type(e).__name__}: {e}")
+        return False
+
+
 def local_script_path(filename):
     """Map a script path, as bash passes it to the program, to a normalized local
     path, resolving a relative one against CWD.
