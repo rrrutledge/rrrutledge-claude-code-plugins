@@ -53,13 +53,15 @@ on - a separate idea.)
 For each tool call the hook produces one of:
 
 - **ALLOW** - auto-approve (read-only or surely-reversible).
-- **PROMPT** - stay silent and let Claude Code's normal permission flow ask you.
-  This is the default for anything not provably safe.
+- **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
+  This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
+  Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection.
+  A block overrides your allow rules, so it is kept for calls that have such an equivalent form.
 
 ## What it does
 
@@ -117,7 +119,7 @@ For each tool call the hook produces one of:
   built in and approved by full name.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
-- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved or BLOCKed by the AI, which reads the prompts it hands to `agent()` on each run, and prompts when the AI can't decide.
+- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration

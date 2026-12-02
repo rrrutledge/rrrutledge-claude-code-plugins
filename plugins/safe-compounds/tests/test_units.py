@@ -1062,7 +1062,7 @@ class TestMcp:
 
 class TestWorkflow:
     def setup_method(self):
-        workflow.reset_block_reason()
+        workflow.reset_unsafe_reason()
 
     def test_named_blanket(self):
         set_config(workflow_blanket_names=["code-review"])
@@ -1098,21 +1098,21 @@ class TestWorkflow:
             assert classify_workflow_tool({"script": "log('hi')"}) is False
         finally:
             del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
-        assert workflow.get_block_reason() is None
+        assert workflow.get_unsafe_reason() is None
 
     def test_inline_script_ai_safe_allows(self, monkeypatch):
         set_config()
         monkeypatch.setattr(ai, "call_ai", lambda prompt: (True, None))
         assert classify_workflow_tool({"script": "log('hi')"}) is True
-        assert workflow.get_block_reason() is None
+        assert workflow.get_unsafe_reason() is None
 
-    def test_inline_script_ai_dangerous_blocks_with_reason(self, monkeypatch):
+    def test_inline_script_ai_dangerous_prompts_with_reason(self, monkeypatch):
         set_config()
         monkeypatch.setattr(ai, "call_ai", lambda prompt: (False, "spawns an agent told to force-push"))
         assert classify_workflow_tool({"script": "log('hi')"}) is False
-        reason = workflow.get_block_reason()
+        reason = workflow.get_unsafe_reason()
         assert reason is not None
-        assert "BLOCKED" in reason
+        assert "BLOCKED" not in reason
         assert "force-push" in reason
 
     def test_ai_prompt_includes_script_text(self, monkeypatch):
@@ -1138,7 +1138,7 @@ class TestWorkflow:
     def test_missing_script_path_prompts_without_crash(self):
         set_config()
         assert classify_workflow_tool({"scriptPath": "/definitely/not/a/real/workflow.js"}) is False
-        assert workflow.get_block_reason() is None
+        assert workflow.get_unsafe_reason() is None
 
 
 class TestEnterWorktree:
