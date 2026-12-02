@@ -40,6 +40,8 @@
 //                 channel, sender, sent time, text, and permalink. Takes Slack's search syntax, so a
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
 //                 Read-only)
+// Every read command above prints message text with its mention chips rendered as names (chips.js);
+// --sent-since alone keeps the raw mrkdwn, since it is matched against staged draft bodies.
 // Resolve name:  node slack.js --resolve-name=<U|D|C|G id> [--json]
 //                (the person's or channel's display name for an id; a DM resolves to the other member;
 //                 prints the id unchanged when the lookup fails. Read-only)
@@ -200,6 +202,8 @@ async function call(method, params = {}, _isRetry = false) {
   return json;
 }
 
+const { renderChips } = require('./chips');
+
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 const tsToIso = (ts) => new Date(parseFloat(ts) * 1000).toISOString();
 const newer = (a, b) => parseFloat(a) > parseFloat(b || '0');
@@ -289,12 +293,29 @@ async function mutedSet() {
   }
 }
 
-// Resolve <@U...> mentions in message text to readable @Name, keeping the message's line breaks.
+// The usergroups' handles by id, fetched once per run on the first usergroup chip.
+let groupHandles = null;
+async function usergroupHandle(id) {
+  if (!groupHandles) {
+    groupHandles = new Map();
+    try {
+      for (const g of (await call('usergroups.list')).usergroups || []) groupHandles.set(g.id, g.handle);
+    } catch { /* unresolved chips fall back to their label */ }
+  }
+  return groupHandles.get(id) || null;
+}
+
+// The lookups chips.js renders mention chips with; each returns null when Slack knows nothing more.
+const chipResolvers = {
+  user: async (id) => { const n = await userName(id); return n === id ? null : n; },
+  channel: async (id) => { const r = await convName(id, await convInfo(id)); return r.kind === 'id' ? null : r.name; },
+  usergroup: usergroupHandle,
+};
+
+// Render every mention chip in message text as the name Slack shows (see chips.js), keeping the
+// message's line breaks.
 async function renderText(text) {
-  let out = text || '';
-  const ids = [...new Set([...out.matchAll(/<@([A-Z0-9]+)>/g)].map(m => m[1]))];
-  for (const id of ids) out = out.replaceAll(`<@${id}>`, `@${await userName(id)}`);
-  return out.trim();
+  return (await renderChips(text, chipResolvers)).trim();
 }
 
 // Bot/app posts (the GitHub app, CI, forms) usually carry an empty `text` and put the readable content
@@ -606,8 +627,9 @@ async function search() {
   for (const hit of (r.messages || {}).matches || []) {
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
-      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink), from: hit.username || hit.user || '',
-      sent: tsToIso(hit.ts), text: hit.text || '', permalink: hit.permalink || '',
+      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),
+      from: hit.user ? await userName(hit.user) : hit.username || '', fromId: hit.user || '',
+      sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
     });
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }

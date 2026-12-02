@@ -51,6 +51,11 @@ Under `scripts/` (run with `node`):
     Read by the send-confidence outcome sweep.
   - Search: `node slack.js --search=<query> [--top=20] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
     Takes Slack's search syntax.
+  - **Mentions in what these commands print.**
+    Every read command except `--sent-since` prints mention chips as the names Slack shows: `@Real Name` for a person, `#name` for a channel, `@handle` for a usergroup, and `@here`/`@channel`/`@everyone`.
+    A chip Slack could not resolve stays raw, like `<@U040TBXNFJT>`.
+    Run `--resolve-name=<id>` on it before saying who it is, and when that also returns only the id, report the id as unknown.
+    The surrounding thread, email, or meeting context names someone else too often to stand in for the lookup.
   - History: `node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]` — recent
     messages, oldest first: a whole thread (`conversations.replies`) when `--thread-ts` is given, else
     the channel/DM/group-DM timeline (`conversations.history`). Use this for a situational check — a
