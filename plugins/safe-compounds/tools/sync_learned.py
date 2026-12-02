@@ -3,14 +3,13 @@
 During a session the hook asks the AI about each command no rule covers, lets
 that verdict decide only that one call, and appends the command and verdict to
 the journal (safe_compounds/journal.py). This script turns the journal into
-rule proposals. It runs at session end, wired as a SessionEnd hook with
-`--detach`, which starts it as a detached process and returns at once so
-closing a session never waits on it; `/safe-compounds:sync-learned` runs it
-directly.
+rule proposals. `tools/explain.py daily` runs it once a day, and
+`/safe-compounds:sync-learned` runs it on demand; `--detach` starts it as a
+detached process and returns at once.
 
 Each run:
-1. Claims the journal by renaming it, so sessions that end at the same time
-   take separate batches, and picks up the subcommands and program names that
+1. Claims the journal by renaming it, so runs that overlap (the daily run
+   and an on-demand one) take separate batches, and picks up the subcommands and program names that
    earlier versions remembered in the learned store, once.
 2. Groups the commands by program and keeps a program only when the AI judged
    at least one of its commands SAFE, it isn't private (`share_exclusions`),
@@ -29,7 +28,9 @@ Each run:
 5. Adds one commit on top of the rolling BRANCH and opens its PR when none is
    open, or comments the batch on the open one, so batches from several
    machines build up in one PR; `prepare_branch` says when the branch starts
-   again from main.
+   again from main. With `--branch NAME` it commits to NAME instead, and with
+   `--no-pr` it opens and comments on no PR; `tools/explain.py daily` passes
+   both, so a day's proposals land on that day's lessons branch.
 
 The repo is public, so the PR carries only the rule, a one-line reason, and
 example commands the AI writes itself; a command from the journal never
@@ -63,6 +64,7 @@ from safe_compounds.log import log_debug  # noqa: E402
 
 REPO = "rrrutledge/rrrutledge-claude-code-plugins"
 BRANCH = "safe-compounds-learned"
+NO_PR = False
 SRC = "plugins/safe-compounds"
 TRUST_PATH = f"{SRC}/safe_compounds/trust.py"
 COMMANDS_PATH = f"{SRC}/safe_compounds/commands.py"
@@ -628,6 +630,8 @@ def publish(proposals, tip, pr, aside, original):
         batch += "\n\nNeeds a hand-written checker (nothing written):\n" + "\n".join(notes)
     if summary:
         commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
+    if NO_PR:
+        return summary + notes, None
     if pr is not None:
         if summary or notes:
             gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
@@ -686,12 +690,23 @@ def propose(groups, exclude):
     return True, "Proposed:\n" + "\n".join(lines) + (f"\n\nPR: {url}/changes" if url else "")
 
 
+def ensure_branch():
+    """Get BRANCH ready on origin: created from main when missing, started again
+    from main once its PR has merged, main merged in otherwise. A `--no-pr` run
+    (the daily lessons run) does this even with nothing to propose, since the
+    run goes on to merge lessons onto the branch."""
+    if subprocess.run(["gh", "--version"], capture_output=True).returncode == 0 and can_push():
+        prepare_branch()
+
+
 def run():
     entries, claimed = claim_journal()
     store = load_learned()
     old = has_old_entries(store)
     done = False
     try:
+        if NO_PR:
+            ensure_branch()
         exclude = share_exclusions()
         groups = group_by_program(entries + (old_store_entries(store) if old else []), exclude)
         if groups:
@@ -719,8 +734,19 @@ def detach():
     launcher.spawn_background([sys.executable, os.path.abspath(__file__)])
 
 
+def read_options(argv):
+    """Set BRANCH from `--branch NAME` and NO_PR from `--no-pr`, which is how the
+    daily lessons run (tools/explain.py daily) commits to its own branch and
+    leaves the PR to the lessons session."""
+    global BRANCH, NO_PR
+    if "--branch" in argv and argv.index("--branch") + 1 < len(argv):
+        BRANCH = argv[argv.index("--branch") + 1]
+    NO_PR = "--no-pr" in argv
+
+
 if __name__ == "__main__":
     try:
+        read_options(sys.argv)
         if "--detach" in sys.argv:
             detach()
         else:

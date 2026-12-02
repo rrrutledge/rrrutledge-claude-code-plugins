@@ -88,7 +88,7 @@ def has_own_checker(word):
     """True when the hook judges `word`, in any spelling Windows runs, with a
     checker of its own. A rule for such a program would let a spelling the
     checker's exact-name dispatch misses (`GIT.exe`) skip that checker, so the
-    hook never applies one and the session-end step never proposes one."""
+    hook never applies one and the rule proposer never proposes one."""
     name = word.lower().removesuffix('.exe')
     return bool(
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS

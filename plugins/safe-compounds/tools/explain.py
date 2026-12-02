@@ -24,6 +24,20 @@ trace CALL_FILE
     code it is on already allows it. The replay's AI verdicts go to a throwaway
     journal, so a trace proposes no rules.
 
+daily
+    Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
+    onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
+    it again from main once its PR has merged), then, in a fresh worktree on
+    that branch, merges every origin lesson branch not on main
+    (and the rolling `safe-compounds-learned` branch when it is unmerged), lists
+    any that conflict, and pushes. Writes the lessons session's brief under
+    `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
+    deletes the merged lesson branches from origin and appends a `daily` marker
+    holding the session's id to the ledger, so a failed launch leaves the work
+    to retry. The next run reports the ledger's verdicts and questions after the
+    last marker. Starts nothing when there is no lesson branch, proposal,
+    verdict, or question.
+
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
 stay on this machine: the call files in ~/.claude and the briefs in the repo's
@@ -36,6 +50,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -52,6 +67,11 @@ STALE_CALL_SECONDS = 3600
 STALE_LAUNCH_SECONDS = 6 * 3600
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
+DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
+WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
+LESSONS_BRANCH = 'safe-compounds-lessons'
+LEARNED_BRANCH = 'safe-compounds-learned'
+NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -190,17 +210,23 @@ def write_brief(repo, shape, call):
 
 def spawn(repo, shape, brief):
     """Start the session; return its full session id, or None when the launch failed."""
+    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief)
+
+
+def start_session(repo, title, brief):
+    """Start a Sonnet session in `repo` on the brief; return its full session id
+    (empty when it can't be read), or None when the launch failed."""
     script = session_mgr.script_path('spawn-session.py')
     if script is None:
-        log_debug('explain: session-mgr is missing, so no investigation started')
+        log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     result = subprocess.run(
-        [sys.executable, script, '--title', f'safe-compounds: why `{shape}` prompted'[:80],
+        [sys.executable, script, '--title', title,
          '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open'],
         env=env, capture_output=True, text=True, timeout=180)
     if result.returncode != 0:
-        log_debug(f'explain: launch failed for {shape}: {(result.stderr or result.stdout)[-300:]}')
+        log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
         return None
     try:
         with open(f'{brief}.session', encoding='utf-8') as f:
@@ -251,6 +277,139 @@ def launch(call_file):
         os.remove(call_file)
 
 
+# ------------------------------------------------------------------- daily ---
+def git(repo, *args):
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True,
+                          encoding='utf-8', timeout=300)
+
+
+def run_sync(branch):
+    """Run sync_learned for the lessons branch, with no PR; return what it printed."""
+    result = subprocess.run(
+        [sys.executable, os.path.join(PLUGIN_DIR, 'tools', 'sync_learned.py'),
+         '--branch', branch, '--no-pr'],
+        capture_output=True, text=True, encoding='utf-8', timeout=600)
+    return (result.stdout or '').strip()
+
+
+def fresh_worktree(repo, branch, date):
+    """Re-create the day's worktree on the lessons branch (from origin's copy when
+    it exists, else from origin/main); return its path. Each day has its own
+    path, so the lessons session still open on yesterday's keeps its folder."""
+    path = os.path.join(repo, f'{WORKTREE_DIR}-{date}')
+    git(repo, 'worktree', 'remove', '--force', path)
+    shutil.rmtree(path, ignore_errors=True)
+    git(repo, 'worktree', 'prune')
+    start = f'origin/{branch}' if git(repo, 'rev-parse', '--verify', '--quiet',
+                                      f'origin/{branch}').returncode == 0 else 'origin/main'
+    added = git(repo, 'worktree', 'add', '-f', '--detach', path, start)
+    if added.returncode != 0:
+        raise RuntimeError(f'worktree add failed: {added.stderr.strip()}')
+    return path
+
+
+def unmerged_branches(repo):
+    """The origin lesson branches not yet on main, and whether the rolling
+    learned branch is one of the unmerged."""
+    listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
+                 'refs/remotes/origin/safe-compounds-lesson').stdout.split()
+    lessons = [b for b in listed if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
+    learned = 'origin/' + LEARNED_BRANCH
+    carried = (git(repo, 'rev-parse', '--verify', '--quiet', learned).returncode == 0
+               and git(repo, 'merge-base', '--is-ancestor', learned, 'origin/main').returncode != 0)
+    return sorted(lessons), carried
+
+
+def merge_all(path, branches):
+    """Merge each branch into the worktree's branch; return (merged, conflicting)."""
+    merged, conflicting = [], []
+    for branch in branches:
+        result = git(path, 'merge', '--no-ff', '--no-edit', branch)
+        if result.returncode == 0:
+            merged.append(branch)
+        else:
+            git(path, 'merge', '--abort')
+            conflicting.append(branch)
+    return merged, conflicting
+
+
+def since_last_marker(ledger):
+    last = max((i for i, e in enumerate(ledger) if e.get('status') == 'daily'), default=-1)
+    return ledger[last + 1:]
+
+
+def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
+    by_branch = {e['branch']: e for e in new_entries if e.get('branch')}
+    lines = [
+        f'# safe-compounds lessons from {date}',
+        '',
+        'Follow `plugins/safe-compounds/daily-lessons-prompt.md` in this repo.',
+        '',
+        f'Lessons branch: `{branch}` (pushed to origin)',
+        f'Worktree: `{path}`',
+        f'Rolling `safe-compounds-learned` branch (find its open PR with `gh pr list --head safe-compounds-learned`) carried onto the lessons branch: {"yes" if carried else "no"}',
+        '',
+        f'## Lessons merged ({len(merged)})',
+    ]
+    for branch in merged:
+        name = branch.removeprefix('origin/')
+        e = by_branch.get(name, {})
+        lines.append(f'- `{name}`: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}')
+    lines += ['', f'## Branches that conflict, for you to merge ({len(conflicting)})']
+    lines += [f'- `{b.removeprefix("origin/")}`' for b in conflicting]
+    lines += ['', '## Rule proposals from the judged commands', sync_output or 'Nothing new to propose.']
+    lines += ['', '## Verdicts with no branch']
+    shapes = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS]
+    lines += [f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}' for e in shapes]
+    lines += ['', '## Questions for Russell']
+    asked = [e for e in new_entries if e.get('question')]
+    lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
+    folder = os.path.join(repo, DAILY_BRIEF_DIR)
+    os.makedirs(folder, exist_ok=True)
+    brief = os.path.join(folder, f'{date}.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    return brief
+
+
+def daily():
+    """Gather the day's lessons onto one branch and start the session that opens its PR."""
+    repo = config.get_config().get('auto_explain_repo')
+    if not repo:
+        return
+    repo = os.path.abspath(os.path.expanduser(repo))
+    date = datetime.date.today().isoformat()
+    sync_output = run_sync(LESSONS_BRANCH)
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    ledger = read_lines(ledger_path())
+    new_entries = since_last_marker(ledger)
+    lessons, carried = unmerged_branches(repo)
+    proposed = sync_output.startswith('Proposed:')
+    verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
+    if not (lessons or carried or proposed or verdicts):
+        return
+    path = fresh_worktree(repo, LESSONS_BRANCH, date)
+    merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
+    carried = 'origin/' + LEARNED_BRANCH in merged
+    pushed = git(path, 'push', 'origin', f'HEAD:refs/heads/{LESSONS_BRANCH}')
+    if pushed.returncode != 0:
+        raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
+    brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
+                              conflicting, carried, sync_output, new_entries)
+    session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
+    if session is None:
+        return
+    for branch in merged:
+        if branch in lessons:
+            git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
+    marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
+    if session:
+        marker['session_id'] = session
+    append(ledger_path(), marker)
+
+
 # ------------------------------------------------------------ record/trace ---
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
@@ -298,12 +457,18 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
+    sub.add_parser('daily')
     args = parser.parse_args()
     if args.command == 'launch':
         try:
             launch(args.call_file)
         except Exception as e:
             log_debug(f'explain: launch failed: {type(e).__name__}: {e}')
+    elif args.command == 'daily':
+        try:
+            daily()
+        except Exception as e:
+            log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
     elif args.command == 'record':
         record(args)
     else:

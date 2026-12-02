@@ -133,8 +133,8 @@ def judge_command(program, full_segment):
 
     The verdict covers this exact command: a command's safety can turn on its
     arguments, so one approved call says nothing about the next. The verdict
-    goes into the journal, from which tools/sync_learned.py proposes rules at
-    session end for a person to review.
+    goes into the journal, from which tools/sync_learned.py proposes rules in
+    the daily lessons PR for a person to review.
     """
     prompt = f"""Can this exact shell command run without asking the user first?
 

@@ -165,3 +165,107 @@ def test_is_settled(last, settled):
     now = time.time()
     entry = dict(last, shape='s', time=now if last['time'] == 'now' else 0)
     assert explain.is_settled('s', [entry], now) is settled
+
+
+# ------------------------------------------------------------------- daily ---
+class FakeGit:
+    """Stands in for `explain.git`: remote branches, which are on main, which merges conflict."""
+
+    def __init__(self, lessons=(), learned=False, merged=(), conflicts=()):
+        self.remote = [f'origin/safe-compounds-lesson/{n}' for n in lessons]
+        self.learned = learned
+        self.merged = {f'origin/safe-compounds-lesson/{n}' for n in merged}
+        self.conflicts = {f'origin/safe-compounds-lesson/{n}' for n in conflicts}
+        self.calls = []
+
+    def __call__(self, repo, *args):
+        self.calls.append(args)
+        out, code = '', 0
+        if args[0] == 'for-each-ref':
+            out = '\n'.join(self.remote)
+        elif args[:2] == ('merge-base', '--is-ancestor'):
+            code = 0 if args[2] in self.merged else 1
+        elif args[0] == 'rev-parse':
+            code = 0 if args[-1] == 'origin/safe-compounds-learned' and self.learned else 1
+        elif args[0] == 'merge' and args[-1] in self.conflicts:
+            code = 1
+        return type('R', (), {'returncode': code, 'stdout': out, 'stderr': ''})()
+
+
+@pytest.fixture
+def daily_env(env, monkeypatch, tmp_path):
+    state = type('S', (), {})()
+    state.sync = 'Nothing new to propose.'
+    state.sessions = []
+    state.git = FakeGit()
+    monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
+    monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
+    monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
+    monkeypatch.setattr(explain, 'start_session',
+                        lambda repo, title, brief: state.sessions.append((title, brief)) or 'daily-sid')
+    return state
+
+
+def brief_text(state):
+    with open(state.sessions[0][1], encoding='utf-8') as f:
+        return f.read()
+
+
+def test_daily_launches_nothing_when_nothing_is_new(daily_env):
+    explain.daily()
+    assert daily_env.sessions == []
+    assert prompts.read_lines(prompts.ledger_path()) == []
+
+
+def test_daily_merges_only_branches_not_on_main(daily_env):
+    daily_env.git = FakeGit(lessons=('aaa', 'bbb'), merged=('bbb',))
+    explain.daily()
+    merges = [c[-1] for c in daily_env.git.calls if c[0] == 'merge' and c[1] == '--no-ff']
+    assert merges == ['origin/safe-compounds-lesson/aaa']
+    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') in daily_env.git.calls
+    assert len(daily_env.sessions) == 1
+
+
+def test_daily_lists_a_conflict_and_keeps_its_branch(daily_env):
+    daily_env.git = FakeGit(lessons=('aaa', 'ccc'), conflicts=('ccc',))
+    explain.daily()
+    assert ('merge', '--abort') in daily_env.git.calls
+    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/ccc') not in daily_env.git.calls
+    text = brief_text(daily_env)
+    assert 'Branches that conflict, for you to merge (1)' in text and '`safe-compounds-lesson/ccc`' in text
+    assert 'Lessons merged (1)' in text
+
+
+def test_daily_writes_a_marker_with_the_sessions_id_that_hides_its_calls(daily_env):
+    daily_env.git = FakeGit(lessons=('aaa',))
+    explain.daily()
+    marker = prompts.read_lines(prompts.ledger_path())[-1]
+    assert marker['status'] == 'daily' and marker['session_id'] == 'daily-sid'
+    assert prompts._is_investigation('daily-sid')
+    assert daily_env.sessions[0][0].startswith('safe-compounds: lessons from ')
+
+
+def test_daily_brief_carries_verdicts_questions_and_the_rolling_branch(daily_env):
+    explain.append(prompts.ledger_path(), {'shape': 'old', 'status': 'stays-prompt', 'reason': 'before'})
+    explain.append(prompts.ledger_path(), {'status': 'daily', 'time': 1})
+    explain.append(prompts.ledger_path(), {'shape': 'foo', 'status': 'allow-rule', 'reason': 'read-only',
+                                           'branch': 'safe-compounds-lesson/aaa', 'question': 'Allow foo?'})
+    explain.append(prompts.ledger_path(), {'shape': 'bar', 'status': 'stays-prompt', 'reason': 'deletes'})
+    daily_env.git = FakeGit(lessons=('aaa',), learned=True)
+    daily_env.sync = 'Proposed:\n- `baz`: whole program - reason'
+    explain.daily()
+    text = brief_text(daily_env)
+    assert 'carried onto the lessons branch: yes' in text
+    assert '`safe-compounds-lesson/aaa`: allow-rule - read-only' in text
+    assert '`bar`: stays-prompt - deletes' in text
+    assert 'Allow foo?' in text and '`baz`: whole program' in text
+    assert '`old`' not in text
+    assert ('push', 'origin', '--delete', 'safe-compounds-learned') not in daily_env.git.calls
+
+
+def test_daily_leaves_everything_for_a_retry_when_the_launch_fails(daily_env, monkeypatch):
+    monkeypatch.setattr(explain, 'start_session', lambda repo, title, brief: None)
+    daily_env.git = FakeGit(lessons=('aaa',))
+    explain.daily()
+    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') not in daily_env.git.calls
+    assert prompts.read_lines(prompts.ledger_path()) == []
