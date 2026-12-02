@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.24.0] - 2026-12-01
+
+### Changed
+- **Staged-form screenshots reach the user's phone.**
+  A staged flow's screenshots show every filled field, one readable image per section of a long form, and the orchestrator sends them with `SendUserFile` in the same turn it reports the flow staged; see **The return contract** in `SKILL.md`.
+
 ## [1.23.0] - 2026-12-01
 
 ### Added

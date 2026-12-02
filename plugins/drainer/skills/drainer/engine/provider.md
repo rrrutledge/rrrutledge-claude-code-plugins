@@ -11,7 +11,7 @@ A provider is **two files** that sit together, because two different consumers d
 - **`providers/<source>-adapter.py`** - the **poller-facing code**.
   The deterministic poller (`scripts/run-poller.py`) loads it dynamically and drives it; this is where the source's *reading* mechanics live.
 - **`providers/<source>-provider.md`** - the **worker-facing prose**.
-  The AI worker session reads it to act on one item; this is where *acting* and *clearing* live.
+  The AI worker session reads it to act on its items; this is where *acting* and *clearing* live.
 
 All providers share the one generic worker flow (`engine/worker-core.md`); there's no per-provider worker prompt to write.
 
@@ -27,7 +27,7 @@ Every adapter defines these:
 - **`capture(item, iid, runtime_dir)`** - write `<runtime_dir>/items/<iid>.json` (fields: `id`, `source`, `triage`, `kind`, `from`, `received`, `snippet`, deep-link `url`, `messageId`, body-file pointer) plus the body file, and return the `<iid>.json` path.
   The poller calls this for every dispatched item.
 
-`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 5-6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing and holds), `triage_text`, `screen_signal`, `rescue`, and `search_records` (worker-core §2's search).
+`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 5-6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing, holds, and batches), `batch_title` (a batch worker's session title), `triage_text`, `screen_signal`, `rescue`, and `search_records` (worker-core §2's search).
 Each hook's docstring in `provider_base.py` says what it does and what its default is.
 
 ## Prose (markdown) - what the worker reads

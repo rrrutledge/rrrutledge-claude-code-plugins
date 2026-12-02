@@ -107,8 +107,7 @@ def load_all(runtime_dir):
 
 def prune(runtime_dir, source, still_pending_ids, entries):
     """Drop every one of `entries` (load_all's list) of `source` whose id is not in `still_pending_ids`,
-    the ids that source listed as new (unseen) this cycle - empty when it failed to list. Returns the
-    count removed."""
+    the ids that source listed as new (unseen) this cycle. Returns the count removed."""
     removed = 0
     for e in entries:
         if e["_source"] == source and e["_id"] not in still_pending_ids:
