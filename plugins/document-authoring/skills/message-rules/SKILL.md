@@ -118,6 +118,9 @@ Don't present a menu of options or stack a numbered list of questions.
   Give the timeframe as a plain span in everyday words, not a formal date, and state the barrier firmly.
   The wish and the reopening carry the warmth.
   A decline that leaves the idea open follows the group-channel decline bullet under **Keep asks open and tentative** instead.
+- **When Russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest.**
+  State the limit plainly, say what they can still have, then close with the no-pressure release from **Core voice** and stop.
+  Stopping there keeps the decline free of a new ask: a paid or formal alternative they didn't raise is an offer that hangs on their answer.
 - **When the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask.**
   Say you got mixed up, tell them not to bother, and stop.
 - **When asking someone to do something — or for their genuine read on an open question — just ask; don't pre-fill the answer.**
