@@ -57,7 +57,7 @@ Table commands other than `--insert-table-after` take an optional `--table-index
 
 - **Insert a table after a paragraph:** `node google-docs.js --insert-table-after --doc-id=<id> --match="paragraph starts with" --rows-file=<path to JSON> [--style-from-table=<n>] [--align='[null,"right"]']`
   `rows-file` is a JSON array of rows of equal length, first row the header.
-  The table goes after the first body paragraph that starts with `--match`, followed by one empty paragraph.
+  The table goes after the first body paragraph that starts with `--match`.
   It copies the style of the tab's table `--style-from-table` (default the first table).
   `--align` holds one entry per column, `"left"`, `"right"`, `"center"`, or `null` for the source's alignment; right-align numeric columns.
   Prints the new table's index, for `--show-style --table-index=<n>`.

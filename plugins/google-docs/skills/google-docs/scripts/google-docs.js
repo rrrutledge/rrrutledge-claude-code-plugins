@@ -434,9 +434,9 @@ function tableTemplate(source) {
     para: c => pick((r.tableCells[c] || r.tableCells[0]).content[0].paragraph?.paragraphStyle, PARA_STYLE_FIELDS),
   });
   return {
-    header: { ...sample(rows[0]), text: copyableStyle(firstRun(rows[0].tableCells[0])?.textStyle) },
+    header: { ...sample(rows[0]), text: copyableStyle(rows[0].tableCells.map(firstRun).find(Boolean)?.textStyle) },
     body: body.length ? sample(body[0]) : sample(rows[0]),
-    bodyText: col => copyableStyle((body.map(r => r.tableCells[col] && firstRun(r.tableCells[col])).find(Boolean) || anyBodyRun || firstRun(rows[0].tableCells[0]))?.textStyle),
+    bodyText: col => copyableStyle((body.map(r => r.tableCells[col] && firstRun(r.tableCells[col])).find(Boolean) || anyBodyRun)?.textStyle),
     pinHeader: !!rows[0].tableRowStyle?.tableHeader,
     widths: source.tableStyle?.tableColumnProperties || [],
   };
@@ -454,19 +454,16 @@ async function insertTableAfter(ctx, match, rows, styleFrom, align) {
   if (!columns || rows.some(r => !Array.isArray(r) || r.length !== columns)) throw new Error('--rows-file must be a non-empty JSON array of rows of equal length');
   if (align && align.length !== columns) throw new Error(`--align has ${align.length} entries but the table has ${columns} columns`);
   const d = await loadDoc(ctx);
-  const para = findParagraph(d, match);
-  if (para.where) throw new Error(`The matched paragraph is in ${para.where}; a table can only follow a body paragraph`);
+  const para = collectParagraphs(d.content, [], null).find(p => !p.where && p.text.startsWith(match));
+  if (!para) throw new Error(`No body paragraph starts with: ${match}`);
   const tables = findTables(d.content);
   if (styleFrom !== null && !tables[styleFrom]) throw new Error(`No table at --style-from-table=${styleFrom} (tab has ${tables.length} table(s))`);
   const template = tableTemplate(tables[styleFrom ?? 0]?.table);
 
   await batchUpdate(ctx, [{ insertTable: { rows: rows.length, columns, location: { index: para.end - 1, tabId: d.tabId } } }], d.revisionId);
-  let tableIndex;
-  try {
-    tableIndex = await fillTable(ctx, para.end, rows, template, align);
-  } catch (e) {
+  const tableIndex = await fillTable(ctx, para.end, rows, template, align).catch(e => {
     throw new Error(`${e.message}\nThe table was inserted after the paragraph starting "${match}" but not filled; delete it in the editor before re-running.`);
-  }
+  });
   const from = styleFrom ?? 0;
   return { tableIndex, styledFrom: template ? (from >= tableIndex ? from + 1 : from) : null };
 }
@@ -483,7 +480,7 @@ async function fillTable(ctx, start, rows, template, align) {
   const after = d.content[i + 1];
   const tableStartLocation = { index: tableEl.startIndex, tabId: d.tabId };
   const requests = [];
-  if (after?.paragraph && (after.paragraph.paragraphStyle.namedStyleType !== 'NORMAL_TEXT' || after.paragraph.bullet)) {
+  if (after.paragraph.paragraphStyle.namedStyleType !== 'NORMAL_TEXT' || after.paragraph.bullet) {
     const range = span(d.tabId, after.startIndex, after.endIndex);
     requests.push({ updateParagraphStyle: { range, paragraphStyle: { namedStyleType: 'NORMAL_TEXT' }, fields: 'namedStyleType' } }, { deleteParagraphBullets: { range } });
   }
@@ -510,14 +507,13 @@ async function fillTable(ctx, start, rows, template, align) {
         requests.push({ updateTableRowStyle: { tableStartLocation, rowIndices, tableRowStyle: part.row, fields: Object.keys(part.row).join(',') } });
       }
     }
-    if (template.pinHeader) requests.push({ pinTableHeaderRows: { tableStartLocation, pinnedHeaderRowsCount: 1 } });
-    const widths = template.widths;
+    if (template.pinHeader && rows.length > 1) requests.push({ pinTableHeaderRows: { tableStartLocation, pinnedHeaderRowsCount: 1 } });
+    const { widths } = template;
     const fixed = widths.length > 0 && widths.every(w => w.width?.magnitude);
-    const total = fixed ? widths.reduce((s, w) => s + w.width.magnitude, 0) : 0;
     for (let c = 0; c < columns && (fixed || widths.length === columns); c++) {
       const props = widths.length === columns
-        ? pick(widths[c], ['widthType', 'width'])
-        : { widthType: 'FIXED_WIDTH', width: { magnitude: Math.round((total / columns) * 100) / 100, unit: 'PT' } };
+        ? pick(widths[c], widths[c].widthType === 'FIXED_WIDTH' ? ['widthType', 'width'] : ['widthType'])
+        : { widthType: 'FIXED_WIDTH', width: { magnitude: Math.max(5, Math.round((widths.reduce((s, w) => s + w.width.magnitude, 0) / columns) * 100) / 100), unit: 'PT' } };
       requests.push({ updateTableColumnProperties: { tableStartLocation, columnIndices: [c], tableColumnProperties: props, fields: Object.keys(props).join(',') } });
     }
   }
