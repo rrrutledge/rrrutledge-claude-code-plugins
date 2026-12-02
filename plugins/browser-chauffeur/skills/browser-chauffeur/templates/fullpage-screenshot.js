@@ -59,14 +59,15 @@ function loadPNG() {
 // Hides (rather than repositions) every fixed/sticky element so neutralizing
 // it can't itself shift page layout, then returns a function that restores
 // each element's original inline visibility exactly as found. An element that
-// matches or holds a match for `keepSelector` stays visible.
+// is or holds a rendered match for `keepSelector` stays visible.
 async function hideFixedAndStickyElements(page, keepSelector = null) {
   const handle = await page.evaluateHandle((keep) => {
     const hidden = [];
+    const rendered = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    const kept = (el) => keep && [el, ...el.querySelectorAll(keep)].some(m => m.matches(keep) && rendered(m));
     document.querySelectorAll('body *').forEach(el => {
       const position = getComputedStyle(el).position;
-      const kept = keep && (el.matches(keep) || el.querySelector(keep));
-      if ((position === 'fixed' || position === 'sticky') && !kept) {
+      if ((position === 'fixed' || position === 'sticky') && !kept(el)) {
         hidden.push([el, el.style.getPropertyValue('visibility'), el.style.getPropertyPriority('visibility')]);
         el.style.setProperty('visibility', 'hidden', 'important');
       }
