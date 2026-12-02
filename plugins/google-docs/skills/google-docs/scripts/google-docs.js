@@ -118,33 +118,29 @@ function textRuns(content) {
   return runs;
 }
 
-// The style new text in a cell takes: the cell's own first text run, else the nearest cell with text
-// in the same column, rows above first (so a fresh appended row matches the row above it).
+// The style new text in a cell takes: the cell's own first text run, else (for a body row) the
+// nearest body-row cell with text in the same column, rows above first so a fresh appended row
+// matches the row above it, else the cell's own paragraph mark. Row 0 lends its style only to
+// itself, since a header row is often styled apart from the body.
 function cellStyle(table, rowIndex, colIndex) {
   const rows = table.tableRows;
   const order = [rowIndex];
-  for (let r = rowIndex - 1; r >= 0; r--) order.push(r);
-  for (let r = rowIndex + 1; r < rows.length; r++) order.push(r);
+  if (rowIndex > 0) {
+    for (let r = rowIndex - 1; r >= 1; r--) order.push(r);
+    for (let r = rowIndex + 1; r < rows.length; r++) order.push(r);
+  }
   for (const r of order) {
     const run = textRuns(rows[r]?.tableCells[colIndex]?.content)[0];
     if (run) return copyableStyle(run.textStyle);
   }
-  return {};
+  const content = rows[rowIndex].tableCells[colIndex].content;
+  const mark = content[content.length - 1].paragraph?.elements.at(-1)?.textRun;
+  return copyableStyle(mark?.textStyle);
 }
 
 // fields '*' sets the range to exactly this style: anything the style leaves out reverts to the
 // paragraph's named style, so the new text matches the copied run and carries no stray overrides.
 const styleRequest = (range, textStyle) => ({ updateTextStyle: { range, textStyle, fields: '*' } });
-
-// Clears a cell down to its one trailing paragraph mark, which a cell must keep.
-async function clearCell(ctx, d, cell) {
-  const startIndex = cell.content[0].startIndex;
-  const endIndex = cell.content[cell.content.length - 1].endIndex;
-  if (endIndex - startIndex > 1) {
-    await batchUpdate(ctx, [{ deleteContentRange: { range: span(d.tabId, startIndex, endIndex - 1) } }]);
-  }
-  return startIndex;
-}
 
 async function appendRow(ctx, tableIndex, rowValues) {
   const d = await loadDoc(ctx);
@@ -210,27 +206,32 @@ async function deleteRows(ctx, tableIndex, rowIndices) {
   }
 }
 
-// Replaces a cell's content with `text` in the style of the text it replaces, then runs any extra
-// requests built from the new text's range. The style covers the cell's paragraph mark too, so text
-// typed into the cell later matches.
+// Clears a cell down to the one trailing paragraph mark a cell must keep, then replaces its content
+// with `text` in the style of the text it replaces, then runs any extra requests built from the new
+// text's range. The style covers the cell's paragraph mark too, so text typed into the cell later
+// matches.
 async function rewriteCell(ctx, tableIndex, rowIndex, colIndex, text, extra = () => []) {
   const d = await loadDoc(ctx);
-  const table = getTable(d, tableIndex).table;
-  const style = cellStyle(table, rowIndex, colIndex);
-  const startIndex = await clearCell(ctx, d, getCell(d, tableIndex, rowIndex, colIndex));
-  const textRange = span(d.tabId, startIndex, startIndex + text.length);
+  const style = cellStyle(getTable(d, tableIndex).table, rowIndex, colIndex);
+  const cell = getCell(d, tableIndex, rowIndex, colIndex);
+  const startIndex = cell.content[0].startIndex;
+  const endIndex = cell.content[cell.content.length - 1].endIndex;
+  if (endIndex - startIndex > 1) {
+    await batchUpdate(ctx, [{ deleteContentRange: { range: span(d.tabId, startIndex, endIndex - 1) } }]);
+  }
   await batchUpdate(ctx, [
     { insertText: { location: { index: startIndex, tabId: d.tabId }, text } },
     styleRequest(span(d.tabId, startIndex, startIndex + text.length + 1), style),
-    ...extra(textRange),
+    ...extra(span(d.tabId, startIndex, startIndex + text.length)),
   ]);
 }
 
 async function setCellBullets(ctx, tableIndex, rowIndex, colIndex, items) {
   // Text placed right before the cell's one remaining (empty) paragraph's newline turns that newline
-  // into the last item's terminator, rather than leaving a trailing empty paragraph after it.
+  // into the last item's terminator, rather than leaving a trailing empty paragraph after it. The
+  // bullet range takes in that final mark so an empty last item is bulleted too.
   await rewriteCell(ctx, tableIndex, rowIndex, colIndex, items.join('\n'), range => [{
-    createParagraphBullets: { range, bulletPreset: 'BULLET_DISC_CIRCLE_SQUARE' },
+    createParagraphBullets: { range: { ...range, endIndex: range.endIndex + 1 }, bulletPreset: 'BULLET_DISC_CIRCLE_SQUARE' },
   }]);
 }
 
@@ -249,30 +250,45 @@ async function setCellText(ctx, tableIndex, rowIndex, colIndex, text, bold) {
     : []));
 }
 
-// Sets each target cell's whole content, paragraph marks included, to the text style of the cell in
-// the same row at column `fromCol`. Repairs a cell whose text drifted from its neighbors' style.
+const LINK_FIELDS = ['link', 'underline', 'foregroundColor'];
+const STYLE_FIELDS = ['bold', 'italic', 'strikethrough', 'smallCaps', 'fontSize', 'weightedFontFamily', 'backgroundColor', 'baselineOffset', ...LINK_FIELDS];
+
+// Sets every text run in each target cell, paragraph marks included, to the text style of the first
+// text run in the same row's `fromCol` cell. A linked run keeps its link and the link's underline and
+// color. Rows whose source cell has no text are skipped and returned, since there is no style there
+// to copy. Repairs a cell whose text drifted from its neighbors' style.
 async function copyCellStyle(ctx, tableIndex, colIndex, fromCol, rowIndices) {
   const d = await loadDoc(ctx);
   const table = getTable(d, tableIndex).table;
   const rows = rowIndices || table.tableRows.map((_, r) => r);
-  const requests = rows.map(r => {
-    const cell = getCell(d, tableIndex, r, colIndex);
-    const range = span(d.tabId, cell.content[0].startIndex, cell.content[cell.content.length - 1].endIndex);
-    return styleRequest(range, cellStyle(table, r, fromCol));
-  });
-  await batchUpdate(ctx, requests, d.revisionId);
-  return rows.length;
+  const requests = [];
+  const skipped = [];
+  for (const r of rows) {
+    const source = textRuns(getCell(d, tableIndex, r, fromCol).content)[0];
+    if (!source) { skipped.push(r); continue; }
+    const style = copyableStyle(source.textStyle);
+    for (const el of getCell(d, tableIndex, r, colIndex).content) {
+      for (const e of el.paragraph?.elements || []) {
+        if (!e.textRun) continue;
+        const fields = e.textRun.textStyle?.link ? STYLE_FIELDS.filter(f => !LINK_FIELDS.includes(f)) : STYLE_FIELDS;
+        requests.push({ updateTextStyle: { range: span(d.tabId, e.startIndex, e.endIndex), textStyle: style, fields: fields.join(',') } });
+      }
+    }
+  }
+  if (requests.length) await batchUpdate(ctx, requests, d.revisionId);
+  return { restyled: rows.length - skipped.length, skipped };
 }
 
 const paragraphText = p => p.elements.map(e => (e.textRun ? e.textRun.content : '')).join('');
 
-// Flattens a body into paragraph records (element, start/end index and text), descending into table
-// cells. `where` labels table cells so the reader can print which cell a paragraph sits in.
+// Flattens a body into paragraph records (element, start/end index, text, and the content list - tab
+// body or table cell - holding it with its position there), descending into table cells. `where`
+// labels table cells so the reader can print which cell a paragraph sits in.
 function collectParagraphs(content, out, where) {
   let tableNo = 0;
-  for (const el of content || []) {
+  for (const [i, el] of (content || []).entries()) {
     if (el.paragraph) {
-      out.push({ el, start: el.startIndex, end: el.endIndex, text: paragraphText(el.paragraph), where });
+      out.push({ el, list: content, i, start: el.startIndex, end: el.endIndex, text: paragraphText(el.paragraph), where });
     } else if (el.table) {
       const t = tableNo++;
       el.table.tableRows.forEach((row, r) => row.tableCells.forEach((cell, c) => {
@@ -283,10 +299,13 @@ function collectParagraphs(content, out, where) {
   return out;
 }
 
+// The first paragraph starting with `match`, with `following` holding it and every paragraph after
+// it in reading order.
 function findParagraph(d, match) {
-  const para = collectParagraphs(d.content, [], null).find(p => p.text.startsWith(match));
-  if (!para) throw new Error(`No paragraph starts with: ${match}`);
-  return para;
+  const paras = collectParagraphs(d.content, [], null);
+  const n = paras.findIndex(p => p.text.startsWith(match));
+  if (n < 0) throw new Error(`No paragraph starts with: ${match}`);
+  return { ...paras[n], following: paras.slice(n) };
 }
 
 function listTabs(d) {
@@ -332,10 +351,7 @@ async function showStyle(ctx, tableIndex, rowIndex, colIndex, match, count) {
   const d = await loadDoc(ctx);
   const out = [];
   if (match) {
-    const paras = collectParagraphs(d.content, [], null);
-    const i = paras.findIndex(p => p.text.startsWith(match));
-    if (i < 0) throw new Error(`No paragraph starts with: ${match}`);
-    for (const p of paras.slice(i, i + count)) out.push(`${p.where ? `[${p.where}]` : '[body]'}\n${describeParagraph(p.el)}`);
+    for (const p of findParagraph(d, match).following.slice(0, count)) out.push(`${p.where ? `[${p.where}]` : '[body]'}\n${describeParagraph(p.el)}`);
     return out.join('\n');
   }
   const table = getTable(d, tableIndex).table;
@@ -347,33 +363,16 @@ async function showStyle(ctx, tableIndex, rowIndex, colIndex, match, count) {
   return out.join('\n');
 }
 
-// Finds the content list (the tab body or a table cell) holding the paragraph that starts with
-// `match`, and that paragraph's position in it.
-function locateParagraph(content, match) {
-  for (const [i, el] of (content || []).entries()) {
-    if (el.paragraph && paragraphText(el.paragraph).startsWith(match)) return { list: content, i };
-    for (const row of el.table?.tableRows || []) {
-      for (const cell of row.tableCells) {
-        const hit = locateParagraph(cell.content, match);
-        if (hit) return hit;
-      }
-    }
-  }
-  return null;
-}
-
 // Deletes `count` consecutive paragraphs, starting at the one whose text starts with `match`, newlines
 // included. The Docs API refuses to delete the last paragraph mark of a body or cell and the mark
 // right before a table, so when the run ends a body/cell or sits right before a table, the range
 // instead runs from the previous paragraph's mark to just before the run's last mark: the previous
-// paragraph then ends with that last mark and keeps its own style (the API keeps the first
-// paragraph's style when two merge). With no previous paragraph to merge into, the run's text is
-// cleared and one empty paragraph stays.
+// paragraph then ends with that last mark. The API keeps the first paragraph's named style and text
+// style when two merge; when the run's last paragraph is bulleted and the previous one is not, the
+// batch also clears the bullet. With no previous paragraph to merge into, the run's text is cleared and one empty paragraph stays.
 async function deleteParagraphs(ctx, match, count) {
   const d = await loadDoc(ctx);
-  const hit = locateParagraph(d.content, match);
-  if (!hit) throw new Error(`No paragraph starts with: ${match}`);
-  const { list, i } = hit;
+  const { list, i } = findParagraph(d, match);
   const run = list.slice(i, i + count);
   const stop = run.findIndex(el => !el.paragraph);
   if (run.length < count || stop >= 0) {
@@ -383,19 +382,21 @@ async function deleteParagraphs(ctx, match, count) {
   const end = run[run.length - 1].endIndex;
   const next = list[i + count];
   const prev = list[i - 1];
-  let range = span(d.tabId, start, end);
+  const requests = [{ deleteContentRange: { range: span(d.tabId, start, end) } }];
   let note = '';
   if (!next || !next.paragraph) {
     if (prev?.paragraph) {
-      range = span(d.tabId, prev.endIndex - 1, end - 1);
+      requests[0].deleteContentRange.range = span(d.tabId, prev.endIndex - 1, end - 1);
+      if (!prev.paragraph.bullet && run[run.length - 1].paragraph.bullet) {
+        requests.push({ deleteParagraphBullets: { range: span(d.tabId, prev.startIndex, prev.endIndex) } });
+      }
     } else {
-      range = span(d.tabId, start, end - 1);
+      requests[0].deleteContentRange.range = span(d.tabId, start, end - 1);
       note = ' (no paragraph before it to merge into, so one empty paragraph remains)';
     }
   }
-  if (range.endIndex > range.startIndex) {
-    await batchUpdate(ctx, [{ deleteContentRange: { range } }], d.revisionId);
-  }
+  const { range } = requests[0].deleteContentRange;
+  if (range.endIndex > range.startIndex) await batchUpdate(ctx, requests, d.revisionId);
   return run.map(el => paragraphText(el.paragraph).replace(/\n$/, '')).concat(note);
 }
 
@@ -437,6 +438,7 @@ function requireCell() {
   };
   const tableIndex = intArg('table-index') ?? 0;
   const count = intArg('count') ?? 1;
+  if (!(count >= 1)) throw new Error('--count must be a whole number of 1 or more');
 
   if (args['append-rows']) {
     if (!args['rows-file']) throw new Error('--rows-file required');
@@ -455,6 +457,7 @@ function requireCell() {
     const [r, c] = requireCell();
     if (!args['items-file']) throw new Error('--items-file required');
     const items = JSON.parse(fs.readFileSync(args['items-file'], 'utf8'));
+    if (!items.length) throw new Error('--items-file holds no items');
     await setCellBullets(ctx, tableIndex, r, c, items);
     console.log(`Set ${items.length} bullet(s) in row ${r}, col ${c}.`);
   } else if (args['set-cell-link']) {
@@ -472,8 +475,9 @@ function requireCell() {
     if (intArg('col-index') === null) throw new Error('--col-index required');
     if (intArg('from-col') === null) throw new Error('--from-col required');
     const rows = typeof args['row-index'] === 'string' ? args['row-index'].split(',').map(s => parseInt(s.trim(), 10)) : null;
-    const n = await copyCellStyle(ctx, tableIndex, intArg('col-index'), intArg('from-col'), rows);
-    console.log(`Restyled ${n} cell(s) in col ${args['col-index']} to match col ${args['from-col']}.`);
+    const { restyled, skipped } = await copyCellStyle(ctx, tableIndex, intArg('col-index'), intArg('from-col'), rows);
+    console.log(`Restyled ${restyled} cell(s) in col ${args['col-index']} to match col ${args['from-col']}.`);
+    if (skipped.length) console.log(`Skipped row(s) ${skipped.join(', ')}: the col ${args['from-col']} cell has no text to copy a style from.`);
   } else if (args['show-style']) {
     const match = typeof args['match'] === 'string' ? args['match'] : null;
     if (!match && intArg('row-index') === null && intArg('col-index') === null) throw new Error('--match, --row-index, or --col-index required');
