@@ -2376,7 +2376,8 @@ class TestGhApiContentsWriteBlocking:
         reason = enforce_bash(cmd)
         assert reason is not None
         assert 'Contents API' in reason
-        assert 'clone' in reason.lower()
+        assert '~/Dev/' in reason
+        assert 'branch from main' in reason
 
 
 class TestRawTrelloWriteBlocking:

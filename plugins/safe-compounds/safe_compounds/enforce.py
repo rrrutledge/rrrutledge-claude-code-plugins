@@ -724,8 +724,8 @@ def enforce_bash(command):
         return ('BLOCKED: "gh api" is writing directly to the GitHub Contents API '
                 '(repos/.../contents/...) with PUT/DELETE. Per the git-workflow skill ("Writing '
                 'files to other repos"), edit the file in that repo\'s ~/Dev/ checkout '
-                '(clone it to ~/Dev/<owner>/<repo> if there is none) with the Write/Edit tool, '
-                'then `git commit` and `git push` the branch -- never by hand-building a '
+                '(clone it to ~/Dev/<owner>/<repo> if there is none) on a branch from main, '
+                'with the Write/Edit tool, then `git commit` and `git push` that branch -- never by hand-building a '
                 'Contents API payload. Rewrite the command that way.')
 
     if detect_raw_trello_write(command):
