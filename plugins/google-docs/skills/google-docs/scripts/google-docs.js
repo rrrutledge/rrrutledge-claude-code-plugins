@@ -410,6 +410,108 @@ async function insertAfterParagraph(ctx, match, text) {
   await batchUpdate(ctx, requests, d.revisionId);
 }
 
+const ALIGN = { left: 'START', right: 'END', center: 'CENTER' };
+const CELL_STYLE_FIELDS = ['backgroundColor', 'borderLeft', 'borderRight', 'borderTop', 'borderBottom', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'contentAlignment'];
+const PARA_STYLE_FIELDS = ['alignment', 'lineSpacing', 'spaceAbove', 'spaceBelow'];
+const ROW_STYLE_FIELDS = ['minRowHeight', 'preventOverflow'];
+
+const pick = (obj, fields) => Object.fromEntries(fields.filter(f => obj?.[f] !== undefined).map(f => [f, obj[f]]));
+
+// What a new table copies from an existing one: the header row's and a body row's cell style, row
+// style, first paragraph style, and first text run style (per column for the body, falling back to
+// any body cell), whether the header row repeats on each page, and the column widths. With no table to copy, the header is bold and nothing else
+// is set.
+function tableTemplate(source) {
+  if (!source) return null;
+  const rows = source.tableRows;
+  const firstRun = cell => textRuns(cell.content)[0];
+  const body = rows.slice(1);
+  const anyBodyRun = body.flatMap(r => r.tableCells).map(firstRun).find(Boolean);
+  const sample = r => ({
+    cell: pick(r.tableCells[0].tableCellStyle, CELL_STYLE_FIELDS),
+    row: pick(r.tableRowStyle, ROW_STYLE_FIELDS),
+    para: pick(r.tableCells[0].content[0].paragraph?.paragraphStyle, PARA_STYLE_FIELDS),
+  });
+  return {
+    header: { ...sample(rows[0]), text: copyableStyle(firstRun(rows[0].tableCells[0])?.textStyle) },
+    body: body.length ? sample(body[0]) : sample(rows[0]),
+    bodyText: col => copyableStyle((body.map(r => r.tableCells[col] && firstRun(r.tableCells[col])).find(Boolean) || anyBodyRun || firstRun(rows[0].tableCells[0]))?.textStyle),
+    pinHeader: !!rows[0].tableRowStyle?.tableHeader,
+    widths: source.tableStyle?.tableColumnProperties || [],
+  };
+}
+
+// Inserts a table after the matched top-level paragraph, fills it rightmost-cell-of-the-last-row
+// first (so each insert leaves the not-yet-filled cells' indices valid), then styles it from
+// tableTemplate. insertTable at the paragraph's own newline splits it there: the paragraph keeps its
+// text, the table follows, and the original newline becomes the empty paragraph a table must have
+// after it. Column widths copy the source's exactly when the column counts match, and otherwise
+// split the source's total width evenly.
+async function insertTableAfter(ctx, match, rows, styleFrom, align) {
+  const columns = rows[0]?.length;
+  if (!columns || rows.some(r => r.length !== columns)) throw new Error('--rows-file must be a non-empty JSON array of rows of equal length');
+  if (align && align.length !== columns) throw new Error(`--align has ${align.length} entries but the table has ${columns} columns`);
+  const d = await loadDoc(ctx);
+  const para = findParagraph(d, match);
+  if (para.where) throw new Error(`The matched paragraph is in ${para.where}; a table can only follow a body paragraph`);
+  const tables = findTables(d.content);
+  if (styleFrom !== null && !tables[styleFrom]) throw new Error(`No table at --style-from-table=${styleFrom} (tab has ${tables.length} table(s))`);
+  const template = tableTemplate(tables[styleFrom ?? 0]?.table);
+
+  await batchUpdate(ctx, [{ insertTable: { rows: rows.length, columns, location: { index: para.end - 1, tabId: d.tabId } } }], d.revisionId);
+
+  const findNew = doc => {
+    const el = doc.content.find(e => e.table && e.startIndex === para.end);
+    if (!el) throw new Error('Inserted table not found after the matched paragraph');
+    return el;
+  };
+  const filled = findNew(await loadDoc(ctx));
+  const inserts = [];
+  filled.table.tableRows.forEach((row, r) => row.tableCells.forEach((cell, c) => {
+    const text = String(rows[r][c] ?? '');
+    if (text) inserts.push({ insertText: { location: { index: cell.content[0].startIndex, tabId: d.tabId }, text } });
+  }));
+  if (inserts.length) await batchUpdate(ctx, inserts.reverse());
+
+  const d3 = await loadDoc(ctx);
+  const tableEl = findNew(d3);
+  const tableStartLocation = { index: tableEl.startIndex, tabId: d.tabId };
+  const rowRange = (rowIndex, rowSpan) => ({ tableCellLocation: { tableStartLocation, rowIndex, columnIndex: 0 }, rowSpan, columnSpan: columns });
+  const requests = [];
+  tableEl.table.tableRows.forEach((row, r) => row.tableCells.forEach((cell, c) => {
+    const range = span(d.tabId, cell.content[0].startIndex, cell.content.at(-1).endIndex);
+    const part = r === 0 ? template?.header : template?.body;
+    const text = !template ? (r === 0 ? { bold: true } : {}) : r === 0 ? template.header.text : template.bodyText(c);
+    requests.push(styleRequest(range, text));
+    const paraStyle = { ...(part?.para || {}) };
+    if (align?.[c]) paraStyle.alignment = ALIGN[align[c]];
+    if (Object.keys(paraStyle).length) requests.push({ updateParagraphStyle: { range, paragraphStyle: paraStyle, fields: Object.keys(paraStyle).join(',') } });
+  }));
+  if (template) {
+    for (const [part, rowIndex, rowSpan] of [[template.header, 0, 1], [template.body, 1, rows.length - 1]]) {
+      if (rowSpan < 1) continue;
+      if (Object.keys(part.cell).length) requests.push({ updateTableCellStyle: { tableRange: rowRange(rowIndex, rowSpan), tableCellStyle: part.cell, fields: Object.keys(part.cell).join(',') } });
+      if (Object.keys(part.row).length) {
+        const rowIndices = Array.from({ length: rowSpan }, (_, i) => rowIndex + i);
+        requests.push({ updateTableRowStyle: { tableStartLocation, rowIndices, tableRowStyle: part.row, fields: Object.keys(part.row).join(',') } });
+      }
+    }
+    if (template.pinHeader) requests.push({ pinTableHeaderRows: { tableStartLocation, pinnedHeaderRowsCount: 1 } });
+    const widths = template.widths.filter(w => w.width?.magnitude);
+    if (widths.length) {
+      const total = widths.reduce((s, w) => s + w.width.magnitude, 0);
+      for (let c = 0; c < columns; c++) {
+        const magnitude = widths.length === columns ? widths[c].width.magnitude : Math.round((total / columns) * 100) / 100;
+        requests.push({ updateTableColumnProperties: { tableStartLocation, columnIndices: [c], tableColumnProperties: { widthType: 'FIXED_WIDTH', width: { magnitude, unit: 'PT' } }, fields: 'widthType,width' } });
+      }
+    }
+  }
+  await batchUpdate(ctx, requests);
+  const tableIndex = findTables(d3.content).indexOf(tableEl);
+  const from = styleFrom ?? 0;
+  return { tableIndex, styledFrom: template ? (from >= tableIndex ? from + 1 : from) : null };
+}
+
 async function replaceAll(ctx, find, replace, matchCase) {
   const req = { containsText: { text: find, matchCase }, replaceText: replace };
   if (ctx.tab) req.tabsCriteria = { tabIds: [(await loadDoc(ctx)).tabId] };
@@ -506,6 +608,14 @@ function requireCell() {
     if (typeof args['text'] !== 'string' || !args['text']) throw new Error('--text required');
     await insertAfterParagraph(ctx, args['match'], args['text'].replace(/\\n/g, '\n'));
     console.log(`Inserted after the paragraph starting "${args['match']}".`);
+  } else if (args['insert-table-after']) {
+    if (typeof args['match'] !== 'string' || !args['match']) throw new Error('--match required');
+    if (!args['rows-file']) throw new Error('--rows-file required');
+    const rows = JSON.parse(fs.readFileSync(args['rows-file'], 'utf8'));
+    const align = valueArg('align') && JSON.parse(args['align']);
+    if (align && !align.every(a => a === null || ALIGN[a])) throw new Error('--align entries must be "left", "right", "center", or null');
+    const { tableIndex: t, styledFrom } = await insertTableAfter(ctx, args['match'], rows, intArg('style-from-table'), align);
+    console.log(`Inserted a ${rows.length}x${rows[0].length} table (now table ${t}) after the paragraph starting "${args['match']}", ${styledFrom === null ? 'with a bold header (no table to copy a style from)' : `styled from table ${styledFrom}`}.`);
   } else if (args['replace-all']) {
     if (typeof args['find'] !== 'string' || !args['find']) throw new Error('--find required');
     if (args['replace'] === undefined) throw new Error('--replace required (may be empty)');
@@ -513,6 +623,6 @@ function requireCell() {
     const n = await replaceAll(ctx, args['find'], replace, !!args['match-case']);
     console.log(`Replaced ${n} occurrence(s).`);
   } else {
-    throw new Error('Nothing to do - pass --read, --list-tabs, --show-style, --insert-after, --replace-all, --delete-paragraph, --append-rows, --delete-rows, --set-cell-text, --set-cell-bullets, --set-cell-link, or --copy-cell-style');
+    throw new Error('Nothing to do - pass --read, --list-tabs, --show-style, --insert-after, --insert-table-after, --replace-all, --delete-paragraph, --append-rows, --delete-rows, --set-cell-text, --set-cell-bullets, --set-cell-link, or --copy-cell-style');
   }
 })().catch(e => { console.error('Error:', e.message); process.exit(1); });
