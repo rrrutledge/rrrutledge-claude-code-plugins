@@ -612,7 +612,7 @@ def detect_gh_api_contents_write(command):
     """True if a `gh api` call writes (PUT or DELETE) to the GitHub Contents
     API (repos/.../contents/...) -- editing a file's bytes directly through
     the API instead of cloning the repo and using normal file tools. Per
-    CLAUDE.md ("Writing files to other repos: clone, don't API"), this is
+    the git-workflow skill ("Writing files to other repos"), this is
     always the wrong mechanism, so it's blocked outright rather than left to
     the approve-layer's reversibility check -- there's no version of this
     endpoint call that should go through, only a different way to make the
@@ -722,9 +722,9 @@ def enforce_bash(command):
 
     if detect_gh_api_contents_write(command):
         return ('BLOCKED: "gh api" is writing directly to the GitHub Contents API '
-                '(repos/.../contents/...) with PUT/DELETE. Per CLAUDE.md ("Writing files to '
-                'other repos: clone, don\'t API"), edit files in another repo by cloning (or '
-                'sparse-checking-out) it into .tmp/, editing the file with the Write/Edit tool, '
+                '(repos/.../contents/...) with PUT/DELETE. Per the git-workflow skill ("Writing '
+                'files to other repos"), edit files in another repo in its ~/Dev/ checkout '
+                '(clone it to ~/Dev/<owner>/<repo> if there is none), editing the file with the Write/Edit tool, '
                 'then `git commit` and `git push` the branch -- never by hand-building a '
                 'Contents API payload. Rewrite the command that way.')
 
