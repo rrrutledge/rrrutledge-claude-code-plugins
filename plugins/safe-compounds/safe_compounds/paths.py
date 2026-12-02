@@ -420,11 +420,15 @@ def _session_repo_roots():
     """The repo the session works in: the git root above CLAUDE_CWD and, for a
     linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
     any repo."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return _repo_roots_above(os.environ.get('CLAUDE_CWD', os.getcwd()))
+
+
+def _repo_roots_above(start):
+    """The git root at or above `start` and, for a linked worktree, its main
+    checkout too. Empty when `start` is outside any repo."""
     if os.name == 'nt':
-        cwd = convert_msys_path_to_windows(cwd)
-    cwd = os.path.abspath(cwd)
-    path = cwd
+        start = convert_msys_path_to_windows(start)
+    path = os.path.abspath(start)
     while True:
         dot_git = os.path.join(path, '.git')
         if os.path.isdir(dot_git):
@@ -445,6 +449,29 @@ def _session_repo_roots():
         if parent == path:
             return []
         path = parent
+
+
+def _is_in_any_checkout_tmp(path):
+    """True if `path` is in the .tmp/ at the root of any checkout of the
+    session's repo: its main checkout or any of its linked worktrees, wherever
+    that worktree lives. Every checkout's .tmp/ is the same Claude scratch, so
+    a session in the main checkout trusts a worktree's .tmp/ as it trusts its
+    own."""
+    session = _session_repo_roots()
+    if not session:
+        return False
+    main = _canonical(session[-1])
+    parts = re.split(r'[/\\]', os.path.normpath(path))
+    for i, part in enumerate(parts):
+        if part != '.tmp' or i + 1 == len(parts):
+            continue
+        checkout = os.sep.join(parts[:i])
+        if not checkout or checkout.endswith(':'):
+            checkout += os.sep
+        roots = _repo_roots_above(checkout)
+        if roots and _canonical(roots[0]) == _canonical(checkout) and _canonical(roots[-1]) == main:
+            return True
+    return False
 
 
 # Folders whose scripts run without being read, each tied to a fixed place, so
@@ -486,7 +513,8 @@ def _expand_vars(path):
 
 def is_in_trusted_script_dir(filename):
     """True if the script lives in a trusted folder: one of
-    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
+    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd or at
+    the root of any worktree of the session's repo,
     ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
     scratch), the harness session scratchpad, or a "trusted_script_dirs"
     config entry. An absolute config entry is that folder; a relative one is
@@ -505,6 +533,8 @@ def is_in_trusted_script_dir(filename):
     if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
         return True
     if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
+        return True
+    if _is_in_any_checkout_tmp(path):
         return True
     if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
         path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)

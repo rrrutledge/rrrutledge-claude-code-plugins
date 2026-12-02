@@ -1466,6 +1466,29 @@ class TestTrustedScriptDirsAreAnchored:
         (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
         assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
 
+    def test_main_checkout_trusts_every_worktree_tmp(self, tmp_path):
+        set_config()
+        main = self._repo(tmp_path)
+        for name, wt in (('a', main / '.worktrees' / 'a'), ('b', main / '.claude' / 'worktrees' / 'b'),
+                         ('c', tmp_path / 'elsewhere' / 'c')):
+            (main / '.git' / 'worktrees' / name).mkdir(parents=True)
+            wt.mkdir(parents=True)
+            (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/{name}\n', encoding='utf-8')
+            assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'click.js')) is True, name
+            assert paths.is_in_trusted_script_dir(str(wt / 'src' / '.tmp' / 'x.js')) is False, name
+            assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'x.js')) is False, name
+
+    def test_other_repos_worktree_tmp_is_not_trusted(self, tmp_path):
+        set_config()
+        self._repo(tmp_path)
+        other = tmp_path / 'other'
+        (other / '.git' / 'worktrees' / 'w').mkdir(parents=True)
+        wt = tmp_path / 'other-wt'
+        wt.mkdir()
+        (wt / '.git').write_text(f'gitdir: {other}/.git/worktrees/w\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'x.js')) is False
+        assert paths.is_in_trusted_script_dir(str(tmp_path / 'plain' / '.tmp' / 'x.js')) is False
+
     def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
         set_config()
         repo = self._repo(tmp_path)
