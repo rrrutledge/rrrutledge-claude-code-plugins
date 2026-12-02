@@ -10,6 +10,8 @@ A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read,
 such as code piped in on stdin, prompts, except where
 `approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
+A script the AI judges unsafe prompts too, and Claude is told why; the README's
+"Three decisions" says which findings block instead.
 
 (Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
 which can be read and checked; other inline forms such as `node -p` are judged.)
@@ -37,31 +39,37 @@ from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path,
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
 
-# When a script is judged DANGEROUS, the orchestrator turns the silent prompt
-# into an actionable block. The reason is stashed here for one hook run; hook.py
-# resets it at the start of every invocation.
+# Two notes the orchestrator reads after judging a segment, kept for one hook
+# run and reset by hook.py at the start of every invocation: a block reason,
+# which hook.py denies with, and an unsafe reason, which it prompts with and
+# hands to Claude. The README's "Three decisions" says which a finding is.
 _last_block_reason = None
+_last_unsafe_reason = None
 
 
 def reset_block_reason():
-    global _last_block_reason
+    global _last_block_reason, _last_unsafe_reason
     _last_block_reason = None
+    _last_unsafe_reason = None
 
 
 def get_block_reason():
     return _last_block_reason
 
 
-def _record_block(filename, language, reason):
-    global _last_block_reason
-    where = f'Script "{filename}"' if filename else f'this inline {language} script'
+def get_unsafe_reason():
+    return _last_unsafe_reason
+
+
+def _record_unsafe(filename, language, reason):
+    global _last_unsafe_reason
+    where = f'Script "{filename}"' if filename else f'This inline {language} script'
     detail = f': {reason}' if reason else ''
-    _last_block_reason = (
-        f'BLOCKED: {where} was judged unsafe to auto-run{detail}. Rewrite it so it only reads '
+    _last_unsafe_reason = (
+        f'safe-compounds: {where} was judged unsafe to auto-run{detail}, so the normal '
+        'permission flow decides it. If the user declines it, rewrite it so it only reads '
         'files, writes within the project directory or .tmp/, and shells out only to trusted '
-        'commands. If it is legitimately privileged (e.g. a launcher that spawns sessions), add '
-        'its directory to the safe-compounds "trusted_script_dirs" config or add a scoped '
-        'Bash(...) allow rule for it instead of broadening the script.'
+        'commands.'
     )
 
 
@@ -452,7 +460,7 @@ def _check_segment(seg, command, language):
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:
-            _record_block(None, language, reason)
+            _record_unsafe(None, language, reason)
         return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
@@ -500,5 +508,5 @@ def _check_script_file(filename, seg, language):
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)
     if verdict is False:
-        _record_block(filename, language, reason)
+        _record_unsafe(filename, language, reason)
     return verdict is True
