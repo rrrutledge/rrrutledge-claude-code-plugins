@@ -97,6 +97,14 @@ When to use it: SKILL.md Common Patterns, **Evidence Screenshots**.
 - **Parameters**: `page` - a Playwright page; `target` - `{ text }` for the first visible occurrence of a string that sits whole in one text node of the main document, or `{ selector }` for the first visible element that matches; `outPath` - the PNG path
 - **Returns**: Promise<void>; it throws when the target isn't found or can't be brought into view
 
+### `capturePhoneSections(page, outPrefix, opts)`
+
+Screenshots a long page for reading on a phone, one image per section.
+When to use it: SKILL.md Common Patterns, **Screenshots for the User's Phone**.
+
+- **Parameters**: `page` - a Playwright page; `outPrefix` - the path each image's `-N.png` suffix is appended to; `opts.selector` - optional; capture only the vertical span of the matching element that holds the most form controls, such as `'form'`
+- **Returns**: Promise<string[]> - the saved image paths, top to bottom
+
 ### `cancelScriptWatchdog()`
 
 Cancels the process watchdog that requiring the helpers installs (see **Process guard** below). Call it only in a script that legitimately needs to run past the watchdog window - for example, one that waits out a long media playback.
