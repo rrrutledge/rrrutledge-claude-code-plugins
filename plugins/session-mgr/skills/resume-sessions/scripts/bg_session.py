@@ -527,7 +527,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         --remote-control - starts a continuation under a new session id, because any flag on the
         command makes the service copy the job rather than continue it. The continuation is launched
         under the name typed on the session's launch (unless the caller passes one) and keeps the worktree guard off
-        when its saved launch turned it off (_resumed_identity). The resumed guid then leaves the live-session registry
+        when its launch turned it off (_resumed_identity).The resumed guid then leaves the live-session registry
         (forget_session); its history lives on in the new session, which registers itself.
     A resume of a guid that an earlier resume already continued under a new one continues the newest
     (latest_session), and a successful resume clears the session's paused record (record_resume).
@@ -567,18 +567,22 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
     short_id = _run_claude_bg(args, cwd, env)
     if short_id:
         remember_account(env.get("CLAUDE_CONFIG_DIR"))
+    new_guid = None
+    if short_id and (resume or scratch_only):
+        # The new session's guid; its job record has it before `claude agents` lists a session this new.
+        new_guid = (find_job(short_id)[1] or {}).get("sessionId") or session_guid(short_id)
+    if new_guid and scratch_only:
+        record_unguarded(new_guid)
     if short_id and resume:
         forget_session(resume)
-        # A continuation's new guid; a session too new for `claude agents` is in its job record already.
-        new_guid = session_guid(short_id) or (find_job(short_id)[1] or {}).get("sessionId")
         record_resume(resume, continued_as=new_guid)
     return short_id
 
 
 def _resumed_identity(session_guid):
     """`(name, scratch_only)` the session `session_guid` ran under: the name typed on its job's launch
-    (its paused record's when it has no job), and whether its saved launch settings turned the worktree guard off. A
-    continuation passes both again, because the service names a continuation from its first prompt
+    (its paused record's when it has no job), and whether its launch turned the worktree guard off, by
+    its saved launch settings or the `unguarded` record that outlives them. A continuation passes both again, because the service names a continuation from its first prompt
     and saves only the flags typed on it, so without them a resumed worker comes back named after its
     wake note and with the guard on, refused the `.tmp/` writes it was launched to make in place.
     Only a name typed on the launch (`nameSource` user) is carried forward."""
@@ -588,11 +592,12 @@ def _resumed_identity(session_guid):
     else:
         name = (paused_record(session_guid) or {}).get("name")
     flags = [str(x) for x in state.get("respawnFlags") or []]
+    recorded = session_guid in _load_paused()["unguarded"]
     try:
         settings = json.loads(flags[flags.index("--settings") + 1])
-        return name, settings.get("worktree", {}).get("bgIsolation") == "none"
+        return name, recorded or settings.get("worktree", {}).get("bgIsolation") == "none"
     except (ValueError, IndexError, AttributeError):
-        return name, False
+        return name, recorded
 
 
 def _wake(session_guid, config_dir, cwd):
@@ -761,13 +766,14 @@ def record_wake(session_guid):
 # with a follow-up starts a new session id, and a later resume of the old guid would fork the history
 # from before that continuation's work. `handoffs`: launching guid -> the sessions it handed its work
 # to (spawn-session.py), so a drainer item stays held by the session now working it after its worker
-# closes.
+# closes. `unguarded`: guid -> when it was launched with the worktree guard off, so a resume keeps the
+# guard off after the session's job record, which holds its launch flags, has been removed.
 PAUSED_PATH = os.path.expanduser("~/.claude/session-mgr/paused.json")
 # How long a paused record counts. A paused session is meant to be resumed, but one whose resume never
 # comes must not hold its work forever.
 PAUSE_HOLD = datetime.timedelta(days=3)
-# How long a handoff link is kept. The link only carries a hold while the session it names is live, so
-# this bounds the record's size, not how long anything is held.
+# How long a handoff link and a guard-off record are kept. A link only carries a hold while the session
+# it names is live, so for links this bounds the record's size, not how long anything is held.
 HANDOFF_KEEP = datetime.timedelta(days=30)
 
 
@@ -784,7 +790,7 @@ def _load_paused():
     handoffs = {g: [e for e in kids if isinstance(e, dict) and isinstance(e.get("to"), str) and e["to"]]
                 for g, kids in handoffs.items() if isinstance(kids, list)}
     return {"paused": dict(data.get("paused") or {}), "successors": dict(data.get("successors") or {}),
-            "handoffs": handoffs}
+            "handoffs": handoffs, "unguarded": dict(data.get("unguarded") or {})}
 
 
 def _iso_at(entry, key):
@@ -807,6 +813,7 @@ def _update_paused(mutate):
         data["paused"] = {g: e for g, e in data["paused"].items() if (_iso_at(e, "pausedAt") or cutoff) > cutoff}
         handoffs = {g: [e for e in kids if (_iso_at(e, "at") or keep) > keep] for g, kids in data["handoffs"].items()}
         data["handoffs"] = {g: kids for g, kids in handoffs.items() if kids}
+        data["unguarded"] = {g: at for g, at in data["unguarded"].items() if (_iso_at({"at": at}, "at") or keep) > keep}
         try:
             os.makedirs(os.path.dirname(PAUSED_PATH), exist_ok=True)
             tmp_path = PAUSED_PATH + f".tmp.{os.getpid()}"
@@ -833,6 +840,12 @@ def record_resume(session_guid, continued_as=None):
         if continued_as and continued_as != session_guid:
             d["successors"][session_guid] = continued_as
     _update_paused(mutate)
+
+
+def record_unguarded(session_guid):
+    """Record that `session_guid` was launched with the worktree guard off."""
+    now = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    _update_paused(lambda d: d["unguarded"].__setitem__(session_guid, now))
 
 
 def latest_session(session_guid, successors=None):
