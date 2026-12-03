@@ -125,8 +125,23 @@ def test_binary_row_evaluates_conjunctions_negations_and_kind():
 
 def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
-    assert len(terms) == 12 + 66 + 6 + 1
+    assert len(terms) == 11 + 55 + 6 + 1
     assert ["kind:reaction"] in terms
+    assert not any("few_claims" in t for t in terms)
+
+
+def test_a_new_fit_leaves_the_total_claim_count_out():
+    specs = refit.value_specs([{"attrs": _attrs(claims_total=[n]), "y": 1} for n in (1, 4, 9)])
+    assert "claims_total" not in specs
+    assert "claims_total" not in refit.pooled_noise([])
+
+
+def test_a_model_fitted_before_the_retirement_still_reads_the_total_claim_count():
+    values = {"claims_total": {"transform": "raw", "center": 2.0, "scale": 1.0}}
+    model = _model([["few_claims"]], [[1.0, 1.0]], value_terms=["claims_total"], values=values)
+    # few_claims adds 1 to the log-odds, and the claim count adds its distance from the center.
+    assert scm.set_probabilities(_attrs(claims_total=[2, 2, 2]), model)[0] == pytest.approx(scm._sigmoid(1.0))
+    assert scm.set_probabilities(_attrs(claims_total=[6]), model)[0] == pytest.approx(scm._sigmoid(4.0))
 
 
 def test_placeholder_flag_reads_only_a_true_placeholder():
@@ -265,10 +280,10 @@ def test_tree_paths_find_a_three_flag_cluster():
     for i in range(84):
         hit = i < 20
         attrs = _attrs(channel="slack" if hit or i % 2 else "email", word_count=40 if hit or (i // 2) % 2 else 200,
-                       claims_total=[1] if hit or (i // 4) % 2 else [6])
+                       stakes=[1] if hit or (i // 4) % 2 else [5])
         rows.append({"attrs": attrs, "y": int(hit)})
     paths = refit.tree_paths(rows)
-    assert paths and set(paths[0][1]) == {"slack", "short", "few_claims"}
+    assert paths and set(paths[0][1]) == {"slack", "short", "low_stakes"}
 
 
 class StubFit:

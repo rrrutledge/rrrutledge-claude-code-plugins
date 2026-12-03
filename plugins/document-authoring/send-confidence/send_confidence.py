@@ -14,10 +14,11 @@ count from the session transcript; familiarity from earlier stages in this log -
 module must never raise past its own CLI entry points.
 
 The scored event stores each attribute's raw value (`attributes`), the raw inputs a model fit
-reads: claim count and unsupported claim count, content latitude, stakes, and kind from a
+reads: unsupported claim count, content latitude, stakes, and kind from a
 cold Haiku judge that reads `uncertainty-aspects.md` whole and runs three times at temperature
 1, so each judged attribute keeps three readings (kind keeps its majority label and how many
-readings agreed); rule coverage is the writing reviewer's one rating, carried on the receipt;
+readings agreed), plus the total claim count, which only a model fitted before it was retired
+reads; rule coverage is the writing reviewer's one rating, carried on the receipt;
 turn count, familiarity, word count, an unfilled placeholder, and channel come from plain code
 and are exact.
 
