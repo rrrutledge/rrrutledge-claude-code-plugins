@@ -629,6 +629,24 @@ def detect_gh_api_contents_write(command):
 
 GLAB_DRAFT_NOTES_PATTERN = re.compile(r'merge_requests/[^\s/]+/draft_notes\b')
 _GLAB_WRITE_FLAGS = {'-f', '-F', '--field', '--raw-field', '--input'}
+_GLAB_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/?')
+
+
+def _glab_api_calls(command):
+    """Each `glab api` segment as (its words after `glab api`, the method it names or None)."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+            continue
+        method = None
+        for i, t in enumerate(tokens[2:], 2):
+            if t in ('-X', '--method') and i + 1 < len(tokens):
+                method = tokens[i + 1].upper()
+            elif t.startswith('--method='):
+                method = t[9:].upper()
+            elif t.startswith('-X') and len(t) > 2:
+                method = t[2:].upper()
+        yield tokens[2:], method
 
 
 def detect_glab_api_draft_note_write(command):
@@ -637,22 +655,24 @@ def detect_glab_api_draft_note_write(command):
     `glab mr note draft create` adds the same pending review comment under a
     name that says what it does, so the hook approves that form and asks for
     it in place of a hand-built API call."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+    for args, method in _glab_api_calls(command):
+        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in args):
             continue
-        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in tokens[2:]):
-            continue
-        method = None
-        for i, t in enumerate(tokens[2:], 2):
-            if t in ('-X', '--method') and i + 1 < len(tokens):
-                method = tokens[i + 1].upper()
-            elif t.startswith('-X') and len(t) > 2:
-                method = t[2:].upper()
-        writes = any(t in _GLAB_WRITE_FLAGS for t in tokens[2:])
+        writes = any(t in _GLAB_WRITE_FLAGS for t in args)
         if method not in ('GET', 'HEAD') and (method is not None or writes):
             return True
     return False
+
+
+def detect_glab_api_mr_edit(command):
+    """True if a `glab api` segment sends a PUT or PATCH to one merge request
+    (projects/<id>/merge_requests/<iid>), the call that edits its description,
+    title, assignees, or state. The request body comes from `--input` or fields
+    the hook can't read as one set of changes, while `glab mr update` names
+    each change as a flag, so the edit is blocked with a pointer to it. Other
+    endpoints under the merge request (notes, merge, rebase) are not matched."""
+    return any(method in ('PUT', 'PATCH') and any(_GLAB_MR_ENDPOINT.fullmatch(t) for t in args)
+               for args, method in _glab_api_calls(command))
 
 
 _TRELLO_API_HOST = 'api.trello.com'
@@ -788,6 +808,12 @@ def enforce_bash(command):
                 '<mr-id>` (no -m; it reads stdin). Add `-R group/repo` for another project. The '
                 'comment stays visible only to you until `glab mr note draft publish`, which '
                 'still asks for approval.')
+
+    if detect_glab_api_mr_edit(command):
+        return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
+                '`glab mr update <iid> -R <group/project>` instead: write a new description to '
+                '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
+                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...).')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
