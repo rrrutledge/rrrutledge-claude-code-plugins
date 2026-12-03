@@ -19,11 +19,13 @@ An `auto-handle` item is executing a **standing rule** Russell decided in advanc
 4. **Stamp the disposition, then queue a digest entry** describing what you did, so the daily digest shows it under "Auto-handled" with the right framing:
    1. **Record the disposition** on `items/<id>.json` (Edit tool) before queuing - a `disposition` field naming which kind of outcome this was, plus a one-line `dispositionReason` in the terms Russell would want to read.
       The canonical values are shared across every source:
-      - `abandoned` - terminal: the item is finished and will not recur (a dead/closed job req, a request withdrawn, a thread that ended).
+      - `abandoned` - terminal: the item is over and will not recur (a dead/closed job req, a request withdrawn, a thread that ended).
         A real signal, always worth a glance.
+      - `finished` - terminal: the card moved to Finished under the `trello` skill's "Ending a card".
+        Worth a glance.
       - `advanced` - a state change short of terminal: the item moved a stage, or a standing action ran that changed something (an approved workspace invite).
         Worth a glance.
-      - `nudged` - nothing was sent, and the item's ping-back date moved later under the trello provider's DUE-CARD outcome 4.
+      - `nudged` - nothing was sent, and the item's Start moved later under the trello provider's DUE-CARD outcome 4.
         Routine, and the digest lists every nudge individually with its reason.
         A nudge's `dispositionReason` always states what happened and when, and the new Start date.
       - `briefed` - done, and what's left is findings for Russell to read (worker-core §6a): `dispositionReason` is a one-line headline, and the briefing itself goes in a `summary` field on the same file, which the digest prints in full.

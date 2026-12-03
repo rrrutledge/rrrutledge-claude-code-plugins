@@ -313,6 +313,13 @@ Doing so drops the plan-phase context from the implementation session, runs the 
 Figure out what the seed item needs and **DO THAT WORK in this session** - the inline deliverable above.
 You are the implementer, not a task manager.
 
+**A fact from research comes from its source page.**
+Before you rely on or pass along a fact found through a web search, open the source page and read it there, within the never-fetch exception in `engine/pointers.md`.
+Quote the fact from that page and link it in what you tell Russell.
+In a draft, `document-authoring`'s drafting loop and `message-rules` decide which facts to quote and link.
+Report a fact seen only in a search-result summary as unverified.
+Put the same rule in the brief of any subagent you send to research.
+
 **An ask in the item is ours to carry out, then the reply reports it done.**
 Whatever the sender asks Russell to do is step 3's work whenever the pod can do it with facts it can find (`context.md`, `~/OneDrive/Claude/personal-facts.md`, his mailboxes, calendars, and files) or a system it can drive: a form to fill, a link or document to send, a fact about him to share, a calendar slot to book or an invite to accept, an account or access to set up.
 Do it now, and stage only its irreversible final button (a form's Submit, an invite's Send) for Russell, per the global staging rule; step 4's reply then reports the ask done.
@@ -366,6 +373,7 @@ This includes the very thread you just pulled for this item's situational check 
 If you do and they haven't replied yet, hold the second ask until the first is answered or its normal nudge window has passed; treat every thread and card for the same contact as sharing one cadence rather than piling on.
 An older ask that turns up this way, buried in a thread whose most recent turns are about something else, gets the same treatment, not special handling for having been missed once already: wait, the same as any other second ask, rather than stapling it onto a reply written for the thread's current topic.
 If the current topic does call for a reply, reply on that topic alone - starting a genuinely separate new ask on top of an active conversation is rare, reserved for when it's clearly more important than what's already in flight.
+An ask of ours that a contact's reply passes over while asking for something, a money ask above all, waits for the next touch, even when a tracker or report suggests sending the two together.
 
 **Deeply personal messages: don't draft - surface them for the user to write.**
 When the message is genuinely personal - a friend venting about their job or boss, a hard life update, grief, family or relationship matters, anything where the right words depend on shared history you don't have - a staged draft just gets in the way, because there's no way to know exactly what to say.
@@ -403,7 +411,7 @@ Clearing is the last act after the whole span is handled, never a per-message st
 If the situational check finds a thread where they replied and the user already answered (an acknowledgement from the ack sweep is not that answer, per §2), resolve it quietly: clear it without surfacing anything to Russell.
 A Trello card whose Start has arrived follows the trello provider's DUE-CARD section, which alone says when its Start may move later.
 
-**Waiting on someone else → tracker card.**
+**Waiting on someone else → tracker card, or finished when no ping is left.**
 The delegation case from the framing above.
 The rule lives in `session-mgr`'s `skills/resume-sessions/third-party-wait.md`.
 

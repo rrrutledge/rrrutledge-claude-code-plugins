@@ -22,7 +22,8 @@ instructions: |-
 
   Board configuration - board names, IDs, purposes, per-board lists and labels, template-card notes - and
   the policy for **when and why** to open or advance a card live in the **`trello-outreach`** skill and
-  the project's `trello-boards.yaml` registry. This skill is purely the mechanics layer.
+  the project's `trello-boards.yaml` registry. This skill is the mechanics layer, plus "Ending a card",
+  the policy every Trello write applies.
 
   ---
 
@@ -80,10 +81,18 @@ instructions: |-
 
   A card's work ends with a move to a terminal list.
 
-  - **When the work is done** - move the card to **Finished**.
-    Done means the card's outcome is reached: every step the card exists for is complete, with nothing left for anyone to do or decide.
+  - **When Russell's part is done** - move the card to **Finished**, clear its Start, and post a dated comment naming his last step.
+    His part is done when every step the card holds for Russell or a worker is complete, with nothing left for him to do or decide.
     A milestone short of that leaves the card open.
-    A card waiting on a third party or on another session stays in an active list with its Start set to when to check, so the drainer surfaces it again.
+  - **The Start test: every Start marks a day with a step for Russell or a worker.**
+    Before setting a Start, name that day's step: a follow-up Russell will send, a decision he will make, an event he takes part in, a step of the card's own task, or a check on a session the card's work was handed to.
+    Looking for another party's reply counts as no step.
+    A follow-up counts when Russell will send it: the card's initiative or board, or the drainer's nudge cadence, plans one for this wait.
+    A reminder Russell sends to someone who owes a dated step, or a piece of work beyond a reply, counts too, timed by the drainer's nudge cadence.
+    A wait whose initiative ends his part at the step he just took, with no follow-up after it, holds none.
+    When looking for a reply is all that remains, his part is done and the card moves to Finished, with the comment saying a reply reopens the work.
+    That later reply arrives as its own drainer item, which takes the card up again (next bullet).
+    The creation guard below sets the one Start exempt from this test, while a session still works the card.
   - **When you take up work on a card sitting in a terminal list** - move it back to an active list first, so the drainer sees it as live work again.
   - **When the work won't finish on this card** - call `retire_card(card_id, reason, session)`.
     It comments the reason on the card, so name where the work went and link to it, then moves the card to **Abandoned**.
@@ -116,7 +125,7 @@ instructions: |-
     the drainer off the card while it's still being worked.
 
   **Correct the date the moment the sitting actually ends** - the message sends, the task is handed
-  off, whatever "done for now" means for this card - to the real next-touch date per the nudge cadence,
+  off, whatever "done for now" means for this card - to the real next-touch date per the nudge cadence (or to Finished when the Start test finds no step left),
   exactly as CLEAR already does. A padded date left uncorrected is a safe failure (the card just
   surfaces a week later than it ideally would), not a silent drop, but don't rely on that - correct it
   as soon as the guard is no longer needed.
