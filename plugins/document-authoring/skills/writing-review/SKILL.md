@@ -1,6 +1,6 @@
 ---
 name: writing-review
-description: "Review authored prose against Russell's rules. Use after writing or editing prose, or to check a diff for voice and style."
+description: "Cold review of prose against Russell's rules. Use after writing or editing any prose, before handing it over, or to check a diff or doc for voice and style."
 ---
 
 # Writing review

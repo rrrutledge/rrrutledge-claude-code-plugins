@@ -1,6 +1,6 @@
 ---
 name: authoring-rules
-description: "Russell's rules for any shipped text. Load when writing, editing, or reviewing prose, comments, docs, PR text, or messages."
+description: "The writing rubric for any shipped text: code comments, skill prose, READMEs, docs, PR bodies, commit messages, messages. Load when authoring or reviewing."
 ---
 
 # Authoring rules (shared rubric)
@@ -88,8 +88,9 @@ Innocent: one invocation of the skill's own script with its arguments; a referen
 
 **A skill description states its trigger, briefly.**
 All installed skills' descriptions share one budget in the session's skill listing, and an over-budget listing drops whole descriptions, starting with the least-used skills.
-A `description` says what the skill does and when to load it, in 130 characters or fewer, and the body carries the detail.
-**Check:** a frontmatter `description` over 130 characters, or one listing steps, mechanisms, or options that don't help decide whether to load the skill.
+A `description` says what the skill does and when to load it, and the body carries the detail.
+Aim for 130 characters; go up to 200 when a session needs more trigger wording to match a request or to tell neighboring skills apart.
+**Check:** a frontmatter `description` over 200 characters, one over 130 whose extra length is not trigger wording, or one listing steps, mechanisms, or options that don't help decide whether to load the skill.
 
 **One concept, one canonical place; everywhere else points to it.**
 A concept gets a single home that states it in full; other sections of the same document, and closely-linked docs, reference that home rather than restating it.

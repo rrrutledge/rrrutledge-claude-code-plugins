@@ -1,6 +1,6 @@
 ---
 name: message-rules
-description: "Russell's rules for outward messages. Load when drafting or reviewing a Teams, Slack, email, Jira, or Confluence message."
+description: "Rubric for messages to people: register, warmth, asks, links, sign-offs, nudges. Load when drafting or reviewing email, Teams, Slack, Jira, or Confluence."
 ---
 
 # Outward-message rules (shared rubric)

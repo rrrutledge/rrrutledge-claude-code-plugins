@@ -1,6 +1,6 @@
 ---
 name: browser-chauffeur
-description: "All browser automation. Use to visit, check, screenshot, or fill any website. ALWAYS use instead of mcp__playwright__* tools."
+description: "All browser automation. Use to visit, check, screenshot, or fill any website, or whenever a site would answer a question or verify a setting. ALWAYS use instead of mcp__playwright__* tools."
 allowed-tools: Bash, Write, Edit, Read
 ---
 

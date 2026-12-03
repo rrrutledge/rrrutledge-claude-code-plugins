@@ -1,6 +1,6 @@
 ---
 name: writing-flow
-description: "Draft, cold review, stage or ship. Load FIRST when writing or editing ANY prose."
+description: "Load FIRST when writing or editing ANY prose (email, Slack, Teams, comments, docs, PR text, code comments): draft, cold review, then stage or ship."
 ---
 
 # The writing flow

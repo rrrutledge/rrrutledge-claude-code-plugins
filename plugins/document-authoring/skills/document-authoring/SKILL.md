@@ -1,6 +1,6 @@
 ---
 name: document-authoring
-description: "How Russell drafts, stages, and sends. Use for any document or formatted prose, and before sending any message to a person."
+description: "Russell's drafting, staging, and send process. Use for any document or message with links or formatted prose, and before sending any message to another person."
 ---
 
 # Document Authoring Style (Russell's preferences)
