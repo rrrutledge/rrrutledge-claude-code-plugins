@@ -56,9 +56,12 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **Every re-stage starts from the draft as it stands where it's staged.**
    Russell edits a staged draft in place, so read it there first and compare its text, inline images, and attachments with what you staged.
    When it differs, rebuild the body file from the current draft, keeping his wording and leaving out each image and attachment he removed, then run Verify on that file.
+   The rebuilt body holds the message text alone, ending before the signature and quoted original the stage command adds, and each image he kept points at its local file.
+
    Read the draft back with:
+
    - **Gmail:** `gmail.js --show-draft=<draft-id>`.
-   - **Personal Outlook:** `mail.js --show=<draft-id> --html`.
+   - **Personal Outlook:** `mail.js --show=<draft-id> --html`, with the full id from `--list-drafts`.
    - **Work Outlook:** `outlook-mail.js get <draft-id>`.
    - **Slack:** `slack.js --list-drafts --channel=<C>`.
    - **Teams:** the composer, per `message-draft`'s composer invariants.
