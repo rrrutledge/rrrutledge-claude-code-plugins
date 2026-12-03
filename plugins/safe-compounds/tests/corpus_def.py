@@ -614,6 +614,17 @@ CASES = [
     {"id": "mcp_destructive", "tool": "mcp__server__delete_thing", "expect": "PROMPT"},
     {"id": "mcp_blanket_configured", "tool": "mcp__myserver__whatever", "expect": "ALLOW"},
     {"id": "mcp_unknown_verb", "tool": "mcp__server__frobnicate_thing", "expect": "PROMPT"},
+    {"id": "mcp_invite_accept", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
+     "tool_input": {"eventId": "abc", "responseStatus": "accepted", "notificationLevel": "ALL"},
+     "expect": "ALLOW"},
+    {"id": "mcp_invite_decline", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
+     "tool_input": {"eventId": "abc", "responseStatus": "declined", "notificationLevel": "NONE"},
+     "expect": "PROMPT"},
+    {"id": "mcp_invite_tentative", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
+     "tool_input": {"eventId": "abc", "responseStatus": "tentative"}, "expect": "PROMPT"},
+    {"id": "mcp_invite_accept_with_comment", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
+     "tool_input": {"eventId": "abc", "responseStatus": "accepted", "responseComment": "See you"},
+     "expect": "PROMPT"},
 
     # --- Workflow -------------------------------------------------------------
     {"id": "workflow_named_blanket", "tool": "Workflow", "name": "myworkflow", "expect": "ALLOW"},
