@@ -40,10 +40,9 @@ _GO_BUILD_NAMES = {'go.mod', 'go.work'}
 
 
 def _git(directory, *args):
-    """The stdout of a git command in `directory`, or None when it fails."""
-    result = subprocess.run(['git', '-C', directory, *args], capture_output=True, text=True,
-                            encoding='utf-8', errors='replace', timeout=10)
-    return result.stdout if result.returncode == 0 else None
+    """The stdout of a git command in `directory`; raises when it fails."""
+    return subprocess.run(['git', '-C', directory, *args], capture_output=True, text=True,
+                          encoding='utf-8', errors='replace', timeout=10, check=True).stdout
 
 
 def _stays_in_repo_code(directory):
@@ -55,14 +54,9 @@ def _stays_in_repo_code(directory):
     if not (is_path_within_cwd(path) or path_under(path, os.path.expanduser('~/Dev'))):
         return False
     try:
-        root = _git(path, 'rev-parse', '--show-toplevel')
-        if root is None:
-            return False
-        root = root.strip()
+        root = _git(path, 'rev-parse', '--show-toplevel').strip()
         untracked = _git(root, 'ls-files', '--others', '-z')
         staged = _git(root, 'ls-files', '--stage', '-z')
-        if untracked is None or staged is None:
-            return False
         # A nested repo is listed as `dir/`, and neither it nor a submodule shows its files.
         for name in filter(None, untracked.split('\0')):
             if (name.endswith('/') or name.lower().endswith(_GO_BUILD_SUFFIXES)

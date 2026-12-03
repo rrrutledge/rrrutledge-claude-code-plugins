@@ -2006,6 +2006,11 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         subprocess.run(['git', 'init', '-q', str(repo / "nested")], check=True)
         assert is_segment_trusted(f'go -C "{d}" test ./...', set()) is False
 
+    def test_browser_url_with_a_variable_is_not_approved(self, cwd, monkeypatch):
+        monkeypatch.setenv('SC_SPLITS', ' --remote-debugging-port=9222')
+        assert is_segment_trusted('chrome https://example.com/', set()) is True
+        assert is_segment_trusted('chrome https://example.com/$SC_SPLITS', set()) is False
+
     @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])
     def test_py_compile_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
         (cwd / planted).parent.mkdir(exist_ok=True)

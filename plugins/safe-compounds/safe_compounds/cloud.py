@@ -166,9 +166,10 @@ def _init_is_safe(args):
 
 
 def _writable_target(target, chdir):
-    """Terraform resolves a relative path against -chdir. A variable in either
-    is expanded by the shell to a place this can't see, so it doesn't pass."""
-    if not target or re.search(r'[$`%]', chdir + target):
+    """Terraform resolves a relative path against -chdir. A variable, brace group
+    or glob in either is expanded by the shell to a place this can't see, so it
+    doesn't pass."""
+    if not target or re.search(r'[$`%{}*?\[]', chdir + target):
         return False
     path = os.path.normpath(os.path.join(chdir, target))
     return is_path_within_cwd(path) or is_within_any_tmp_dir(path)

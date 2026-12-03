@@ -814,7 +814,8 @@ def enforce_bash(command):
         return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
                 '`glab mr update <iid> -R <group/project>` instead: write a new description to '
                 '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
-                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...).')
+                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
+                'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '

@@ -350,8 +350,8 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 # Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
-# Approved in any form (their --help lists no flag that writes or follows, and `auto-mode critique`
-# calls the model, as `-p` does):
+# Approved in any form (their --help lists no flag that writes or follows; `auto-mode critique`
+# makes one model call and changes nothing):
 _CLAUDE_READ_COMMANDS = {
     ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
     ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
