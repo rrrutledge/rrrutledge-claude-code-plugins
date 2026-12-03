@@ -2631,13 +2631,13 @@ def main():
     if args.channel:
         # On demand, this run dispatches its own conversation's items, under the dispatch lock so it never
         # opens workers at the same time as the keeper's dispatch loop.
+        # A re-judged item left the list with its join time on it; store it back so an item this run
+        # doesn't dispatch, or couldn't judge, keeps its wait (order_needs).
+        for it in auto + needs + placeholders:
+            if it.get("_pendingSince"):
+                pending.put(cfg["runtime_dir"], it)
         with dispatch_lock(cfg["runtime_dir"]) as locked:
             if locked:
-                # A re-judged item left the list with its join time on it; store it back so an item this
-                # run doesn't dispatch, or couldn't judge, keeps its wait (order_needs).
-                for it in auto + needs + placeholders:
-                    if it.get("_pendingSince"):
-                        pending.put(cfg["runtime_dir"], it)
                 dispatch_pass(cfg, prov, repo, config_repo, auto + needs, channel=args.channel, now=args.now,
                               launcher_id=launcher_id, on_demand=on_demand)
             else:
@@ -2809,7 +2809,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if it["_id"] in seen_by[it["_source"]]:
             pending.remove(runtime_dir, it["_source"], it["_id"])
             continue
-        fresh.append(it)
+        if it.get("_bucket") != "unjudged":
+            fresh.append(it)
     if not fresh:
         return 0
 
@@ -2848,13 +2849,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     if alert:  # launched after the health lock is released, since a launch can take a while
         _spawn_scan_diagnostic(repo, runtime_dir, cfg["worker_model"])
 
-    # Ordered by order_needs, whose docstring holds the full order. Only job-search cards carry a non-neutral value
-    # in any band; email/Slack, ordinary Trello cards, and cold Director/VP-level job cards all sit at the
-    # shared neutral ranks, so within a priority band, once aged replies have led, those interleave by `received` date (an inbox
-    # message's arrival time, a card's Start date, or a Start-less card's creation date). Because level
-    # leads referral, an IC-level job card drops below that neutral level and waits (a leadership role
-    # without a referral is worked before an IC role even with one); within a level a 🤝 Referral card
-    # lifts above and leads.
+    # Ordered by order_needs, whose docstring holds the full order.
     needs = order_needs([it for it in fresh if it.get("_bucket") == "needs-you"])
     # auto-handle items get a worker too (they need a browser to act), but the worker acts and CLEARs the
     # source without ever waiting on Russell - so they resolve fast and are dispatched unconditionally,
