@@ -753,9 +753,8 @@ def turn_off_sleeping_tabs(profile_dir: str) -> None:
         data = {}
     except (OSError, ValueError):
         return
-    edge = data.setdefault("edge", {})
-    sleeping = edge.setdefault("sleeping_tabs", {}) if isinstance(edge, dict) else None
-    if not isinstance(sleeping, dict) or sleeping.get("enabled") is False:
+    sleeping = data.setdefault("edge", {}).setdefault("sleeping_tabs", {})
+    if sleeping.get("enabled") is False:
         return
     sleeping["enabled"] = False
     tmp = prefs.with_name(f"Preferences.{os.getpid()}.tmp")

@@ -241,18 +241,15 @@ This ensures the AI is always watching the road, not just handing off directions
 
 Three layers keep this reliable:
 
-1. **Root cause - keep every tab awake.** A tab left idle in the background gets throttled, frozen, or put to sleep, and a frozen tab cannot answer the handshake.
-   `chauffeur.py` launches the browser with background throttling, freezing, and Edge's Sleeping Tabs turned off for this profile alone, so a page staged for the user's final press stays live while it waits.
-   A browser started before this change keeps freezing tabs until it is relaunched.
+1. **Root cause - keep every tab awake.** A tab left idle in the background gets throttled, frozen, or put to sleep, and a frozen tab cannot answer the handshake; `chauffeur.py` launches the browser so that idle tabs stay awake.
+   The settings apply at launch, so a browser launched by an older `chauffeur.py` keeps freezing tabs until it is relaunched.
 
 2. **Keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
    So a healthy profile stays small and `connectOverCDP` stays fast.
 
 3. **Backstop - wake a silent tab, then fail fast.**
    Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a stalled connect times out instead of hanging.
-   It then probes each tab, wakes each silent one by activating it, and probes again.
-   When every silent tab wakes, it retries the connect once and lists the woken tabs on stderr; their pages are intact.
-   Otherwise it throws a `connectOverCDP did not complete within ...ms` error listing each tab still silent after waking, followed by the `chauffeur.py --hung-tabs` command that closes them.
+   If waking the silent tabs does not get it connected, it throws a `connectOverCDP did not complete within ...ms` error listing each tab still silent after waking, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
@@ -263,7 +260,7 @@ It gives each tab one verdict:
   It goes to a Claude session, so send it without asking the user.
 - **`NOT CLOSED`** - escalate per **User Intervention**, passing on the printed line.
 
-Escalate per **User Intervention** too when the retry still times out.
+Escalate per **User Intervention** too when the script still times out after the `--hung-tabs` step.
 
 **If the error names no hung tab:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
 If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, so the user decides whether to close tabs or reset.
