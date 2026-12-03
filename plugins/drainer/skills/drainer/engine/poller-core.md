@@ -166,20 +166,20 @@ A provider whose check fails is skipped for the cycle, and a session scan that f
 
 Every provider names an item's **correspondent identity** (`correspondent()`), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
 The physical-task source holds on one constant identity, since Russell does one physical task at a time; the Trello source holds on the card id, so a card with an open worker never dispatches twice.
-Email and Slack items share a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
+Every other source shares a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
 
 At dispatch, before spawning a worker for a needs-you item from a holding source, the poller compares its identity against the identities that currently have an open item.
 If one matches, the item is left **unrecorded** on the pending list - the same pattern the worker-buffer throttle uses - so it waits and re-evaluates on the next pass.
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
-The one stored record is short-lived: a worker launched within the last few minutes holds its correspondent and its conversation by the dispatcher's own launch record (`launch-holds.json`, `LAUNCH_HOLD` in `run-poller.py`) until the session scan lists it, and its slot counts against `max_concurrent` the same way.
-The signal is the same liveness test `reconcile_unhandled` trusts: a correspondent is held-open when one of their captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any correspondent already dispatched earlier in the same pass (so even two duplicates on the list together don't both spawn - the first claims the identity, the rest wait).
+The one stored record is short-lived: a worker launched within the last few minutes holds its conversation, and its identity when its source holds by correspondent, by the dispatcher's own launch record (`launch-holds.json`, `LAUNCH_HOLD` in `run-poller.py`) until the session scan lists it, and its slot counts against `max_concurrent` the same way.
+The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
 Worst case is one feed cycle's delay, never indefinite starvation.
 A live-session scan that fails yields no held-open set, so a hold across passes **fails open** (dispatch proceeds); the same-pass dedup still holds a burst.
 
 **Correspondent identity is per-provider, not always the envelope From address.**
-For email it names the person, which the acknowledgement sweep (`scripts/ack_sweep.py`) uses to send one ack per person and to skip a person who has a worker open.
+For email it names the person, which the acknowledgement sweep (`scripts/ack_sweep.py`) reads.
 For direct email the From address *is* the correspondent, so two messages from the same person share it.
 For a **relay** sender the From address does not identify who wrote - Securus/JPay's shared `donotreply@jpay.com` fronts every incarcerated contact, LinkedIn notification mail is from LinkedIn itself - so keying on it would wrongly collapse unrelated people onto one identity.
 For a recognized relay the identity is instead the name parsed out of the notification (for Securus, the "Message from: &lt;NAME&gt;" line), namespaced so it can never collide with a real address; when the name can't be extracted the item has **no** identity rather than the shared address, so two different real people are never merged.

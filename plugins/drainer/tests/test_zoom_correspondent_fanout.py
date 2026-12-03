@@ -5,8 +5,7 @@ carries the meeting topic as its `from`, so the default correspondent (which key
 them one shared identity. The zoom source doesn't hold dispatch by correspondent, so that shared identity
 never throttles a meeting's action items to one open worker at a time.
 
-This test drives the real adapter and the poller's `hold_identity` / `held_for_correspondent` to prove the
-whole meeting's items dispatch in one pass instead of one per pass.
+This test drives the real adapter and the poller's `hold_identity` to prove no item of a meeting is held.
 
 No network or Zoom credentials. Run directly:
     python plugins/drainer/tests/test_zoom_correspondent_fanout.py
@@ -79,26 +78,11 @@ def test_fan_out_shape():
     check("plus one recap", sum(1 for it in items if it.get("kind") == "recap") == 1)
 
 
-def test_whole_meeting_dispatches_in_one_pass():
-    print("test: a whole meeting's action items dispatch in one pass")
+def test_no_item_is_held():
+    print("test: no zoom item has a hold identity, so a whole meeting dispatches in one pass")
     p = make_provider()
-    actions = [it for it in meeting_items(p) if it.get("kind") == "action-item"]
-    check("every action item shares the meeting topic as its correspondent",
-          len({p.correspondent(it) for it in actions}) == 1)
-
-    # Replays the needs-loop's hold discipline (run-poller.dispatch_pass): an item is held when its hold
-    # identity is already active; on dispatch its hold identity is registered. The worker buffer is left
-    # out on purpose - this isolates the correspondent hold.
-    active = set()
-    dispatched = 0
-    for it in actions:
-        corr = poller.hold_identity(p, it)
-        if poller.held_for_correspondent(corr, active):
-            continue
-        dispatched += 1
-        if corr:
-            active.add(corr)
-    check("all 10 dispatch in the same pass (none held behind another)", dispatched == 10, dispatched)
+    check("every item's hold identity is None",
+          all(poller.hold_identity(p, it) is None for it in meeting_items(p)))
 
 
 def test_stable_ids_stay_distinct():
@@ -111,7 +95,7 @@ def test_stable_ids_stay_distinct():
 
 if __name__ == "__main__":
     test_fan_out_shape()
-    test_whole_meeting_dispatches_in_one_pass()
+    test_no_item_is_held()
     test_stable_ids_stay_distinct()
     print()
     if failures:

@@ -1729,7 +1729,7 @@ def open_correspondents(runtime_dir, live):
 
     For a source that holds by correspondent (hold_identity), a second item sharing one of these is held
     out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked; the
-    ack sweep skips a person found here. Recomputed fresh every pass from
+    ack sweep reads it too. Recomputed fresh every pass from
     the same live-session signal `reconcile_unhandled` trusts - never a persisted "waiting" flag - so a
     worker that dies without clearing releases the hold on the next pass, and reconcile re-queues its item
     within one feed cycle. Worst case is one feed cycle's delay, never indefinite starvation.
@@ -1884,7 +1884,7 @@ def hold_identity(provider, item):
 
 def held_for_correspondent(corr, active):
     """Whether an item should wait: it has a non-empty correspondent identity that is already active -
-    an open worker on one of theirs, or one launched earlier this pass or within LAUNCH_HOLD."""
+    an open worker on an item sharing it, or one launched earlier this pass or within LAUNCH_HOLD."""
     return bool(corr) and corr in active
 
 
@@ -2504,7 +2504,7 @@ def main():
             for it in auto:
                 c = hold_identity(prov[it["_source"]], it)
                 if c:
-                    active_correspondents.add(c)  # a same-cycle needs-you duplicate waits behind it
+                    active_correspondents.add(c)  # a same-cycle needs-you item sharing it waits behind it
                 model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
                 print(f"    [{it['_source']:20}] {it['_id']}  ->  spawn auto-worker [{it['_complexity']} -> {model}]\n"
                       f"        {it.get('received')} | {it.get('from')} | {it.get('subject')}")

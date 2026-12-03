@@ -387,9 +387,7 @@ send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False
 
 # ---------------------------------------------------------------------------- correspondent identity
 #
-# The ack sweep sends one ack per person and skips a person who already has a worker open, so it needs a
-# stable answer to "who is this from" per item (and a source that holds dispatch by correspondent keys its
-# hold on the same identity - see `ProviderBase.holds_by_correspondent`). For a DIRECT sender the envelope From address
+# `ProviderBase.correspondent` needs a stable answer to "who is this from" per item. For a DIRECT sender the envelope From address
 # is that answer. For a RELAY sender it is NOT: a shared no-reply address (Securus/JPay's
 # donotreply@jpay.com serves every incarcerated contact; LinkedIn notification mail comes from
 # LinkedIn, not the person who wrote) fronts many real people, so the real identity has to be parsed
@@ -548,9 +546,8 @@ def relay_correspondent(item, get_body):
     Returns one of three things:
       - a namespaced identity string when the item is from a known relay and the correspondent's name is
         extractable from its subject / preview / body (e.g. Securus's "Message from: SAM RIVERA"),
-      - None when there is no identity to hold on - a relay whose name can't be extracted, or a
-        self-note - so the caller holds nothing rather than falling back to the shared From address,
-        which would wrongly collapse two different real people (or every self-note) onto one key,
+      - None when there is no identity - a relay whose name can't be extracted, or a self-note -
+        rather than the shared From address, which would wrongly collapse two different real people (or every self-note) onto one key,
       - False when the sender is a plain direct sender, so the caller uses the ordinary from-address
         identity.
 
@@ -872,10 +869,8 @@ class ProviderBase:
         return ""
 
     # Whether the poller holds a second item sharing this source's `correspondent()` identity out of
-    # dispatch while an earlier one has an open worker. Off by default: two emails or Slack messages from
-    # one sender in different conversations each get a worker, and one conversation's items share a worker
-    # through conversation_key. A source turns it on to use its identity as a lock - one physical task at a
-    # time, one worker per Trello card.
+    # dispatch while an earlier one has an open worker - a source's single-flight lock; see
+    # engine/poller-core.md "Hold by correspondent".
     holds_by_correspondent = False
 
     def correspondent(self, item):
