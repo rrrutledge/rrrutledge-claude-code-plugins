@@ -6,6 +6,7 @@ import re
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_tmp_program
+from .go_tests import is_go_test_safe
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
@@ -197,6 +198,8 @@ def is_segment_trusted(seg, trusted):
         return check_direct_script_segment(seg, 'python')
     if word.endswith(('.js', '.mjs', '.ts')):
         return check_direct_script_segment(seg, 'javascript')
+    if word == 'go' and is_go_test_safe(seg):
+        return True
     if word == 'sed':
         return commands.is_sed_command_safe(seg)
     if word in commands.SUBCOMMAND_TOOLS:
@@ -217,7 +220,7 @@ def is_segment_trusted(seg, trusted):
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)
     if word.lower() in commands.HEADLESS_BROWSER_NAMES:
-        return commands.is_headless_browser_safe(seg)
+        return commands.is_headless_browser_safe(seg) or commands.is_browser_open_safe(seg)
     if word == 'wt':
         # Windows Terminal runs whatever command line follows it in a new tab,
         # and nothing here validates that inner command's arguments, so it

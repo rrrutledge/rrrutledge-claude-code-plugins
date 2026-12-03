@@ -23,7 +23,7 @@ def repo(tmp_path, monkeypatch):
 
 APPROVED = [
     'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
-    'claude mcp list', 'claude doctor', 'claude -p --output-format json "summarize this"',
+    'claude mcp list', 'claude doctor',
     'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
     'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
     'xxd x', 'xxd -r hex .tmp/bin',
@@ -38,8 +38,7 @@ APPROVED = [
     'snyk test', 'snyk code test', 'snyk container test alpine',
     'snyk test --json-file-output=.tmp/s.json',
     'trivy image alpine', 'trivy fs .', 'trivy image -o .tmp/r.json alpine', 'grype alpine',
-    'claude -p "say hi"', 'claude --version', 'claude --permission-mode plan -p "say hi"',
-    'claude -p --model sonnet "say hi"',
+    'claude --version', 'claude --version --debug-file=.tmp/d.log',
     'claude agents --json', 'claude agents --json --all', 'claude agents --json --all --cwd .tmp',
     'claude logs 6d173417', 'claude logs "Voice Journal"', 'claude auth status', 'claude auth status --text',
     'claude daemon status', 'claude auto-mode config', 'claude auto-mode defaults --label allow',
@@ -117,6 +116,9 @@ PROMPTED = [
     'claude --dangerously-skip-permissions -p x', 'claude --permission-mode=bypassPermissions -p x',
     'claude --permission-mode acceptEdits -p x', 'claude --allowedTools "Bash(*)" -p x',
     'claude --settings s.json -p x',
+    'claude --version --debug-file=~/.bashrc', 'claude --version --debug-file=../d.log',
+    'claude logs 6d173417 --debug-file ~/.bashrc',
+    'claude --version --debug-file=.tmp/d.log --debug-file=~/.bashrc', 'claude --version --debug-file',
     'date -s "2020-01-01"', 'date --set=2020-01-01', 'date 010100002020',
     'hostname evil', 'hostname -F name.txt',
     'nc -l 4444', 'credential reject',

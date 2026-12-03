@@ -350,8 +350,8 @@ _CLAUDE_REFUSE = {'--dangerously-skip-permissions', '--allow-dangerously-skip-pe
                   '--allowedTools', '--allowed-tools', '--settings', '--mcp-config', '--plugin-dir',
                   '--permission-prompt-tool'}
 # Every subcommand `claude --help`, `claude <subcommand> --help` and the CLI reference list, judged once.
-# Approved in any form (their --help lists no flag that writes or follows, and `auto-mode critique`
-# calls the model, as `-p` does):
+# Approved in any form (their --help lists no flag that writes or follows; `auto-mode critique`
+# makes one model call and changes nothing):
 _CLAUDE_READ_COMMANDS = {
     ('doctor',), ('logs',), ('auth', 'status'), ('daemon', 'status'),
     ('auto-mode', 'config'), ('auto-mode', 'defaults'), ('auto-mode', 'critique'),
@@ -383,7 +383,8 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 #   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
-# only `claude <page> --help` was seen to print.
+# only `claude <page> --help`, with nothing between the page and the flag, is trusted to just print.
+# `plugin enable` and the nested aliases are listed as sharing their group's help handling, unrun.
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
         'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
@@ -392,9 +393,13 @@ _CLAUDE_HELP_PAGES = (
     | {(group, sub) for group, subs in {
         'auth': ('login', 'logout'),
         'auto-mode': ('reset',),
-        'mcp': ('serve', 'login'),
-        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
-    }.items() for sub in subs})
+        'mcp': ('serve', 'login', 'logout', 'add', 'add-json', 'add-from-claude-desktop', 'remove',
+                'reset-project-choices'),
+        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'autoremove', 'eval', 'install',
+                   'i', 'uninstall', 'remove', 'update', 'enable', 'disable', 'init', 'new',
+                   'restore-set-aside'),
+    }.items() for sub in subs}
+    | {('plugin', 'marketplace', sub) for sub in ('add', 'remove', 'rm', 'update')})
 _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
                   '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
@@ -402,12 +407,18 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
 
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
-    and the like, a `-p` prompt, or a subcommand the tables above approve.
-    `plugins` is read as `plugin`. The skip flags, a granted tool list, a
-    settings, MCP, or plugin source, a prompt tool, any permission mode but
-    `default` or `plan`, and every other subcommand prompt. With `-p`, any
-    positional that is a single lowercase word may be a subcommand (`claude -p
-    auth logout`, or one behind an unlisted option's value), so it prompts too."""
+    and the like, or a subcommand the tables above approve. `plugins` is read
+    as `plugin`. The skip flags, a granted tool list, a settings, MCP, or plugin
+    source, a prompt tool, any permission mode but `default` or `plan`, a prompt
+    for a new session, and every other subcommand prompt. A `--debug-file`
+    outside the write areas prompts, since the log could land in a shell startup
+    or settings file. `enforce.py` blocks some session-starting forms before this
+    rule sees them."""
+    # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
+    for flag, value in zip(args, args[1:] + ['']):
+        name, eq, joined = flag.partition('=')
+        if name == '--debug-file' and not _writable(joined if eq else value):
+            return False
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     names = {name for name, _ in opts}
     for name, value in opts:
@@ -429,8 +440,7 @@ def _claude_ok(args):
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
         return len(words) == 1 and '--json' in names and names <= _CLAUDE_AGENTS_LIST_FLAGS
-    printing = any(name in ('-p', '--print') for name, _ in opts)
-    return printing and not any(re.fullmatch(r'[a-z][a-z-]*', p) for p in positionals)
+    return False
 
 
 # --------------------------------------------------------- date, hostname -----

@@ -1,12 +1,13 @@
 """Subcommand rules for cloud, container, infrastructure, and database CLIs.
 
-These tools reach live systems, so only looking is approved: listing, describing,
-logs, versions, help, viewing settings, and Terraform/OpenTofu preview and
-validation (a plan may write its output file inside the working directory or
-.tmp/). Everything else prompts, including reads that print a secret or token and
-every psql call. Both subcommands and flags are allowlists, so a flag that points
-a tool at another server, writes a file, or logs credentials prompts because it
-is unlisted.
+These tools reach live systems, so what is approved is looking (listing,
+describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
+preview and validation, where a plan may write its output file inside the working
+directory or .tmp/) and one local setup step that validation needs,
+`init -backend=false` (`_init_is_safe` says which forms). Everything else
+prompts, including reads that print a secret or token and every psql call. Both
+subcommands and flags are allowlists, so a flag that points a tool at another
+server, writes a file, or logs credentials prompts because it is unlisted.
 
 A tool also prompts when run through `xargs` or `find -exec`, with a variable set
 for it, or as a batch file. wrappers.py finds the command a wrapper runs.
@@ -137,14 +138,38 @@ def _kubectl_guard(words, args):
 # ----------------------------------------------------- terraform / tofu --------
 TERRAFORM_TRUSTED = {
     'version', 'validate', 'plan', 'show', 'graph', 'help', 'fmt', 'providers', 'state list',
-    'workspace list', 'workspace show',
+    'workspace list', 'workspace show', 'init',
 }
 _PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
+_INIT_FLAGS = {
+    'init', '-backend=false', '-input=false', '-no-color', '-json', '-compact-warnings',
+    '-get=false', '-lockfile=readonly',
+}
 
 
-def _writable_plan_target(target, chdir):
-    """Terraform resolves a relative output path against -chdir."""
-    if not target:
+def _init_is_safe(args):
+    """`init -backend=false` installs the providers and modules the configuration
+    names, writing `.terraform/` and the lock file, so its folder must be the
+    working directory, one inside it, or .tmp/. The providers it installs run
+    under `validate` and `plan`, the same trade as a package install.
+
+    The other forms prompt: without `-backend=false`, or with `-migrate-state`,
+    `-reconfigure`, `-force-copy` or `-backend-config`, init can change the backend
+    or move state; `-upgrade` moves the pinned versions; `-from-module` copies
+    outside files in; `-plugin-dir` loads providers from any folder; `-var` and
+    `-var-file` can change which module OpenTofu downloads; `-json-into` writes a
+    file anywhere. Any other flag is unreviewed."""
+    chdirs = [a.partition('=')[2] for a in args if a.startswith('-chdir=')]
+    rest = [a for a in args if not a.startswith('-chdir=')]
+    return ('-backend=false' in rest and set(rest) <= _INIT_FLAGS
+            and _writable_target('.', chdirs[-1] if chdirs else ''))
+
+
+def _writable_target(target, chdir):
+    """Terraform resolves a relative path against -chdir. A variable, brace group
+    or glob in either is expanded by the shell to a place this can't see, so it
+    doesn't pass."""
+    if not target or re.search(r'[$`%{}*?\[]', chdir + target):
         return False
     path = os.path.normpath(os.path.join(chdir, target))
     return is_path_within_cwd(path) or is_within_any_tmp_dir(path)
@@ -152,8 +177,11 @@ def _writable_plan_target(target, chdir):
 
 def _terraform_guard(words, args):
     """Veto `fmt` that rewrites files, `providers lock` and `mirror`, `show -json`
-    (which prints sensitive values), and output files outside the working directory
-    and .tmp/."""
+    (which prints sensitive values), output files outside the working directory
+    and .tmp/, and any `init` that neither asks for `-help` nor passes
+    `_init_is_safe`."""
+    if words[0] == 'init':
+        return '-help' in args or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
     if words[0] == 'providers' and {'lock', 'mirror'} & set(words):
@@ -172,7 +200,7 @@ def _terraform_guard(words, args):
             chdir = value
         elif name in _PLAN_FILE_FLAGS:
             targets.append(value if eq else ''.join(args[i + 1:i + 2]))
-    return all(_writable_plan_target(target, chdir) for target in targets)
+    return all(_writable_target(target, chdir) for target in targets)
 
 
 def _spec(trusted, value_flags=frozenset(), bare_flags=frozenset(), **rules):
@@ -186,7 +214,7 @@ TERRAFORM_SPEC = _spec(
            '-parallelism -state -id'),
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
-           '-version --version -help --help -h'),
+           '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
     info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
 )
 

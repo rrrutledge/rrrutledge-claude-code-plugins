@@ -16,6 +16,9 @@ Decision order (preserved from the original single-file hook):
   ExitWorktree     -> worktree_tool.classify_exit_worktree (keep, or a remove the
                        tool itself won't force past unsaved work; a forced
                        discard is denied with a redirect to git worktree remove)
+  TaskStop         -> approved when its only input is a task_id: task ids are scoped to
+                       this session, so the call stops only a background task the session
+                       started, the same own-descendant standard the kill rule applies
   Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
                        then a defer if the rewrite is unsure, then per-segment
                        trust (allow)
@@ -180,7 +183,7 @@ def dispatch(data):
         defer('Write/Edit outside the folders the hook approves')
 
     if tool and tool.startswith('mcp__'):
-        if classify_mcp_tool(tool):
+        if classify_mcp_tool(tool, tool_input):
             log_debug(f"DECISION: Allow MCP tool {tool}")
             allow()
         defer('MCP tool not approved by verb or config')
@@ -211,6 +214,13 @@ def dispatch(data):
             log_debug("DECISION: Deny ExitWorktree discard_changes, redirecting to git worktree remove")
             deny(reason)
         defer('ExitWorktree form the hook does not approve')
+
+    if tool == 'TaskStop':
+        task_id = tool_input.get('task_id')
+        if isinstance(task_id, str) and task_id and set(tool_input) == {'task_id'}:
+            log_debug(f"DECISION: Allow TaskStop {task_id}")
+            allow()
+        defer('TaskStop form the hook does not approve')
 
     if tool != 'Bash':
         defer(f'{tool} is a tool the hook does not judge')

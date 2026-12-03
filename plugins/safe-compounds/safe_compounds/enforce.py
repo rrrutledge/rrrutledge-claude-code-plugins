@@ -18,6 +18,7 @@ proceed to approval. Individual detectors are exposed for unit testing.
 import os
 import re
 
+from .cloud import _program
 from .commands import (
     GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
 )
@@ -629,6 +630,24 @@ def detect_gh_api_contents_write(command):
 
 GLAB_DRAFT_NOTES_PATTERN = re.compile(r'merge_requests/[^\s/]+/draft_notes\b')
 _GLAB_WRITE_FLAGS = {'-f', '-F', '--field', '--raw-field', '--input'}
+_GLAB_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/?')
+
+
+def _glab_api_calls(command):
+    """Each `glab api` segment as (its words after `glab api`, the method it names or None)."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+            continue
+        method = None
+        for i, t in enumerate(tokens[2:], 2):
+            if t in ('-X', '--method') and i + 1 < len(tokens):
+                method = tokens[i + 1].upper()
+            elif t.startswith('--method='):
+                method = t[9:].upper()
+            elif t.startswith('-X') and len(t) > 2:
+                method = t[2:].upper()
+        yield tokens[2:], method
 
 
 def detect_glab_api_draft_note_write(command):
@@ -637,22 +656,24 @@ def detect_glab_api_draft_note_write(command):
     `glab mr note draft create` adds the same pending review comment under a
     name that says what it does, so the hook approves that form and asks for
     it in place of a hand-built API call."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+    for args, method in _glab_api_calls(command):
+        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in args):
             continue
-        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in tokens[2:]):
-            continue
-        method = None
-        for i, t in enumerate(tokens[2:], 2):
-            if t in ('-X', '--method') and i + 1 < len(tokens):
-                method = tokens[i + 1].upper()
-            elif t.startswith('-X') and len(t) > 2:
-                method = t[2:].upper()
-        writes = any(t in _GLAB_WRITE_FLAGS for t in tokens[2:])
+        writes = any(t in _GLAB_WRITE_FLAGS for t in args)
         if method not in ('GET', 'HEAD') and (method is not None or writes):
             return True
     return False
+
+
+def detect_glab_api_mr_edit(command):
+    """True if a `glab api` segment sends a PUT or PATCH to one merge request
+    (projects/<id>/merge_requests/<iid>), the call that edits its description,
+    title, assignees, or state. The request body comes from `--input` or fields
+    the hook can't read as one set of changes, while `glab mr update` names
+    each change as a flag, so the edit is blocked with a pointer to it. Other
+    endpoints under the merge request (notes, merge, rebase) are not matched."""
+    return any(method in ('PUT', 'PATCH') and any(_GLAB_MR_ENDPOINT.fullmatch(t) for t in args)
+               for args, method in _glab_api_calls(command))
 
 
 _TRELLO_API_HOST = 'api.trello.com'
@@ -724,6 +745,32 @@ def detect_git_force_push(command):
     return False
 
 
+_CLAUDE_LAUNCH_FLAGS = {
+    '-p', '--print', '--bg', '--background', '--allowedTools', '--allowed-tools',
+    '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
+}
+
+
+def detect_claude_launch(command):
+    """Return the flag if a segment runs `claude` with a flag in
+    `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
+    grant), else None. A session-mgr handoff is the one way to start a session,
+    a one-off question too."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
+            if not words or _program(words[0]) != 'claude':
+                continue
+            for word in words[1:]:
+                if word == '--':
+                    break
+                flag = word.partition('=')[0]
+                if flag in _CLAUDE_LAUNCH_FLAGS:
+                    return flag
+    return None
+
+
 def enforce_bash(command):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly."""
@@ -764,6 +811,13 @@ def enforce_bash(command):
                 'comment stays visible only to you until `glab mr note draft publish`, which '
                 'still asks for approval.')
 
+    if detect_glab_api_mr_edit(command):
+        return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
+                '`glab mr update <iid> -R <group/project>` instead: write a new description to '
+                '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
+                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
+                'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
+
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
                 'mutation -- card, comment, label, checklist, list -- goes through the `trello` '
@@ -790,6 +844,17 @@ def enforce_bash(command):
                 'approval. To clean up an abandoned branch, delete it with '
                 '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
                 'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
+
+    launch_flag = detect_claude_launch(command)
+    if launch_flag:
+        return (f'BLOCKED: `claude` with `{launch_flag}` starts a session by hand. Hand off instead: '
+                'write a brief in .tmp/ and launch it with the session-mgr plugin\'s '
+                'skills/resume-sessions/scripts/spawn-session.py (`--title`, `--cwd`, `--brief`). '
+                'When you need an answer back, a one-off probe included, add `--keep-open`, have the '
+                'brief ask the new session to report to you with SendMessage, and send it follow-ups '
+                'the same way. The session-mgr:resume-sessions skill reopens an existing session. '
+                'When the session needs Chrome turned on or a tool granted at launch, ask the user to '
+                'launch it by hand.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '

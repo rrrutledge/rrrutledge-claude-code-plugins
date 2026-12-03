@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree",
+        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree|TaskStop",
         "hooks": [
           {
             "type": "command",
