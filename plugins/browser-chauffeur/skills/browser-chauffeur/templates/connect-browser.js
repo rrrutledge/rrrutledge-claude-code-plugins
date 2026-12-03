@@ -61,7 +61,8 @@ function activateTarget(cdpPort, id) {
   return new Promise(resolve => {
     const req = http.get(`http://localhost:${cdpPort}/json/activate/${id}`, { timeout: 5000 }, res => {
       res.resume();
-      res.on('end', resolve);
+      res.on('error', resolve);
+      res.on('close', resolve);
     });
     req.on('timeout', () => req.destroy());
     req.on('error', resolve);
@@ -87,7 +88,12 @@ async function findHungTargets(cdpPort, knownIds) {
     while (t.type === 'iframe' && byId.has(t.parentId)) t = byId.get(t.parentId);
     return t.id;
   };
-  for (const id of new Set(silentOld.map(tabOf))) await activateTarget(cdpPort, id);
+  // /json lists the most recently active page first; it goes back in front
+  // afterwards, so waking a tab doesn't hide the page the user is looking at.
+  const front = all.find(t => t.type === 'page');
+  const toWake = new Set(silentOld.map(tabOf));
+  await Promise.all([...toWake].map(id => activateTarget(cdpPort, id)));
+  if (front && toWake.size && !toWake.has(front.id)) await activateTarget(cdpPort, front.id);
   const awake = await Promise.all(silentOld.map(probeTarget));
   return {
     woken: silentOld.filter((_, i) => awake[i]),

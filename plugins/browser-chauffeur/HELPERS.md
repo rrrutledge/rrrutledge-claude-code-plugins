@@ -23,7 +23,7 @@ It resolves the helpers, connects, opens and closes its tab, and exits, the way 
 
 ### `connectBrowser(cdpPort)`
 
-Connects to the persistent browser with Playwright's `connectOverCDP`, bounded, so a stalled connect throws instead of hanging.
+Connects to the persistent browser with Playwright's `connectOverCDP`, bounded: on a stall it wakes frozen tabs and retries once, and it throws instead of hanging when that fails.
 What to do with the error: SKILL.md **Resilient Connection**.
 
 - **Parameters**: `cdpPort` - the port Phase 0 printed

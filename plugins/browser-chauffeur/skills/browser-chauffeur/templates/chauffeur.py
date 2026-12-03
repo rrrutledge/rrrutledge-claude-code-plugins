@@ -753,8 +753,11 @@ def turn_off_sleeping_tabs(profile_dir: str) -> None:
         data = {}
     except (OSError, ValueError):
         return
-    sleeping = data.setdefault("edge", {}).setdefault("sleeping_tabs", {})
-    if sleeping.get("enabled") is False:
+    try:
+        sleeping = data.setdefault("edge", {}).setdefault("sleeping_tabs", {})
+        if sleeping.get("enabled") is False:
+            return
+    except AttributeError:  # a Preferences shape this doesn't recognize
         return
     sleeping["enabled"] = False
     tmp = prefs.with_name(f"Preferences.{os.getpid()}.tmp")
