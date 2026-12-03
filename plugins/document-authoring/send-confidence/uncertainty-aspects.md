@@ -78,6 +78,12 @@ A stage that names no recipient (a reply carries its thread, not its addressee) 
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.
 
+## Voice
+
+Whose voice the message speaks in: Russell's personal life (family, friends, his own job search), or Russell as InnerSource Commons Executive Director.
+Code reads it from the mailbox or workspace the draft is staged in.
+Personal drafts have needed a change more often than ISC ones.
+
 ## Unfilled placeholder
 
 Whether the draft still holds a bracketed slot left for Russell to fill.

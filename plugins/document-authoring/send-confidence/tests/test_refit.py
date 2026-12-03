@@ -127,7 +127,17 @@ def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
     assert len(terms) == 11 + 55 + 6 + 1
     assert ["kind:reaction"] in terms
-    assert not any("few_claims" in t for t in terms)
+    assert not any("few_claims" in t or "slack" in t for t in terms)
+    assert ["personal"] in terms
+
+
+def test_personal_flag_reads_the_voice_and_an_older_models_slack_term_still_scores():
+    assert scm.flags(_attrs(voice="personal"))["personal"] == 1
+    assert scm.flags(_attrs(voice="isc"))["personal"] == 0
+    assert scm.flags(_attrs(voice=None))["personal"] == 0
+    model = _model([["slack"]], [[2.0]])
+    assert scm.set_probabilities(_attrs(channel="slack"), model)[0] == pytest.approx(scm._sigmoid(2.0))
+    assert scm.set_probabilities(_attrs(channel="email"), model)[0] == 0.5
 
 
 def test_a_new_fit_leaves_the_total_claim_count_out():
@@ -255,6 +265,15 @@ def test_gather_reads_an_older_drafts_placeholder_from_its_snapshot():
     assert rows["d-measured"]["placeholder"] is False
 
 
+def test_gather_reads_an_older_drafts_voice_from_its_mailbox():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("d-older", ts, _attrs(), SENT)
+    _seed("d-measured", ts, _attrs(voice="personal"), SENT)
+    rows = {r["draft_id"]: r["attrs"] for r in refit.gather(sc.fold_drafts())}
+    assert rows["d-older"]["voice"] == "isc"
+    assert rows["d-measured"]["voice"] == "personal"
+
+
 def test_pooled_noise_needs_enough_drafts():
     events = [{"event": "scored", "attributes": _attrs(stakes=[2, 3, 4]), "judge_model": sc.JUDGE_MODEL}
               for _ in range(refit.NOISE_MIN_DRAFTS)]
@@ -279,11 +298,11 @@ def test_tree_paths_find_a_three_flag_cluster():
     rows = []
     for i in range(84):
         hit = i < 20
-        attrs = _attrs(channel="slack" if hit or i % 2 else "email", word_count=40 if hit or (i // 2) % 2 else 200,
+        attrs = _attrs(voice="personal" if hit or i % 2 else "isc", word_count=40 if hit or (i // 2) % 2 else 200,
                        stakes=[1] if hit or (i // 4) % 2 else [5])
         rows.append({"attrs": attrs, "y": int(hit)})
     paths = refit.tree_paths(rows)
-    assert paths and set(paths[0][1]) == {"slack", "short", "low_stakes"}
+    assert paths and set(paths[0][1]) == {"personal", "short", "low_stakes"}
 
 
 class StubFit:

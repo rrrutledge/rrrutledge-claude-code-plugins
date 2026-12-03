@@ -14,7 +14,8 @@ One run:
    `features` held - one judge reading per attribute, word count from the draft snapshot, no kind.
    Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
-   A written draft whose scored event has no placeholder reading takes it from its draft snapshot.
+   A written draft whose scored event has no placeholder reading takes it from its draft snapshot,
+   and any draft whose scored event has no voice takes it from its channel and account.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -177,6 +178,8 @@ def resolved_rows(drafts):
         if "placeholder" not in attrs and not scm.textless(attrs):
             text = _draft_text(draft_id)
             attrs = {**attrs, "placeholder": None if text is None else sc.has_placeholder(text)}
+        if "voice" not in attrs:
+            attrs = {**attrs, "voice": sc.voice(scored.get("channel"), scored.get("account"))}
         rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256"),
                      "current_judge": judge_model(scored) == sc.JUDGE_MODEL})
     return sorted(rows, key=lambda r: r["ts"])
