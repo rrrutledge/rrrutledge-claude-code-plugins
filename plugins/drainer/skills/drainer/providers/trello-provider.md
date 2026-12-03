@@ -221,8 +221,8 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 ### Nudge cadence
 
 **A stated timeframe beats the fixed tiers below.**
-When the counterparty already gave a concrete expected response time, follow up relative to that time instead of picking a tier:
-- **Personal contact named their own timeline** ("I'll get back to you by Friday") - bump to a little *after* that time, giving them some grace past their own estimate.
+When a concrete date already governs the wait (a response time the counterparty gave, or a deadline their step carries), follow up relative to that date instead of picking a tier:
+- **Someone owes their own step by a date** - their own timeline ("I'll get back to you by Friday") or a deadline their step carries - bump to past that date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
 
 Otherwise, when no such timeframe was given, pick the tier based on how closely the user works with the contact:
