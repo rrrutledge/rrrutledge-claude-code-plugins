@@ -19,7 +19,7 @@ A leftover step listed in the summary does not satisfy a requirement; only compl
 **When the work targets a repo other than the session's working directory, root the session in that repo's own checkout.**
 This is the case whenever a session started in one repo picks up a task that turns out to need changes in another.
 Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory tree, so a session editing a different repo never sees that repo's rules on its own - and `CONTRIBUTING.md` and the PR template never auto-load even when the working directory is the repo.
-Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's local checkout - its `~/Dev` clone, or one made per "Writing files to other repos" below - and write the seed so it tells the new session to read that repo's `CONTRIBUTING.md` and any `.github/PULL_REQUEST_TEMPLATE*`, so the reminder rides in with the launch rather than depending on memory.
+Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's `~/Dev` checkout, per "Writing files to other repos" below, and write the seed so it tells the new session to read that repo's `CONTRIBUTING.md` and any `.github/PULL_REQUEST_TEMPLATE*`, so the reminder rides in with the launch rather than depending on memory.
 
 ## Everything in the diff is reviewed before the PR opens
 A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
@@ -81,18 +81,17 @@ Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
 
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).
-- **Use native `gh` subcommands; when no subcommand exists, reach for a native path rather than `gh api`.**
-  `gh pr`, `gh issue`, `gh repo`, `gh run`, and the like are pre-approved by the hook and run without prompting.
-  A write through `gh api` (POST/PUT/PATCH/DELETE) is flagged as dangerous and interrupts Russell for manual approval every time, which breaks the flow - so route around it.
-  When a task has no `gh` subcommand, pick the native alternative that keeps moving: push a GitHub Actions workflow to do the job in CI, toggle the setting in the repo's Settings UI via browser-chauffeur, or clone-and-push for file changes (see below).
-  Reserve `gh api` for read-only lookups that genuinely have no CLI equivalent.
+- **Reach for the built-in `gh` subcommand first, then git, then `gh api`.**
+  A subcommand has a fixed shape that the safe-compounds hook and Russell can both read at a glance.
+  Change another repo's files with git, per "Writing files to other repos" below.
+  `gh api` covers whatever neither one does.
 - **GitHub Pages - enable once in the Settings UI, then let a workflow deploy.**
   The first-time enablement can't be done from CI: a workflow's ephemeral `GITHUB_TOKEN` gets `Resource not accessible by integration` when it tries to create the Pages site (even with `actions/configure-pages` `enablement: true`).
   So enable it by hand once - Settings → Pages → Source: GitHub Actions, via browser-chauffeur on the repo's settings page - then a committed Pages workflow (`actions/configure-pages` + `actions/upload-pages-artifact` + `actions/deploy-pages`) redeploys on every push to `main`.
   Watch the deploy with `gh run watch`.
-- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, clone (or sparse-checkout) that repo to `.tmp/`, make changes with normal file tools, commit, and push - rather than using `gh api` to PUT file contents directly.
-  Check first whether the repo is already checked out under `~/Dev/`; if so, work there directly.
-  For a contribution the repo's maintainers will review, see "Before opening a PR" above.
+- **Writing files to other repos: clone**: When a task requires modifying files in a repository other than the current working directory, do it in a session rooted in that repo's checkout under `~/Dev/`, per "Before opening a PR" above.
+  Use the existing checkout when there is one; otherwise clone the repo to `~/Dev/<owner>/<repo>` before launching that session.
+  In that session, branch per "Always branch new work from main" above, then make changes with normal file tools, commit, and push.
 - **PR links point to the Files Changed tab**: When sharing a PR URL, always append `/changes` (e.g., `https://github.com/owner/repo/pull/123/changes`).
 - **PR links use the PR's own owner/repo.**
   That repo is often not the session's own: a triage session routinely discusses PRs from other orgs' repos, so the working directory is no guide to where a PR lives.

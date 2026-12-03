@@ -1,6 +1,9 @@
 """Unit tests for the pure parsing/classification helpers - the pieces most
 prone to subtle regression during refactoring."""
 import os
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -1563,6 +1566,105 @@ class TestTrustedScriptDirsAreAnchored:
         assert get_block_reason() is None
 
 
+def _git(*args):
+    subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *map(str, args)],
+                   check=True, capture_output=True)
+
+
+def _scratch(folder, name='click.js'):
+    (folder / '.tmp').mkdir(parents=True, exist_ok=True)
+    script = folder / '.tmp' / name
+    script.write_text('1', encoding='utf-8')
+    return script
+
+
+class TestWorktreeTmpIsTrusted:
+    """A session in the main checkout trusts the untracked scratch in the .tmp/
+    at the root of each of its repo's real worktrees, and nothing that only
+    looks like one."""
+
+    def _main(self, tmp_path):
+        set_config()
+        main = tmp_path / 'main'
+        _git('init', '-q', main)
+        _git('-C', main, 'commit', '-q', '--allow-empty', '-m', 'init')
+        os.environ['CLAUDE_CWD'] = str(main)
+        return main
+
+    def _worktree(self, main, wt):
+        _git('-C', main, 'worktree', 'add', '-q', '--detach', wt)
+        return wt
+
+    def test_every_worktree_tmp_is_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        for wt in (main / '.worktrees' / 'a', main / '.claude' / 'worktrees' / 'b',
+                   tmp_path / 'elsewhere' / 'c', tmp_path / '.dotted'):
+            self._worktree(main, wt)
+            assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is True, wt
+            assert paths.is_in_trusted_script_dir(str(_scratch(wt / 'src'))) is False, wt
+
+    def test_msys_path_is_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        script = str(_scratch(self._worktree(main, main / '.worktrees' / 'a'))).replace('\\', '/')
+        if re.match(r'^[A-Za-z]:/', script):
+            script = '/' + script[0].lower() + script[2:]
+        assert paths.is_in_trusted_script_dir(script) is True
+
+    def test_relative_worktree_record_is_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        wt = self._worktree(main, main / '.worktrees' / 'a')
+        (main / '.git' / 'worktrees' / 'a' / 'gitdir').write_text('../../../.worktrees/a/.git\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is True
+
+    def test_tracked_tmp_file_is_not_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        _scratch(main, 'setup.py')
+        _git('-C', main, 'add', '.tmp/setup.py')
+        _git('-C', main, 'commit', '-q', '-m', 'ship a .tmp file')
+        wt = self._worktree(main, main / '.worktrees' / 'pr')
+        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'setup.py')) is False
+
+    def test_other_repos_worktree_is_not_trusted(self, tmp_path):
+        self._main(tmp_path)
+        other = tmp_path / 'other'
+        _git('init', '-q', other)
+        _git('-C', other, 'commit', '-q', '--allow-empty', '-m', 'init')
+        wt = tmp_path / 'other-wt'
+        _git('-C', other, 'worktree', 'add', '-q', '--detach', wt)
+        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is False
+        assert paths.is_in_trusted_script_dir(str(_scratch(tmp_path / 'plain'))) is False
+
+    def test_git_file_reusing_a_real_worktree_name_is_not_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        self._worktree(main, main / '.worktrees' / 'a')
+        fake = tmp_path / 'unzipped'
+        fake.mkdir()
+        (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/a\n', encoding='utf-8')
+        assert paths.is_in_trusted_script_dir(str(_scratch(fake))) is False
+
+    def test_link_out_of_worktree_tmp_is_not_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        wt = self._worktree(main, main / '.worktrees' / 'a')
+        outside = tmp_path / 'downloads'
+        _git('init', '-q', outside)
+        (outside / 'install.js').write_text('1', encoding='utf-8')
+        (wt / '.tmp').mkdir()
+        try:
+            os.symlink(outside, wt / '.tmp' / 'deps', target_is_directory=True)
+        except OSError:
+            if os.name != 'nt':
+                pytest.skip('this machine cannot create symlinks')
+            import _winapi
+            _winapi.CreateJunction(str(outside), str(wt / '.tmp' / 'deps'))
+        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'deps' / 'install.js')) is False
+
+    def test_deleted_worktrees_leftover_record_is_not_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        wt = self._worktree(main, tmp_path / 'gone')
+        shutil.rmtree(wt)
+        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is False
+
+
 class TestHasUnquotedWindowsDrivePath:
     def test_bare_path_flagged(self):
         assert has_unquoted_windows_drive_path(r'node C:\Users\russe\script.js') is True
@@ -2351,8 +2453,8 @@ class TestClaudeDirBlocking:
 
 class TestGhApiContentsWriteBlocking:
     """`gh api` writing straight to the Contents API is always the wrong
-    mechanism for editing a file in another repo (CLAUDE.md: clone, don't
-    API) -- blocked outright, not left to the reversibility-based approve
+    mechanism for editing a file in another repo (the git-workflow skill,
+    "Writing files to other repos") -- blocked outright, not left to the reversibility-based approve
     layer that governs other gh api write methods."""
 
     def test_detects_put(self):
@@ -2376,7 +2478,8 @@ class TestGhApiContentsWriteBlocking:
         reason = enforce_bash(cmd)
         assert reason is not None
         assert 'Contents API' in reason
-        assert 'clone' in reason.lower()
+        assert '~/Dev/' in reason
+        assert 'branch from main' in reason
 
 
 class TestRawTrelloWriteBlocking:
