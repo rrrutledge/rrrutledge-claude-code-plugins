@@ -80,9 +80,9 @@ A high count assumes an established register, so it misses warmth risk: one espe
 
 ## Voice
 
-Whose voice the message speaks in: Russell's personal life (family, friends, his own job search), or Russell as InnerSource Commons Executive Director.
+Whose voice the message speaks in: Russell's personal life (family, friends, his own job search), or Russell speaking for the organization he leads.
 Code reads it from the mailbox or workspace the draft is staged in.
-Personal drafts have needed a change more often than ISC ones.
+Personal drafts have needed a change more often than the organization's.
 
 ## Unfilled placeholder
 

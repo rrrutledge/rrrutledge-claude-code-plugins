@@ -104,7 +104,7 @@ REACTION = "reaction"
 REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
-# outside this table is "other". Only a model fitted before voice replaced it reads `channel`.
+# outside this table is "other". Only a model fitted with the `slack` flag reads `channel`.
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
