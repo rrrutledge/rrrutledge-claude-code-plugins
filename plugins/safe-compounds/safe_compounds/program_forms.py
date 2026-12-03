@@ -402,12 +402,11 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
 
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
-    and the like, a `-p` prompt, or a subcommand the tables above approve.
-    `plugins` is read as `plugin`. The skip flags, a granted tool list, a
-    settings, MCP, or plugin source, a prompt tool, any permission mode but
-    `default` or `plan`, and every other subcommand prompt. With `-p`, any
-    positional that is a single lowercase word may be a subcommand (`claude -p
-    auth logout`, or one behind an unlisted option's value), so it prompts too."""
+    and the like, or a subcommand the tables above approve. `plugins` is read
+    as `plugin`. The skip flags, a granted tool list, a settings, MCP, or plugin
+    source, a prompt tool, any permission mode but `default` or `plan`, a prompt
+    for a new session, and every other subcommand prompt. `enforce.py` blocks
+    some session-starting forms before this rule sees them."""
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     names = {name for name, _ in opts}
     for name, value in opts:
@@ -429,8 +428,7 @@ def _claude_ok(args):
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):
         return len(words) == 1 and '--json' in names and names <= _CLAUDE_AGENTS_LIST_FLAGS
-    printing = any(name in ('-p', '--print') for name, _ in opts)
-    return printing and not any(re.fullmatch(r'[a-z][a-z-]*', p) for p in positionals)
+    return False
 
 
 # --------------------------------------------------------- date, hostname -----
