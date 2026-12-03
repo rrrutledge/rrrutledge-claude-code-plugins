@@ -92,6 +92,10 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      Both counts treat a session's kind (background vs interactive) identically, because the two are indistinguishable to Russell in the Claude app: the cap counts every session there, and dispatch backs off when he already has a lot open or a lot already awaiting him, however each session was started.
      The point is that whenever Russell turns his attention there is always something waiting for review, so he is never idle on the AI; while he is busy those waiting workers stay unresolved, so the buffer stays full and few new ones open.
      With no room: the item stays **unrecorded** on the pending list, and a later pass picks it up (throttle + fail-safe).
+     The pass takes needs-you items in one order (`order_needs` in `run-poller.py`): orphan sessions that ended within the week first, then priority band.
+     Within a band, a person owed a reply (triage `kind` reply or work-then-reply, `sender` person) who has waited on the pending list at least `REPLY_AGING` (4 hours) goes first, longest-waiting first, so a stream of newer mail can't take every free slot ahead of them.
+     The rest of the band runs by the remaining `band_rank` keys and then newest first, and older orphan sessions come last.
+     A person's wait counts from when the item joined the pending list, and a re-judge of the same item (a read flip, an edit) keeps that time.
      If the `claude agents --json` scan itself fails, the pass fail-CLOSES (opens no new needs-you workers) rather than dispatching unbounded.
    - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched unconditionally, never throttled by the worker buffer (though it still counts toward `max_concurrent`).
      It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch (act → CLEAR → queue a digest entry → close up) and never interrupts the user.

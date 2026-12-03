@@ -43,7 +43,9 @@ def band_rank(it):
     needs-you sort) and the band-ranking test read it, so the policy lives at one spot. Each caller
     appends its own trailing date key (the adapter's `_sort_dt`, the poller's `received`), which breaks
     the final tie most-recent-first. `_due_rank` is the negated Due epoch seconds of a card in the due
-    band (0 for every other item), so the descending sort puts the soonest Due first within that band."""
+    band (0 for every other item), so the descending sort puts the soonest Due first within that band.
+    The poller's needs-you sort (order_needs) slots one key in after the priority band: a person owed a
+    reply who has waited REPLY_AGING on the pending list leads the rest of the band."""
     return (it.get("_priority_band", NEUTRAL_PRIORITY_BAND),
             it.get("_due_rank", 0),
             it.get("_level_band", 0),

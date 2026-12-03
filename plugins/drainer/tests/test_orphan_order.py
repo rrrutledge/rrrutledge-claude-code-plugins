@@ -1,5 +1,6 @@
 """Test for run-poller's order_needs: recent orphans dispatch ahead of every other source, older
-orphans wait behind every other needs-you item, and each group runs most recently ended first.
+orphans wait behind every other needs-you item, and each group runs most recently ended first; within a
+priority band, a person owed a reply who has waited REPLY_AGING leads, longest-waiting first.
 
 Run directly:
     python plugins/drainer/tests/test_orphan_order.py
@@ -15,6 +16,7 @@ sys.path.insert(0, SCRIPTS)  # run-poller imports its siblings by bare name
 spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS, "run-poller.py"))
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
+import provider_base  # noqa: E402
 
 failures = []
 NOW = datetime(2026, 11, 5, 3, 0, tzinfo=timezone.utc)
@@ -53,6 +55,38 @@ check("recent orphans, then other sources, then older orphans",
 check("with no orphans, other sources keep their own order",
       [it["_id"] for it in poller.order_needs([mail("a", days_ago(5)), mail("b", days_ago(1))], now=NOW)],
       ["b", "a"])
+
+
+def hours_ago(h):
+    return (NOW - timedelta(hours=h)).isoformat()
+
+
+def reply(name, received, pending_hours, kind="reply", sender="person"):
+    return {"_id": name, "_source": "gmail", "received": received, "_kind": kind, "_sender": sender,
+            "_pendingSince": hours_ago(pending_hours)}
+
+
+print("order_needs: a person owed a reply who has waited REPLY_AGING leads the band")
+# The MR !5 case: review emails pending since morning lose every slot to newer mail and neutral cards.
+card = {"_id": "neutral-card", "_source": "trello", "received": days_ago(0.05)}
+items = [mail("newer-mail", days_ago(0.1)), card,
+         reply("aged-reply", days_ago(0.5), 9), reply("fresh-reply", days_ago(0.02), 1)]
+check("the aged reply beats a newer email and a neutral card; a fresh reply keeps its date place",
+      [it["_id"] for it in poller.order_needs(items, now=NOW)],
+      ["aged-reply", "fresh-reply", "neutral-card", "newer-mail"])
+items = [reply("dec-2", days_ago(0.5), 9), reply("nov-5", days_ago(27), 27 * 24),
+         reply("nov-13", days_ago(20), 20 * 24, kind="work-then-reply")]
+check("aged replies run longest-waiting first, work-then-reply included",
+      [it["_id"] for it in poller.order_needs(items, now=NOW)], ["nov-5", "nov-13", "dec-2"])
+items = [mail("newer-mail", days_ago(0.1)), reply("bot", days_ago(1), 30, sender="automated"),
+         reply("work", days_ago(1), 30, kind="work"), reply("undated", days_ago(1), 0) | {"_pendingSince": None}]
+check("a non-person, a work item and an undated entry keep newest-first",
+      [it["_id"] for it in poller.order_needs(items, now=NOW)][0], "newer-mail")
+top = {"_id": "top-card", "_source": "trello", "received": days_ago(3),
+       "_priority_band": provider_base.TOP_PRIORITY_BAND}
+items = [reply("aged-reply", days_ago(0.5), 9), top, orphan("recent-orphan", days_ago(1))]
+check("a recent orphan and a higher band still lead",
+      [it["_id"] for it in poller.order_needs(items, now=NOW)], ["recent-orphan", "top-card", "aged-reply"])
 
 print()
 if failures:

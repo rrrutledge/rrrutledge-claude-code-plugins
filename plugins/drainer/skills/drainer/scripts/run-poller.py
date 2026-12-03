@@ -1908,18 +1908,41 @@ def conversation_route(key, open_convs, claimed, flagged=False):
 # behind every other needs-you item, so a backlog of stale sessions comes back only once the current
 # mail, Slack and Trello work is dispatched.
 ORPHAN_RECENT = timedelta(days=7)
+# A person owed a reply whose item has waited on the pending list this long leads its priority band, so
+# a steady stream of newer arrivals can't take every free slot ahead of them.
+REPLY_AGING = timedelta(hours=4)
+
+
+def _reply_age_rank(it, now):
+    """`(aged, rank)` for the needs-you sort: `(1, -pendingSince epoch)` for an item triage says owes a
+    person a reply that has been pending at least REPLY_AGING, so the longest-waiting leads; `(0, 0)` for
+    every other item."""
+    if it.get("_kind") not in ("reply", "work-then-reply") or it.get("_sender") != "person":
+        return (0, 0)
+    try:
+        since = datetime.fromisoformat(str(it.get("_pendingSince")).replace("Z", "+00:00"))
+    except ValueError:
+        return (0, 0)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=timezone.utc)
+    return (1, -since.timestamp()) if now - since >= REPLY_AGING else (0, 0)
 
 
 def order_needs(needs_you_items, now=None):
     """The needs-you dispatch order. Recent orphans (ended within ORPHAN_RECENT) come first, ahead of
-    any priority band. Then every other source by band_rank (priority, level, referral - the queue
-    policy defined once in provider_base) and `received`, descending. Older orphans come last. Each orphan
-    group runs most recently ended first. An orphan with no readable time counts as recent."""
+    any priority band. Then every other source by priority band; within a band, a person owed a reply
+    whose item has been pending at least REPLY_AGING leads, longest-waiting first (_reply_age_rank); then
+    the rest of band_rank (due, level, referral - the queue policy defined once in provider_base) and
+    `received`, descending. Older orphans come last. Each orphan group runs most recently ended first. An
+    orphan with no readable time counts as recent."""
     now = now or datetime.now(timezone.utc)
     orphans = sorted((it for it in needs_you_items if it["_source"] == "orphan-sessions"),
                      key=lambda it: it.get("received") or "", reverse=True)
-    other = sorted((it for it in needs_you_items if it["_source"] != "orphan-sessions"),
-                   key=lambda it: (*band_rank(it), it.get("received") or ""), reverse=True)
+
+    def rank(it):
+        band = band_rank(it)
+        return (band[0], *_reply_age_rank(it, now), *band[1:], it.get("received") or "")
+    other = sorted((it for it in needs_you_items if it["_source"] != "orphan-sessions"), key=rank, reverse=True)
 
     def recent(it):
         ended = received_dt(it)
@@ -2507,8 +2530,9 @@ def main():
             for it in to_rescue:
                 print(f"    [{it['_bucket']:9}] {it['_id']}\n"
                       f"        {it.get('from')} | {it.get('subject')}")
-        print("  needs-you (recent orphan-sessions first, then priority band, then level band, then referral band, "
-              "then newest-first, then older orphan-sessions):")
+        print("  needs-you (recent orphan-sessions first, then priority band, then aged replies owed to people "
+              "longest-waiting first, then level band, then referral band, then newest-first, then older "
+              "orphan-sessions):")
         slots = open_slots(waiting, total, len(auto), cfg)
         for it in needs:
             key = prov[it["_source"]].conversation_key(it)
@@ -2645,13 +2669,17 @@ def reuse_pending_verdicts(runtime_dir, it, drop_changed=True):
     (the `_` keys the triage, the screen and the Slack overrides set) back onto it instead of fetching its
     text again and asking the cache. True when the item was filled in this way. An item whose listing
     changed is judged again, and with `drop_changed` its entry leaves the list at once, so no dispatch
-    pass opens a worker on the old verdicts while the new ones are being made."""
+    pass opens a worker on the old verdicts while the new ones are being made. A changed item carries the
+    entry's `_pendingSince` onto itself, so it keeps its place in line once it is stored again: a re-read
+    or an edit doesn't restart how long a person has waited for a reply (order_needs)."""
     entry = pending.get(runtime_dir, it["_source"], it["_id"])
     if not entry or entry.get("_bucket") not in ("needs-you", "auto-handle"):
         return False
     listing = {k: v for k, v in it.items() if not k.startswith("_")}
     stored = {k: v for k, v in entry.items() if not k.startswith("_")}
     if json.loads(json.dumps(listing, default=str)) != stored:
+        if entry.get("_pendingSince"):
+            it["_pendingSince"] = entry["_pendingSince"]
         if drop_changed:
             pending.remove(runtime_dir, it["_source"], it["_id"])
         return False  # the source changed the item (a longer unread span, an edited card): judge it again
@@ -2811,7 +2839,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     # Ordered by order_needs: recent and older orphan-sessions bracket every other source, which runs by
     # band_rank (priority, level, referral - the queue policy defined once in provider_base) then
-    # `received` date, descending. Only job-search cards carry a non-neutral value
+    # `received` date, descending, except that within a priority band a person owed a reply who has waited
+    # REPLY_AGING on the pending list leads, longest-waiting first. Only job-search cards carry a non-neutral value
     # in any band; email/Slack, ordinary Trello cards, and cold Director/VP-level job cards all sit at the
     # shared neutral ranks, so within a priority band those interleave purely by `received` date (an inbox
     # message's arrival time, a card's Start date, or a Start-less card's creation date). Because level

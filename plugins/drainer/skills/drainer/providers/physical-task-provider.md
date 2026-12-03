@@ -37,7 +37,7 @@ A task restricted to a time-of-day window only enumerates while local now falls 
 A task restricted to particular weekdays only enumerates on one of them, however big the gap and whatever the time of day - see DAY-OF-WEEK-GATE below.
 
 **Dated like everything else in the queue.**
-Each task carries its due day as its `received` date (local midnight), so the poller's cross-source dispatch order, newest first, places it among mail, Slack, and Trello cards by that day.
+Each task carries its due day as its `received` date (local midnight), so the poller's cross-source dispatch order, newest first after any aged replies owed to people, places it among mail, Slack, and Trello cards by that day.
 
 **Prefer the longest task that fits.**
 When several tasks due the same day are eligible at once, a long gap shouldn't get spent on a short task while a longer one could have used it - `enumerate` returns them longest-duration-first, and the dispatch order keeps that order for items with the same date, so it picks the task that best uses the room available.

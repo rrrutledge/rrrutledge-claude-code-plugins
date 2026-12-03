@@ -60,12 +60,14 @@ def get(runtime_dir, source, iid):
 
 
 def put(runtime_dir, item):
-    """Store or refresh one item's entry. Keeps the `_pendingSince` of an earlier entry, and skips the
-    write when nothing changed, so a feed cycle re-finding a held item costs a read, not a write."""
+    """Store or refresh one item's entry. Keeps the `_pendingSince` of an earlier entry, or the one the item
+    carries over from an entry dropped for a re-judge, and skips the write when nothing changed, so a feed
+    cycle re-finding a held item costs a read, not a write."""
     path = _path(runtime_dir, item["_source"], item["_id"])
     old = _read(path)
     entry = json.loads(json.dumps(item, default=str))  # the form it reads back in, so the compare is like for like
-    entry["_pendingSince"] = (old or {}).get("_pendingSince") or datetime.now(timezone.utc).isoformat()
+    entry["_pendingSince"] = ((old or {}).get("_pendingSince") or item.get("_pendingSince")
+                              or datetime.now(timezone.utc).isoformat())
     if old == entry:
         return False
     os.makedirs(os.path.dirname(path), exist_ok=True)

@@ -72,13 +72,20 @@ print("\nreuse_pending_verdicts: a held item keeps its stored verdicts while its
 rt = tempfile.mkdtemp(prefix="pending-")
 stored = item("m1", _screen={"flag": True, "reason": "odd"}, _triageReason="asks for a reply")
 pending.put(rt, stored)
-fresh = {"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
+stored_since = pending.get(rt, "gmail", "m1")["_pendingSince"]
+fresh ={"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
 check("an unchanged listing reuses", poller.reuse_pending_verdicts(rt, fresh), True)
 check("the bucket comes back", fresh.get("_bucket"), "needs-you")
 check("the screen verdict comes back", fresh.get("_screen"), {"flag": True, "reason": "odd"})
 check("the join time is not copied onto the item", "_pendingSince" in fresh, False)
 changed = {"id": "m1", "subject": "a new subject", "received": stored["received"], "_id": "m1", "_source": "gmail"}
 check("a changed listing is judged again", poller.reuse_pending_verdicts(rt, changed), False)
+check("a changed item leaves the list and carries the entry's join time",
+      (pending.get(rt, "gmail", "m1"), changed.get("_pendingSince")), (None, stored_since))
+changed.update({"_bucket": "needs-you", "_kind": "reply"})
+pending.put(rt, changed)
+check("stored again after its re-judge, it keeps its place in line",
+      pending.get(rt, "gmail", "m1")["_pendingSince"], stored_since)
 check("an item not on the list is judged",
       poller.reuse_pending_verdicts(rt, {"id": "zz", "_id": "zz", "_source": "gmail"}), False)
 
