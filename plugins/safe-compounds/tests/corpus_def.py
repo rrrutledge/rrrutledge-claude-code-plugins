@@ -160,6 +160,20 @@ CASES = [
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
 
+    # --- glab mr note draft -------------------------------------------------
+    {"id": "glab_draft_create_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Thanks, fixed.\"", "expect": "ALLOW"},
+    {"id": "glab_draft_create_repo_reply", "tool": "Bash", "command": "glab mr note draft create 3 -R group/repo --reply abcd1234 -m \"Done\"", "expect": "ALLOW"},
+    {"id": "glab_draft_create_piped_file", "tool": "Bash", "command": "cat .tmp/reply.md | glab mr note draft create 3", "files": {".tmp/reply.md": "Body\n"}, "expect": "ALLOW"},
+    {"id": "glab_draft_list", "tool": "Bash", "command": "glab mr note draft list 3", "expect": "ALLOW"},
+    {"id": "glab_draft_quick_action_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m 'Body\n/merge'", "expect": "PROMPT"},
+    {"id": "glab_draft_attach", "tool": "Bash", "command": "glab mr note draft create 3 --attach secret.txt -m hi", "expect": "PROMPT"},
+    {"id": "glab_draft_publish", "tool": "Bash", "command": "glab mr note draft publish 3", "expect": "PROMPT"},
+    {"id": "glab_draft_delete", "tool": "Bash", "command": "glab mr note draft delete 7 3", "expect": "PROMPT"},
+    {"id": "glab_draft_variable", "tool": "Bash", "command": "glab mr note draft create 3 -m \"$SAFE_COMPOUNDS_NO_SUCH_VAR\"", "expect": "BLOCK"},
+    {"id": "glab_api_draft_notes_post_blocked", "tool": "Bash", "command": "glab api -X POST \"projects/o%2Fr/merge_requests/3/draft_notes\" -F \"note=@.tmp/r.md\"", "expect": "BLOCK"},
+    {"id": "glab_api_draft_notes_implied_post_blocked", "tool": "Bash", "command": "glab api projects/1/merge_requests/3/draft_notes -f note=hi", "expect": "BLOCK"},
+    {"id": "glab_api_draft_notes_get", "tool": "Bash", "command": "glab api projects/1/merge_requests/3/draft_notes", "expect": "ALLOW"},
+
     # --- glab api -----------------------------------------------------------
     {"id": "glab_api_get", "tool": "Bash", "command": "glab api \"projects/o%2Fr/merge_requests/3/notes?per_page=100\" --paginate", "expect": "ALLOW"},
     {"id": "glab_api_open_mr", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests -f source_branch=x -f target_branch=main -f \"title=Draft: Manage DreamHost's API\" -F description=@.tmp/mr-body.md -F remove_source_branch=true | jq -r .web_url", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
@@ -308,7 +322,7 @@ CASES = [
      "expect": "BLOCK"},
     {"id": "plugin_cache_glob_no_match", "tool": "Bash",
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint SKILL.md",
-     "expect": "PROMPT"},
+     "expect": "BLOCK"},
     {"id": "plugin_cache_glob_climbs_out", "tool": "Bash",
      "command": "python ~/.claude/plugins/cache/*/../../../../Downloads/x.py",
      "home_files": {".claude/plugins/cache/mp/readme.txt": "x", "Downloads/x.py": "print('hi')\n"},

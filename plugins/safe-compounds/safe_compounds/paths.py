@@ -352,14 +352,13 @@ def is_untracked_in_git_repo(filename):
         return False
 
 
-def is_tracked_in_dev_repo(filename):
-    """True if `filename` is a file git tracks, in a repo under ~/Dev - any of
-    the user's own repos, their linked worktrees included. A file git doesn't
-    track (scratch, or one written moments ago), a file outside ~/Dev, and one
-    outside any repo are all False."""
+def is_tracked_in_git_repo(filename):
+    """True if `filename` is an existing file that git tracks, asked of git itself
+    so a linked worktree counts. A missing file, a file outside any repo, and an
+    untracked file are all False."""
     try:
         path = local_script_path(filename)
-        if path is None or not os.path.isfile(path) or not path_under(path, os.path.expanduser('~/Dev')):
+        if not os.path.isfile(path):
             return False
         result = subprocess.run(
             ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],
@@ -367,7 +366,7 @@ def is_tracked_in_dev_repo(filename):
         )
         return result.returncode == 0
     except Exception as e:
-        log_debug(f"is_tracked_in_dev_repo failed for {filename!r}: {type(e).__name__}: {e}")
+        log_debug(f"is_tracked_in_git_repo failed for {filename!r}: {type(e).__name__}: {e}")
         return False
 
 

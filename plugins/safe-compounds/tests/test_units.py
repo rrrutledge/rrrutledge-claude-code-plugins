@@ -1351,6 +1351,27 @@ class TestPluginCacheGlobBlock:
         assert 'matches 3 cached copies' in reason
         assert '/mp/p/1.10.0/run.py"' in reason
 
+    def test_no_match_blocks_with_a_request_to_check_the_path(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        (tmp_path / '.claude' / 'plugins' / 'cache').mkdir(parents=True)
+        set_config()
+        reset_block_reason()
+        assert check_python_segment('python ~/.claude/plugins/cache/*/p/*/run.py go', 'python') is False
+        assert 'matches no file' in get_block_reason()
+
+    def test_home_folder_spelling_is_judged_like_tilde(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('HOME', str(tmp_path))
+        monkeypatch.setenv('USERPROFILE', str(tmp_path))
+        script = tmp_path / '.claude' / 'plugins' / 'cache' / 'mp' / 'p' / '1.0.0' / 'run.py'
+        script.parent.mkdir(parents=True)
+        script.write_text('print(1)\n')
+        set_config()
+        home = str(tmp_path).replace('\\', '/')
+        reset_block_reason()
+        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/run.py go', 'python') is True
+        assert check_python_segment(f'python {home}/.claude/plugins/cache/*/p/*/x/run.py go', 'python') is False
+        assert 'matches no file' in get_block_reason()
+
     @pytest.mark.parametrize('copies', [
         ('aa-mp/p/2.0.0', 'zz-mp/p/1.0.0'),
         ('mp/p/1.0.0', 'mp/p/unknown'),
@@ -1865,6 +1886,28 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
+
+    def test_node_test_runs_only_tracked_files_in_the_repo(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / ".tmp").mkdir()
+        for name in ('lib/a.test.js', 'lib/b.test.js', 'lib/new.test.js', '.tmp/c.test.js'):
+            (repo / name).write_text("", encoding="utf-8")
+        git = ['git', '-C', str(repo)]
+        subprocess.run([*git, 'init', '-q'], check=True)
+        subprocess.run([*git, 'add', 'lib/a.test.js', 'lib/b.test.js', '-f', '.tmp/c.test.js'], check=True)
+        set_config()
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        for seg in ('node --test lib/a.test.js lib/b.test.js', 'node --test lib/a.test.js', 'node --test .tmp/c.test.js'):
+            assert is_segment_trusted(seg, set()) is True
+        for seg in (
+            'node --test lib/a.test.js lib/new.test.js', 'node --test lib',
+            'node --test "lib/*.test.js"', 'node --test ../x.test.js', 'node --test lib/missing.test.js',
+            'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
+        ):
+            assert is_segment_trusted(seg, set()) is False, seg
 
     def test_pytest_runs_tests_in_another_repo_under_dev_only(self, cwd, tmp_path, monkeypatch):
         monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
