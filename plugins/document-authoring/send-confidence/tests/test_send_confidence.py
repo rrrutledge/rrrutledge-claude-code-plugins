@@ -258,6 +258,28 @@ def test_channel_classes(channel, expected):
     assert sc.measure_attributes("x", {"channel": channel}, [])["channel"] == expected
 
 
+@pytest.mark.parametrize("body,expected", [
+    ("Hi Sam,\n\n[PERSONAL NOTE]\n\nSee you Tuesday.", True),
+    ("The venue is [CONFIRM: room number] on the second floor.", True),
+    ("Budget: [TODO add the final figure]", True),
+    ("We meet on [TBD].", True),
+    ("[Russell to add a line about the trip]", True),
+    ("[Alex fills this in after the call]", True),
+    ("The notes are in the [MEETING NOTES](https://example.org/notes) doc.", False),
+    ("See <https://example.org|the agenda> before Tuesday.", False),
+    ("Tick the box: [x] done.", False),
+    ("Thanks, see you Tuesday.", False),
+])
+def test_placeholder_finds_a_slot_left_to_fill(body, expected):
+    assert sc.has_placeholder(body) is expected
+    assert sc.measure_attributes(body, {"channel": "gmail"}, [])["placeholder"] is expected
+
+
+def test_a_reaction_has_no_placeholder_reading():
+    attrs = sc.measure_attributes(":tada: on C123/1.2", {"channel": "slack", "message_type": sc.REACTION}, [])
+    assert attrs["placeholder"] is None
+
+
 def test_a_failed_reading_is_dropped_and_its_error_kept(monkeypatch):
     _queue_judge(monkeypatch, [
         (_reading(2, 2, [], "thanks-ack"), None),

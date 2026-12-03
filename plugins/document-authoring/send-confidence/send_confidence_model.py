@@ -16,6 +16,7 @@ A draft's terms come from its scored event's `attributes` block:
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
+The `placeholder` flag is set when the draft still holds a slot left for Russell to fill.
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
 attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
@@ -68,7 +69,8 @@ NUMERIC_FLAGS = (
     ("high_coverage", "rule_coverage", ">=", 4),
     ("short", "word_count", "<=", 60),
 )
-FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS] + ["slack", "familiarity_missing", "rule_coverage_missing"]
+FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS] + ["slack", "familiarity_missing", "rule_coverage_missing",
+                                                    "placeholder"]
 # The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
 # emoji has no text to read.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
@@ -224,6 +226,7 @@ def flags(attrs):
     out["slack"] = int(attrs.get("channel") == "slack")
     out["familiarity_missing"] = int(bool(attrs.get("familiarity_missing")))
     out["rule_coverage_missing"] = int(bool(attrs.get("rule_coverage_missing")))
+    out["placeholder"] = int(attrs.get("placeholder") is True)
     return out
 
 
@@ -331,24 +334,28 @@ def set_probabilities(attrs, model, seed=0):
 
 def support(attrs, model):
     """How many resolved drafts the model was fitted on share every clearly nonzero binary term
-    this draft has; with none behind its prediction, how many share every one of its flags."""
+    this draft has; with none behind its prediction, how many share every one of its flags.
+    The flags compared are the ones the model's drafts carry, so a flag added after the model
+    was fitted leaves its support alone."""
     xb = binary_row(attrs, model["binary_terms"])
     clear = set(model.get("clear_binary", []))
     behind = {j for j, v in enumerate(xb) if v and j in clear}
     if behind:
         return sum(1 for row in model["support_rows"] if behind <= set(row))
     own = flags(attrs)
-    return sum(1 for row in model.get("support_flags", []) if row == own)
+    return sum(1 for row in model.get("support_flags", []) if all(own.get(k) == v for k, v in row.items()))
 
 
 def score(attrs, model, seed=0):
     """{"version", "probability", "floor", "support", "auto_send"} for one draft: the mean
     probability across coefficient sets, its 5th percentile, the support behind it, and whether
-    it passes the auto-send test."""
+    it passes the auto-send test. A draft holding an unfilled placeholder never passes, whatever
+    its score: it can't go out as written."""
     probs = set_probabilities(attrs, model, seed)
     mean = sum(probs) / len(probs)
     floor = quantile(probs, FLOOR_QUANTILE)
     n_support = support(attrs, model)
     return {"version": model.get("version"), "probability": round(mean, 4), "floor": round(floor, 4),
             "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+            "auto_send": (floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT
+                          and attrs.get("placeholder") is not True)}
