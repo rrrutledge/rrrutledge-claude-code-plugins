@@ -114,7 +114,7 @@ CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work"
 # `<url|text>` uses no square brackets.
 PLACEHOLDER_RE = re.compile(
     r"\[(?:[A-Z][A-Z _/-]{3,}(?::[^\]\n]*)?|(?i:confirm|todo|tbd|insert)\b[^\]\n]*|Russell\b[^\]\n]*|"
-    r"[^\]\n]*\bfills? (?:this|it) in\b[^\]\n]*)\](?![(\[:])")
+    r"[^\]\n]*\bfills? (?:this|it) in\b[^\]\n]*)\](?![(\[]|:\s*\S+://)")
 
 RESOLVED_DISPOSITIONS = {"sent-as-is", "edited", "discarded"}
 FACTOR_NAMES = ["familiarity", "stakes", "content_latitude", "fact_support", "rule_coverage"]

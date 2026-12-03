@@ -269,6 +269,7 @@ def test_channel_classes(channel, expected):
     ("[NOTE: add the flight time]", True),
     ("Room [Confirm the number] is booked.", True),
     ("[DOCS]: https://example.org/docs", False),
+    ("[DATE]: please confirm with the venue.", True),
     ("The notes are in the [MEETING NOTES](https://example.org/notes) doc.", False),
     ("See the [DOCS][1] page.", False),
     ("Tracked in [ABC-1234], done now.", False),
