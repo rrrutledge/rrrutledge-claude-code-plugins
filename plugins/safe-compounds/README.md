@@ -147,6 +147,8 @@ blanket-approved, etc.).
 
 A script in a trusted folder runs without the AI check of its contents.
 Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, untracked files in the `.tmp/` at the root of any worktree of the session's repo, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
+A Python or JavaScript script that git tracks in any repo under `~/Dev` (a linked worktree included) also runs without the AI check, from any working directory; so do `python -m pytest` and `node --test` on named tracked test files there or under the working directory, and on files in a trusted folder.
+An untracked file in such a repo, a directory or glob given to `node --test`, and any file outside `~/Dev` and the working directory, still gets the check.
 A script path that still holds a shell variable the hook can't resolve goes to the AI check.
 
 A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
