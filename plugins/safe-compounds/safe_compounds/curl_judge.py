@@ -1,5 +1,5 @@
-"""AI judgment of a curl that carries a write flag (-d, -X, ...) to a host that is
-neither localhost nor in `curl_domains`.
+"""AI judgment of a curl that carries a write flag (-d, -X, ...) and that
+`is_curl_safe` did not approve by its targets.
 
 A POST is not always a write: a search or lookup API often takes its query as a
 POST body. The method alone can't tell the two apart, so the request is judged by
