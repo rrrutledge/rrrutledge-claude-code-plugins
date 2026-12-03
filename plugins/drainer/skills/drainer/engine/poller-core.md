@@ -164,7 +164,7 @@ A provider whose check fails is skipped for the cycle, and a session scan that f
 
 ## Hold by correspondent: a source's single-flight lock
 
-Every provider names an item's **correspondent identity** (`correspondent()`), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
+Every provider names an item's **correspondent identity** (`correspondent()`, "Correspondent identity" below), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
 Each holding source gives its reason at its adapter's `correspondent()`.
 A source that leaves it off shares a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
 
@@ -177,6 +177,8 @@ The signal is the same liveness test `reconcile_unhandled` trusts: an identity i
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
 Worst case is one feed cycle's delay, never indefinite starvation.
 A live-session scan that fails yields no held-open set, so a hold across passes **fails open** (dispatch proceeds); the same-pass dedup still holds a burst.
+
+## Correspondent identity
 
 **Correspondent identity is per-provider, not always the envelope From address.**
 For email it names the person, which the acknowledgement sweep (`scripts/ack_sweep.py`) reads.
