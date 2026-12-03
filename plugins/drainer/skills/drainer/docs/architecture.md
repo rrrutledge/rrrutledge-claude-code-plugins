@@ -10,7 +10,7 @@ The value is figuring out and *doing* the action, not just replying; the deliver
 What may go out, and when, is `engine/worker-core.md`'s "Sending".
 
 Outlook / Teams / outreach are all the **same loop** with different **sources**.
-"Gone" is per source: an email is deleted/archived; a Teams chat is marked read; an outreach card is advanced or bumped to a later follow-up day.
+"Gone" is per source: an email is deleted/archived; a Teams chat is marked read; an outreach card is advanced, finished, or bumped to a later follow-up day.
 
 ## The poller (the one model)
 

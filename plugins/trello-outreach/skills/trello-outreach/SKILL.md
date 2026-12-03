@@ -45,7 +45,7 @@ instructions: |-
     next Start date. The existing card is the source of truth and carries the entity's whole history - keep
     it there.
   - **A step that blocks the rest of an existing card's process is that card's next step, not a new card.**
-    When the larger goal can't move until the step is done, record the step as the card's next step (in the description and a dated comment) and set the card's Start to when the step should be checked.
+    When the larger goal can't move until the step is done, record the step as the card's next step (in the description and a dated comment) and set the card's Start to that step's day under the `trello` skill's Start test ("Ending a card").
     A step that doesn't block the rest of the parent, or a separate deliverable, still gets its own card.
   - **Nothing matches → create on the entity's OWN board.** A sponsor/company or its contact belongs on
     that campaign's outreach board (match by the registry `purpose`/`initiative`), not as a generic
@@ -77,7 +77,9 @@ instructions: |-
     asks for the role are out, its Start is day 7 after the asks (the apply-by date), because Russell
     applies by then whether or not an intro has landed. Otherwise it stays startable-now until the
     application is in, is finished in a single session, then moves to Applied and, once every helper has
-    their update, to Finished / Abandoned and rests. Every other wait a role seems to need - a referrer's
+    their update, to Finished / Abandoned and rests, since a wait on the employer's reply is no step for
+    Russell (the `trello` skill's Start test, in "Ending a card").
+    Every other wait a role seems to need - a referrer's
     name, a recruiter who has gone quiet - is really a wait on a person, so while that person is a primary follow-up, that clock lives on
     their card. Created by the job-board poller
     (always in `Identified`, always wearing a `P1`/`P2`/`P3` fit label) or by the apply-for-job flow. It
@@ -96,7 +98,9 @@ instructions: |-
   onto one application card is what drops follow-ups: four primary contacts are four clocks, and a card's one Start
   can hold only one. Every contact you ask gets their own person card, even a single cold ask you
   expect nothing back from - an ask starts their follow-up clock, and a card is where that clock lives
-  so the follow-up can never be dropped. When the contact stops being the primary follow-up, the job-search
+  so the follow-up can never be dropped.
+  When the `trello` skill's Start test ("Ending a card") finds no follow-up Russell will send, the card finishes.
+  When the contact stops being the primary follow-up, the job-search
   initiative's "A person card only while following up with them moves the work" says how the card folds
   into the role card; "Everyone who helped on a role hears how it went" covers the updates they are owed.
 
