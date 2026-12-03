@@ -8,11 +8,18 @@
 // WebSocket with a trivial Runtime.evaluate; a tab that cannot answer within
 // PROBE_TIMEOUT_MS is the wedged one. The window is wide because a sleeping
 // (Edge) or discarded tab takes seconds to wake on its first attach, and a
-// narrow one reports it as hung. The thrown error lists those tabs along with
-// the chauffeur.py command that closes them and names each one's owner, and
-// points the caller at SKILL.md Resilient Connection. Probing only names the
-// tabs; closing is that command's job, so this throw changes nothing.
+// narrow one reports it as hung.
+//
+// A silent tab is usually frozen rather than wedged, and activating it wakes it
+// with its page intact, so each silent tab is activated and probed again before
+// it counts as hung. When every silent tab wakes, the connect is retried once
+// and the woken tabs are reported on stderr. Only a tab still silent after
+// waking reaches the thrown error, which lists it along with the chauffeur.py
+// command that closes it and names its owner, and points the caller at
+// SKILL.md Resilient Connection. Closing is that command's job, so a tab
+// staged for the user's final press is closed only when waking fails.
 
+const http = require('http');
 const path = require('path');
 const { CDPSession, httpJson, withTimeout } = require('./cdp-session');
 
@@ -48,25 +55,51 @@ async function probeTarget(target) {
   }
 }
 
+// Brings a tab to the front through the browser process, which answers even
+// while the tab's renderer is frozen. /json/activate replies in plain text.
+function activateTarget(cdpPort, id) {
+  return new Promise(resolve => {
+    const req = http.get(`http://localhost:${cdpPort}/json/activate/${id}`, { timeout: 5000 }, res => {
+      res.resume();
+      res.on('end', resolve);
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', resolve);
+  });
+}
+
 // Every page and out-of-process iframe that fails to answer a trivial evaluate
 // in time, split by whether it was open before the connect began. The stalled
 // connect auto-attaches with waitForDebuggerOnStart, so a target created since
 // can sit paused rather than hung; those are named apart and left out of the
-// owner lookup.
+// owner lookup. A silent older target is woken by activating the tab that holds
+// it and probed again: `woken` answered then, `hung` still did not.
 async function findHungTargets(cdpPort, knownIds) {
-  const targets = (await httpJson(`http://localhost:${cdpPort}/json`))
-    .filter(t => (t.type === 'page' || t.type === 'iframe') && t.webSocketDebuggerUrl);
+  const all = await httpJson(`http://localhost:${cdpPort}/json`);
+  const byId = new Map(all.map(t => [t.id, t]));
+  const targets = all.filter(t => (t.type === 'page' || t.type === 'iframe') && t.webSocketDebuggerUrl);
   const alive = await Promise.all(targets.map(probeTarget));
   const silent = targets.filter((_, i) => !alive[i]);
   const isOld = t => !knownIds || knownIds.has(t.id);
-  return { hung: silent.filter(isOld), opened: silent.filter(t => !isOld(t)) };
+  const silentOld = silent.filter(isOld);
+
+  const tabOf = t => {
+    while (t.type === 'iframe' && byId.has(t.parentId)) t = byId.get(t.parentId);
+    return t.id;
+  };
+  for (const id of new Set(silentOld.map(tabOf))) await activateTarget(cdpPort, id);
+  const awake = await Promise.all(silentOld.map(probeTarget));
+  return {
+    woken: silentOld.filter((_, i) => awake[i]),
+    hung: silentOld.filter((_, i) => !awake[i]),
+    opened: silent.filter(t => !isOld(t)),
+  };
 }
 
 const describe = ts => ts.map(t => `  - ${t.title || '(untitled)'} ${t.url} [${t.id}]`).join('\n');
 
-async function connectBrowser(cdpPort = '9222') {
-  const knownIds = httpJson(`http://localhost:${cdpPort}/json`)
-    .then(ts => new Set(ts.map(t => t.id)), () => null);
+// One bounded connectOverCDP: the browser, or null when it times out.
+async function connectOnce(cdpPort) {
   const connecting = loadChromium().connectOverCDP(`http://localhost:${cdpPort}`);
   try {
     return await withTimeout(connecting, CONNECT_TIMEOUT_MS, 'connect timeout');
@@ -75,17 +108,35 @@ async function connectBrowser(cdpPort = '9222') {
   }
   // A connect that completes after we gave up would hold the process open.
   connecting.then(b => b.close().catch(() => {}), () => {});
+  return null;
+}
+
+async function connectBrowser(cdpPort = '9222') {
+  const knownIds = httpJson(`http://localhost:${cdpPort}/json`)
+    .then(ts => new Set(ts.map(t => t.id)), () => null);
+  const browser = await connectOnce(cdpPort);
+  if (browser) return browser;
 
   const found = await findHungTargets(cdpPort, await knownIds).catch(() => null);
+  if (found && found.woken.length && !found.hung.length) {
+    console.error(`Woke frozen tab(s) that stalled the connect, pages intact; retrying the connect:\n${describe(found.woken)}`);
+    const retried = await connectOnce(cdpPort);
+    if (retried) return retried;
+  }
   const head = `connectOverCDP did not complete within ${CONNECT_TIMEOUT_MS}ms on port ${cdpPort}.`;
   let finding;
   if (found == null) {
     finding = `The tabs could not be listed or probed.`;
   } else if (found.hung.length) {
-    finding = `Unresponsive tab(s):\n${describe(found.hung)}\nClose them, and get the message for each one's owner, with:\n` +
+    finding = `Unresponsive tab(s), still silent after being woken:\n${describe(found.hung)}\nClose them, and get the message for each one's owner, with:\n` +
       `  python "${CHAUFFEUR_PY}" --hung-tabs ${found.hung.map(t => t.id).join(' ')}`;
+  } else if (found.woken.length) {
+    finding = `Woke frozen tab(s), pages intact, but the retried connect timed out too:\n${describe(found.woken)}`;
   } else {
     finding = `Every tab open before the connect answered the probe; the stall may come from the tab count or a worker.`;
+  }
+  if (found && found.hung.length && found.woken.length) {
+    finding += `\nWoken, pages intact, and left open:\n${describe(found.woken)}`;
   }
   if (found && found.opened.length) {
     finding += `\nOpened during the connect and silent, possibly only paused by it:\n${describe(found.opened)}`;

@@ -239,14 +239,20 @@ This ensures the AI is always watching the road, not just handing off directions
 
 `chromium.connectOverCDP(...)` auto-attaches to **every** open CDP target to build its context/page tree. On the persistent profile - which accumulates tabs across sessions - a large target set, or a **single wedged renderer**, can make that handshake hang **indefinitely**. Playwright's own `{ timeout }` option does not help: it bounds only the socket connect, not the post-connect target enumeration.
 
-Two layers keep this reliable:
+Three layers keep this reliable:
 
-1. **Root cause - keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
-   So a healthy profile stays small and `connectOverCDP` stays fast - this is what makes it reliable, not just recoverable.
+1. **Root cause - keep every tab awake.** A tab left idle in the background gets throttled, frozen, or put to sleep, and a frozen tab cannot answer the handshake.
+   `chauffeur.py` launches the browser with background throttling, freezing, and Edge's Sleeping Tabs turned off for this profile alone, so a page staged for the user's final press stays live while it waits.
+   A browser started before this change keeps freezing tabs until it is relaunched.
 
-2. **Backstop - fail fast and name the hung tab.**
-   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a wedged tab produces a `connectOverCDP did not complete within ...ms` error instead of a hang.
-   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes them.
+2. **Keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
+   So a healthy profile stays small and `connectOverCDP` stays fast.
+
+3. **Backstop - wake a silent tab, then fail fast.**
+   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a stalled connect times out instead of hanging.
+   It then probes each tab, wakes each silent one by activating it, and probes again.
+   When every silent tab wakes, it retries the connect once and lists the woken tabs on stderr; their pages are intact.
+   Otherwise it throws a `connectOverCDP did not complete within ...ms` error listing each tab still silent after waking, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
