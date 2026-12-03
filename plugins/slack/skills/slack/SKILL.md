@@ -172,8 +172,8 @@ Act on its `on-demand:` line:
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
-**The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session; a message he has read can still be waiting on him.
-Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there to catch a reply in a thread older than those.
+**The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
+Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there, to catch a reply in a thread whose parent is older than the 100 timeline messages `--history` returned.
 An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
