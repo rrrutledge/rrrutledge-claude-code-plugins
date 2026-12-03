@@ -148,16 +148,19 @@ Under `scripts/` (run with `node`):
 
 ## Answer before a new message
 
-Before a new message goes to a person, the drainer handles what they already sent Russell, so he answers them first.
-This covers a message that starts something new in a DM or group DM; a reply to the person's waiting messages is the drain's own work.
-Before authoring that new top-level message, drain the conversation now:
+Before a new message goes to a person, Russell answers what that person is already waiting on there.
+This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
+The test is whether an addressee has a message in that conversation that Russell has yet to answer, read or unread.
+Run the check below before authoring the new message.
+
+**A DM or group DM** starts by draining the conversation now:
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
 `--repo` is the project the scheduled DrainerKeeper task drains (on this machine, `C:/Users/russe/Dev/personal-ai-pod`).
 Act on its `on-demand:` line:
 
-- **Nothing waits on Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so author and stage the new message now.
+- **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.
   Close this session paused in the same turn, per session-mgr's `resume-on-completion.md`; a "warning" line beside it means the Stop hook won't enforce the pause, so close paused all the same.
 - **An open worker holds it:** the line reads "held behind open worker", and that worker already has this person's waiting messages.
@@ -166,6 +169,12 @@ Act on its `on-demand:` line:
   Tell Russell that worker by its title from `claude agents`, with the id beside it, and ask whether to resume it or send the new message anyway.
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
+
+**The history check** covers a channel, and a DM or group DM whose drain has nothing for Russell, since a message he has read can still be waiting on him.
+Read `--history` on the conversation, and `--thread-ts` history on any addressee's message that has replies.
+When an addressee's message is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
+Author the new message once he has sent that answer.
+When every addressee's message is answered, author the new message now.
 
 ## Sending
 
