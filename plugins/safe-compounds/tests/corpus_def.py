@@ -207,6 +207,14 @@ CASES = [
     {"id": "gh_api_contents_get_allowed", "tool": "Bash",
      "command": "gh api repos/o/r/contents/path/file.md", "expect": "ALLOW"},
 
+    # Editing a merge request through the API is blocked with a pointer to `glab mr update`.
+    {"id": "glab_api_mr_put_blocked", "tool": "Bash",
+     "command": 'glab api -X PUT "projects/o%2Fr/merge_requests/5" --input - -H "Content-Type: application/json"', "expect": "BLOCK"},
+    {"id": "glab_api_mr_patch_attached_blocked", "tool": "Bash",
+     "command": "glab api -XPATCH projects/1/merge_requests/5 -f title=x", "expect": "BLOCK"},
+    {"id": "glab_api_mr_piped_put_blocked", "tool": "Bash",
+     "command": "glab api projects/1/merge_requests/5 | jq '{description: .description}' | glab api --method PUT projects/1/merge_requests/5 --input -", "expect": "BLOCK"},
+
     # --- wmic (read-only get/list only) -------------------------------------
     {"id": "wmic_process_get", "tool": "Bash", "command": "wmic process where \"name='python.exe'\" get ProcessId,CommandLine", "expect": "ALLOW"},
     {"id": "wmic_process_list", "tool": "Bash", "command": "wmic process list brief", "expect": "ALLOW"},

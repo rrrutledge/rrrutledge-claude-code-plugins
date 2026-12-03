@@ -627,6 +627,33 @@ def detect_gh_api_contents_write(command):
     return False
 
 
+_GLAB_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/?')
+
+
+def detect_glab_api_mr_edit(command):
+    """True if a `glab api` segment sends a PUT or PATCH to one merge request
+    (projects/<id>/merge_requests/<iid>), the call that edits its description,
+    title, assignees, or state. The request body comes from `--input` or fields
+    the hook can't read as one set of changes, while `glab mr update` names
+    each change as a flag, so the edit is blocked with a pointer to it. Other
+    endpoints under the merge request (notes, merge, rebase) are not matched."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+            continue
+        method = None
+        for i, t in enumerate(tokens[2:], 2):
+            if t in ('-X', '--method') and i + 1 < len(tokens):
+                method = tokens[i + 1].upper()
+            elif t.startswith('--method='):
+                method = t[9:].upper()
+            elif t.startswith('-X') and len(t) > 2:
+                method = t[2:].upper()
+        if method in ('PUT', 'PATCH') and any(_GLAB_MR_ENDPOINT.fullmatch(t) for t in tokens[2:]):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -727,6 +754,12 @@ def enforce_bash(command):
                 'checkout (clone it to ~/Dev/<owner>/<repo> if there is none): branch from main '
                 'there, edit the file with the Write/Edit tool, then `git commit` and `git push` '
                 'that branch.')
+
+    if detect_glab_api_mr_edit(command):
+        return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
+                '`glab mr update <iid> -R <group/project>` instead: write a new description to '
+                '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
+                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...).')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
