@@ -97,7 +97,7 @@ For each tool call the hook produces one of:
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags, matching `gh pr merge`, since a merge can be reverted.
+- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab` merge request edits** - a `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
@@ -156,7 +156,7 @@ A script in a trusted folder runs without the AI check of its contents.
 Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, untracked files in the `.tmp/` at the root of any worktree of the session's repo, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
 A Python or JavaScript script that git tracks in any repo under `~/Dev` (a linked worktree included) also runs without the AI check, from any working directory; so do `python -m pytest` and `node --test` on named tracked test files there or under the working directory, and on files in a trusted folder.
 An untracked file in such a repo, a directory or glob given to `node --test`, and any file outside `~/Dev` and the working directory, still gets the check.
-`go test` and `go vet` also run without the AI check for a package folder under the working directory or `~/Dev` in a repo with no untracked build input, with only the options the `go_tests.py` docstring allows.
+`go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 A script path that still holds a shell variable the hook can't resolve goes to the AI check.
 
 A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
