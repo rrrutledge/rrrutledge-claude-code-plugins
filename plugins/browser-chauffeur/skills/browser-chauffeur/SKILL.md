@@ -249,9 +249,9 @@ Three layers keep this reliable:
 2. **Keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
    So a healthy profile stays small and `connectOverCDP` stays fast.
 
-3. **Backstop - wake a silent tab, then fail fast.**
-   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a stalled connect times out instead of hanging.
-   If waking the silent tabs does not get it connected, it throws a `connectOverCDP did not complete within ...ms` error listing each tab still silent after waking, followed by the `chauffeur.py --hung-tabs` command that closes them.
+3. **Backstop - fail fast.**
+   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**; `HELPERS.md` says what it does on a stall).
+   A connect it cannot recover throws a `connectOverCDP did not complete within ...ms` error listing each hung tab, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
