@@ -42,7 +42,7 @@ def item(iid, key=None, who=None, received="2026-12-01T09:00Z", **fields):
 class Provider(provider_base.ProviderBase):
     name = "sheet"
     subject = None
-    holds_by_correspondent = True  # like the sponsorship sheet: one worker per company at a time
+    holds_by_correspondent = True
 
     def conversation_key(self, it):
         return it.get("key")
