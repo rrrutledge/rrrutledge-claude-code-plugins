@@ -13,7 +13,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path, read_script_file,
@@ -927,6 +927,31 @@ def is_headless_browser_safe(seg):
         elif not _LOCAL_URL.match(url):
             return False
     return True
+
+
+# ------------------------------------------------------- visible browser --------
+# The switches that only pick the profile and the window to open in. The
+# browser's other switches prompt, since among them are ones that open a
+# debugging port into the signed-in profile, load an extension, or run another
+# program. Matching is on the whole argument, so the single-dash and "/"
+# spellings Windows also reads as switches prompt too.
+_BROWSER_OPEN_SWITCH = re.compile(r'--new-window|--profile-directory=[\w-]+( [\w-]+)*')
+_BROWSER_OPEN_PAGE = re.compile(r'about:blank|https?://[^\s{}]+', re.IGNORECASE)
+
+
+def is_browser_open_safe(seg):
+    """True for opening a visible Chromium-family browser window, which can be
+    closed, on no page, about:blank, or a web URL. A new --profile-directory
+    name creates an empty profile, which can be deleted. The browser is named
+    bare or by a path only an administrator can write, so another file of the
+    same name prompts."""
+    tokens = shell_tokenize(seg)
+    if not tokens:
+        return False
+    program, args = tokens[0], tokens[1:]
+    if ('/' in program or '\\' in program) and not is_admin_only_program(program):
+        return False
+    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a) for a in args)
 
 
 # ---------------------------------------------------------- powershell --------
