@@ -14,11 +14,13 @@ count from the session transcript; familiarity from earlier stages in this log -
 module must never raise past its own CLI entry points.
 
 The scored event stores each attribute's raw value (`attributes`), the raw inputs a model fit
-reads: claim count and unsupported claim count, content latitude, stakes, and kind from a
+reads: unsupported claim count, content latitude, stakes, and kind from a
 cold Haiku judge that reads `uncertainty-aspects.md` whole and runs three times at temperature
 1, so each judged attribute keeps three readings (kind keeps its majority label and how many
-readings agreed); rule coverage is the writing reviewer's one rating, carried on the receipt;
-turn count, familiarity, word count, and channel come from plain code and are exact.
+readings agreed), plus the total claim count, which only a model fitted with it reads; rule
+coverage is the writing reviewer's one rating, carried on the receipt;
+turn count, familiarity, word count, an unfilled placeholder, voice, and channel come from plain
+code and are exact.
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
@@ -101,10 +103,19 @@ REACTION = "reaction"
 # The edit label a reaction outcome carries when Russell chose a different emoji than proposed.
 REACTION_EMOJI_CHANGE = "different-emoji"
 
-# Gmail and both Outlooks are one "email" value in the scored attributes; any channel outside
-# this table is "other".
+# Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
+# outside this table is "other". Only a model fitted with the `slack` flag reads `channel`.
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
+
+# A bracketed slot left for Russell to fill: an all-caps label (`[PERSONAL NOTE]`, `[NOTE: the
+# date]`), a slot opening with confirm, todo, tbd, or insert in any case, or one naming who fills
+# it (`[Russell to add ...]`, `[Name fills this in]`). A Markdown link's text (`[TEXT](url)`,
+# `[TEXT][1]`, `[TEXT]: url`) is not a slot, nor is a ticket key (`[ABC-1234]`), and Slack's
+# `<url|text>` uses no square brackets.
+PLACEHOLDER_RE = re.compile(
+    r"\[(?:[A-Z][A-Z _/-]{3,}(?::[^\]\n]*)?|(?i:confirm|todo|tbd|insert)\b[^\]\n]*|Russell\b[^\]\n]*|"
+    r"[^\]\n]*\bfills? (?:this|it) in\b[^\]\n]*)\](?![(\[]|:\s*\S+://)")
 
 RESOLVED_DISPOSITIONS = {"sent-as-is", "edited", "discarded"}
 FACTOR_NAMES = ["familiarity", "stakes", "content_latitude", "fact_support", "rule_coverage"]
@@ -343,13 +354,34 @@ def _kind_majority(readings):
     return {"label": label, "agreement": top}
 
 
+def voice(channel, account):
+    """The voice a draft speaks in, read from the mailbox or workspace it's staged in: "personal"
+    for Russell's own life (family, friends, his job search), "isc" for Russell as InnerSource
+    Commons Executive Director, None for neither.
+    The ISC Gmail mailbox (gmail.js's default account) and the Slack workspace speak for ISC.
+    His personal Outlook and a named Gmail mailbox (GMAIL_NAMED_ACCOUNTS) speak personally.
+    Work Outlook and Teams speak in neither voice."""
+    if channel == "outlook-personal":
+        return "personal"
+    if channel == "gmail":
+        return "personal" if account in GMAIL_NAMED_ACCOUNTS else "isc"
+    if channel == "slack":
+        return "isc"
+    return None
+
+
+def has_placeholder(body):
+    """True when the draft still holds a slot left for Russell to fill (PLACEHOLDER_RE)."""
+    return bool(PLACEHOLDER_RE.search(body or ""))
+
+
 def measure_attributes(body, ctx, readings):
     """Every attribute's raw value at scoring time, the raw inputs a model fit reads.
     Judged attributes keep one value per judge reading so their noise can be measured; they
     are None when no reading succeeded. Latitude and both claim counts are also None when the
     judge had no ask or inputs to measure against. Plain-code attributes are exact.
     A reaction has no readings and no words: its kind is the stager's "reaction" and its word
-    count is None rather than 0, so it never reads as a very short written draft."""
+    count and placeholder are None, so it never reads as a very short written draft."""
     reaction = ctx.get("message_type") == REACTION
     grounded = bool(ctx.get("ask") or ctx.get("inputs"))
     sent_count = ctx.get("sent_count")
@@ -372,6 +404,8 @@ def measure_attributes(body, ctx, readings):
         "rule_coverage": coverage,
         "rule_coverage_missing": coverage is None,
         "word_count": None if reaction else len(_plain_text(body).split()),
+        "placeholder": None if reaction else has_placeholder(body),
+        "voice": voice(ctx.get("channel"), ctx.get("account")),
         "channel": CHANNEL_CLASSES.get(ctx.get("channel"), "other") if ctx.get("channel") else None,
     }
 

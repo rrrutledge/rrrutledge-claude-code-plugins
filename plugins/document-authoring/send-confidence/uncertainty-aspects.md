@@ -46,7 +46,7 @@ Whether every factual claim in the draft is backed by the ask or the inputs.
 A claim is a name, date, number, link, commitment, or statement of fact, and it is supported only when the ask or the inputs state it; a claim the draft inferred or invented is unsupported.
 Check each claim's tense or status separately from the fact itself: stating a completed thing as upcoming, or a pending thing as done, is unsupported even when the underlying fact is backed.
 
-The judge lists every claim and marks each supported or unsupported; code counts the claims and the unsupported claims as two separate attributes.
+The judge lists every claim and marks each supported or unsupported; code counts the claims and the unsupported claims, and the model reads the unsupported count.
 An unsupported commitment the recipient would act on counts as three claims, since acting on it costs more than a wrong plain statement.
 
 ## Stakes
@@ -77,6 +77,16 @@ Code measures it from the number of other sessions that staged a draft to the sa
 A stage that names no recipient (a reply carries its thread, not its addressee) leaves familiarity unmeasured.
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.
+
+## Voice
+
+Whose voice the message speaks in, personal or the organization's.
+Code reads it from the mailbox or workspace the draft is staged in (`voice` in `send_confidence.py`).
+
+## Unfilled placeholder
+
+Whether the draft still holds a bracketed slot left for Russell to fill.
+Code finds it in the draft text (`PLACEHOLDER_RE` in `send_confidence.py`).
 
 ## Kind
 

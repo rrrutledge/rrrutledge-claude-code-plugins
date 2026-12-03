@@ -13,7 +13,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path, read_script_file,
@@ -25,16 +25,71 @@ CURL_WRITE_FLAGS = {
     '-X', '--request', '-d', '--data', '--data-raw', '--data-binary',
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
-CURL_LOCALHOST_PATTERNS = re.compile(r'https?://(localhost|127\.0\.0\.1)(:[0-9]+)?(/|$|\s)')
+# Trusted on every machine, alongside the configured `curl_domains`.
+_CURL_BUILTIN_DOMAINS = ('localhost', '127.0.0.1')
+# A URL's scheme (optional, as curl allows) and host. A username or a glob in the
+# host fails the match.
+_CURL_TARGET = re.compile(r'(?:https?://)?([a-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)', re.IGNORECASE)
+# The options a write to a trusted host may carry. An option left out, such as a
+# proxy, --resolve or a config file, can send the request somewhere its URL
+# doesn't name, or hasn't been reviewed.
+_CURL_BARE_OPTIONS = {
+    '-s', '-S', '-i', '-v', '-f', '-k', '-L', '-I', '-g', '-N', '-G',
+    '--silent', '--show-error', '--include', '--verbose', '--fail', '--fail-with-body', '--insecure',
+    '--location', '--head', '--globoff', '--no-buffer', '--get', '--compressed',
+}
+_CURL_VALUE_OPTIONS = {
+    '-X', '-H', '-d', '-F', '-T', '-m', '-o', '-w', '-D', '-u', '-A', '-b', '-c', '-e',
+    '--request', '--header', '--data', '--data-raw', '--data-binary', '--data-urlencode',
+    '--data-ascii', '--json', '--form', '--form-string', '--upload-file', '--max-time',
+    '--connect-timeout', '--output', '--write-out', '--dump-header', '--user', '--user-agent',
+    '--cookie', '--cookie-jar', '--referer', '--retry', '--retry-delay', '--url',
+}
 
 
-def _matches_configured_domain(segment):
-    """True if the URL host contains a domain the consumer marked trusted."""
-    domains = config.get_config().get('curl_domains', [])
-    for domain in domains:
-        if re.search(rf'https?://[^\s/]*{re.escape(domain)}', segment):
-            return True
-    return False
+def _curl_targets(args):
+    """Every URL curl would send a request to, or None for an option outside the
+    two sets above. Long options count only when spelled in full."""
+    targets = []
+    args = iter(args)
+    for arg in args:
+        if arg.startswith('--'):
+            if arg in _CURL_BARE_OPTIONS:
+                continue
+            if arg not in _CURL_VALUE_OPTIONS:
+                return None
+            value = next(args, None)
+            if arg == '--url':
+                targets.append(value or '')
+        elif arg.startswith('-'):
+            for i in range(1, len(arg)):
+                option = '-' + arg[i]
+                if option in _CURL_VALUE_OPTIONS:
+                    if not arg[i + 1:]:
+                        next(args, None)
+                    break
+                if option not in _CURL_BARE_OPTIONS:
+                    return None
+        else:
+            targets.append(arg)
+    return targets
+
+
+def _is_trusted_host(url):
+    match = _CURL_TARGET.match(url)
+    if not match:
+        return False
+    host = match.group(1).lower()
+    return any(host == domain.lower() or host.endswith('.' + domain.lower())
+               for domain in (*_CURL_BUILTIN_DOMAINS, *config.get_config().get('curl_domains', [])))
+
+
+def _curl_reaches_only_trusted_hosts(segment):
+    words = bash_words(segment)
+    if words is None:
+        return False
+    targets = _curl_targets(words[1:])
+    return bool(targets) and all(_is_trusted_host(t) for t in targets)
 
 
 _CURL_WRITE_SHORT = {f[1] for f in CURL_WRITE_FLAGS if len(f) == 2}
@@ -56,18 +111,17 @@ def _curl_has_write_flag(segment):
 
 
 def is_curl_safe(segment):
-    """Approve curl to localhost or a configured-trusted domain (any method);
-    otherwise allow read-only (no write flag) requests, and let the AI judge a
-    write-flagged request to an unknown host (see curl_judge).
+    """Allow read-only (no write flag) requests, and any method when every target
+    is a trusted domain (built in or configured) or a subdomain of one, with or
+    without `http://`. Let the AI judge any other write-flagged request (see
+    curl_judge).
 
-    Rationale: a GET is read-only, and configured corporate domains are treated
-    as trusted for reversible work. A POST to an arbitrary public URL is approved
+    Rationale: a GET is read-only, and trusted domains are treated as safe for
+    reversible work. A POST to an arbitrary public URL is approved
     only when the AI reads it as a read-only query, since many search APIs take
     their query as a POST body.
     """
-    if CURL_LOCALHOST_PATTERNS.search(segment) or _matches_configured_domain(segment):
-        return True
-    if not _curl_has_write_flag(segment):
+    if not _curl_has_write_flag(segment) or _curl_reaches_only_trusted_hosts(segment):
         return True
     return curl_judge.judge_curl(segment)
 
@@ -646,7 +700,9 @@ def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
     closed. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
-    (`_glab_draft_note_safe`).
+    (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
+    or its alias `mr accept`, which matches `gh pr merge`: a merge can be
+    reverted.
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
@@ -658,6 +714,8 @@ def is_glab_command_safe(seg):
         if words and not any('$' in word for word in words):
             return _glab_draft_note_safe(words)
         return False
+    if tokens[1:3] in (['mr', 'merge'], ['mr', 'accept']):
+        return True
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
@@ -873,6 +931,32 @@ def is_headless_browser_safe(seg):
         elif not _LOCAL_URL.match(url):
             return False
     return True
+
+
+# ------------------------------------------------------- visible browser --------
+# The switches that only pick the profile and the window to open in. The
+# browser's other switches prompt, since among them are ones that open a
+# debugging port into the signed-in profile, load an extension, or run another
+# program. Matching is on the whole argument, so the single-dash and "/"
+# spellings Windows also reads as switches prompt too.
+_BROWSER_OPEN_SWITCH = re.compile(r'--new-window|--profile-directory=[\w-]+( [\w-]+)*')
+_BROWSER_OPEN_PAGE = re.compile(r'about:blank|https?://[^\s{}]+', re.IGNORECASE)
+
+
+def is_browser_open_safe(seg):
+    """True for opening a visible Chromium-family browser window, which can be
+    closed, on no page, about:blank, or a web URL. A new --profile-directory
+    name creates an empty profile, which can be deleted. The browser is named
+    bare or by a path only an administrator can write, so another file of the
+    same name prompts. The words are judged as bash hands them over, so an
+    unquoted variable that could split into another switch prompts."""
+    tokens = bash_words(seg)
+    if not tokens:
+        return False
+    program, args = tokens[0], tokens[1:]
+    if ('/' in program or '\\' in program) and not is_admin_only_program(program):
+        return False
+    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a) for a in args)
 
 
 # ---------------------------------------------------------- powershell --------

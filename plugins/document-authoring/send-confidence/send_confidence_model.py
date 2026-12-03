@@ -7,15 +7,19 @@ fit and the scorer build every term from one definition.
 A draft's terms come from its scored event's `attributes` block:
 
 - **Value terms.** Each numeric attribute, transformed and standardized with the center and scale
-  the fit stored. The four judged attributes (both claim counts, content latitude, stakes) are
-  errors-in-variables terms: the fit treats each draft's true value as a latent observed through
-  its readings with the attribute's pooled noise, and the scorer draws it the same way.
-- **Binary terms.** Each is a conjunction of literals: a flag (`few_claims`), a negated flag
-  (`!slack`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
+  the fit stored. The three judged attributes (the unsupported claim count, content latitude,
+  stakes) are errors-in-variables terms: the fit treats each draft's true value as a latent
+  observed through its readings with the attribute's pooled noise, and the scorer draws it the
+  same way.
+- **Binary terms.** Each is a conjunction of literals: a flag (`short`), a negated flag
+  (`!personal`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
   every kind; the cluster screen adds named three-literal conjunctions.
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
+The `placeholder` flag is set when the draft still holds a slot left for Russell to fill, and the
+`personal` flag when it speaks in Russell's personal voice (`send_confidence.voice`).
+Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
 attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
@@ -51,7 +55,11 @@ AUTO_SEND_MIN_SUPPORT = 20
 # A term's effect is clearly nonzero when its 90% interval excludes zero.
 EFFECT_INTERVAL = (0.05, 0.95)
 
-JUDGED = ("claims_total", "claims_unsupported", "content_latitude", "stakes")
+JUDGED = ("claims_unsupported", "content_latitude", "stakes")
+# Retired inputs: a new fit leaves them out, and the scorer reads them only for a model fitted with
+# them, so that model scores the way it was fitted. The scored event logs them for that model.
+RETIRED_JUDGED = ("claims_total",)
+RETIRED_FLAGS = ("few_claims", "slack")
 EXACT = ("turn_count", "familiarity", "rule_coverage", "word_count")
 TRANSFORMS = {"claims_total": "raw", "claims_unsupported": "raw", "content_latitude": "raw",
               "stakes": "raw", "turn_count": "log1p", "familiarity": "log1p",
@@ -68,7 +76,8 @@ NUMERIC_FLAGS = (
     ("high_coverage", "rule_coverage", ">=", 4),
     ("short", "word_count", "<=", 60),
 )
-FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS] + ["slack", "familiarity_missing", "rule_coverage_missing"]
+FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
+    "personal", "familiarity_missing", "rule_coverage_missing", "placeholder"]
 # The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
 # emoji has no text to read.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
@@ -209,7 +218,7 @@ def readings(attrs, name):
 
 def flag_value(attrs, name):
     """The value a flag reads: a judged attribute's low median reading, or the exact value."""
-    if name in JUDGED:
+    if name in JUDGED + RETIRED_JUDGED:
         values = readings(attrs, name)
         return statistics.median_low(values) if values else None
     value = attrs.get(name)
@@ -222,8 +231,10 @@ def flags(attrs):
         value = flag_value(attrs, name)
         out[flag] = 0 if value is None else int(value <= cut if op == "<=" else value >= cut)
     out["slack"] = int(attrs.get("channel") == "slack")
+    out["personal"] = int(attrs.get("voice") == "personal")
     out["familiarity_missing"] = int(bool(attrs.get("familiarity_missing")))
     out["rule_coverage_missing"] = int(bool(attrs.get("rule_coverage_missing")))
+    out["placeholder"] = int(attrs.get("placeholder") is True)
     return out
 
 
@@ -264,7 +275,7 @@ def transform(name, value):
 def observed_value(attrs, name):
     """(mean of the transformed readings, how many) for a judged attribute, or (value, 1) for an
     exact one; (None, 0) when it has no value."""
-    if name in JUDGED:
+    if name in JUDGED + RETIRED_JUDGED:
         values = readings(attrs, name)
         if not values:
             return None, 0
@@ -331,24 +342,28 @@ def set_probabilities(attrs, model, seed=0):
 
 def support(attrs, model):
     """How many resolved drafts the model was fitted on share every clearly nonzero binary term
-    this draft has; with none behind its prediction, how many share every one of its flags."""
+    this draft has; with none behind its prediction, how many share every one of its flags.
+    The flags compared are the ones the model's drafts carry, so a flag added after the model
+    was fitted leaves its support alone."""
     xb = binary_row(attrs, model["binary_terms"])
     clear = set(model.get("clear_binary", []))
     behind = {j for j, v in enumerate(xb) if v and j in clear}
     if behind:
         return sum(1 for row in model["support_rows"] if behind <= set(row))
     own = flags(attrs)
-    return sum(1 for row in model.get("support_flags", []) if row == own)
+    return sum(1 for row in model.get("support_flags", []) if all(own.get(k) == v for k, v in row.items()))
 
 
 def score(attrs, model, seed=0):
     """{"version", "probability", "floor", "support", "auto_send"} for one draft: the mean
     probability across coefficient sets, its 5th percentile, the support behind it, and whether
-    it passes the auto-send test."""
+    it passes the auto-send test. A draft holding an unfilled placeholder never passes, whatever
+    its score: it can't go out as written."""
     probs = set_probabilities(attrs, model, seed)
     mean = sum(probs) / len(probs)
     floor = quantile(probs, FLOOR_QUANTILE)
     n_support = support(attrs, model)
     return {"version": model.get("version"), "probability": round(mean, 4), "floor": round(floor, 4),
             "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+            "auto_send": (floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT
+                          and attrs.get("placeholder") is not True)}

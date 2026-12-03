@@ -225,14 +225,15 @@ class Provider(ProviderBase):
         safe_tail = re.sub(r"[^A-Za-z0-9]", "", item["id"])[-10:]
         return f"{self.name}-{slug(item['subject'])}-{safe_tail}"
 
+    holds_by_correspondent = True
+
     def correspondent(self, item):
         # Every physical task shares ONE identity, not a per-item one: Russell can only physically do
         # one task at a time, so a second eligible task must wait behind whichever one already has an
-        # open worker session - the same hold the poller uses to keep two messages from the same person out
-        # of dispatch together (see provider_base.ProviderBase.correspondent / run-poller.py's
-        # held_for_correspondent). Returning a constant here reuses that existing mechanism instead of
-        # needing a bespoke single-flight lock: once the open task's worker session closes (started, finished, or
-        # deferred - see CLEAR), the hold releases and the next-longest eligible task dispatches.
+        # open worker session. With holds_by_correspondent on, the poller's dispatch hold (run-poller.py's
+        # hold_identity / held_for_correspondent) is that single-flight lock: once the open task's worker
+        # session closes (started, finished, or deferred - see CLEAR), the hold releases and the
+        # next-longest eligible task dispatches.
         return "physical-task"
 
     def capture(self, item, iid, runtime_dir):
