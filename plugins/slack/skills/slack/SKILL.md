@@ -93,6 +93,7 @@ Under `scripts/` (run with `node`):
   - List drafts: `node slack.js --list-drafts [--channel=<C>] [--thread-ts=<tts>] [--json]` - the active
     (unsent, undeleted) drafts on Slack's server, optionally only those addressed to one conversation or thread.
     This server list is what the user's own Slack syncs from, so it is where a staged draft's text is read back.
+    `--json` also carries each draft's rich_text `blocks`, with the link URLs and styles the `text` leaves out.
     Each draft lists its attached files by name (`files` in `--json`, `[Attachment: ...]` lines otherwise).
   - Create a draft: `node slack.js --create-draft --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--replace] [--file=<path>[,<path>...]]` -
     saves the reviewed body as an unsent draft in that conversation, under **Drafts & sent** for Russ to
