@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.26.0] - 2026-12-03
+
+### Changed
+- **Idle tabs stay awake.**
+  The shared browser launches with background timer throttling, renderer backgrounding, occluded-window backgrounding, intensive wake-up throttling, and Edge's tab freezing turned off.
+  Edge's Sleeping Tabs is turned off in the chauffeur profile's own settings, so the user's everyday Edge is unchanged.
+  A page staged for the user's final press no longer freezes while it waits, and a frozen tab no longer stalls every session's connect.
+  The running browser picks this up on its next launch.
+- **A silent tab is woken before it is closed.**
+  When `connectBrowser` times out, it activates each silent tab and probes it again.
+  If every one wakes, it gives the connect another try and lists the woken tabs.
+  Only a tab still silent after waking is named for `--hung-tabs` to close.
+
 ## [1.25.0] - 2026-12-01
 
 ### Added

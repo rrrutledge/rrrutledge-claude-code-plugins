@@ -239,14 +239,20 @@ This ensures the AI is always watching the road, not just handing off directions
 
 `chromium.connectOverCDP(...)` auto-attaches to **every** open CDP target to build its context/page tree. On the persistent profile - which accumulates tabs across sessions - a large target set, or a **single wedged renderer**, can make that handshake hang **indefinitely**. Playwright's own `{ timeout }` option does not help: it bounds only the socket connect, not the post-connect target enumeration.
 
-Two layers keep this reliable:
+Three layers keep this reliable:
 
-1. **Root cause - keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
-   So a healthy profile stays small and `connectOverCDP` stays fast - this is what makes it reliable, not just recoverable.
+1. **Root cause - keep every tab awake.**
+   A tab left idle in the background gets throttled, frozen, or put to sleep, and a frozen tab cannot answer the handshake.
+   `chauffeur.py` launches the browser so that idle tabs stay awake.
+   The settings apply at launch, so a browser that is already running keeps its launch-time behavior until it is relaunched.
 
-2. **Backstop - fail fast and name the hung tab.**
-   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**), so a wedged tab produces a `connectOverCDP did not complete within ...ms` error instead of a hang.
-   The error lists each tab that failed a responsiveness probe, followed by the `chauffeur.py --hung-tabs` command that closes them.
+2. **Keep the tab count low.**
+   Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
+   So a healthy profile stays small and `connectOverCDP` stays fast.
+
+3. **Backstop - fail fast.**
+   Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**; `HELPERS.md` says what it does on a stall).
+   A connect it cannot recover throws a `connectOverCDP did not complete within ...ms` error listing each hung tab, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
@@ -257,7 +263,7 @@ It gives each tab one verdict:
   It goes to a Claude session, so send it without asking the user.
 - **`NOT CLOSED`** - escalate per **User Intervention**, passing on the printed line.
 
-Escalate per **User Intervention** too when the retry still times out.
+Escalate per **User Intervention** too when the script still times out after the `--hung-tabs` step.
 
 **If the error names no hung tab:** re-run `chauffeur.py` (it sweeps orphans), then retry the script once.
 If it still times out, leave the shared browser running (Phase 3, **Leave the browser running**) and escalate per **User Intervention**, so the user decides whether to close tabs or reset.
