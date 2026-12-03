@@ -4,12 +4,12 @@ Both compile the package and, for `test`, run it, so they are approved by where 
 A call passes when all of these hold:
 
 - The folder it works in (the working directory, or `-C <dir>` as the first option) sits under the session's working directory or `~/Dev`, inside a git work tree.
-- The whole repo holds no build input git doesn't track (Go, cgo and assembly sources, `go.mod`, `go.work`), so scratch code written moments ago still gets a prompt.
-  A nested repo or submodule, whose files git doesn't list, and a `go.work` above the repo prompt too.
-- Every option only picks tests, shapes output, or sets a limit.
-  `-exec`, `-toolexec`, `-o`, `-overlay`, `-modfile`, `-C` past the first place, the profile and trace options (they write files), and `-args` all prompt.
+- The whole repo holds no build input git doesn't track (Go, cgo and assembly sources, `go.mod`, `go.work`), so scratch code written moments ago does not pass.
+  A nested repo or submodule, whose files git doesn't list, and a `go.work` above the repo fail too.
+- Every option only picks tests, shapes output, sets a limit, or turns on a build tag or built-in check (`-tags`, `-race`, `-vet`, `-cover`).
+  `-exec`, `-toolexec`, `-o`, `-overlay`, `-modfile`, `-C` past the first place, the profile and trace options (they write files), and `-args` all fail.
 - Every package argument is `.` or a `./`-relative pattern with no `..`, so no import path is fetched and no package outside the folder runs.
-  A bare `...` prompts, since it matches every package in the module graph.
+  A bare `...` fails, since it matches every package in the module graph.
 
 A module a tracked `go.mod` pulls in through `replace` or a dependency runs too, as a package a tracked script imports does.
 Any other `go` form is not judged here and goes on to the AI judge.

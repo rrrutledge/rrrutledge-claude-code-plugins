@@ -104,8 +104,7 @@ For each tool call the hook produces one of:
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
-  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved for looking, and every `psql` call prompts.
-  The [`cloud.py` docstring](safe_compounds/cloud.py) states what looking covers.
+  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
@@ -113,7 +112,7 @@ For each tool call the hook produces one of:
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
-  So is a `claude` call that starts a session (`-p` or `--bg`) or grants one tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
+  So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
@@ -126,12 +125,12 @@ For each tool call the hook produces one of:
   verbs (`delete`, `purge`, …).
   Known read-only tools whose names carry no verb from the lists in `mcp.py` are
   built in and approved by full name.
-  A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input, so accepting a
-  calendar invite is approved and declining one prompts.
+  A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input: accepting a
+  calendar invite with no comment is approved, and every other reply prompts.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
-- **TaskStop** - approved when its only input is a `task_id`, since task ids are scoped to the session and the call stops only a background task the session started (the `hook.py` docstring gives the reason); any other input prompts.
+- **TaskStop** - approved when its only input is a `task_id` (the `hook.py` docstring gives the reason); any other input prompts.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration
@@ -157,7 +156,7 @@ A script in a trusted folder runs without the AI check of its contents.
 Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, untracked files in the `.tmp/` at the root of any worktree of the session's repo, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
 A Python or JavaScript script that git tracks in any repo under `~/Dev` (a linked worktree included) also runs without the AI check, from any working directory; so do `python -m pytest` and `node --test` on named tracked test files there or under the working directory, and on files in a trusted folder.
 An untracked file in such a repo, a directory or glob given to `node --test`, and any file outside `~/Dev` and the working directory, still gets the check.
-`go test` and `go vet` also run without the AI check for a package folder under the working directory or `~/Dev` in a repo with no untracked build input, with only test-picking and output options (the `go_tests.py` docstring has the full list).
+`go test` and `go vet` also run without the AI check for a package folder under the working directory or `~/Dev` in a repo with no untracked build input, with only the options the `go_tests.py` docstring allows.
 A script path that still holds a shell variable the hook can't resolve goes to the AI check.
 
 A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
@@ -224,7 +223,7 @@ Run `python plugins/safe-compounds/tools/explain.py daily` from a scheduled task
 
 ## Adding a safe command
 
-When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its looking-only standard for cloud and database CLIs.
+When a command prompted and you believe it is safe, check it against [Philosophy](#philosophy) first, including its standard for cloud and database CLIs.
 One that passes goes where its form belongs:
 
 | Case | Where to add |
@@ -293,6 +292,7 @@ safe_compounds/
   program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
   approve.py             per-segment trust decision
+  go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
   writes.py              Write/Edit handling
   curl_judge.py          AI judgment of a write-flagged curl to an untrusted host
@@ -315,7 +315,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
 CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above), and the programs whose rule lives in code
+`taskkill` (see `procs.py` above), `go test`/`go vet` (see `go_tests.py` above), and the programs whose rule lives in code
 (see `program_forms.py` above)) stay
 as small purpose-built checkers.
 

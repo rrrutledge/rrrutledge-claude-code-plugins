@@ -752,9 +752,10 @@ _CLAUDE_LAUNCH_FLAGS = {
 
 
 def detect_claude_launch(command):
-    """Return the flag if a segment runs `claude` to start a session (`-p`
-    included) or hands one tool permissions, else None. A session-mgr handoff
-    is the one way to start a session, a one-off question too."""
+    """Return the flag if a segment runs `claude` with a flag in
+    `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
+    grant), else None. A session-mgr handoff is the one way to start a session,
+    a one-off question too."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         runs = unwrap(tokens)
