@@ -78,6 +78,11 @@ A stage that names no recipient (a reply carries its thread, not its addressee) 
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.
 
+## Unfilled placeholder
+
+Whether the draft still holds a bracketed slot left for Russell to fill.
+Code finds it in the draft text (`PLACEHOLDER_RE` in `send_confidence.py`).
+
 ## Kind
 
 The type of reply the draft is, labelled from the draft and the ask.
