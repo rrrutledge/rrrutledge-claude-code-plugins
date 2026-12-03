@@ -9,7 +9,7 @@ check, so a name trusted in config or settings.json is still judged here.
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
 folder, the Claude jobs dir, ~/.claude/plugins, or a settings.json allowed-edit
-path. rm gets the narrower set in _deletable.
+path. rm has its own set, in _deletable.
 """
 import os
 import re
@@ -17,8 +17,8 @@ import re
 from . import procs
 from .commands import _dest_allowed
 from .paths import (
-    is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under,
-    resolve_against_cwd,
+    is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir,
+    local_script_path, path_under, resolve_against_cwd,
 )
 from .shell import bash_words, split_leading_assignments, split_options
 
@@ -32,13 +32,45 @@ def _cwd():
 
 
 # ------------------------------------------------------------------ rm --------
+_REPO_SCAN_LIMIT = 5000
+
+
+def _in_work_tree(path):
+    """True if `path` sits below the top folder of a git work tree and takes no
+    repo with it: git is where anything worth keeping goes, so the rest of a
+    work tree is disposable. Links in the path are followed, so a link out of
+    the repo is judged where it lands. A repo's own top folder, and a folder
+    holding a `.git` at any depth (a nested repo or linked worktree), are not
+    approved; neither is a folder too large to check."""
+    local = local_script_path(os.path.expanduser(path))
+    if not local:
+        return False
+    if local.endswith(('/', '\\')):
+        real = os.path.realpath(local)
+    else:
+        real = os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
+    folder = os.path.dirname(real)
+    while not os.path.exists(os.path.join(folder, '.git')):
+        if folder == os.path.dirname(folder):
+            return False
+        folder = os.path.dirname(folder)
+    seen = 0
+    for _, dirs, files in os.walk(real):
+        seen += len(dirs) + len(files)
+        if seen > _REPO_SCAN_LIMIT or any(name.lower() == '.git' for name in dirs + files):
+            return False
+    return True
+
+
 def _deletable(path):
-    """The write areas less the settings.json allowed-edit paths, which can
-    cover whole trees such as every repo under ~/Dev (an edit there can be
-    undone, a deletion can't), and less a worktree the same command adds,
-    since `git worktree add <dir>; rm -rf <dir>` names any folder."""
+    """The working directory, the plugins, jobs and `.tmp` folders, and the
+    inside of any git work tree (_in_work_tree). The settings.json allowed-edit
+    paths don't count by themselves, since they can cover folders outside any
+    repo, and neither does a worktree the same command adds, since
+    `git worktree add <dir>; rm -rf <dir>` names any folder."""
     return (is_path_within_cwd(path) or is_path_within_claude_plugins(path)
-            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path))
+            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path)
+            or _in_work_tree(path))
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
