@@ -405,9 +405,16 @@ def _claude_ok(args):
     and the like, a `-p` prompt, or a subcommand the tables above approve.
     `plugins` is read as `plugin`. The skip flags, a granted tool list, a
     settings, MCP, or plugin source, a prompt tool, any permission mode but
-    `default` or `plan`, and every other subcommand prompt. With `-p`, any
-    positional that is a single lowercase word may be a subcommand (`claude -p
-    auth logout`, or one behind an unlisted option's value), so it prompts too."""
+    `default` or `plan`, and every other subcommand prompt. A `--debug-file`
+    outside the write areas prompts, since the log could land in a shell
+    startup or settings file. With `-p`, any positional that is a single
+    lowercase word may be a subcommand (`claude -p auth logout`, or one behind
+    an unlisted option's value), so it prompts too."""
+    # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
+    for flag, value in zip(args, args[1:] + ['']):
+        name, eq, joined = flag.partition('=')
+        if name == '--debug-file' and not _writable(joined if eq else value):
+            return False
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     names = {name for name, _ in opts}
     for name, value in opts:
