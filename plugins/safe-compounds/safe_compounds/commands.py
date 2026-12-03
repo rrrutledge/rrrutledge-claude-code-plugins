@@ -18,10 +18,7 @@ from .paths import (
     is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
     overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import (
-    bash_words, find_redirections, get_subcommands, shell_tokenize, split_options,
-    strip_command_prefixes,
-)
+from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -91,7 +88,7 @@ def _curl_reaches_only_trusted_hosts(segment):
     words = bash_words(segment)
     if words is None:
         return False
-    targets = _curl_targets(strip_command_prefixes(words)[1:])
+    targets = _curl_targets(words[1:])
     return bool(targets) and all(_is_trusted_host(t) for t in targets)
 
 
