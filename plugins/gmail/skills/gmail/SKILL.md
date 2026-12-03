@@ -234,7 +234,7 @@ If Google declines to return a refresh token, revoke prior access at
   to `--show`, `--auth`, `--save-attachments`, `--reply`, `--react`, and `--archive`. It's resolved to Gmail's internal id via an
   `rfc822msgid:` search across All Mail, so it works whether the message is in the inbox, archived, or
   sent.
-- The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--react` / `--draft-new` print:
-  pass it to `--send-draft` and `--delete-draft`.
+- The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--react` / `--draft-new` / `--list-drafts` print:
+  pass it to `--show-draft`, `--send-draft`, and `--delete-draft`.
 - Drafts (`--reply` / `--react` / `--draft-new`) land in **Drafts**.
   They go out through `--send-draft` (see **Sending**), or Russ reviews and sends a reply or new draft in Gmail himself.
