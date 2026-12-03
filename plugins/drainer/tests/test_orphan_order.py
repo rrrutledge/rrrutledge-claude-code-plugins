@@ -67,7 +67,7 @@ def reply(name, received, pending_hours, kind="reply", sender="person"):
 
 
 print("order_needs: a person owed a reply who has waited REPLY_AGING leads the band")
-# The MR !5 case: review emails pending since morning lose every slot to newer mail and neutral cards.
+# Replies owed to people that have waited REPLY_AGING lead newer mail and neutral cards.
 card = {"_id": "neutral-card", "_source": "trello", "received": days_ago(0.05)}
 items = [mail("newer-mail", days_ago(0.1)), card,
          reply("aged-reply", days_ago(0.5), 9), reply("fresh-reply", days_ago(0.02), 1)]
@@ -78,6 +78,9 @@ items = [reply("dec-2", days_ago(0.5), 9), reply("nov-5", days_ago(27), 27 * 24)
          reply("nov-13", days_ago(20), 20 * 24, kind="work-then-reply")]
 check("aged replies run longest-waiting first, work-then-reply included",
       [it["_id"] for it in poller.order_needs(items, now=NOW)], ["nov-5", "nov-13", "dec-2"])
+items = [mail("newer-mail", days_ago(0.1)), reply("flagged", days_ago(1), 30) | {"_screen": {"flag": True}}]
+check("a screen-flagged item never takes the lead",
+      [it["_id"] for it in poller.order_needs(items, now=NOW)], ["newer-mail", "flagged"])
 items = [reply("bot", days_ago(3), 30, sender="automated"), mail("newer-mail", days_ago(0.1)),
          reply("work", days_ago(2), 30, kind="work"), reply("undated", days_ago(1), 0) | {"_pendingSince": None}]
 check("a non-person, a work item and an undated entry keep newest-first",

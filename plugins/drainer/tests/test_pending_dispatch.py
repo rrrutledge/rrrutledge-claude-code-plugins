@@ -73,7 +73,7 @@ rt = tempfile.mkdtemp(prefix="pending-")
 stored = item("m1", _screen={"flag": True, "reason": "odd"}, _triageReason="asks for a reply")
 pending.put(rt, stored)
 stored_since = pending.get(rt, "gmail", "m1")["_pendingSince"]
-fresh ={"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
+fresh = {"id": "m1", "subject": "subject m1", "received": stored["received"], "_id": "m1", "_source": "gmail"}
 check("an unchanged listing reuses", poller.reuse_pending_verdicts(rt, fresh), True)
 check("the bucket comes back", fresh.get("_bucket"), "needs-you")
 check("the screen verdict comes back", fresh.get("_screen"), {"flag": True, "reason": "odd"})

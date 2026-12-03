@@ -1917,7 +1917,8 @@ def _reply_age_rank(it, now):
     """`(aged, rank)` for the needs-you sort: `(1, -pendingSince epoch)` for an item triage says owes a
     person a reply that has been pending at least REPLY_AGING, so the longest-waiting leads; `(0, 0)` for
     every other item."""
-    if it.get("_kind") not in ("reply", "work-then-reply") or it.get("_sender") != "person":
+    if (it.get("_kind") not in ("reply", "work-then-reply") or it.get("_sender") != "person"
+            or it.get("_screen")):  # a screen flag forces kind reply; it never earns the aging lead
         return (0, 0)
     since = received_dt({"received": it.get("_pendingSince")})
     return (1, -since.timestamp()) if since and now - since >= REPLY_AGING else (0, 0)
@@ -2617,14 +2618,24 @@ def main():
     print(f"queued {queued} for digest ({poll_cleared} archived at triage), "
           f"{correctly_junked_count} correctly-filed junk (no action), {rescued_count} un-junked to the Inbox.")
 
+    # An item whose triage or screen was unavailable this cycle leaves the list too: one already on it
+    # came back to judging only because its listing changed, so its stored verdicts no longer cover what
+    # it says, and it waits off the dispatch (fail-closed) until a cycle can judge it. Such an item keeps an
+    # `unjudged` entry holding only its listing and join time, which no dispatch or ack acts on, so its wait
+    # survives until the re-judge lands (order_needs).
+    held_unjudged = [it for it in ai_triage if it["_id"] in unjudged]
+    placeholders = [{**{k: v for k, v in it.items() if not k.startswith("_")}, "_id": it["_id"],
+                     "_source": it["_source"], "_bucket": "unjudged", "_pendingSince": it["_pendingSince"]}
+                    for it in held_unjudged if it.get("_pendingSince")]
+
     if args.channel:
         # On demand, this run dispatches its own conversation's items, under the dispatch lock so it never
         # opens workers at the same time as the keeper's dispatch loop.
         with dispatch_lock(cfg["runtime_dir"]) as locked:
             if locked:
                 # A re-judged item left the list with its join time on it; store it back so an item this
-                # run doesn't dispatch keeps its wait (order_needs).
-                for it in auto + needs:
+                # run doesn't dispatch, or couldn't judge, keeps its wait (order_needs).
+                for it in auto + needs + placeholders:
                     if it.get("_pendingSince"):
                         pending.put(cfg["runtime_dir"], it)
                 dispatch_pass(cfg, prov, repo, config_repo, auto + needs, channel=args.channel, now=args.now,
@@ -2635,15 +2646,6 @@ def main():
             print(f"on-demand: {line}")
         return
 
-    # An item whose triage or screen was unavailable this cycle leaves the list too: one already on it
-    # came back to judging only because its listing changed, so its stored verdicts no longer cover what
-    # it says, and it waits off the dispatch (fail-closed) until a cycle can judge it. Such an item keeps an
-    # `unjudged` entry holding only its listing and join time, which no dispatch or ack acts on, so its wait
-    # survives until the re-judge lands (order_needs).
-    held_unjudged = [it for it in ai_triage if it["_id"] in unjudged]
-    placeholders = [{**{k: v for k, v in it.items() if not k.startswith("_")}, "_id": it["_id"],
-                     "_source": it["_source"], "_bucket": "unjudged", "_pendingSince": it["_pendingSince"]}
-                    for it in held_unjudged if it.get("_pendingSince")]
     feed_pending(cfg["runtime_dir"], offered, set(cfg["providers"]), auto + needs + placeholders,
                  others + correctly_junked + to_rescue + [it for it in held_unjudged if not it.get("_pendingSince")])
     if args.once:
@@ -2712,7 +2714,8 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
     for source in {e["_source"] for e in entries}:
         if source in offered or source not in enabled:
             removed += pending.prune(runtime_dir, source, offered.get(source, set()), entries)
-    print(f"pending list: {len(keep)} item(s) waiting for a worker ({added} new or changed), "
+    waiting = sum(1 for it in keep if it.get("_bucket") != "unjudged")
+    print(f"pending list: {waiting} item(s) waiting for a worker ({added} new or changed), "
           f"{removed} entr(ies) removed.")
 
 
@@ -2847,7 +2850,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     # Ordered by order_needs, whose docstring holds the full order. Only job-search cards carry a non-neutral value
     # in any band; email/Slack, ordinary Trello cards, and cold Director/VP-level job cards all sit at the
-    # shared neutral ranks, so within a priority band those interleave purely by `received` date (an inbox
+    # shared neutral ranks, so within a priority band, once aged replies have led, those interleave by `received` date (an inbox
     # message's arrival time, a card's Start date, or a Start-less card's creation date). Because level
     # leads referral, an IC-level job card drops below that neutral level and waits (a leadership role
     # without a referral is worked before an IC role even with one); within a level a 🤝 Referral card

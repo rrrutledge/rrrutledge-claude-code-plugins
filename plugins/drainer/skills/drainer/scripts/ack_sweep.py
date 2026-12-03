@@ -290,7 +290,7 @@ def apply_held_verdict(runtime_dir, item):
     and removes it once a worker takes it. The entry keeps its verdicts for as long as the item waits, so
     an item held for days still carries the triage that judged it."""
     entry = pending.get(runtime_dir, item["_source"], item["_id"])
-    if not entry:
+    if not entry or entry.get("_bucket") == "unjudged":  # an entry holding only a re-judge's join time
         return False
     for k in ("_bucket", "_sender", "_chaser", "_screen"):
         if k in entry:
