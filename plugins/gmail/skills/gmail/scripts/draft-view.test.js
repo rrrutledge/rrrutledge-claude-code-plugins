@@ -1,6 +1,10 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { renderDraft } = require('./draft-view');
+const { renderDraft, uniqueNames } = require('./draft-view');
+
+test('numbers a repeated file name so each file is saved', () => {
+  assert.deepStrictEqual(uniqueNames(['image.png', 'Image.png', 'notes', 'notes']), ['image.png', 'Image-2.png', 'notes', 'notes-2']);
+});
 
 const draft = {
   subject: 'Re: Workshop agenda',

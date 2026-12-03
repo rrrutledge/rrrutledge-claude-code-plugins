@@ -136,7 +136,7 @@ const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
 const { renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
-const { renderDraft } = require('./draft-view');
+const { renderDraft, uniqueNames } = require('./draft-view');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
@@ -646,9 +646,10 @@ function writeAttachments(parsed, keep = () => true) {
   // A sender controls the filename, so strip any directory part and characters Windows forbids.
   const safeName = (n, i) => path.basename(String(n || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+$/, '') || `attachment-${i + 1}`;
   const nameFilter = args.name ? String(args.name).toLowerCase() : null;
+  const names = uniqueNames(atts.map((a, i) => safeName(a.filename, i)));
   let saved = 0;
   atts.forEach((a, i) => {
-    const name = safeName(a.filename, i);
+    const name = names[i];
     if (nameFilter && !name.toLowerCase().includes(nameFilter)) return;
     const dest = path.join(outDir, name);
     fs.writeFileSync(dest, a.content);
@@ -662,7 +663,7 @@ async function listDrafts() {
   const top = parseInt(args.top || '30', 10);
   const r = await gmail.users.drafts.list({ userId: USER_ID, maxResults: top });
   const drafts = r.data.drafts || [];
-  if (!drafts.length) { console.log('No drafts.'); return; }
+  if (!drafts.length) { console.log(args.json ? '[]' : 'No drafts.'); return; }
   const out = await mapLimit(drafts, 10, async (d) => {
     const g = await gmail.users.drafts.get({ userId: USER_ID, id: d.id, format: 'metadata' });
     const idx = indexHeaders(g.data.message && g.data.message.payload && g.data.message.payload.headers);
@@ -680,7 +681,8 @@ async function listDrafts() {
 }
 
 async function showDraft() {
-  const draftId = String(args['show-draft']);
+  const draftId = args['show-draft'];
+  if (typeof draftId !== 'string') throw new Error('--show-draft requires =<draft-id>');
   let raw;
   try {
     const r = await gmail.users.drafts.get({ userId: USER_ID, id: draftId, format: 'raw' });
