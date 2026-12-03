@@ -1,12 +1,9 @@
-"""Tests for providers/trello-adapter.py's correspondent override - every card is its own identity.
-
-The default identity keys on the item's `from`, which the adapter sets to the card's contact labels or,
-for a card with none, the board name. Most cards have no contact label, so every card on a board shared
-one identity and the poller held all but one of them behind a single open worker. The override keys on
-the card id: two cards never hold each other, but one card cannot dispatch twice while its worker is open.
+"""Tests for providers/trello-adapter.py: every card is its own conversation, keyed on the card id, so two
+cards on one board never route to each other's worker and a card that resurfaces goes to its own; and
+capture's related-cards lookup.
 
 No network or Trello credentials. Run directly:
-    python plugins/drainer/tests/test_trello_correspondent.py
+    python plugins/drainer/tests/test_trello_conversation.py
 """
 import importlib.util
 import json
@@ -59,36 +56,20 @@ def card_item(card_id, board="Job Search Outreach"):
             "from": board, "list": "To Do"}
 
 
-def test_cards_on_one_board_get_different_identities():
-    print("test: two unlabeled cards on the same board are different correspondents")
+def test_each_card_is_its_own_conversation():
+    print("test: each card is its own conversation")
     p = make_provider()
     a, b = card_item("5f0000000000000000000001"), card_item("5f0000000000000000000002")
-    check("different card ids -> different identities", p.correspondent(a) != p.correspondent(b))
-    active = {p.correspondent(a)}
-    check("the poller does not hold the second card behind the first",
-          not poller.held_for_correspondent(p.correspondent(b), active))
+    check("two cards on one board -> two conversations", p.conversation_key(a) != p.conversation_key(b))
+    check("the same card -> the same conversation every time", p.conversation_key(a) == p.conversation_key(dict(a)))
 
 
-def test_same_card_same_identity():
-    print("test: the same card resolves to the same identity every time")
+def test_resurfaced_card_routes_to_its_worker():
+    print("test: a card that resurfaces while its worker is open goes to that worker")
     p = make_provider()
-    a = card_item("5f0000000000000000000001")
-    check("stable across calls", p.correspondent(a) == p.correspondent(dict(a)))
-    check("one card is held while its own worker is open",
-          poller.held_for_correspondent(p.correspondent(a), {p.correspondent(a)}))
-
-
-def test_capture_persists_the_stamped_identity():
-    print("test: capture persists the correspondent so a live worker's card reads as open")
-    p = make_provider()
-    it = card_item("5f0000000000000000000001")
-    it["_correspondent"] = p.correspondent(it)
-    with tempfile.TemporaryDirectory() as rt:
-        path = p.capture(it, "trello-x-000001-nodue", rt)
-        with open(path, encoding="utf-8") as f:
-            rec = json.load(f)
-    check("persisted correspondent equals the stamped one", rec.get("correspondent") == it["_correspondent"],
-          rec.get("correspondent"))
+    key = p.conversation_key(card_item("5f0000000000000000000001"))
+    route = poller.conversation_route(key, {key: ("w1", "live")}, set(), False)
+    check("forwarded to the live worker", route == "forward", route)
 
 
 def test_capture_writes_related_cards():
@@ -136,9 +117,8 @@ def test_capture_writes_related_cards():
 
 
 if __name__ == "__main__":
-    test_cards_on_one_board_get_different_identities()
-    test_same_card_same_identity()
-    test_capture_persists_the_stamped_identity()
+    test_each_card_is_its_own_conversation()
+    test_resurfaced_card_routes_to_its_worker()
     test_capture_writes_related_cards()
     print()
     if failures:
