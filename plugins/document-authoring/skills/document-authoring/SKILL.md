@@ -1,6 +1,6 @@
 ---
 name: document-authoring
-description: Russell's personal style conventions for authoring or editing any document or message that contains links or formatted prose - Confluence pages, Word docs, email, Teams messages, PRs, etc. Use whenever composing such content, and before sending any message to another person. It is the writer's process - the drafting loop, staging, which messages may send, and learning from the send - over the two rule rubrics it loads.
+description: "Russell's drafting, staging, and send process. Use for any document or message with links or formatted prose, and before sending any message to another person."
 ---
 
 # Document Authoring Style (Russell's preferences)

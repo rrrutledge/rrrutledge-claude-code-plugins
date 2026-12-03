@@ -1,6 +1,6 @@
 ---
 skill: trello-outreach
-description: The outreach-funnel process layer over Trello - when and why to open, advance, dedupe, and route cards across the outreach boards, plus the board registry and initiative model. The Trello API mechanics (card/comment/label/checklist CRUD, the client library) are the separate `trello` skill.
+description: "Outreach funnel over Trello. Use to open, advance, dedupe, or route outreach cards, or look up boards and initiatives."
 instructions: |-
   ## Trello outreach
 

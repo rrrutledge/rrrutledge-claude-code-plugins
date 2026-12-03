@@ -1,6 +1,6 @@
 ---
 name: git-workflow
-description: Russell's git/GitHub workflow rules - branching from main, when PRs merge, closing PRs and branch cleanup, code review timing, repo deletion, gh CLI usage, PR link formatting. Use whenever creating a branch/commit/PR, merging, closing, or reviewing a PR, or doing any other git/gh operation.
+description: "Russell's git and GitHub rules. Use for any branch, commit, PR, merge, review, or other git/gh operation."
 ---
 
 # git-workflow

@@ -1,6 +1,6 @@
 ---
 name: writing-review
-description: Review authored prose against Russell's authoring rules - code comments, docstrings, SKILL.md and skill prose, READMEs, repo docs, config prose, Confluence pages, email, Teams and Slack messages. Use after writing or editing any of these, before handing the work over, and when asked to check a diff or document for voice and style compliance.
+description: "Cold review of prose against Russell's rules. Use after writing or editing any prose, before handing it over, or to check a diff or doc for voice and style."
 ---
 
 # Writing review

@@ -1,6 +1,6 @@
 ---
 name: ms-graph
-description: Read/write a personal Microsoft account's Outlook mail, calendar, and contacts, and read OneDrive items, via the Microsoft Graph API (official @azure/msal-node + @microsoft/microsoft-graph-client). Use to list/create/update calendar events, search/read mail, draft replies, send yourself a note, list/create People contacts, or mint a OneDrive web deep link - no browser needed after a one-time sign-in. For personal (consumer) Microsoft accounts.
+description: "Personal Microsoft account mail, calendar, contacts, and OneDrive via Graph. Use for any personal Outlook work."
 ---
 
 # Microsoft Graph - Personal Outlook Mail & Calendar

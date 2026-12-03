@@ -1,6 +1,6 @@
 ---
 name: canva
-description: Work in a Canva account two ways. The Connect API (no browser) creates folders, uploads an image/PDF as an asset, lists a folder, and moves items. Browser editing (Playwright over CDP) edits a design's pages - read a page's layers and text, swap and place images to exact px, move text boxes, retype a word, take full-resolution slide screenshots, and run Magic Expand in a scratch design. Use for uploading or organizing files in Canva, and for any edit to an existing Canva design.
+description: "Canva uploads and folders (Connect API) and browser editing of designs. Use to upload to, organize, or edit anything in Canva."
 ---
 
 # Canva - Connect API and browser editing

@@ -1,6 +1,6 @@
 ---
 name: ship-plugin
-description: Ship a PR in any GitHub repo in one command - merge it and fast-forward that repo's main checkout, leaving uncommitted work there in place. For a rrrutledge-claude-code-plugins PR it also waits for the auto-bump on merge and updates the marketplace and plugin cache at the right scope, with plugin-specific post-steps. Use when Russell says "ship it", "ship PR <n>", "/ship-plugin", "merge and pull this", or otherwise wants a PR merged and his local checkout current without spelling out every step.
+description: "Merge a PR in any repo and sync the checkout. Use on \"ship it\", \"ship PR <n>\", or \"merge and pull\"."
 ---
 
 # ship-plugin

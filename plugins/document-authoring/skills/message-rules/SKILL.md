@@ -1,6 +1,6 @@
 ---
 name: message-rules
-description: Russell's outward-message artifact rules - register, warmth, asks, links, personas, emoji, sign-offs, nudges - the shared rubric for any Teams, Slack, email, Jira, or Confluence message he sends. Load when drafting or editing an outward message, and when reviewing one against the rules. The companion to authoring-rules, which holds the medium-independent rules.
+description: "Rubric for messages to people: register, warmth, asks, links, sign-offs, nudges. Load when drafting or reviewing email, Teams, Slack, Jira, or Confluence."
 ---
 
 # Outward-message rules (shared rubric)

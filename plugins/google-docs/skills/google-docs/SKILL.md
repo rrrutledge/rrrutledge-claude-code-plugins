@@ -1,6 +1,6 @@
 ---
 name: google-docs
-description: Read/write Google Docs content (tables, paragraphs, hyperlinks, tabs) via the Docs API - no browser. Read any tab of a doc as text, list its tabs, insert text after a paragraph, replace text, delete whole paragraphs, insert a table styled like the doc's others, append or delete table rows, set a cell to plain text, a bulleted list, or a short clickable hyperlink, and print the text style of cells or paragraphs to check a write. Reuses the gmail plugin's OAuth client with a separate token scoped to the documents API. Use when editing a Google Doc's content programmatically instead of pasting by hand or driving a browser.
+description: "Read and edit Google Docs (text, tables, links, tabs) via the API, no browser."
 ---
 
 # Google Docs - Programmatic Content Edits via the Docs API

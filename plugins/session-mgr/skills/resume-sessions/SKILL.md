@@ -1,6 +1,6 @@
 ---
 skill: resume-sessions
-description: Find and resume Claude Code sessions that ended abruptly (without an "exit" command). Use when the user asks to resume sessions after a computer restart, crash, or unplanned shutdown, or when they want to recover sessions that weren't properly closed.
+description: "Find and resume sessions that ended abruptly, as after a restart or crash."
 instructions: |-
   Find all Claude Code sessions that ended without an explicit "exit" command and resume each one
   as a background session (`claude --bg --remote-control`), reached from claude.ai/code and the
