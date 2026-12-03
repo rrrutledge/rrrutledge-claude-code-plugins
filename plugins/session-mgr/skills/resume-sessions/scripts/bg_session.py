@@ -772,8 +772,8 @@ PAUSED_PATH = os.path.expanduser("~/.claude/session-mgr/paused.json")
 # How long a paused record counts. A paused session is meant to be resumed, but one whose resume never
 # comes must not hold its work forever.
 PAUSE_HOLD = datetime.timedelta(days=3)
-# How long a handoff link is kept. The link only carries a hold while the session it names is live, so
-# this bounds the record's size, not how long anything is held.
+# How long a handoff link and a guard-off record are kept. A link only carries a hold while the session
+# it names is live, so for links this bounds the record's size, not how long anything is held.
 HANDOFF_KEEP = datetime.timedelta(days=30)
 
 
