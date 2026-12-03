@@ -244,7 +244,7 @@ Three layers keep this reliable:
 1. **Root cause - keep every tab awake.**
    A tab left idle in the background gets throttled, frozen, or put to sleep, and a frozen tab cannot answer the handshake.
    `chauffeur.py` launches the browser so that idle tabs stay awake.
-   The settings apply at launch, so a browser launched by an older `chauffeur.py` keeps freezing tabs until it is relaunched.
+   The settings apply at launch, so a browser that is already running keeps its launch-time behavior until it is relaunched.
 
 2. **Keep the tab count low.**
    Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.

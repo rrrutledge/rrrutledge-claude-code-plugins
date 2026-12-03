@@ -25,6 +25,7 @@ const { CDPSession, httpJson, withTimeout } = require('./cdp-session');
 
 const CONNECT_TIMEOUT_MS = 30000;
 const PROBE_TIMEOUT_MS = 10000;
+const WAKE_BUDGET_MS = 30000;
 const CHAUFFEUR_PY = path.join(__dirname, 'chauffeur.py').replace(/\\/g, '/');
 
 // The calling script's project copy first, as the script itself would resolve
@@ -89,8 +90,12 @@ async function findHungTargets(cdpPort, knownIds) {
     while (t.type === 'iframe' && byId.has(t.parentId)) t = byId.get(t.parentId);
     return t.id;
   };
+  // Waking shares one budget, so a failing connect still reports well inside
+  // a two-minute command timeout; a tab the budget never reached stays hung.
+  const deadline = Date.now() + WAKE_BUDGET_MS;
   const woken = [], hung = [];
   for (const t of silentOld) {
+    if (Date.now() >= deadline) { hung.push(t); continue; }
     await activateTarget(cdpPort, tabOf(t));
     (await probeTarget(t) ? woken : hung).push(t);
   }
@@ -105,10 +110,10 @@ const describe = ts => ts.map(t => `  - ${t.title || '(untitled)'} ${t.url} [${t
 
 const connect = cdpPort => loadChromium().connectOverCDP(`http://localhost:${cdpPort}`);
 
-// The first of the attempts to connect within CONNECT_TIMEOUT_MS, or null.
-async function firstConnected(attempts) {
+// The first of the attempts to connect within timeoutMs, or null.
+async function firstConnected(attempts, timeoutMs = CONNECT_TIMEOUT_MS) {
   try {
-    return await withTimeout(Promise.any(attempts), CONNECT_TIMEOUT_MS, 'connect timeout');
+    return await withTimeout(Promise.any(attempts), timeoutMs, 'connect timeout');
   } catch (e) {
     if (e instanceof AggregateError) throw e.errors[0];
     if (e.message !== 'connect timeout') throw e;
@@ -136,6 +141,11 @@ async function connectBrowser(cdpPort = '9222') {
     // may get through where it stays stuck; whichever lands first is kept.
     attempts.push(connect(cdpPort));
     browser = await firstConnected(attempts);
+    if (browser) return keep(browser);
+  } else {
+    // Waking can let the first connect finish even when another tab stays
+    // hung; a connect that already landed is used rather than closed.
+    browser = await firstConnected(attempts, 0).catch(() => null);
     if (browser) return keep(browser);
   }
   keep(null);
