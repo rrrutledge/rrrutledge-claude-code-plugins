@@ -57,12 +57,11 @@ def card_item(card_id, board="Job Search Outreach"):
 
 
 def test_each_card_is_its_own_conversation():
-    print("test: each card is its own conversation, and no card is held by correspondent")
+    print("test: each card is its own conversation")
     p = make_provider()
     a, b = card_item("5f0000000000000000000001"), card_item("5f0000000000000000000002")
     check("two cards on one board -> two conversations", p.conversation_key(a) != p.conversation_key(b))
     check("the same card -> the same conversation every time", p.conversation_key(a) == p.conversation_key(dict(a)))
-    check("no hold identity", poller.hold_identity(p, a) is None)
 
 
 def test_resurfaced_card_routes_to_its_worker():

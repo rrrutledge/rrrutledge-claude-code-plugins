@@ -702,7 +702,7 @@ class Provider(ProviderBase):
     def conversation_key(self, item):
         """Every card is its own conversation, keyed on the card id. A card resurfaces as a new item each
         time its Start moves (see stable_id), so one that comes back while its worker is still open goes
-        to that worker rather than a second one."""
+        to that worker, so one card keeps one worker."""
         return f"{self.name}|{item['cardId']}"
 
     def stable_id(self, item):
