@@ -87,7 +87,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
     The first cycle after that time makes one call to probe whether the account is back.
 5. **Dispatch** (deterministic) - the feed cycle files fyi and junk items itself and writes needs-you and auto-handle items to the pending list; the dispatch loop's pass then works the list, dropping any item already recorded seen before it decides:
    - **needs-you, first** → if a live worker already holds this item's conversation, hand the item to that worker instead of launching one, and if a paused worker, or a session its worker handed its work to, holds it, hold the item (see "One conversation, one worker" below).
-   - **needs-you** → hold this item if an earlier item from the **same correspondent** is still open (see "Hold by correspondent" below); otherwise, while the worker buffer has room: capture to `items/<id>.json`, spawn a **headless worker** (a `claude --bg --remote-control` background session Russell reaches from the Claude app, phone included, or [claude.ai/code](https://claude.ai/code), so a spawn never steals desktop focus) **with an explicit model chosen by complexity** (`worker_model` for simple, `worker_model_complex` for complex - so a worker never inherits a 1M-context session default the account can't use), record its short id in the item's receipt, then record seen **after** the spawn succeeds.
+   - **needs-you** → hold this item if its source holds by correspondent and an earlier item with the **same correspondent** is still open (see "Hold by correspondent" below); otherwise, while the worker buffer has room: capture to `items/<id>.json`, spawn a **headless worker** (a `claude --bg --remote-control` background session Russell reaches from the Claude app, phone included, or [claude.ai/code](https://claude.ai/code), so a spawn never steals desktop focus) **with an explicit model chosen by complexity** (`worker_model` for simple, `worker_model_complex` for complex - so a worker never inherits a 1M-context session default the account can't use), record its short id in the item's receipt, then record seen **after** the spawn succeeds.
      The buffer is dynamic: each pass opens up to `target_reviewable` minus the sessions already **waiting for Russell** - anything in `claude agents --json` not actively busy: a blocked or idle background worker, and equally an interactive session he left sitting idle - capped so the TOTAL live-session count never exceeds `max_concurrent`.
      Both counts treat a session's kind (background vs interactive) identically, because the two are indistinguishable to Russell in the Claude app: the cap counts every session there, and dispatch backs off when he already has a lot open or a lot already awaiting him, however each session was started.
      The point is that whenever Russell turns his attention there is always something waiting for review, so he is never idle on the AI; while he is busy those waiting workers stay unresolved, so the buffer stays full and few new ones open.
@@ -162,14 +162,13 @@ A worker is stopped when all three hold:
 Only a source with a terminal state takes part: the poller and the worker clear an email while its work is still open, so an inbox source reports an empty map.
 A provider whose check fails is skipped for the cycle, and a session scan that fails stops nothing.
 
-## Hold by correspondent: one open item per person, so one worker reads them all
+## Hold by correspondent: a source's single-flight lock
 
-Two items from the same person close together should be handled by **one worker reading both**, not two workers racing independently and possibly drafting two separate replies.
-This is the general case behind exact-duplicate notifications (a stack of Securus "new mail" notices for the same incarcerated contact) as well as a real person sending two genuinely different emails minutes apart.
-The fix is not to detect sameness - that needs content judgment and is fragile.
-It is to **hold a second item from a correspondent out of dispatch while an earlier item from them is still open**, and let the worker's existing situational-check (it reads the whole thread across Inbox/Archive/Deleted Items before drafting) do the grouping once, in one worker, with full context.
+Every provider names an item's **correspondent identity** (`correspondent()`), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
+The physical-task source holds on one constant identity, since Russell does one physical task at a time; the Trello source holds on the card id, so a card with an open worker never dispatches twice.
+Email and Slack items share a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
 
-At dispatch, before spawning a worker for a needs-you item, the poller compares its **correspondent identity** against the correspondents that currently have an open item.
+At dispatch, before spawning a worker for a needs-you item from a holding source, the poller compares its identity against the identities that currently have an open item.
 If one matches, the item is left **unrecorded** on the pending list - the same pattern the worker-buffer throttle uses - so it waits and re-evaluates on the next pass.
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
@@ -180,13 +179,12 @@ Worst case is one feed cycle's delay, never indefinite starvation.
 A live-session scan that fails yields no held-open set, so a hold across passes **fails open** (dispatch proceeds); the same-pass dedup still holds a burst.
 
 **Correspondent identity is per-provider, not always the envelope From address.**
+For email it names the person, which the acknowledgement sweep (`scripts/ack_sweep.py`) uses to send one ack per person and to skip a person who has a worker open.
 For direct email the From address *is* the correspondent, so two messages from the same person share it.
 For a **relay** sender the From address does not identify who wrote - Securus/JPay's shared `donotreply@jpay.com` fronts every incarcerated contact, LinkedIn notification mail is from LinkedIn itself - so keying on it would wrongly collapse unrelated people onto one identity.
-For a recognized relay the identity is instead the name parsed out of the notification (for Securus, the "Message from: &lt;NAME&gt;" line), namespaced so it can never collide with a real address; when the name can't be extracted the item is treated as having **no** identity (never held) rather than falling back to the shared address, so two different real people are never merged.
-The per-relay recognition and extraction live in `provider_base.RELAY_CORRESPONDENTS`; each captured item (email or Trello card) persists its resolved `correspondent` in `items/<id>.json` so `open_correspondents` can read it back off a live session.
+For a recognized relay the identity is instead the name parsed out of the notification (for Securus, the "Message from: &lt;NAME&gt;" line), namespaced so it can never collide with a real address; when the name can't be extracted the item has **no** identity rather than the shared address, so two different real people are never merged.
+The per-relay recognition and extraction live in `provider_base.RELAY_CORRESPONDENTS`; each captured item persists its resolved `correspondent` in `items/<id>.json` so `open_correspondents` can read it back off a live session.
 New relays plug in by adding a registry entry.
-A **Trello card** is its own correspondent, keyed on the card id, so each card on a board is a separate conversation.
-Each card dispatches independently, and a card with an open worker is not dispatched again.
 
 ## One conversation, one worker
 
@@ -199,11 +197,11 @@ A hand-over that fails launches a worker, so the worst case is a duplicate.
 **A batch launches as one worker.**
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
-A screen-flagged item gets its own worker, and an item whose correspondent already has an open worker waits for it, as either would alone.
+A screen-flagged item gets its own worker, and an item held by correspondent waits for the open worker on its identity, as either would alone.
 The worker runs a batch by worker-core's "Working a batch".
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
-Forwarding into a named batch's live worker holds a later item back by its correspondent and by the batch cap, so each person has one worker drafting to them and one session's context stays bounded; both holds are at `BATCH_MAX` in `run-poller.py`.
+Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.
 Same work arriving by another source shares no key; the launch-time duplicate check that session-mgr gives every launched session catches it (`resume-sessions/duplicate-sessions.md`).
 
 ## On demand: drain one Slack conversation now

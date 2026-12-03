@@ -387,9 +387,9 @@ send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False
 
 # ---------------------------------------------------------------------------- correspondent identity
 #
-# The poller holds a second item from the same correspondent out of dispatch while an earlier one of
-# theirs is still being worked, so one worker reads both with full context instead of two racing. That
-# needs a stable answer to "who is this from" per item. For a DIRECT sender the envelope From address
+# The ack sweep sends one ack per person and skips a person who already has a worker open, so it needs a
+# stable answer to "who is this from" per item (and a source that holds dispatch by correspondent keys its
+# hold on the same identity - see `ProviderBase.holds_by_correspondent`). For a DIRECT sender the envelope From address
 # is that answer. For a RELAY sender it is NOT: a shared no-reply address (Securus/JPay's
 # donotreply@jpay.com serves every incarcerated contact; LinkedIn notification mail comes from
 # LinkedIn, not the person who wrote) fronts many real people, so the real identity has to be parsed
@@ -419,7 +419,7 @@ def self_directed(item):
     """True when an email item is one Russell sent to himself - both `fromMe` and `toMe` set. That shape
     means the message is a deliberate self-note he captured for the pod (a task to kick off, or a memo to
     keep), never inbound mail from someone else. It is the same from-and-to-me shape `relay_correspondent`
-    exempts from correspondent holding. A source that sets neither field (Slack/Teams/Trello) is never
+    gives no correspondent identity. A source that sets neither field (Slack/Teams/Trello) is never
     self-directed, so this reads False for them and the triage signal built on it stays email-only without
     any per-source branching."""
     return bool(item.get("fromMe") and item.get("toMe"))
@@ -527,8 +527,7 @@ def attachments_section(att_dir):
 def from_identity(item):
     """The default correspondent identity for a DIRECT sender: their email address, lowercased. When a
     person emails from their own address the From address IS the correspondent, so two messages from them
-    share this key. Returns None when there is no address at all (a source with no sender notion), so
-    such items are never held."""
+    share this key. Returns None when there is no address at all (a source with no sender notion)."""
     addr = (item.get("fromAddress") or "").strip().lower()
     if not addr:
         m = re.search(r"<([^>]+)>", item.get("from") or "")
@@ -542,11 +541,9 @@ def relay_correspondent(item, get_body):
       - a RELAY: a shared no-reply that fronts many real people and so does not identify who wrote
         (e.g. Securus/JPay). Its identity has to be extracted from the subject/preview/body instead.
       - a SELF-NOTE (`fromMe` and `toMe` both set): every self-note shares the account owner's own
-        address, so using that address as-is would collapse them all into one correspondent - one open
-        self-note worker would then silently hold every other self-note out of dispatch, indefinitely and
-        without a trace, until it closed. Content extraction is the wrong tool here too (recurring or
-        near-duplicate subjects, e.g. two "Research plane ticket prices" notes sent seconds apart, would
-        collide and reintroduce the same bug) - a self-note is always exempt, full stop.
+        address, so using that address as-is would collapse them all into one correspondent. Content
+        extraction is the wrong tool here too (recurring or near-duplicate subjects, e.g. two "Research
+        plane ticket prices" notes sent seconds apart, would collide) - a self-note has no correspondent.
 
     Returns one of three things:
       - a namespaced identity string when the item is from a known relay and the correspondent's name is
@@ -874,12 +871,19 @@ class ProviderBase:
         override it so a relay whose name lives only in the body still resolves."""
         return ""
 
+    # Whether the poller holds a second item sharing this source's `correspondent()` identity out of
+    # dispatch while an earlier one has an open worker. Off by default: two emails or Slack messages from
+    # one sender in different conversations each get a worker, and one conversation's items share a worker
+    # through conversation_key. A source turns it on to use its identity as a lock - one physical task at a
+    # time, one worker per Trello card.
+    holds_by_correspondent = False
+
     def correspondent(self, item):
-        """A stable identity for WHO an item is from, used to hold a second item from the same
-        correspondent out of dispatch while an earlier one of theirs is still being worked. A direct
-        sender keys on their from-address; a sender whose address shouldn't be used as-is (a relay
-        fronting many real people, or a self-note) is resolved by `relay_correspondent` instead - see
-        its docstring. None means there is no identity to hold on, so the item always dispatches."""
+        """A stable identity for WHO an item is from. The ack sweep sends one ack per person and skips a
+        person with a worker open; a source with `holds_by_correspondent` also holds dispatch on it. A
+        direct sender keys on their from-address; a sender whose address shouldn't be used as-is (a relay
+        fronting many real people, or a self-note) is resolved by `relay_correspondent` instead - see its
+        docstring. None means there is no identity."""
         relay = relay_correspondent(item, lambda: self._fetch_body(item))
         return relay if relay is not False else from_identity(item)
 

@@ -43,7 +43,7 @@ The run ends with `on-demand:` lines, one per outcome:
     held behind paused worker <session id> on <C>.      (a worker closed paused holds it)
     held - the session scan failed, ...                 (a holder can't be ruled out)
     held - another drainer dispatch pass is running, ... (the keeper's pass holds the dispatch lock)
-    held <id> - <reason>                                (triage, screen, session scan, buffer, same person,
+    held <id> - <reason>                                (triage, screen, session scan, buffer, same correspondent,
                                                          a worker launched in the last few minutes, a
                                                          worker already holding BATCH_MAX items)
     drain failed - <reason>
@@ -1694,8 +1694,8 @@ def _claude_agents():
 
 
 def live_session_ids(agents=_LIVE_UNSET):
-    """The set of ids of the live worker sessions, so a second item from a correspondent whose earlier
-    one still has a live worker is held, and reconcile can tell 'worker gone, never going to finish' from
+    """The set of ids of the live worker sessions, so an item whose conversation or hold identity has a
+    live worker is routed or held, and reconcile can tell 'worker gone, never going to finish' from
     'parked, waiting for Russell'. One scan per feed cycle and one per dispatch pass.
 
     A worker runs headless (`claude --bg`), so this holds, for every live BACKGROUND session, both its
@@ -1727,9 +1727,9 @@ def live_session_ids(agents=_LIVE_UNSET):
 def open_correspondents(runtime_dir, live):
     """The correspondent identities that currently have a LIVE worker session on a captured item.
 
-    A second item from one of these is held out of dispatch (see the needs loop in dispatch_pass) while an
-    earlier one of theirs is still being worked, so one worker reads both with full context instead of two
-    racing independently and possibly drafting two separate replies. Recomputed fresh every pass from
+    For a source that holds by correspondent (hold_identity), a second item sharing one of these is held
+    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked; the
+    ack sweep skips a person found here. Recomputed fresh every pass from
     the same live-session signal `reconcile_unhandled` trusts - never a persisted "waiting" flag - so a
     worker that dies without clearing releases the hold on the next pass, and reconcile re-queues its item
     within one feed cycle. Worst case is one feed cycle's delay, never indefinite starvation.
@@ -1874,6 +1874,12 @@ def launched_peer(title):
     """A `claude agents`-shaped entry for a worker launched earlier this pass, which the pass's one scan
     predates, so later workers' duplicate checks list it too."""
     return {"name": title, "pid": "this pass", "kind": "background", "state": "launched this pass"}
+
+
+def hold_identity(provider, item):
+    """The identity the dispatch hold keys this item on: its correspondent when its source holds by
+    correspondent (`ProviderBase.holds_by_correspondent`), else None, so it never waits on one."""
+    return provider.correspondent(item) if provider.holds_by_correspondent else None
 
 
 def held_for_correspondent(corr, active):
@@ -2496,7 +2502,7 @@ def main():
         if auto:
             print("  auto-handle (autonomous worker, not capped):")
             for it in auto:
-                c = prov[it["_source"]].correspondent(it)
+                c = hold_identity(prov[it["_source"]], it)
                 if c:
                     active_correspondents.add(c)  # a same-cycle needs-you duplicate waits behind it
                 model = cfg["worker_model_complex"] if it["_complexity"] == "complex" else cfg["worker_model"]
@@ -2514,7 +2520,7 @@ def main():
             key = prov[it["_source"]].conversation_key(it)
             if print_route(it, key):
                 continue
-            corr = prov[it["_source"]].correspondent(it)
+            corr = hold_identity(prov[it["_source"]], it)
             corr_held = held_for_correspondent(corr, active_correspondents)
             held = corr_held or (slots <= 0 and not (args.now and wcounts is not None))
             if not held:
@@ -2699,8 +2705,8 @@ LAUNCH_HOLDS_FILE = "launch-holds.json"
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
 # key into one batch. Forwarding into a live worker on a batch its provider named (batch_title) holds two
 # kinds of item on the pending list: any item once that worker holds this many, until it ends, so one
-# session's context stays bounded; and an item whose correspondent has an open worker outside the batch,
-# until that other worker ends, so each person has one worker drafting to them.
+# session's context stays bounded; and, for a source that holds by correspondent, an item whose hold
+# identity has an open worker outside the batch, until that other worker ends.
 BATCH_MAX = 25
 
 
@@ -2826,10 +2832,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # concurrency slot, so the needs-you budget below subtracts the auto workers opened this pass.
     auto = [it for it in fresh if it.get("_bucket") == "auto-handle"]
 
-    # Correspondents that already have an open worker - seed of the dispatch hold below. A second needs-you
-    # item from one of these waits, so one worker reads both with full context instead of two racing.
-    # Grown as items dispatch (auto-handle and needs-you both register their correspondent), so even two
-    # duplicates in the SAME pass don't both spawn - the first claims the identity and the rest wait.
+    # Correspondents that already have an open worker - seed of the dispatch hold below, which applies only
+    # to a source that holds by correspondent (hold_identity). A second needs-you item sharing one waits.
+    # Grown as items dispatch (auto-handle and needs-you both register their hold identity), so even two
+    # in the SAME pass don't both spawn - the first claims the identity and the rest wait.
     # Recomputed each pass from live sessions, never a stored flag, so a dead worker frees it within one
     # pass (see open_correspondents).
     active_correspondents = open_correspondents(runtime_dir, live) | set(holds["corrs"])
@@ -2892,13 +2898,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 on_demand.append(f"held {it['_id']} - the open worker on its conversation already holds "
                                  f"{BATCH_MAX} items, retry once it ends")
                 return True
-            if key in conv_batches and (corr := provider.correspondent(it)) not in conv_corrs[key] \
+            if key in conv_batches and (corr := hold_identity(provider, it)) not in conv_corrs[key] \
                     and held_for_correspondent(corr, active_correspondents):
-                # An item whose person already has an open worker outside this batch waits for that worker
-                # to finish, so one worker drafts to them.
+                # An item whose hold identity already has an open worker outside this batch waits for that
+                # worker to finish.
                 held += 1
                 held_corr += 1
-                on_demand.append(f"held {it['_id']} - an open worker on the same person holds it, retry shortly")
+                on_demand.append(f"held {it['_id']} - an open worker on the same correspondent holds it, retry shortly")
                 return True
             holder = open_convs[key][0]
             # One attempt per holder: a send that timed out may still have landed, so a held item never
@@ -2908,8 +2914,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 pending.remove(runtime_dir, it["_source"], it["_id"])  # recorded seen by the hand-over
                 forwarded += 1
                 conv_loads[key] += 1
-                if key in conv_batches and corr:  # corr is set whenever the key is a batch's
-                    # So a later item this pass from the same person, on another conversation, waits.
+                if key in conv_batches and corr:  # set whenever the key is a batch's and its source holds
+                    # So a later item this pass sharing its hold identity, on another conversation, waits.
                     conv_corrs[key].add(corr)
                     active_correspondents.add(corr)
                     claim("corrs", corr)
@@ -2923,7 +2929,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # auto-handle first: a worker that executes a standing rule and clears the source immediately. Not
     # throttled by the worker buffer, recorded with its own triage so capture stamps the json and the seed
     # names engine/auto-handle.md, whose branch the worker runs (act -> CLEAR -> queue digest -> close up). Its correspondent
-    # is stamped and registered so a same-pass needs-you duplicate from the same person waits behind it.
+    # is stamped, and registered when its source holds by correspondent, so a same-pass needs-you item
+    # sharing it waits behind it.
     for it in auto:
         provider = prov[it["_source"]]
         iid = it["_id"]
@@ -2943,9 +2950,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             on_demand.append(f"drain failed - the worker for {iid} did not launch")
             continue  # left unrecorded and pending, so the next pass picks it up again
         recorded(it, "auto-handle")
-        if it["_correspondent"]:
-            active_correspondents.add(it["_correspondent"])
-            claim("corrs", it["_correspondent"])
+        if corr := hold_identity(provider, it):
+            active_correspondents.add(corr)
+            claim("corrs", corr)
         auto_dispatched += 1
     # This pass's needs-you budget: top the waiting pile up toward target_reviewable, capped by the
     # max_concurrent headroom left after the auto workers just opened. Decremented per dispatch below;
@@ -2969,16 +2976,15 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             on_demand.append(f"held behind {_held_word(thread_holder[1])} worker "
                              f"{thread_holder[0]} on {channel}.")
             continue
-        corr = provider.correspondent(it)
+        corr = hold_identity(provider, it)
         # A failed hand-over means the holder can't take the item, so it launches rather than waiting
         # behind that same holder's correspondent; its seed names the holder instead.
         if "_conversationHolder" not in it and held_for_correspondent(corr, active_correspondents):
-            # An earlier item from this correspondent is still open (a live worker, or one dispatched
-            # earlier this pass). It stays pending with its verdicts; once that worker clears, the hold is
-            # gone and one worker has already read the full context.
+            # An earlier item sharing its source's hold identity is still open (a live worker, or one
+            # dispatched earlier this pass). It stays pending with its verdicts until that worker clears.
             held += 1
             held_corr += 1
-            on_demand.append(f"held {iid} - an open worker on the same person holds it, retry shortly")
+            on_demand.append(f"held {iid} - an open worker on the same correspondent holds it, retry shortly")
             continue
         # --now skips the wait for a free slot, but a failed session scan (wcounts None) still holds.
         if slots <= 0 and not (now and wcounts is not None):
@@ -2986,7 +2992,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             on_demand.append(f"held {iid} - " + ("session scan failed, retry shortly" if wcounts is None
                                                   else "worker buffer full (--now skips this wait)"))
             continue
-        it["_correspondent"] = corr
+        it["_correspondent"] = provider.correspondent(it)
         json_file = provider.capture(it, iid, runtime_dir)
         stamp = {}
         if it.get("_screen"):
@@ -3030,10 +3036,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     if (other["_source"] != it["_source"] or other.get("_screen")
                             or provider.conversation_key(other) != key):
                         continue
-                    other_corr = provider.correspondent(other)
-                    if held_for_correspondent(other_corr, active_correspondents):
+                    if held_for_correspondent(hold_identity(provider, other), active_correspondents):
                         continue
-                    other["_correspondent"] = other_corr
+                    other["_correspondent"] = provider.correspondent(other)
                     batch.append(other)
             # A batch the provider names (batch_title) is a batch of like items, stamped `batch` so
             # forwarding into its conversation applies the cap and the correspondent hold.
@@ -3070,9 +3075,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     recorded(other, "needs-you")
                     if provider.clear(other):
                         spawn_archived += 1
-                    if other["_correspondent"]:
-                        active_correspondents.add(other["_correspondent"])
-                        claim("corrs", other["_correspondent"])
+                    if other_corr := hold_identity(provider, other):
+                        active_correspondents.add(other_corr)
+                        claim("corrs", other_corr)
                 batched += len(batch)
         recorded(it, "needs-you")
         # Archive the one-message source NOW that a worker is open on it and the item is recorded seen, so

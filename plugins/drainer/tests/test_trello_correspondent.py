@@ -66,7 +66,7 @@ def test_cards_on_one_board_get_different_identities():
     check("different card ids -> different identities", p.correspondent(a) != p.correspondent(b))
     active = {p.correspondent(a)}
     check("the poller does not hold the second card behind the first",
-          not poller.held_for_correspondent(p.correspondent(b), active))
+          not poller.held_for_correspondent(poller.hold_identity(p, b), active))
 
 
 def test_same_card_same_identity():
@@ -75,7 +75,7 @@ def test_same_card_same_identity():
     a = card_item("5f0000000000000000000001")
     check("stable across calls", p.correspondent(a) == p.correspondent(dict(a)))
     check("one card is held while its own worker is open",
-          poller.held_for_correspondent(p.correspondent(a), {p.correspondent(a)}))
+          poller.held_for_correspondent(poller.hold_identity(p, a), {p.correspondent(a)}))
 
 
 def test_capture_persists_the_stamped_identity():

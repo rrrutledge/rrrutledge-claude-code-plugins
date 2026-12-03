@@ -1,14 +1,12 @@
-"""Tests for providers/zoom-adapter.py's correspondent override - the fan-out dispatch guarantee.
+"""Tests for the zoom source's fan-out dispatch guarantee.
 
 A meeting fans out into one needs-you item per owner-assigned next step plus one recap. Every candidate
-carries the meeting topic as its `from`, so the default correspondent (which keys on `from`) would give
-all of them one shared identity. The dispatch loop holds any needs-you item whose correspondent is already
-active, so a shared identity throttles a whole meeting's action items to one open worker at a time
-and, in a busy needs-you queue, starves the rest indefinitely.
+carries the meeting topic as its `from`, so the default correspondent (which keys on `from`) gives all of
+them one shared identity. The zoom source doesn't hold dispatch by correspondent, so that shared identity
+never throttles a meeting's action items to one open worker at a time.
 
-The override returns None for every zoom item, so each fanned-out action item competes for a tab slot on
-its own. This test drives the real adapter's `correspondent()` and the poller's `held_for_correspondent`
-to prove the whole meeting's items dispatch in one pass instead of one per pass.
+This test drives the real adapter and the poller's `hold_identity` / `held_for_correspondent` to prove the
+whole meeting's items dispatch in one pass instead of one per pass.
 
 No network or Zoom credentials. Run directly:
     python plugins/drainer/tests/test_zoom_correspondent_fanout.py
@@ -72,50 +70,35 @@ def meeting_items(p):
     return p._meeting_items(inst, summary, OWNER)
 
 
-def test_every_candidate_has_no_correspondent():
-    print("test: every zoom candidate resolves to a None correspondent")
+def test_fan_out_shape():
+    print("test: a meeting fans out to one item per owner action plus a recap")
     p = make_provider()
     items = meeting_items(p)
-    actions = [it for it in items if it.get("kind") == "action-item"]
-    recaps = [it for it in items if it.get("kind") == "recap"]
-    check("the meeting fans out to 10 owner action items", len(actions) == 10, len(actions))
-    check("plus one recap", len(recaps) == 1, len(recaps))
-    check("every action item's correspondent is None",
-          all(p.correspondent(it) is None for it in actions),
-          [p.correspondent(it) for it in actions])
-    check("the recap's correspondent is None too", p.correspondent(recaps[0]) is None)
+    check("the meeting fans out to 10 owner action items",
+          sum(1 for it in items if it.get("kind") == "action-item") == 10)
+    check("plus one recap", sum(1 for it in items if it.get("kind") == "recap") == 1)
 
 
 def test_whole_meeting_dispatches_in_one_pass():
-    print("test: with None correspondents, a whole meeting's action items dispatch in one pass")
+    print("test: a whole meeting's action items dispatch in one pass")
     p = make_provider()
     actions = [it for it in meeting_items(p) if it.get("kind") == "action-item"]
+    check("every action item shares the meeting topic as its correspondent",
+          len({p.correspondent(it) for it in actions}) == 1)
 
-    # Replays the needs-loop's correspondent discipline (run-poller.dispatch_pass): an item is held when its
-    # correspondent is already active; on dispatch its correspondent is registered. Tab cap is
-    # left out on purpose - this isolates the correspondent throttle, which is what the fix addresses.
+    # Replays the needs-loop's hold discipline (run-poller.dispatch_pass): an item is held when its hold
+    # identity is already active; on dispatch its hold identity is registered. The worker buffer is left
+    # out on purpose - this isolates the correspondent hold.
     active = set()
     dispatched = 0
     for it in actions:
-        corr = p.correspondent(it)
+        corr = poller.hold_identity(p, it)
         if poller.held_for_correspondent(corr, active):
             continue
         dispatched += 1
         if corr:
             active.add(corr)
     check("all 10 dispatch in the same pass (none held behind another)", dispatched == 10, dispatched)
-
-    # Contrast: the shared meeting-topic identity the DEFAULT correspondent would have produced collapses
-    # the same 10 to a single dispatch per pass - the starvation this override removes.
-    shared = "2026 innersource summit planning"
-    active = set()
-    collapsed = 0
-    for _ in actions:
-        if poller.held_for_correspondent(shared, active):
-            continue
-        collapsed += 1
-        active.add(shared)
-    check("a shared identity would have collapsed them to one per pass", collapsed == 1, collapsed)
 
 
 def test_stable_ids_stay_distinct():
@@ -127,7 +110,7 @@ def test_stable_ids_stay_distinct():
 
 
 if __name__ == "__main__":
-    test_every_candidate_has_no_correspondent()
+    test_fan_out_shape()
     test_whole_meeting_dispatches_in_one_pass()
     test_stable_ids_stay_distinct()
     print()

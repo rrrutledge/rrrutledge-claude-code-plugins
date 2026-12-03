@@ -43,7 +43,7 @@ Each task carries its due day as its `received` date (local midnight), so the po
 When several tasks due the same day are eligible at once, a long gap shouldn't get spent on a short task while a longer one could have used it - `enumerate` returns them longest-duration-first, and the dispatch order keeps that order for items with the same date, so it picks the task that best uses the room available.
 
 **Only one physical task is ever open at a time.**
-Russell can only be doing one physical-world thing at once, so even when several tasks are simultaneously eligible, the adapter's `correspondent` returns the same constant identity for every one of them - the poller's ordinary same-correspondent hold (built for "don't dispatch two items from the same person at once") then keeps every task but the first-picked out of dispatch until that one's worker session closes.
+Russell can only be doing one physical-world thing at once, so even when several tasks are simultaneously eligible, the adapter holds by correspondent and its `correspondent` returns the same constant identity for every one of them - the poller's hold by correspondent (`engine/poller-core.md`) then keeps every task but the first-picked out of dispatch until that one's worker session closes.
 A held task waits on the pending list for a later dispatch pass; one still waiting on its gap is not listed until the gap opens.
 
 Every task is estimated at about an hour, even one that might genuinely take two or three, since Russell can always make an hour of progress on it and doesn't need to wait for a rarer multi-hour gap.
