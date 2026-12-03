@@ -28,6 +28,8 @@ CURL_WRITE_FLAGS = {
     '-X', '--request', '-d', '--data', '--data-raw', '--data-binary',
     '--data-urlencode', '--data-ascii', '--expand-data', '--expand-json', '-F', '--form', '--form-string', '-T', '--upload-file', '--json',
 }
+# Trusted on every machine, alongside the configured `curl_domains`.
+_CURL_BUILTIN_DOMAINS = ('localhost', '127.0.0.1')
 # A URL's scheme (optional, as curl allows) and host. A username or a glob in the
 # host fails the match.
 _CURL_TARGET = re.compile(r'(?:https?://)?([a-z0-9.-]+)(?::[0-9]+)?(?=[/?#]|$)', re.IGNORECASE)
@@ -81,9 +83,8 @@ def _is_trusted_host(url):
     if not match:
         return False
     host = match.group(1).lower()
-    return host in ('localhost', '127.0.0.1') or any(
-        host == domain.lower() or host.endswith('.' + domain.lower())
-        for domain in config.get_config().get('curl_domains', []))
+    return any(host == domain.lower() or host.endswith('.' + domain.lower())
+               for domain in (*_CURL_BUILTIN_DOMAINS, *config.get_config().get('curl_domains', [])))
 
 
 def _curl_reaches_only_trusted_hosts(segment):
@@ -114,12 +115,12 @@ def _curl_has_write_flag(segment):
 
 def is_curl_safe(segment):
     """Allow read-only (no write flag) requests, and any method when every target
-    is localhost or a configured-trusted domain or a subdomain of one, with or
+    is a trusted domain (built in or configured) or a subdomain of one, with or
     without `http://`. Let the AI judge any other write-flagged request (see
     curl_judge).
 
-    Rationale: a GET is read-only, and configured corporate domains are treated
-    as trusted for reversible work. A POST to an arbitrary public URL is approved
+    Rationale: a GET is read-only, and trusted domains are treated as safe for
+    reversible work. A POST to an arbitrary public URL is approved
     only when the AI reads it as a read-only query, since many search APIs take
     their query as a POST body.
     """
