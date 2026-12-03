@@ -1,6 +1,6 @@
 ---
 skill: screenshot
-description: Auto-invoke when the user mentions taking a screenshot, sharing a screenshot, or references "this screenshot" without providing a file path. Loads the most recent screenshot from the Windows Screenshots folder.
+description: "Load the latest screenshot. Use when the user mentions a screenshot without giving a file path."
 instructions: |-
   Read and display the most recent screenshot across all candidate Screenshots folders.
 

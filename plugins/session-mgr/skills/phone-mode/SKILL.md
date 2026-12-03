@@ -1,6 +1,6 @@
 ---
 name: phone-mode
-description: Russell's switch for being away from the computer. Use when he says "phone mode on", "phone mode off", "I'm on my phone", or "I'm back at my computer", when a message or hook says phone mode is on and this session waits on him or is about to, and whenever a drainer worker reaches a browser gate. It says which steps phone mode parks, and parks that work on a Trello card for later.
+description: "Use on \"phone mode on/off\", \"I'm on my phone\", \"I'm back\", when waiting on Russell in phone mode, or at a drainer browser gate."
 ---
 
 # Phone mode

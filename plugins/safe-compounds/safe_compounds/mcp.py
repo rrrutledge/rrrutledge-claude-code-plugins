@@ -4,7 +4,7 @@ Whole servers and single tools can be allowed by name; otherwise the
 operation's verb (leading, trailing, or anywhere in the name) decides:
 read-only and reversible-write verbs allow, while a destructive or
 irreversible word anywhere, or no recognized verb, falls through to a manual
-prompt.
+prompt. A tool in MCP_INPUT_RULES is judged by its input instead of its name.
 """
 import re
 
@@ -34,7 +34,23 @@ MCP_IRREVERSIBLE_VERBS = (
 MCP_READONLY_TOOLS = ('mcp__claude_ai_Google_Calendar__suggest_time',)
 
 
-def classify_mcp_tool(tool_name):
+def _is_plain_accept(tool_input):
+    """An RSVP that accepts an invite and carries no comment.
+
+    Declining prompts, and so does tentative, so the user makes that call.
+    A comment is a message to other people, so it prompts too.
+    Any notificationLevel passes: the user accepts the notice an acceptance sends.
+    """
+    return (tool_input.get('responseStatus') == 'accepted'
+            and not tool_input.get('responseComment'))
+
+
+MCP_INPUT_RULES = {
+    'mcp__claude_ai_Google_Calendar__respond_to_event': _is_plain_accept,
+}
+
+
+def classify_mcp_tool(tool_name, tool_input=None):
     """Return True to auto-allow an MCP tool call, False to prompt."""
     parts = tool_name.split('__')
     server = parts[1] if len(parts) > 1 else ''
@@ -51,6 +67,11 @@ def classify_mcp_tool(tool_name):
     if tool_name in MCP_READONLY_TOOLS:
         log_debug(f"MCP {tool_name}: known read-only tool, approving")
         return True
+
+    if tool_name in MCP_INPUT_RULES:
+        approved = MCP_INPUT_RULES[tool_name](tool_input or {})
+        log_debug(f"MCP {tool_name}: input rule, {'approving' if approved else 'prompting'}")
+        return approved
 
     name = operation.lower()
     verb_match = re.match(r'[a-z]+', name)

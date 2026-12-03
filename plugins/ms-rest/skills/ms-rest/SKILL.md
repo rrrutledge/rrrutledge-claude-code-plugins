@@ -1,6 +1,6 @@
 ---
 name: ms-rest
-description: Read, delete, and compose Outlook mail and read, create, and manage calendar events for Russell's WORK account via the Outlook REST API - no browser needed after a one-time sign-in (token sniffed from the live Outlook web session). For the PERSONAL Microsoft account use `ms-graph` instead.
+description: "Russell's WORK Outlook mail and calendar via REST. For the personal account use ms-graph."
 ---
 
 # ms-rest - Outlook (work account) mail + calendar

@@ -1,6 +1,6 @@
 ---
 name: coordinate-workers
-description: Use when a session is about to split a job across several worker sessions (background `claude --bg` sessions) and collect their results, or when a handoff names this skill. Covers the coordinator loop - job folder, launching workers, pausing until the last one reports, assembling one review round for Russell - so `claude agents` shows only the sessions that need him.
+description: "Coordinator loop for worker sessions. Use before splitting a job across background sessions, or when a handoff names it."
 ---
 
 # Coordinate workers
