@@ -724,6 +724,32 @@ def detect_git_force_push(command):
     return False
 
 
+_CLAUDE_LAUNCH_FLAGS = {
+    '--bg', '--background', '--allowedTools', '--allowed-tools',
+    '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
+}
+
+
+def detect_claude_launch(command):
+    """Return the flag if a segment runs `claude` to start a background
+    session, or hands the new session tool permissions, else None. A handoff
+    through session-mgr is the approved way to start a session, and a `-p` call
+    whose answer the caller reads is approved without the grant."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
+            if not words or words[0].replace('\\', '/').rsplit('/', 1)[-1].lower().removesuffix('.exe') != 'claude':
+                continue
+            for word in words[1:]:
+                if word == '--':
+                    break
+                flag = word.partition('=')[0]
+                if flag in _CLAUDE_LAUNCH_FLAGS:
+                    return flag
+    return None
+
+
 def enforce_bash(command):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly."""
@@ -790,6 +816,16 @@ def enforce_bash(command):
                 'approval. To clean up an abandoned branch, delete it with '
                 '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
                 'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
+
+    launch_flag = detect_claude_launch(command)
+    if launch_flag:
+        return (f'BLOCKED: `claude` with `{launch_flag}` starts a session that runs unattended or with '
+                'its own tool permissions. To start a session, hand off: write a brief in .tmp/ and '
+                'launch it with the session-mgr plugin\'s skills/resume-sessions/scripts/spawn-session.py '
+                '(`--title`, `--cwd`, `--brief`); the session-mgr:resume-sessions skill reopens an '
+                'existing one. For a one-off whose answer you read back, run `claude -p "<prompt>"` '
+                'without the flag. A tool that would need approval is then denied, so when the '
+                'one-off needs that tool, ask the user to run the command themselves with `!`.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '
