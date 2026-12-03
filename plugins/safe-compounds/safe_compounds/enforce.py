@@ -823,7 +823,9 @@ def enforce_bash(command):
                 'skills/resume-sessions/scripts/spawn-session.py (`--title`, `--cwd`, `--brief`). '
                 'When you need an answer back, a one-off probe included, add `--keep-open`, have the '
                 'brief ask the new session to report to you with SendMessage, and send it follow-ups '
-                'the same way. The session-mgr:resume-sessions skill reopens an existing session.')
+                'the same way. The session-mgr:resume-sessions skill reopens an existing session. '
+                'When the session needs Chrome turned on or a tool granted at launch, ask the user to '
+                'launch it by hand.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '
