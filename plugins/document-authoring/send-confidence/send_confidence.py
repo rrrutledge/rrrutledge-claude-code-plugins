@@ -17,8 +17,8 @@ The scored event stores each attribute's raw value (`attributes`), the raw input
 reads: unsupported claim count, content latitude, stakes, and kind from a
 cold Haiku judge that reads `uncertainty-aspects.md` whole and runs three times at temperature
 1, so each judged attribute keeps three readings (kind keeps its majority label and how many
-readings agreed), plus the total claim count, which only a model fitted before it was retired
-reads; rule coverage is the writing reviewer's one rating, carried on the receipt;
+readings agreed), plus the total claim count, which only a model fitted with it reads; rule
+coverage is the writing reviewer's one rating, carried on the receipt;
 turn count, familiarity, word count, an unfilled placeholder, and channel come from plain code
 and are exact.
 

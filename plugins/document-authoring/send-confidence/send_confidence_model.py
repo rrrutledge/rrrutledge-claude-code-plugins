@@ -18,9 +18,7 @@ A draft's terms come from its scored event's `attributes` block:
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
 The `placeholder` flag is set when the draft still holds a slot left for Russell to fill.
-
-The total claim count and its `few_claims` flag are retired: a new fit leaves them out, and only a
-model fitted before they were dropped reads them (RETIRED_JUDGED, RETIRED_FLAGS).
+Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
 attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
@@ -57,9 +55,8 @@ AUTO_SEND_MIN_SUPPORT = 20
 EFFECT_INTERVAL = (0.05, 0.95)
 
 JUDGED = ("claims_unsupported", "content_latitude", "stakes")
-# Inputs a new fit leaves out but a model fitted before they were dropped still reads, so that model
-# keeps scoring the way it was fitted until a fit without them ships. The scored event keeps
-# logging them for it.
+# Retired inputs: a new fit leaves them out, and the scorer reads them only for a model fitted with
+# them, so that model scores the way it was fitted. The scored event logs them for that model.
 RETIRED_JUDGED = ("claims_total",)
 RETIRED_FLAGS = ("few_claims",)
 EXACT = ("turn_count", "familiarity", "rule_coverage", "word_count")
