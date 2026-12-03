@@ -292,6 +292,27 @@ CASES = [
      "command": "\"/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe\" --headless --remote-debugging-port=9222 file:///C:/x/.tmp/p.html",
      "expect": "PROMPT"},
 
+    # --- visible browser window ----------------------------------------------
+    {"id": "chrome_open_blank_profile", "tool": "Bash",
+     "command": "\"/c/Program Files/Google/Chrome/Application/chrome.exe\" --profile-directory=Default about:blank",
+     "expect": "ALLOW"},
+    {"id": "edge_open_new_window_url", "tool": "Bash",
+     "command": "\"/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe\" --profile-directory=\"Profile 1\" --new-window https://example.com",
+     "expect": "ALLOW"},
+    {"id": "chrome_open_bare_name", "tool": "Bash", "command": "chrome", "expect": "ALLOW"},
+    {"id": "chrome_open_debug_port", "tool": "Bash",
+     "command": "chrome --remote-debugging-port=9222 about:blank", "expect": "PROMPT"},
+    {"id": "chrome_open_load_extension", "tool": "Bash",
+     "command": "chrome --load-extension=ext about:blank", "expect": "PROMPT"},
+    {"id": "chrome_open_single_dash_switch", "tool": "Bash",
+     "command": "chrome -remote-debugging-port=9222", "expect": "PROMPT"},
+    {"id": "chrome_open_profile_path", "tool": "Bash",
+     "command": "chrome --profile-directory=../other about:blank", "expect": "PROMPT"},
+    {"id": "chrome_open_file_url", "tool": "Bash", "command": "chrome file:///C:/x/p.html", "expect": "PROMPT"},
+    {"id": "chrome_open_brace_url", "tool": "Bash",
+     "command": "chrome {https://example.com,--load-extension=ext}", "expect": "PROMPT"},
+    {"id": "chrome_open_other_path", "tool": "Bash", "command": "./chrome about:blank", "expect": "PROMPT"},
+
     # --- taskkill (self-close-my-own-tab only; anything else prompts) -------
     # A real self-target ALLOW depends on the live process tree at test time
     # (not a static literal), so it's covered by test_units.py's

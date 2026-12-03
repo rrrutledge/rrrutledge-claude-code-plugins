@@ -217,7 +217,7 @@ def is_segment_trusted(seg, trusted):
     if word.lower() == 'taskkill':
         return commands.is_taskkill_safe(seg)
     if word.lower() in commands.HEADLESS_BROWSER_NAMES:
-        return commands.is_headless_browser_safe(seg)
+        return commands.is_headless_browser_safe(seg) or commands.is_browser_open_safe(seg)
     if word == 'wt':
         # Windows Terminal runs whatever command line follows it in a new tab,
         # and nothing here validates that inner command's arguments, so it
