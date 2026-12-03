@@ -14,8 +14,7 @@ One run:
    `features` held - one judge reading per attribute, word count from the draft snapshot, no kind.
    Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
-   A written draft scored before the placeholder attribute existed reads it from its draft
-   snapshot.
+   A written draft whose scored event has no placeholder reading takes it from its draft snapshot.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
