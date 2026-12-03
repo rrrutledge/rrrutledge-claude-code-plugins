@@ -53,13 +53,15 @@ Under `scripts/` (run with `node`):
     Takes Slack's search syntax.
   - **Mentions in what these commands print.**
     Run `--resolve-name=<id>` on a raw chip like `<@U040TBXNFJT>` before saying who it is, and when that also returns only the id, report the id as unknown.
-  - History: `node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]` — recent
+  - History: `node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]` — recent
     messages, oldest first: a whole thread (`conversations.replies`) when `--thread-ts` is given, else
     the channel/DM/group-DM timeline (`conversations.history`). Use this for a situational check — a
     captured item's `url`/`ts` points at one message, not the whole conversation, so pull the history
     around it to see anything posted after capture, in either direction (the contact's reply, or your
     own follow-up). `--json` emits an array of `{ts,threadTs,replyCount,from,fromId,isMe,received,text}`,
     where `isMe` marks a message you posted.
+    Each message lists its reactions, yours marked (`reactions` in `--json`, as `{name,mine}`).
+    `--with-threads` puts every reply of each timeline message under it.
   - Read cursor: `node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]` - your `last_read`
     ts on the conversation, plus on the thread when `--thread-ts` is given.
     Read-only.
@@ -149,16 +151,19 @@ Under `scripts/` (run with `node`):
 
 ## Answer before a new message
 
-Before a new message goes to a person, the drainer handles what they already sent Russell, so he answers them first.
-This covers a message that starts something new in a DM or group DM; a reply to the person's waiting messages is the drain's own work.
-Before authoring that new top-level message, drain the conversation now:
+Before a new message goes to a person, Russell answers what that person is already waiting on there.
+This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
+The test is whether an addressee has a message in that conversation that Russell has yet to answer, read or unread.
+Run the check below before authoring the new message.
+
+**A DM or group DM** starts by draining the conversation now:
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
 `--repo` is the project the scheduled DrainerKeeper task drains (on this machine, `C:/Users/russe/Dev/personal-ai-pod`).
 Act on its `on-demand:` line:
 
-- **Nothing waits on Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so author and stage the new message now.
+- **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.
   Close this session paused in the same turn, per session-mgr's `resume-on-completion.md`; a "warning" line beside it means the Stop hook won't enforce the pause, so close paused all the same.
 - **An open worker holds it:** the line reads "held behind open worker", and that worker already has this person's waiting messages.
@@ -167,6 +172,13 @@ Act on its `on-demand:` line:
   Tell Russell that worker by its title from `claude agents`, with the id beside it, and ask whether to resume it or send the new message anyway.
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
+
+**The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
+Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there, to catch a reply in a thread whose parent is older than the 100 timeline messages `--history` returned.
+An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
+When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
+Author the new message once he has sent that answer.
+When every addressee's message is answered, author the new message now.
 
 ## Sending
 

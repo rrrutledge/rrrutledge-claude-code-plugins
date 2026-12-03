@@ -25,11 +25,13 @@
 //                 and `fromBot`: true when the newest unread message came from a bot user or an app)
 // Show one:      node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]
 //                (the message text + a chat.getPermalink url; pass --thread-ts for a threaded reply)
-// History:       node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]
+// History:       node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]
 //                (recent messages, oldest first — a whole thread when --thread-ts is given, else the
 //                 channel/DM/group-DM timeline; use this before deciding a move so you see anything
 //                 posted after the one message a captured item happens to link to, including your own
-//                 follow-up; each --json entry's `isMe` marks a message you posted)
+//                 follow-up; each --json entry's `isMe` marks a message you posted, and each message
+//                 lists its reactions, yours marked. --with-threads puts every reply of each timeline
+//                 message under it)
 // Sent since:    node slack.js --sent-since=<YYYY-MM-DD> [--json]
 //                (every message you posted on or after that day, oldest first, from search.messages
 //                 `from:me`: channel, ts, threadTs, sent time, and the raw mrkdwn text as posted. Read-only;
@@ -205,6 +207,7 @@ async function call(method, params = {}, _isRetry = false) {
 }
 
 const { renderChips } = require('./chips');
+const { withThreads, reactionsOf, reactionLine } = require('./history-view');
 
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 const tsToIso = (ts) => new Date(parseFloat(ts) * 1000).toISOString();
@@ -569,6 +572,7 @@ async function history() {
   } else {
     const r = await call('conversations.history', { channel: args.channel, limit });
     msgs = (r.messages || []).slice().reverse();
+    if (args['with-threads']) msgs = await withThreads(call, args.channel, msgs);
   }
   const me = (await call('auth.test')).user_id;
   const out = [];
@@ -579,17 +583,19 @@ async function history() {
       received: tsToIso(m.ts), text: await messageText(m),
     };
     if (m.files && m.files.length) entry.files = fileMeta(m.files);
+    if (m.reactions) entry.reactions = reactionsOf(m, me);
     out.push(entry);
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('No messages.'); return; }
-  console.log(`${out.length} message(s), oldest first:`);
+  console.log(`${out.length} message(s), oldest first${args['with-threads'] ? ', each thread together at its parent' : ''}:`);
   for (const m of out) {
     console.log(`\n--- ${m.received.slice(0, 16)} | ${m.from}${m.isMe ? ' (you)' : m.fromId ? ` <@${m.fromId}>` : ''} (ts=${m.ts}` +
       `${m.threadTs ? `, thread=${m.threadTs}` : ''}${m.replyCount ? `, replies=${m.replyCount}` : ''})`);
     // Every body line is indented so message text can't pass for a header or attachment line.
     console.log((m.text || '(no text)').replace(/^/gm, '  '));
     for (const f of m.files || []) console.log(`[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
+    if (m.reactions) console.log(reactionLine(m.reactions));
   }
 }
 
