@@ -1891,6 +1891,27 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted(f'node "{(repo / "tracked.js").as_posix()}"', set()) is True
         assert is_segment_trusted(f'python "{(repo / "scratch.py").as_posix()}"', set()) is False
 
+    def test_go_test_and_vet_run_in_a_repo_with_every_go_file_tracked(self, cwd, tmp_path, monkeypatch):
+        import subprocess
+        monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
+        repo = tmp_path / "home" / "Dev" / "other-repo"
+        (repo / "pkg").mkdir(parents=True)
+        (repo / "main_test.go").write_text("package x", encoding="utf-8")
+        git = ['git', '-C', str(repo)]
+        subprocess.run([*git, 'init', '-q'], check=True)
+        subprocess.run([*git, 'add', '.'], check=True)
+        d = repo.as_posix()
+        for seg in (f'go -C "{d}" test -race ./...', f'go -C "{d}" vet ./...',
+                    f'go -C {d} test -v -count=1 -run "TestA|TestB" -timeout 30s ./pkg/...'):
+            assert is_segment_trusted(seg, set()) is True, seg
+        for seg in (f'go -C "{d}" test -exec /tmp/x ./...', f'go -C "{d}" test -o out ./...',
+                    f'go -C "{d}" test -coverprofile=c.out ./...', f'go -C "{d}" test ../elsewhere',
+                    f'go -C "{d}" test example.com/mod/pkg', f'go -C "{d}" test ./... -args -x',
+                    f'go -C "{d}" run .', f'go -C "{(tmp_path / "elsewhere").as_posix()}" test ./...'):
+            assert is_segment_trusted(seg, set()) is False, seg
+        (repo / "scratch_test.go").write_text("package x", encoding="utf-8")
+        assert is_segment_trusted(f'go -C "{d}" test ./...', set()) is False
+
     @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])
     def test_py_compile_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
         (cwd / planted).parent.mkdir(exist_ok=True)
