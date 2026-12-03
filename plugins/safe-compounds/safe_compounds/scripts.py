@@ -32,8 +32,9 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
-    local_script_path, read_script_file,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_tracked_in_git_repo, is_untracked_in_git_repo,
+    is_within_any_tmp_dir,
+    local_script_path, path_under, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
 from .trust import get_trusted
@@ -107,6 +108,15 @@ def _record_ambiguous_script(pattern, count, newest):
         f'BLOCKED: "{pattern}" matches {count} cached copies. bash would run the first of them and pass '
         'the other paths to it as arguments. Rerun the command with the newest copy in place of the '
         f'pattern: "{newest}"'
+    )
+
+
+def _record_unmatched_script(pattern):
+    global _last_block_reason
+    _last_block_reason = (
+        f'BLOCKED: "{pattern}" matches no file, so the script cannot run as written. Check the path '
+        '(the folders under the plugin\'s version folder may differ from what the call spells) and '
+        'tell the user the command you actually want to run.'
     )
 
 
@@ -187,8 +197,12 @@ def command_words(segment):
 
 def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
-    only test paths under CWD that are outside .tmp/ and tracked by git.
-    A test path gets no file check here, so a scratch or untracked one doesn't pass."""
+    only test paths in a trusted script folder (`.tmp/` under CWD and the other
+    built-in ones, which run without a read of their contents), or under CWD or
+    `~/Dev` (any of the user's repos, their worktrees included) outside `.tmp/`
+    and tracked by git.
+    Any other test path, an untracked one or one in a repo outside `~/Dev`
+    included, doesn't pass."""
     i = 0
     while i < len(args):
         arg = args[i]
@@ -208,8 +222,37 @@ def _pytest_stays_in_repo(args):
             continue
         target = arg.split('::', 1)[0]
         path = local_script_path(target)
-        if (path is None or not is_path_within_cwd(path) or is_within_any_tmp_dir(path)
+        if path is None:
+            return False
+        if not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target):
+            continue
+        in_dev = path_under(path, os.path.expanduser('~/Dev'))
+        if ((not is_path_within_cwd(path) and not in_dev) or is_within_any_tmp_dir(path)
                 or is_untracked_in_git_repo(target)):
+            return False
+    return True
+
+
+def _tracked_in_own_repo(target):
+    """True when `target` is a file git tracks, in a repo under CWD or `~/Dev`
+    (any of the user's repos, their linked worktrees included). Committed code
+    is already in a branch history, so it runs without the AI check; scratch, an
+    untracked file, and a file outside both folders do not."""
+    path = local_script_path(target)
+    if path is None or not (is_path_within_cwd(path) or path_under(path, os.path.expanduser('~/Dev'))):
+        return False
+    return is_tracked_in_git_repo(target)
+
+
+def _node_tests_stay_in_repo(files):
+    """True when every file `node --test` is told to run is tracked in a repo
+    under CWD or `~/Dev` (`_tracked_in_own_repo`), or sits in a trusted script
+    folder. Like the pytest rule, the tests are the repo's own committed code, so
+    an untracked file, a directory, and a glob all prompt."""
+    for target in files:
+        if not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target):
+            continue
+        if not _tracked_in_own_repo(target):
             return False
     return True
 
@@ -238,6 +281,8 @@ def classify_interpreter_call(segment, command):
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
+      ('test-files', paths)   `node --test file...`: the named files run, with no
+                              option that writes a report file.
       ('unknown', None)       code runs that the hook can't name or read, such as
                               code piped in on stdin, an unrecognized option, a
                               command bash may read differently, or a command
@@ -289,7 +334,11 @@ def classify_interpreter_call(segment, command):
             return 'test-runner', None
         return 'unknown', None
     script = positional[0]
-    if script == '-' or (test_runner and len(positional) > 1):
+    if test_runner and not syntax_only:
+        if '-' in positional or any(w.partition('=')[0] == '--test-reporter-destination' for w in rest[:i]):
+            return 'unknown', None
+        return 'test-files', positional
+    if script == '-':
         return 'unknown', None
     if syntax_only:
         return 'no-code', None
@@ -400,8 +449,15 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # An interpreter followed directly by a path under the plugin cache. No part
 # below the cache folder may start with a dot, so a wildcard can't reach `..`
 # and leave that folder.
-_PLUGIN_CACHE_SCRIPT = re.compile(
-    r'^(\s*(?:python3?|node)\s+)~(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)')
+_PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)'
+
+
+def _plugin_cache_script_match(seg, home):
+    """Match an interpreter followed by a cache path written from `~` or from
+    the home folder itself (forward slashes, as a Windows session spells it)."""
+    home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
+    return re.match(r'^(\s*(?:python3?|node)\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
+                    seg, re.IGNORECASE)
 
 
 def _newest_copy(paths):
@@ -425,16 +481,22 @@ def _pin_plugin_cache_glob(seg):
     Skills spell their scripts this way to skip the marketplace and version
     folders. A path that matches several cached versions of one script records a
     block naming the newest: bash passes them all, so the first would run with
-    the rest as its arguments. Any other set of matches prompts."""
-    match = _PLUGIN_CACHE_SCRIPT.match(seg)
+    the rest as its arguments. A path that matches no file records a block asking
+    the caller to check the path, since bash would pass the pattern to the
+    interpreter as written and the interpreter could not open it either. Any
+    other set of matches prompts."""
     home = bash_words('~')
-    if not match or '*' not in match[2] or not home:
+    match = _plugin_cache_script_match(seg, home[0]) if home else None
+    if not match or '*' not in match[2]:
         return seg
     base = local_script_path(home[0])
     found = glob.glob(glob.escape(base) + match[2]) if base else []
     found = [path.replace('\\', '/') for path in found]
     if len(found) == 1:
         return match[1] + shlex.quote(found[0]) + seg[match.end():]
+    if not found and base:
+        _record_unmatched_script(f'~{match[2]}')
+        return seg
     newest = _newest_copy(found)
     if newest:
         _record_ambiguous_script(f'~{match[2]}', len(found), newest)
@@ -449,6 +511,8 @@ def _check_segment(seg, command, language):
     kind, value = classify_interpreter_call(seg, command)
     if kind in ('no-code', 'test-runner'):
         return True
+    if kind == 'test-files':
+        return _node_tests_stay_in_repo(value)
     if kind == 'module':
         name, args = value
         if name == 'pip':
@@ -496,6 +560,9 @@ def _check_script_file(filename, seg, language):
     # different path, so such a name gets no trust from its folder.
     if not re.search(r'[$%]|^~', filename) and is_in_trusted_script_dir(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
+        return True
+    if not re.search(r'[$%]|^~', filename) and _tracked_in_own_repo(filename):
+        log_debug(f"Script tracked in a repo under ~/Dev, allowing: {filename}")
         return True
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.

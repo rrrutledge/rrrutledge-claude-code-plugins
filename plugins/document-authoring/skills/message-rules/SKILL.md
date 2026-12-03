@@ -26,6 +26,7 @@ The **Formal writing** and **Conversational writing** sections describe **regist
 
 **Start a message on something warm and end it on something warm.**
 This holds wherever **Register** calls for warmth, difficult words above all, and the closing line stays even when the opening already carried the same wish.
+**Where Register calls for warmth, a short reply to someone who offered help still closes on a thanks for the help**, because brevity trims the middle and leaves the close in place; that includes a reply to a hedged offer, whose hedge governs the yes and leaves this thanks standing.
 **Open with warmth** and **Energizing close** say how each end runs.
 Where another rule sets how a particular message opens or ends, that rule holds.
 
@@ -684,7 +685,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
   **When someone helping with an application asks how an interview went or what comes next, give Russell's read along with the timeline** - where he gathered he stands and the interest the hiring side showed - with a `[CONFIRM: …]` for a read no source gives (see **When unsure**).
   When a contact offers to connect you with their contacts, respond with self-initiated follow-through ("I'll check through them and let you know"), not a direct ask for the intro now.
   **When a contact firmly offers to connect you with a specific named person on their side, open on warm thanks to them by name, then accept plainly and leave any call or scheduling link until after the introduction.** The introduction itself hasn't happened, so the next move (making it, or not) is theirs; naming a preferred format or floating your calendar before that gets ahead of them. Anyone Register places in its exceptions gets its brief, neutral close instead. For anyone else, "Thanks so much for reaching out about this, Dana! That would be great!" is the whole reply; an introduction is bigger than a small favor (see **Brevity**), so the thanks carries that clause, and it names their message generically (see **Never repeat back what they just told you**).
-  **When a contact hedges an offer to help on whether it will work, mirror the hedge so the call stays theirs:** make your yes and any thanks conditional on their read, and when the doubt is trouble on their side, extend the no-pressure release to name that trouble as theirs to weigh.
+  **When a contact hedges an offer to help on whether it will work, mirror the hedge so the call stays theirs:** make your yes conditional on their read, and when the doubt is trouble on their side, extend the no-pressure release to name that trouble as theirs to weigh.
   For an introduction hedged on whether the named person would engage, open "no problem", then "if you feel [they] would respond, yes please do connect us".
   When Russell's instructions don't show whether the contact's offer is firm or hedged, leave a `[CONFIRM: …]` (see **When unsure**).
   When they share a job-search resource or lead instead of an offer to connect people, thank them briefly and name the concrete future ask it earns ("if I see something where you're connected, I'll reach out for your take or an introduction") - the one reciprocal case where naming a future ask belongs.

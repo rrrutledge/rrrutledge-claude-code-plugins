@@ -627,6 +627,34 @@ def detect_gh_api_contents_write(command):
     return False
 
 
+GLAB_DRAFT_NOTES_PATTERN = re.compile(r'merge_requests/[^\s/]+/draft_notes\b')
+_GLAB_WRITE_FLAGS = {'-f', '-F', '--field', '--raw-field', '--input'}
+
+
+def detect_glab_api_draft_note_write(command):
+    """True if a `glab api` call writes to a merge request's draft_notes
+    endpoint (any method but GET/HEAD, or a field flag that implies POST).
+    `glab mr note draft create` adds the same pending review comment under a
+    name that says what it does, so the hook approves that form and asks for
+    it in place of a hand-built API call."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
+            continue
+        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in tokens[2:]):
+            continue
+        method = None
+        for i, t in enumerate(tokens[2:], 2):
+            if t in ('-X', '--method') and i + 1 < len(tokens):
+                method = tokens[i + 1].upper()
+            elif t.startswith('-X') and len(t) > 2:
+                method = t[2:].upper()
+        writes = any(t in _GLAB_WRITE_FLAGS for t in tokens[2:])
+        if method not in ('GET', 'HEAD') and (method is not None or writes):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -727,6 +755,14 @@ def enforce_bash(command):
                 'checkout (clone it to ~/Dev/<owner>/<repo> if there is none): branch from main '
                 'there, edit the file with the Write/Edit tool, then `git commit` and `git push` '
                 'that branch.')
+
+    if detect_glab_api_draft_note_write(command):
+        return ('BLOCKED: "glab api" is adding a pending review comment (draft note) by hand. '
+                'Use the native command instead: `glab mr note draft create <mr-id> -m "text"`, '
+                'or pipe the body from a file with `cat .tmp/body.md | glab mr note draft create '
+                '<mr-id>` (no -m; it reads stdin). Add `-R group/repo` for another project. The '
+                'comment stays visible only to you until `glab mr note draft publish`, which '
+                'still asks for approval.')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
