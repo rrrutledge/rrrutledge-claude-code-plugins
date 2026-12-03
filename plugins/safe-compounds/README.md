@@ -28,7 +28,7 @@ Scripts in a trusted folder ([Configuration](#configuration)) and programs in
 `.tmp/` ([What it does](#what-it-does)) are the exceptions, approved by where
 they sit.
 
-Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking only, as the [`cloud.py` docstring](safe_compounds/cloud.py) defines it.
+Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
 
 When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
 `tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.

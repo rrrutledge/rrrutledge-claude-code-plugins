@@ -365,6 +365,12 @@ CASES = [
      "expect": "ALLOW"},
     {"id": "cloud_tool_in_tmp_keeps_its_rules", "tool": "Bash",
      "command": ".tmp/tofu/tofu apply", "expect": "PROMPT"},
+    # `init -backend=false` sets up validation without touching the backend.
+    {"id": "tofu_init_without_backend", "tool": "Bash",
+     "command": "tofu -chdir=infra init -backend=false -input=false; echo \"init exit $?\"; tofu -chdir=infra validate",
+     "expect": "ALLOW"},
+    {"id": "tofu_init_with_backend", "tool": "Bash",
+     "command": "tofu -chdir=infra init -input=false", "expect": "PROMPT"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",
