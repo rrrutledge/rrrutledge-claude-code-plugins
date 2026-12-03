@@ -527,7 +527,7 @@ def spawn_bg(seed, model, cwd, name, resume=None, scratch_only=False):
         --remote-control - starts a continuation under a new session id, because any flag on the
         command makes the service copy the job rather than continue it. The continuation is launched
         under the name typed on the session's launch (unless the caller passes one) and keeps the worktree guard off
-        when its saved launch turned it off (_resumed_identity). The resumed guid then leaves the live-session registry
+        when its launch turned it off (_resumed_identity).The resumed guid then leaves the live-session registry
         (forget_session); its history lives on in the new session, which registers itself.
     A resume of a guid that an earlier resume already continued under a new one continues the newest
     (latest_session), and a successful resume clears the session's paused record (record_resume).
