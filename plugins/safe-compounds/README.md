@@ -130,6 +130,7 @@ For each tool call the hook produces one of:
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
+- **TaskStop** - approved when its only input is a `task_id`, since task ids are scoped to the session and the call stops only a background task the session started (the `hook.py` docstring gives the reason); any other input prompts.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
 
 ## Configuration
