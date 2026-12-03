@@ -22,8 +22,9 @@ function argValue(flag) {
 const cdpPort = argValue('cdp-port') || '9222';
 
 async function run() {
-  // Bounded connect: a hung tab fails fast with an error naming it
-  // (connect-browser.js) instead of hanging the script.
+  // Bounded connect: a frozen tab is woken and the connect retried, and a tab
+  // that stays hung fails fast with an error naming it (connect-browser.js)
+  // instead of hanging the script.
   const browser = await connectBrowser(cdpPort);
   const contexts = browser.contexts();
   const context = contexts.length > 1
