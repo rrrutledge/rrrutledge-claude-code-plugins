@@ -63,7 +63,11 @@
 //                (every message in one thread, oldest first: Gmail id, Message-ID, from, fromMe, sent
 //                 time, isDraft. <threadId> is the hex `threadId` --list-inbox-imap returns per item.
 //                 Read-only; the drainer's acknowledgement sweep reads it.)
-// List drafts:   node gmail.js --list-drafts [--top=30]
+// List drafts:   node gmail.js --list-drafts [--top=30] [--json]
+//                (each draft's subject, recipient, and draft-id)
+// Show a draft:  node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]
+//                (one draft as it stands in Drafts, edits made in Gmail included: headers, each file it
+//                 carries, and the HTML body; --out-dir also saves those files there. Read-only.)
 // Save attachments: node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]
 //                (downloads every attachment on a message to <dir> (default: cwd); looked up in All Mail
 //                 like --show; --name keeps only attachments whose filename contains the substring
@@ -132,6 +136,7 @@ const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
 const { renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
+const { renderDraft } = require('./draft-view');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
@@ -671,7 +676,24 @@ async function listDrafts() {
   });
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} draft(s):`);
-  for (const m of out) console.log(`\n--- ${m.subject}\n    to: ${m.to}`);
+  for (const m of out) console.log(`\n--- ${m.subject}\n    to: ${m.to}\n    draft-id: ${m.id}`);
+}
+
+async function showDraft() {
+  const draftId = String(args['show-draft']);
+  let raw;
+  try {
+    const r = await gmail.users.drafts.get({ userId: USER_ID, id: draftId, format: 'raw' });
+    raw = r.data.message.raw;
+  } catch (e) {
+    const status = e.code || (e.response && e.response.status);
+    if (status !== 404) throw e;
+    throw new Error(`No draft with id ${draftId} in Drafts (sent or deleted?). Run --list-drafts for the drafts there now.`);
+  }
+  // skipImageLinks keeps `cid:` references in the HTML; mailparser otherwise inlines each image as data.
+  const parsed = await simpleParser(Buffer.from(raw, 'base64url'), { skipImageLinks: true });
+  console.log(renderDraft(parsed));
+  if (args['out-dir'] && (parsed.attachments || []).length) writeAttachments(parsed);
 }
 
 function inlineList() {
@@ -1023,6 +1045,7 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   await assertAccountEmail(authClient); // wrong-mailbox guard before any REST operation runs
   if (args['list-inbox']) return await listFolder('INBOX', 'INBOX');
   if (args['list-drafts']) return await listDrafts();
+  if (args['show-draft']) return await showDraft();
   if (args['save-attachments']) return await saveAttachments();
   if (args.show) return await show();
   if (args.auth) return await auth();
@@ -1036,5 +1059,5 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   if (args['list-sent']) return await listFolder('SENT', 'Sent Mail');
   if (args.search) return await search();
   if (args.check) return await check();
-  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --save-attachments, --save-attachments-imap, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --react, --draft-new, --send-draft, --delete-draft, --archive, or --check');
+  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --show-draft, --save-attachments, --save-attachments-imap, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --react, --draft-new, --send-draft, --delete-draft, --archive, or --check');
 })().catch(e => { console.error('Error:', describeError(e)); process.exit(1); });

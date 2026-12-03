@@ -113,7 +113,9 @@ Under `scripts/` (run with `node`):
   - Thread: `node gmail.js --thread=<threadId> [--json]` (every message in one thread, oldest first, with
     `fromMe`, the send time, and `isDraft`; `<threadId>` is the hex `threadId` the listings return.
     Read by the drainer's acknowledgement sweep)
-  - List drafts: `node gmail.js --list-drafts [--top=30]`
+  - List drafts: `node gmail.js --list-drafts [--top=30]` (each with its `draft-id`)
+  - Show a draft: `node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]` - the draft as it stands in Drafts, edits made in Gmail included: headers, each inline image and attachment, and the HTML body.
+    `--out-dir` saves those files there.
   - Draft reply (never sends): `node gmail.js --reply --message-id=<id> --body-file=reply.md`
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
     `<id>` is looked up across **All Mail**, and `--reply` then resolves that message's thread and threads
