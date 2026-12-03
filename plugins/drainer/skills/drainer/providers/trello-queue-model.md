@@ -44,8 +44,8 @@ A future Start is the only per-card way to hold a card back.
 Rank a card by its **Start date** (its go-live), most recent first, and an undated card by its **creation date** (decoded from the card's ObjectId).
 
 Rank is `(priority band, due rank, level band, referral band, date)`, all descending - due rank is zero everywhere but the due band, level breaks ties within a band, referral breaks ties within a band+level, date breaks ties within a band+level+referral.
-The order of the bands and the due rank is defined in exactly one place, `provider_base.band_rank`, which both this adapter's enumerate and the poller's cross-source sort call; to reorder the queue (e.g. put referral back ahead of level), change the tuple there.
-The poller's cross-source sort adds one key after the priority band: a person owed a reply who has waited 4 hours on the pending list leads the rest of the band (poller-core step 5).
+The order of the bands and the due rank is defined in exactly one place, `provider_base.band_rank`, which both this adapter's enumerate and the poller's cross-source sort call; to reorder the bands (e.g. put referral back ahead of level), change the tuple there.
+The poller's cross-source sort also keys on reply aging (`order_needs`).
 A Job Search Outreach card's band reflects its card type.
 A **person follow-up card** carries the **`👤 Contact`** label and is pinned to the **top band**, above the due band and neutral, so a live contact thread is worked ahead of email/Slack and every application - following up with an existing contact is the highest-value move.
 A card on one of its board's **in-progress lists** is pinned to that same band once its Start arrives, whatever its labels, so a live application is worked ahead of the inbox.

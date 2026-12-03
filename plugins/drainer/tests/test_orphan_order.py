@@ -78,10 +78,10 @@ items = [reply("dec-2", days_ago(0.5), 9), reply("nov-5", days_ago(27), 27 * 24)
          reply("nov-13", days_ago(20), 20 * 24, kind="work-then-reply")]
 check("aged replies run longest-waiting first, work-then-reply included",
       [it["_id"] for it in poller.order_needs(items, now=NOW)], ["nov-5", "nov-13", "dec-2"])
-items = [mail("newer-mail", days_ago(0.1)), reply("bot", days_ago(1), 30, sender="automated"),
-         reply("work", days_ago(1), 30, kind="work"), reply("undated", days_ago(1), 0) | {"_pendingSince": None}]
+items = [reply("bot", days_ago(3), 30, sender="automated"), mail("newer-mail", days_ago(0.1)),
+         reply("work", days_ago(2), 30, kind="work"), reply("undated", days_ago(1), 0) | {"_pendingSince": None}]
 check("a non-person, a work item and an undated entry keep newest-first",
-      [it["_id"] for it in poller.order_needs(items, now=NOW)][0], "newer-mail")
+      [it["_id"] for it in poller.order_needs(items, now=NOW)], ["newer-mail", "undated", "work", "bot"])
 top = {"_id": "top-card", "_source": "trello", "received": days_ago(3),
        "_priority_band": provider_base.TOP_PRIORITY_BAND}
 items = [reply("aged-reply", days_ago(0.5), 9), top, orphan("recent-orphan", days_ago(1))]
