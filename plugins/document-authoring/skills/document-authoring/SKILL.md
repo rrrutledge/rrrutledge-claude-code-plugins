@@ -53,6 +53,15 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **An email address on file beats LinkedIn.**
    Before drafting a message to a person as LinkedIn text, search for their email address in Russell's personal Outlook (`ms-graph`'s `mail.js --search` and `contacts.js --search`) and in the ISC Gmail (the `gmail` skill's `gmail.js --search`).
    When an address turns up, the message goes by email, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it.
+   **Every re-stage starts from the draft as it stands where it's staged.**
+   Russell edits a staged draft in place, so read it there first and compare its text, inline images, and attachments with what you staged.
+   When it differs, rebuild the body file from the current draft, keeping his wording and leaving out each image and attachment he removed, then run Verify on that file.
+   Read the draft back with:
+   - **Gmail:** `gmail.js --show-draft=<draft-id>`.
+   - **Personal Outlook:** `mail.js --show=<draft-id> --html`.
+   - **Work Outlook:** `outlook-mail.js get <draft-id>`.
+   - **Slack:** `slack.js --list-drafts --channel=<C>`.
+   - **Teams:** the composer, per `message-draft`'s composer invariants.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
    The learning session it spawns does the rest, filling any gap in the rules in one PR.
 
