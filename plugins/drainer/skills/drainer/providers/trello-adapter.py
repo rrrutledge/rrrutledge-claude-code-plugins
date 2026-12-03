@@ -699,14 +699,11 @@ class Provider(ProviderBase):
         # regardless of how many worker slots were actually free.
         return items
 
-    def correspondent(self, item):
-        """Every card is its own identity, keyed on the card id.
-
-        The default identity keys on `from`, which is the card's contact labels or, when it has none
-        (most cards), the board name - so every unlabeled card on a board would share one identity and the
-        poller would hold all but one of them behind a single open worker. Two cards on a board are not the
-        same person. The card id still keeps one card from dispatching twice while its worker is open."""
-        return f"trello-card|{item['cardId']}"
+    def conversation_key(self, item):
+        """Every card is its own conversation, keyed on the card id. A card resurfaces as a new item each
+        time its Start moves (see stable_id), so one that comes back while its worker is still open goes
+        to that worker, so one card keeps one worker."""
+        return f"{self.name}|{item['cardId']}"
 
     def stable_id(self, item):
         # The Start is PART OF the identity, not just a field: a card recurs every cycle (a nudge bumps
