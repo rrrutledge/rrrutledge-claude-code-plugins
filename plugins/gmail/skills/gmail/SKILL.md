@@ -1,6 +1,6 @@
 ---
 name: gmail
-description: Read/draft/clear a personal Gmail or Google Workspace mailbox via the Gmail REST API over OAuth - no app password. Use to list the inbox, show a message, archive mail, or stage reply/new drafts and emoji reactions (a 👍 acknowledgement) in the Drafts folder. Composing stages a draft; sending it (--send-draft) takes the go-ahead of document-authoring's send rule. One OAuth sign-in also manages Gmail filters programmatically (list/create/append/delete) - filters.js.
+description: "Gmail and Google Workspace mail without a browser. Use to list, read, archive, draft, react, or manage Gmail filters."
 ---
 
 # Gmail - Personal/Workspace Mail via the Gmail REST API (OAuth)

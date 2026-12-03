@@ -1,6 +1,6 @@
 ---
 skill: trello
-description: The Trello API client - use it for ANY Trello read or write (cards, comments, attachments, labels, checklists, lists, blocking) through trello_utils.py. Never call the Trello REST API directly. The outreach funnel, board registry, and when-to-open-a-card policy are the separate trello-outreach skill.
+description: "Use for ANY Trello read or write: cards, comments, labels, checklists, lists, blocking. Never call the REST API directly."
 instructions: |-
   ## Trello client
 
