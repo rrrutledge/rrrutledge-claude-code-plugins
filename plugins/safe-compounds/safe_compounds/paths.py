@@ -634,8 +634,10 @@ TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
 
 def is_tmp_program(seg):
     """True if a segment starts with a TMP_PROGRAM path into .tmp/ under the
-    cwd or at the root of a session repo. The match reads the segment's own
-    text, so the path the hook judges is the one the shell runs. .tmp/ is
+    cwd or at the root of a session repo, or to untracked scratch in a linked
+    worktree's .tmp/ (_is_in_any_worktree_tmp says which). The match reads the
+    segment's own text, so the path the hook judges is the one the shell runs.
+    .tmp/ is
     Claude's scratch, so a program there is trusted, a downloaded one included;
     is_segment_trusted still judges a name with a checker or rule of its own by
     that. A `..` never qualifies, for the reason the is_admin_only_program
@@ -647,7 +649,8 @@ def is_tmp_program(seg):
     if local is None:
         return False
     roots = [os.environ.get('CLAUDE_CWD', os.getcwd()), *_session_repo_roots()]
-    return any(path_under(local, os.path.join(root, '.tmp'), resolve_cwd=False) for root in roots)
+    return (any(path_under(local, os.path.join(root, '.tmp'), resolve_cwd=False) for root in roots)
+            or _is_in_any_worktree_tmp(local))
 
 
 def is_admin_only_program(path):
