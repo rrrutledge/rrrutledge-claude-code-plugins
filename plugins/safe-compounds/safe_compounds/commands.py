@@ -700,7 +700,9 @@ def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
     closed. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
-    (`_glab_draft_note_safe`).
+    (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
+    or its alias `mr accept`, which matches `gh pr merge`: a merge can be
+    reverted.
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
@@ -712,6 +714,8 @@ def is_glab_command_safe(seg):
         if words and not any('$' in word for word in words):
             return _glab_draft_note_safe(words)
         return False
+    if tokens[1:3] in (['mr', 'merge'], ['mr', 'accept']):
+        return True
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
