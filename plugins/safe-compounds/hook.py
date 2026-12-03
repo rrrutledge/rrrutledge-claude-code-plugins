@@ -180,7 +180,7 @@ def dispatch(data):
         defer('Write/Edit outside the folders the hook approves')
 
     if tool and tool.startswith('mcp__'):
-        if classify_mcp_tool(tool):
+        if classify_mcp_tool(tool, tool_input):
             log_debug(f"DECISION: Allow MCP tool {tool}")
             allow()
         defer('MCP tool not approved by verb or config')

@@ -73,7 +73,7 @@ def setup_case(root, case):
     def resolve(value):
         return value.replace("{CWD}", cwd_path).replace("{HOME}", home_dir).replace("{SYSTMP}", systmp_dir)
 
-    payload = {"tool_name": case["tool"], "tool_input": {}}
+    payload = {"tool_name": case["tool"], "tool_input": dict(case.get("tool_input") or {})}
     if "command" in case:
         payload["tool_input"]["command"] = resolve(case["command"])
     if "file_path" in case:

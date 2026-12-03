@@ -121,6 +121,8 @@ For each tool call the hook produces one of:
   verbs (`delete`, `purge`, …).
   Known read-only tools whose names carry no verb from the lists in `mcp.py` are
   built in and approved by full name.
+  A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input, so accepting a
+  calendar invite is approved and declining one prompts.
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
