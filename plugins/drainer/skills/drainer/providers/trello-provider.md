@@ -48,10 +48,11 @@ The card itself is the item, and **we own it** - unlike inbound mail/Teams, the 
 
 **The card is already protected against a duplicate worker - start research directly, nothing needs claiming first.**
 The poller records this card's id in seen-state the moment it dispatches this session, and every later cycle drops the card as already-seen for as long as its go-live date holds.
-Only a CLEAR mints a fresh id - the go-live date is part of the id (see the id scheme in `trello-queue-model.md`), and CLEAR is what bumps it out - so the card resurfaces on its new date, never while this work is in flight.
+The go-live date is part of the id (see the id scheme in `trello-queue-model.md`), so a card whose Start moves to a date already due while this session is open (the recurring sweep, or Russell rescheduling it) comes back as a new item, and the poller forwards it here as part of this card's conversation.
+**One CLEAR of the card finishes every item forwarded for it**: run CLEAR once, for this card, however many of its items this session holds.
 
 **Leave the Start date untouched until CLEAR, or until one of DUE-CARD outcome 4's events sets a later date.**
-Bumping it to "claim" the card forges the very id CLEAR is meant to mint later - one seen-state never recorded - so the next cycle reads a brand-new item and spawns a second worker on top of this one.
+Bumping it to "claim" the card mints a new item for this same card, which the poller forwards back into this session as a duplicate.
 A later date from outcome 4 is safe, because a future Start holds the card back until that day.
 
 **Match a decided duplicate before any research.**
