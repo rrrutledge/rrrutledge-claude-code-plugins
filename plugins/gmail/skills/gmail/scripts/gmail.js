@@ -646,12 +646,12 @@ function writeAttachments(parsed, keep = () => true) {
   // A sender controls the filename, so strip any directory part and characters Windows forbids.
   const safeName = (n, i) => path.basename(String(n || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+$/, '') || `attachment-${i + 1}`;
   const nameFilter = args.name ? String(args.name).toLowerCase() : null;
-  const names = uniqueNames(atts.map((a, i) => safeName(a.filename, i)));
+  const originals = atts.map((a, i) => safeName(a.filename, i));
+  const names = uniqueNames(originals);
   let saved = 0;
   atts.forEach((a, i) => {
-    const name = names[i];
-    if (nameFilter && !name.toLowerCase().includes(nameFilter)) return;
-    const dest = path.join(outDir, name);
+    if (nameFilter && !originals[i].toLowerCase().includes(nameFilter)) return;
+    const dest = path.join(outDir, names[i]);
     fs.writeFileSync(dest, a.content);
     saved++;
     console.log(`Saved ${dest} (${a.content.length} bytes, ${a.contentType || 'unknown type'})`);
