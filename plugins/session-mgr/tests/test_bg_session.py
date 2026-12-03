@@ -55,7 +55,8 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
 
     saved_attrs = {name: getattr(bg_session, name) for name in (
         "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
-        "REGISTRY_PATH", "WAKES_PATH", "stop_session")}
+        "REGISTRY_PATH", "WAKES_PATH", "PAUSED_PATH", "stop_session")}
+    bg_session.PAUSED_PATH = os.path.join(tmp, "paused.json")
     bg_session.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
     bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
     bg_session.ACCOUNTS_PATH = os.path.join(tmp, "accounts.json")
@@ -295,6 +296,21 @@ def test_continuation_keeps_name_and_guard_setting():
         finally:
             bg_session.record_resume(GUID)
         check("a service-generated name is not carried forward", "--name" not in s.calls[0][0], s.calls[0][0])
+
+
+def test_resume_keeps_guard_setting_after_job_removed():
+    print("test: a scratch_only launch stays unguarded when resumed after its job record is removed")
+    with sandbox() as s:
+        write_transcript(s.main)
+        job = os.path.join(s.main, "jobs", SHORT)
+        os.makedirs(job)
+        with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
+            json.dump({"sessionId": GUID}, f)
+        bg_session.spawn_bg("x", "m", s.tmp, "n", scratch_only=True)
+        shutil.rmtree(job)
+        bg_session.spawn_bg("follow up", None, s.tmp, None, resume=GUID)
+        settings = json.loads(flag_value(s.calls[-1][0], "--settings"))
+        check("guard stays off", settings.get("worktree") == {"bgIsolation": "none"}, settings)
 
 
 def test_resume_adds_report_to_note():
@@ -571,6 +587,7 @@ if __name__ == "__main__":
     test_resume_wakes_background_job_in_place()
     test_resume_copies_when_wake_does_not_fit()
     test_continuation_keeps_name_and_guard_setting()
+    test_resume_keeps_guard_setting_after_job_removed()
     test_resume_adds_report_to_note()
     test_wake_that_copies_the_job_is_replaced()
     test_respawn_session_runs_claude_respawn()
