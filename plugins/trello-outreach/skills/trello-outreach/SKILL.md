@@ -76,9 +76,9 @@ instructions: |-
   - **Application card** - one target role. It carries no future Start, with one exception: while referral
     asks for the role are out, its Start is day 7 after the asks (the apply-by date), because Russell
     applies by then whether or not an intro has landed. Otherwise it stays startable-now until the
-    application is in, is finished in a single session, then moves to Applied and, once every helper has
-    their update, to Finished / Abandoned and rests, since a wait on the employer's reply is no step for
-    Russell (the `trello` skill's Start test, in "Ending a card").
+    application is in, is finished in a single session, then moves by the `trello` skill's Start test
+    ("Ending a card").
+    It goes to Applied while a step remains, and to Finished otherwise.
     Every other wait a role seems to need - a referrer's
     name, a recruiter who has gone quiet - is really a wait on a person, so while that person is a primary follow-up, that clock lives on
     their card. Created by the job-board poller
