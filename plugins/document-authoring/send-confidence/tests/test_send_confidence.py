@@ -258,6 +258,15 @@ def test_channel_classes(channel, expected):
     assert sc.measure_attributes("x", {"channel": channel}, [])["channel"] == expected
 
 
+@pytest.mark.parametrize("channel,account,expected", [
+    ("gmail", None, "isc"), ("gmail", "isc", "isc"), ("gmail", "christina", "personal"),
+    ("outlook-personal", None, "personal"), ("slack", None, "isc"),
+    ("outlook-work", None, None), ("teams", None, None), ("other", None, None), (None, None, None),
+])
+def test_voice_follows_the_mailbox(channel, account, expected):
+    assert sc.measure_attributes("x", {"channel": channel, "account": account}, [])["voice"] == expected
+
+
 @pytest.mark.parametrize("body,expected", [
     ("Hi Sam,\n\n[PERSONAL NOTE]\n\nSee you Tuesday.", True),
     ("The venue is [CONFIRM: room number] on the second floor.", True),
