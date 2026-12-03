@@ -80,10 +80,6 @@ def setup_case(root, case):
         payload["tool_input"]["file_path"] = resolve(case["file_path"])
     if "name" in case:
         payload["tool_input"]["name"] = case["name"]
-    if "task_id" in case:
-        payload["tool_input"]["task_id"] = case["task_id"]
-    if "extra_input" in case:
-        payload["tool_input"].update(case["extra_input"])
     if "script" in case:
         payload["tool_input"]["script"] = case["script"]
     return cwd_path, payload

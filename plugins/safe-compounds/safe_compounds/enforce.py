@@ -18,6 +18,7 @@ proceed to approval. Individual detectors are exposed for unit testing.
 import os
 import re
 
+from .cloud import _program
 from .commands import (
     GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
 )
@@ -758,7 +759,7 @@ def detect_claude_launch(command):
         tokens = shell_tokenize(seg.strip())
         runs = unwrap(tokens)
         for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
-            if not words or words[0].replace('\\', '/').rsplit('/', 1)[-1].lower().removesuffix('.exe') != 'claude':
+            if not words or _program(words[0]) != 'claude':
                 continue
             for word in words[1:]:
                 if word == '--':

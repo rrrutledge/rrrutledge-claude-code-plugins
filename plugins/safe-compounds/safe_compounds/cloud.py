@@ -141,7 +141,6 @@ TERRAFORM_TRUSTED = {
     'workspace list', 'workspace show', 'init',
 }
 _PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
-_HELP_FLAGS = {'-help', '--help', '-h'}
 _INIT_FLAGS = {
     'init', '-backend=false', '-input=false', '-no-color', '-json', '-compact-warnings',
     '-get=false', '-lockfile=readonly',
@@ -167,8 +166,9 @@ def _init_is_safe(args):
 
 
 def _writable_target(target, chdir):
-    """Terraform resolves a relative path against -chdir."""
-    if not target:
+    """Terraform resolves a relative path against -chdir. A variable in either
+    is expanded by the shell to a place this can't see, so it doesn't pass."""
+    if not target or re.search(r'[$`%]', chdir + target):
         return False
     path = os.path.normpath(os.path.join(chdir, target))
     return is_path_within_cwd(path) or is_within_any_tmp_dir(path)
@@ -177,10 +177,10 @@ def _writable_target(target, chdir):
 def _terraform_guard(words, args):
     """Veto `fmt` that rewrites files, `providers lock` and `mirror`, `show -json`
     (which prints sensitive values), output files outside the working directory
-    and .tmp/, and any `init` that neither asks for help nor passes
+    and .tmp/, and any `init` that neither asks for `-help` nor passes
     `_init_is_safe`."""
     if words[0] == 'init':
-        return bool(_HELP_FLAGS & set(args)) or _init_is_safe(args)
+        return '-help' in args or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
     if words[0] == 'providers' and {'lock', 'mirror'} & set(words):

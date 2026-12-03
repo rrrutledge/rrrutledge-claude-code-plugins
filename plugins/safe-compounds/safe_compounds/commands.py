@@ -948,8 +948,9 @@ def is_browser_open_safe(seg):
     closed, on no page, about:blank, or a web URL. A new --profile-directory
     name creates an empty profile, which can be deleted. The browser is named
     bare or by a path only an administrator can write, so another file of the
-    same name prompts."""
-    tokens = shell_tokenize(seg)
+    same name prompts. The words are judged as bash hands them over, so an
+    unquoted variable that could split into another switch prompts."""
+    tokens = bash_words(seg)
     if not tokens:
         return False
     program, args = tokens[0], tokens[1:]

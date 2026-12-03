@@ -1999,7 +1999,11 @@ class TestInterpreterRunsOnlyCheckedCode(object):
                     f'go -C "{d}" test ./... -args -x', f'go -C "{d}" run .',
                     f'go -C "{(tmp_path / "elsewhere").as_posix()}" test ./...'):
             assert is_segment_trusted(seg, set()) is False, seg
-        (repo / "scratch_test.go").write_text("package x", encoding="utf-8")
+        for name in ('scratch_test.go', 'go.work', 'pkg/shim.s'):
+            (repo / name).write_text("package x", encoding="utf-8")
+            assert is_segment_trusted(f'go -C "{d}/pkg" test .', set()) is False, name
+            (repo / name).unlink()
+        subprocess.run(['git', 'init', '-q', str(repo / "nested")], check=True)
         assert is_segment_trusted(f'go -C "{d}" test ./...', set()) is False
 
     @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])

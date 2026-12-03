@@ -692,11 +692,17 @@ CASES = [
      "expect": "PROMPT"},
     {"id": "workflow_no_name_or_script", "tool": "Workflow", "expect": "PROMPT"},
 
+    # --- A variable the shell expands out of sight ---------------------------
+    {"id": "browser_url_variable_prompts", "tool": "Bash",
+     "command": "chrome https://example.com/$SC_UNSET_VARIABLE", "expect": "BLOCK"},
+    {"id": "tofu_init_chdir_variable_prompts", "tool": "Bash",
+     "command": "tofu -chdir=$HOME init -backend=false", "expect": "PROMPT"},
+
     # --- TaskStop -------------------------------------------------------------
-    {"id": "taskstop_by_id", "tool": "TaskStop", "task_id": "abc123", "expect": "ALLOW"},
+    {"id": "taskstop_by_id", "tool": "TaskStop", "tool_input": {"task_id": "abc123"}, "expect": "ALLOW"},
     {"id": "taskstop_no_id", "tool": "TaskStop", "expect": "PROMPT"},
-    {"id": "taskstop_extra_input", "tool": "TaskStop", "task_id": "abc123",
-     "extra_input": {"force": True}, "expect": "PROMPT"},
+    {"id": "taskstop_extra_input", "tool": "TaskStop", "tool_input": {"task_id": "abc123", "force": True},
+     "expect": "PROMPT"},
 
     # --- Read ---------------------------------------------------------------
     {"id": "read_claude_rules", "tool": "Read", "file_path": "{CWD}/.claude/rules/architecture.md", "expect": "ALLOW"},
