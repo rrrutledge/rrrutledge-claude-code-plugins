@@ -60,6 +60,8 @@ Under `scripts/` (run with `node`):
     around it to see anything posted after capture, in either direction (the contact's reply, or your
     own follow-up). `--json` emits an array of `{ts,threadTs,replyCount,from,fromId,isMe,received,text}`,
     where `isMe` marks a message you posted.
+    Each message lists its reactions, yours marked.
+    `--with-threads` puts every reply of each timeline message under it.
   - Read cursor: `node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]` - your `last_read`
     ts on the conversation, plus on the thread when `--thread-ts` is given.
     Read-only.
@@ -170,9 +172,10 @@ Act on its `on-demand:` line:
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
-**The history check** covers a channel, and a DM or group DM whose drain has nothing for Russell, since a message he has read can still be waiting on him.
-Read `--history` on the conversation, and `--thread-ts` history on any addressee's message that has replies.
-When an addressee's message is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
+**The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session; a message he has read can still be waiting on him.
+Run `--history --with-threads --limit=100` on the conversation.
+An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
+When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
 When every addressee's message is answered, author the new message now.
 
