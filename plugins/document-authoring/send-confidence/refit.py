@@ -324,7 +324,7 @@ def fit(rows, binary_terms, noise, *, sampler=None, seed=1):
         "beta": [[round(float(v), 5) for v in row] for row in beta_draws],
         "divergences": int(stats["diverging"].sum()),
         "support_rows": [[j for j, v in enumerate(row) if v] for row in xb],
-        "support_flags": [scm.flags(r["attrs"]) for r in rows],
+        "support_flags": [{k: v for k, v in scm.flags(r["attrs"]).items() if k in scm.FLAG_NAMES} for r in rows],
     }
     model["effects"] = effects(model)
     model["clear_binary"] = [j for j, e in enumerate(model["effects"][:len(terms)]) if e["clear"]]
@@ -447,6 +447,11 @@ def _is_cluster(term):
     return len(term) >= 3
 
 
+def _retired(term):
+    """True when a term reads a retired flag, which a new fit leaves out."""
+    return any(lit.lstrip("!") in scm.RETIRED_FLAGS for lit in term)
+
+
 # --- back-test and versions ---
 
 def verdicts(model, rows):
@@ -515,7 +520,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         live = None
     live = live if isinstance(live, dict) and live.get("binary_terms") is not None else None
     clusters = _read_json(proposals_path(), {}) or {}
-    proposed, rejected = clusters.get("proposed", []), clusters.get("rejected", [])
+    proposed, rejected = [t for t in clusters.get("proposed", []) if not _retired(t)], clusters.get("rejected", [])
     record = {"ts": now.isoformat(), "dry_run": dry_run, "n": len(rows),
               "positives": sum(r["y"] for r in rows), "noise": noise, "judge_model": sc.JUDGE_MODEL,
               "live_version": (live or {}).get("version"), "shipped": False, "cluster_verdicts": []}
@@ -543,7 +548,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
         record["n_gate"] = len(gate)
         record["live_loss"] = round(log_loss(comparator, [ys[i] for i in gate]), 4)
 
-        confirmed = [t for t in (live or {}).get("binary_terms", []) if _is_cluster(t)]
+        confirmed = [t for t in (live or {}).get("binary_terms", []) if _is_cluster(t) and not _retired(t)]
         terms_a = scm.default_binary_terms() + confirmed
         fits = {}
 

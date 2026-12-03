@@ -7,16 +7,18 @@ fit and the scorer build every term from one definition.
 A draft's terms come from its scored event's `attributes` block:
 
 - **Value terms.** Each numeric attribute, transformed and standardized with the center and scale
-  the fit stored. The four judged attributes (both claim counts, content latitude, stakes) are
-  errors-in-variables terms: the fit treats each draft's true value as a latent observed through
-  its readings with the attribute's pooled noise, and the scorer draws it the same way.
-- **Binary terms.** Each is a conjunction of literals: a flag (`few_claims`), a negated flag
+  the fit stored. The three judged attributes (the unsupported claim count, content latitude,
+  stakes) are errors-in-variables terms: the fit treats each draft's true value as a latent
+  observed through its readings with the attribute's pooled noise, and the scorer draws it the
+  same way.
+- **Binary terms.** Each is a conjunction of literals: a flag (`short`), a negated flag
   (`!slack`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
   every kind; the cluster screen adds named three-literal conjunctions.
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
 The `placeholder` flag is set when the draft still holds a slot left for Russell to fill.
+Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
 attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
@@ -52,7 +54,11 @@ AUTO_SEND_MIN_SUPPORT = 20
 # A term's effect is clearly nonzero when its 90% interval excludes zero.
 EFFECT_INTERVAL = (0.05, 0.95)
 
-JUDGED = ("claims_total", "claims_unsupported", "content_latitude", "stakes")
+JUDGED = ("claims_unsupported", "content_latitude", "stakes")
+# Retired inputs: a new fit leaves them out, and the scorer reads them only for a model fitted with
+# them, so that model scores the way it was fitted. The scored event logs them for that model.
+RETIRED_JUDGED = ("claims_total",)
+RETIRED_FLAGS = ("few_claims",)
 EXACT = ("turn_count", "familiarity", "rule_coverage", "word_count")
 TRANSFORMS = {"claims_total": "raw", "claims_unsupported": "raw", "content_latitude": "raw",
               "stakes": "raw", "turn_count": "log1p", "familiarity": "log1p",
@@ -69,7 +75,7 @@ NUMERIC_FLAGS = (
     ("high_coverage", "rule_coverage", ">=", 4),
     ("short", "word_count", "<=", 60),
 )
-FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS] + ["slack", "familiarity_missing", "rule_coverage_missing",
+FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + ["slack", "familiarity_missing", "rule_coverage_missing",
                                                     "placeholder"]
 # The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
 # emoji has no text to read.
@@ -211,7 +217,7 @@ def readings(attrs, name):
 
 def flag_value(attrs, name):
     """The value a flag reads: a judged attribute's low median reading, or the exact value."""
-    if name in JUDGED:
+    if name in JUDGED + RETIRED_JUDGED:
         values = readings(attrs, name)
         return statistics.median_low(values) if values else None
     value = attrs.get(name)
@@ -267,7 +273,7 @@ def transform(name, value):
 def observed_value(attrs, name):
     """(mean of the transformed readings, how many) for a judged attribute, or (value, 1) for an
     exact one; (None, 0) when it has no value."""
-    if name in JUDGED:
+    if name in JUDGED + RETIRED_JUDGED:
         values = readings(attrs, name)
         if not values:
             return None, 0

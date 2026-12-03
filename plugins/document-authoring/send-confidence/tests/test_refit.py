@@ -125,8 +125,23 @@ def test_binary_row_evaluates_conjunctions_negations_and_kind():
 
 def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
-    assert len(terms) == 12 + 66 + 6 + 1
+    assert len(terms) == 11 + 55 + 6 + 1
     assert ["kind:reaction"] in terms
+    assert not any("few_claims" in t for t in terms)
+
+
+def test_a_new_fit_leaves_the_total_claim_count_out():
+    specs = refit.value_specs([{"attrs": _attrs(claims_total=[n]), "y": 1} for n in (1, 4, 9)])
+    assert "claims_total" not in specs
+    assert "claims_total" not in refit.pooled_noise([])
+
+
+def test_a_model_fitted_before_the_retirement_still_reads_the_total_claim_count():
+    values = {"claims_total": {"transform": "raw", "center": 2.0, "scale": 1.0}}
+    model = _model([["few_claims"]], [[1.0, 1.0]], value_terms=["claims_total"], values=values)
+    # few_claims adds 1 to the log-odds, and the claim count adds its distance from the center.
+    assert scm.set_probabilities(_attrs(claims_total=[2, 2, 2]), model)[0] == pytest.approx(scm._sigmoid(1.0))
+    assert scm.set_probabilities(_attrs(claims_total=[6]), model)[0] == pytest.approx(scm._sigmoid(4.0))
 
 
 def test_placeholder_flag_reads_only_a_true_placeholder():
@@ -265,10 +280,10 @@ def test_tree_paths_find_a_three_flag_cluster():
     for i in range(84):
         hit = i < 20
         attrs = _attrs(channel="slack" if hit or i % 2 else "email", word_count=40 if hit or (i // 2) % 2 else 200,
-                       claims_total=[1] if hit or (i // 4) % 2 else [6])
+                       stakes=[1] if hit or (i // 4) % 2 else [5])
         rows.append({"attrs": attrs, "y": int(hit)})
     paths = refit.tree_paths(rows)
-    assert paths and set(paths[0][1]) == {"slack", "short", "few_claims"}
+    assert paths and set(paths[0][1]) == {"slack", "short", "low_stakes"}
 
 
 class StubFit:
@@ -373,7 +388,7 @@ def test_dry_run_writes_nothing():
 
 def test_a_clear_cluster_ships_with_the_fit_and_leaves_the_proposals():
     _seed_history()
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
     record = refit.run(now=NOW, fit_fn=StubFit(0.25, {"lo": 0.2, "hi": 1.5, "clear": True}))
     assert record["cluster_verdicts"][0]["kept"] is True and record["shipped"] is True
@@ -382,9 +397,33 @@ def test_a_clear_cluster_ships_with_the_fit_and_leaves_the_proposals():
     assert cluster not in _clusters()["proposed"]
 
 
+def test_a_new_fit_drops_clusters_that_read_a_retired_flag():
+    _seed_history()
+    retired = ["few_claims", "short", "familiar"]
+    _write(sc.model_path(), {**_model([["short"], retired], [[0.0, 0.0]]), "version": 3})
+    _write(refit.proposals_path(), {"proposed": [["!few_claims", "short", "low_stakes"]], "rejected": []})
+    seen = []
+    stub = StubFit(0.25)
+
+    def fit_fn(rows, terms, noise, sampler=None):
+        seen.extend(terms)
+        return stub(rows, terms, noise, sampler)
+
+    refit.run(now=NOW, fit_fn=fit_fn)
+    assert seen and not any(refit._retired(t) for t in seen)
+    assert not any(refit._retired(t) for t in _clusters()["proposed"])
+
+
+def test_a_new_fits_support_flags_leave_the_retired_flags_out():
+    pytest.importorskip("pymc")
+    rows = [{"attrs": _attrs(word_count=40 if i % 2 else 200), "y": i % 2, "draft_id": f"d-{i}"} for i in range(20)]
+    model = refit.fit(rows, [["short"]], {}, sampler={"draws": 20, "tune": 20, "chains": 1})
+    assert all(set(f) == set(scm.FLAG_NAMES) for f in model["support_flags"])
+
+
 def test_a_clear_cluster_stays_proposed_when_the_fit_misses_the_gate():
     _seed_history()
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
     record = refit.run(now=NOW, fit_fn=StubFit(0.9, {"lo": 0.2, "hi": 1.5, "clear": True}))
     assert record["shipped"] is False
@@ -393,7 +432,7 @@ def test_a_clear_cluster_stays_proposed_when_the_fit_misses_the_gate():
 
 def test_a_rejected_cluster_is_never_proposed_again():
     _seed_history()
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
     record = refit.run(now=NOW, fit_fn=StubFit(0.25))
     assert record["cluster_verdicts"][0]["kept"] is False
@@ -530,7 +569,7 @@ def test_drafts_with_no_kind_label_count_together():
 
 
 def test_pass_counts_split_by_kind_and_cluster():
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]])
     rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
             {"attrs": _reaction_attrs(), "y": None, "sha256": "c"}]
@@ -538,12 +577,12 @@ def test_pass_counts_split_by_kind_and_cluster():
     assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
     assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
     assert counts["kinds"]["decline"] == {"passed": 0, "kept": 0}
-    assert counts["clusters"] == {"slack & short & few_claims": {"passed": 1, "kept": 1}}
+    assert counts["clusters"] == {"slack & short & low_stakes": {"passed": 1, "kept": 1}}
 
 
 def test_run_holds_back_a_fit_that_passes_fewer_kept_drafts_of_a_kind():
     _seed_history()
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
     live = _passing_model(version=3)
     _write(sc.model_path(), live)
@@ -640,7 +679,7 @@ def test_the_cli_prints_why_a_fit_was_held_back(monkeypatch, capsys):
 def test_run_skips_the_gate_without_both_outcomes_in_training():
     for i in range(6):
         _seed(f"d-{i}", NOW - datetime.timedelta(days=60 - i), _attrs(), EDITED)
-    cluster = ["slack", "short", "few_claims"]
+    cluster = ["slack", "short", "low_stakes"]
     _write(refit.proposals_path(), {"proposed": [cluster], "rejected": []})
     record = refit.run(now=NOW, fit_fn=StubFit(0.25))
     assert "skipped" in record and record["shipped"] is False
