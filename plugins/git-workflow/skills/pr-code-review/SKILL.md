@@ -1,6 +1,6 @@
 ---
 name: pr-code-review
-description: Review a branch's code before its PR opens - the built-in /code-review correctness pass plus a cold lean pass that holds every added line to being used and the change to being the smallest that does the job - then mint the code receipt the review gate checks on `gh pr create`. Use before opening any PR whose diff changes code, and whenever the gate denies a PR for unreviewed code.
+description: "Code review before a PR opens. Use before any PR whose diff changes code, or when the review gate denies one."
 ---
 
 # PR code review

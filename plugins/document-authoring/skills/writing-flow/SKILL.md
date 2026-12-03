@@ -1,6 +1,6 @@
 ---
 name: writing-flow
-description: The mandatory flow every piece of writing in Russell's name follows - draft, then a cold independent review, then stage or ship. Load this first whenever authoring or editing ANY prose - an email, a Slack or Teams message, a Jira or GitHub comment, a skill or repo doc, a README, a PR body, a code comment. It is the map; it routes to the detail skills for each step.
+description: "Draft, cold review, stage or ship. Load FIRST when writing or editing ANY prose."
 ---
 
 # The writing flow

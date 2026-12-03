@@ -1,6 +1,6 @@
 ---
 name: teams
-description: Read and send Microsoft Teams chats and watched-team channels via the Teams internal REST services - fast, no DOM hydration. Use to list unread DMs / group chats / meeting chats / watched-team channels, read a conversation's recent messages, or send a message when document-authoring's send rule allows. Tokens are sniffed once from the live Teams web session (CDP). Mark-read and reply drafting are browser-driven (drainer worker + message-draft skill).
+description: "Read and send Microsoft Teams chats and channels without a browser. Use to list unread, read, or send."
 ---
 
 # Teams - Read & send in chats and watched-team channels via the internal REST services

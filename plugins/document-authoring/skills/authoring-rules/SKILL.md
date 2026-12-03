@@ -1,6 +1,6 @@
 ---
 name: authoring-rules
-description: Russell's medium-independent rules for any text that ships - code comments, docstrings, SKILL.md and other skill prose, READMEs, repo docs, config prose, PR bodies, commit messages, Confluence pages, email, Teams and Slack messages. Load when authoring or editing any of these, and when reviewing authored text against the rules.
+description: "Russell's rules for any shipped text. Load when writing, editing, or reviewing prose, comments, docs, PR text, or messages."
 ---
 
 # Authoring rules (shared rubric)
@@ -85,6 +85,11 @@ A sentence stays when the session acts on it - choosing an argument, deciding so
 **Check:** a numbered step whose body is a CLI command with its flags; consecutive steps that each run a command and branch on its output ("if it reports X, run Y"); a wait or poll described in prose; a fixed command sequence the session runs on every invocation; a sentence describing what a script the skill runs does on its own - what it matches, filters, drops, computes, or falls back to, or an output field the session never acts on; in a how-to doc or runbook, a run of numbered steps that are fixed commands, API calls, or template copies, with no script it points to.
 A restatement reads as plain explanation until it sits beside the script, so this check reads the scripts the skill runs alongside the prose.
 Innocent: one invocation of the skill's own script with its arguments; a reference list of a CLI's commands the session picks among by judgment; a command inside a step that otherwise needs judgment; a few words naming what a script produces, enough for the session to know what to run and where its output lands; a doc step that needs judgment or Russell's own action.
+
+**A skill description states its trigger, briefly.**
+All installed skills' descriptions share one budget in the session's skill listing, and an over-budget listing drops whole descriptions, starting with the least-used skills.
+A `description` says what the skill does and when to load it, in 130 characters or fewer, and the body carries the detail.
+**Check:** a frontmatter `description` over 130 characters, or one listing steps, mechanisms, or options that don't help decide whether to load the skill.
 
 **One concept, one canonical place; everywhere else points to it.**
 A concept gets a single home that states it in full; other sections of the same document, and closely-linked docs, reference that home rather than restating it.

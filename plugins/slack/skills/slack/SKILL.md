@@ -1,6 +1,6 @@
 ---
 name: slack
-description: Read, mark-read, and send in a Slack workspace via the Slack Web API - no browser. Use to list unread DMs / group DMs / channels (@-mentions included) / unread thread replies (muted conversations skipped), show a message with its permalink, mark a conversation or thread read, or send one reviewed message, optionally with attached files, when document-authoring's send rule allows (gated by the writing-review receipt). Headless-safe. Reply drafting runs through the message-draft skill's `slack` mode, which stages with this skill's `--create-draft`; this skill's send posts an already-reviewed body.
+description: "Slack via Web API, no browser. Use to list unread, read, mark read, or send a reviewed message."
 ---
 
 # Slack — Read/Mark a Workspace via the Web API

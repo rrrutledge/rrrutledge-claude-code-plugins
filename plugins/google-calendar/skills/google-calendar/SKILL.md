@@ -1,6 +1,6 @@
 ---
 name: google-calendar
-description: Schedule or create a Zoom (or other non-Meet) meeting on Google Calendar with no Google Meet link, read a Google Calendar's events over a time range, remove the Meet link from an existing event, or delete an event that has no guests, via the Calendar API - no browser. Use when putting a meeting, call, or invite on Google Calendar (especially one with a Zoom or Teams link), when a script needs a Google Calendar's events, when a Meet link has to come off an event, or when an event has to come off the calendar.
+description: "Google Calendar without a browser. Use to add a meeting or invite with no Meet link, read events, or remove a link or event."
 ---
 
 # Google Calendar - Creating Events Without Meet, Listing, Meet Removal, and Deletion
