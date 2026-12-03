@@ -1836,7 +1836,6 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest -p evilplugin',
         'python -m pytest ../elsewhere/test_x.py',
         'python -m pytest --rootdir=/c/other',
-        'python -m pytest .tmp/test_x.py',
         'node node_modules/.bin/payload.js',
         'PYTHONIOENCODING=utf-8 python .tmp/x.py',
         'python -i .tmp/x.py',
@@ -1859,12 +1858,38 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
         'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
+        'python -m pytest .tmp/test_x.py',
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
+
+    def test_pytest_runs_tests_in_another_repo_under_dev_only(self, cwd, tmp_path, monkeypatch):
+        monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
+        other = tmp_path / "home" / "Dev" / "other-repo" / "tests"
+        other.mkdir(parents=True)
+        (other / "test_a.py").write_text("", encoding="utf-8")
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "test_a.py").write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python -m pytest -q "{(other / "test_a.py").as_posix()}" -k "a or b"', set()) is True
+        assert is_segment_trusted(f'python -m pytest -q "{(elsewhere / "test_a.py").as_posix()}"', set()) is False
+
+    def test_script_tracked_in_a_dev_repo_runs_without_the_ai_check(self, cwd, tmp_path, monkeypatch):
+        import subprocess
+        monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
+        repo = tmp_path / "home" / "Dev" / "other-repo"
+        repo.mkdir(parents=True)
+        for name in ('tracked.py', 'tracked.js', 'scratch.py'):
+            (repo / name).write_text("print(1)", encoding="utf-8")
+        git = ['git', '-C', str(repo)]
+        subprocess.run([*git, 'init', '-q'], check=True)
+        subprocess.run([*git, 'add', 'tracked.py', 'tracked.js'], check=True)
+        assert is_segment_trusted(f'python "{(repo / "tracked.py").as_posix()}"', set()) is True
+        assert is_segment_trusted(f'node "{(repo / "tracked.js").as_posix()}"', set()) is True
+        assert is_segment_trusted(f'python "{(repo / "scratch.py").as_posix()}"', set()) is False
 
     @pytest.mark.parametrize('planted', ['py_compile.py', 'argparse.pyc', 'traceback/__init__.py'])
     def test_py_compile_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):

@@ -32,8 +32,9 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_untracked_in_git_repo, is_within_any_tmp_dir,
-    local_script_path, read_script_file,
+    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_tracked_in_dev_repo, is_untracked_in_git_repo,
+    is_within_any_tmp_dir,
+    local_script_path, path_under, read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
 from .trust import get_trusted
@@ -187,8 +188,12 @@ def command_words(segment):
 
 def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
-    only test paths under CWD that are outside .tmp/ and tracked by git.
-    A test path gets no file check here, so a scratch or untracked one doesn't pass."""
+    only test paths in a trusted script folder (`.tmp/` under CWD and the other
+    built-in ones, which run without a read of their contents), or under CWD or
+    `~/Dev` (any of the user's repos, their worktrees included) outside `.tmp/`
+    and tracked by git.
+    Any other test path, an untracked one or one in a repo outside `~/Dev`
+    included, doesn't pass."""
     i = 0
     while i < len(args):
         arg = args[i]
@@ -208,7 +213,12 @@ def _pytest_stays_in_repo(args):
             continue
         target = arg.split('::', 1)[0]
         path = local_script_path(target)
-        if (path is None or not is_path_within_cwd(path) or is_within_any_tmp_dir(path)
+        if path is None:
+            return False
+        if not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target):
+            continue
+        in_dev = path_under(path, os.path.expanduser('~/Dev'))
+        if ((not is_path_within_cwd(path) and not in_dev) or is_within_any_tmp_dir(path)
                 or is_untracked_in_git_repo(target)):
             return False
     return True
@@ -496,6 +506,9 @@ def _check_script_file(filename, seg, language):
     # different path, so such a name gets no trust from its folder.
     if not re.search(r'[$%]|^~', filename) and is_in_trusted_script_dir(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
+        return True
+    if not re.search(r'[$%]|^~', filename) and is_tracked_in_dev_repo(filename):
+        log_debug(f"Script tracked in a repo under ~/Dev, allowing: {filename}")
         return True
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.
