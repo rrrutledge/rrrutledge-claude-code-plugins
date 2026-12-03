@@ -24,14 +24,16 @@ from .commands import (
 )
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
-    path_under, read_script_file, resolve_against_cwd,
+    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, is_new_loose_project_file, is_within_claude_jobs_dir,
+    normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
+from .program_forms import WRITER_SPECS
 from .wrappers import unwrap
 from .scripts import extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
-    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_segments, strip_command_prefixes, strip_var_assignment,
+    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_options, split_segments,
+    strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -502,21 +504,31 @@ def _expand_home_spelling(token):
     return re.sub(r'^\$\{?HOME\}?(?=/|\\|$)', '~', token)
 
 
-_JOBS_WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
-_JOBS_WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
+_WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
+_WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
 
 
-def detect_claude_jobs_write(command):
-    """True if a segment creates or writes a path under ~/.claude/jobs (mkdir,
-    touch, chmod on any path; cp/mv/ln on the destination). Claude Code always
-    shows its own confirmation for `~/.claude` paths, so the hook can't
-    suppress it; scratch belongs in `.tmp/` instead."""
+def _written_paths(command):
+    """Yield (program, destination, sources) for each path a segment creates or
+    writes: every argument of mkdir/touch/chmod, the destination of cp/mv/ln
+    (the only programs with sources), and the output files of the programs in
+    WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on their own."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens:
             continue
         word = first_word(seg.strip())
-        if word not in _JOBS_WRITERS_ALL_ARGS | _JOBS_WRITERS_DEST_ARG:
+        spec = WRITER_SPECS.get(word)
+        if spec is not None:
+            opts, positionals = split_options(tokens[1:], spec.get('valued', set()))
+            outputs = [value for name, value in opts if name in spec.get('outputs', ())]
+            first = spec.get('positional_outputs')
+            if first is not None:
+                outputs += positionals[first:]
+            for path in outputs:
+                yield word, _expand_home_spelling(path), []
+            continue
+        if word not in _WRITERS_ALL_ARGS | _WRITERS_DEST_ARG:
             continue
         args = []
         dest_flag_value = None
@@ -530,11 +542,39 @@ def detect_claude_jobs_write(command):
             if not t.startswith('-'):
                 args.append(t)
             i += 1
-        if word in _JOBS_WRITERS_DEST_ARG:
-            dests = [dest_flag_value] if dest_flag_value else args[-1:]
+        args = [_expand_home_spelling(a) for a in args]
+        if word in _WRITERS_DEST_ARG:
+            if dest_flag_value:
+                yield word, _expand_home_spelling(dest_flag_value), args
+            elif args:
+                yield word, args[-1], args[:-1]
         else:
-            dests = args + ([dest_flag_value] if dest_flag_value else [])
-        if any(is_within_claude_jobs_dir(_expand_home_spelling(d)) for d in dests):
+            for path in args + ([_expand_home_spelling(dest_flag_value)] if dest_flag_value else []):
+                yield word, path, []
+
+
+def detect_claude_jobs_write(command):
+    """True if a segment creates or writes a path under ~/.claude/jobs (the
+    paths _written_paths lists). Claude Code always shows its own confirmation
+    for `~/.claude` paths, so the hook can't suppress it; scratch belongs in
+    `.tmp/` instead."""
+    return any(is_within_claude_jobs_dir(dest) for _, dest, _ in _written_paths(command))
+
+
+def detect_loose_project_file_write(command):
+    """True if a segment would create a file directly in a Claude project
+    folder (paths.is_new_loose_project_file), the Bash side of the same block
+    on Write/Edit. A destination that is an existing folder is judged by the
+    file each source would become in it. mkdir and copied folders make folders,
+    which this leaves alone."""
+    for word, dest, sources in _written_paths(command):
+        if word in ('mkdir', 'chmod'):
+            continue
+        targets = [dest]
+        if sources and os.path.isdir(convert_msys_path_to_windows(resolve_against_cwd(dest))):
+            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in sources
+                       if not os.path.isdir(convert_msys_path_to_windows(resolve_against_cwd(s)))]
+        if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
 
@@ -883,6 +923,12 @@ def enforce_bash(command):
                 'always shows its own confirmation for any ~/.claude path, no matter what this '
                 'hook decides -- it can\'t be suppressed here. Put scratch files in .tmp/ in the '
                 'current directory (or the session scratchpad dir) instead, never under ~/.claude.')
+
+    if detect_loose_project_file_write(command):
+        return ('BLOCKED: Command creates a new file directly in a Claude project folder '
+                '(~/.claude/projects/<project>/), where Claude Code keeps its transcripts. Put the file in '
+                '.tmp/ in the current directory instead. If it truly has to be there, create it from a '
+                'Python script in .tmp/.')
 
     if detect_global_claude_md_read(command):
         return ('BLOCKED: Command reads the global ~/.claude/CLAUDE.md through Bash. Those '
