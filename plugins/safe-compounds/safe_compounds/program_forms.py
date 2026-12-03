@@ -410,8 +410,15 @@ def _claude_ok(args):
     and the like, or a subcommand the tables above approve. `plugins` is read
     as `plugin`. The skip flags, a granted tool list, a settings, MCP, or plugin
     source, a prompt tool, any permission mode but `default` or `plan`, a prompt
-    for a new session, and every other subcommand prompt. `enforce.py` blocks
-    some session-starting forms before this rule sees them."""
+    for a new session, and every other subcommand prompt. A `--debug-file`
+    outside the write areas prompts, since the log could land in a shell startup
+    or settings file. `enforce.py` blocks some session-starting forms before this
+    rule sees them."""
+    # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
+    for flag, value in zip(args, args[1:] + ['']):
+        name, eq, joined = flag.partition('=')
+        if name == '--debug-file' and not _writable(joined if eq else value):
+            return False
     opts, positionals = split_options(args, _CLAUDE_REFUSE | _CLAUDE_VALUED)
     names = {name for name, _ in opts}
     for name, value in opts:
