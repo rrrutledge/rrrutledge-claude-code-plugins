@@ -246,7 +246,8 @@ Three layers keep this reliable:
    `chauffeur.py` launches the browser so that idle tabs stay awake.
    The settings apply at launch, so a browser launched by an older `chauffeur.py` keeps freezing tabs until it is relaunched.
 
-2. **Keep the tab count low.** Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
+2. **Keep the tab count low.**
+   Every tab a script opens is registered to its session (Phase 1, **Getting a tab**), and the Phase 0 **Automatic tab sweep** reclaims the rest.
    So a healthy profile stays small and `connectOverCDP` stays fast.
 
 3. **Backstop - fail fast.**

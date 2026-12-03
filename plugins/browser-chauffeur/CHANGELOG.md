@@ -10,7 +10,7 @@
   The running browser picks this up on its next launch.
 - **A silent tab is woken before it is closed.**
   When `connectBrowser` times out, it activates each silent tab and probes it again.
-  If every one wakes, it retries the connect and lists the woken tabs, pages intact.
+  If every one wakes, it gives the connect another try and lists the woken tabs.
   Only a tab still silent after waking is named for `--hung-tabs` to close.
 
 ## [1.25.0] - 2026-12-01

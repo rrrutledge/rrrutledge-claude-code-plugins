@@ -631,10 +631,10 @@ def hung_tab_owners(target_ids: list[str]) -> int:
     time-limited site to sign out. connectBrowser names a tab here only after
     waking it failed, so closing it loses no page that waking could have kept.
     A tab still silent then is no use to anyone, so the stuck session closes
-    it at once and then tells
-    the owner. A tab no running session owns closes the same way: waiting on
-    the user would leave it blocking every session. Closing goes through the
-    browser's /json/close, which works on a tab whose renderer is wedged.
+    it at once and then tells the owner. A tab no running session owns closes
+    the same way: waiting on the user would leave it blocking every session.
+    Closing goes through the browser's /json/close, which works on a tab whose
+    renderer is wedged.
 
     Sweeps first, so a tab whose owning session has ended is already closed by
     the time it is reported. Each tab gets one verdict:
