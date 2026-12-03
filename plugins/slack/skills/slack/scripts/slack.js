@@ -587,7 +587,7 @@ async function history() {
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('No messages.'); return; }
-  console.log(`${out.length} message(s), oldest first:`);
+  console.log(`${out.length} message(s), oldest first${args['with-threads'] ? ', each thread together at its parent' : ''}:`);
   for (const m of out) {
     console.log(`\n--- ${m.received.slice(0, 16)} | ${m.from}${m.isMe ? ' (you)' : m.fromId ? ` <@${m.fromId}>` : ''} (ts=${m.ts}` +
       `${m.threadTs ? `, thread=${m.threadTs}` : ''}${m.replyCount ? `, replies=${m.replyCount}` : ''})`);

@@ -4,11 +4,25 @@
 
 // Every message of one thread, oldest first. conversations.replies pages from the oldest, so a single
 // call would drop a long thread's newest replies.
-async function allReplies(call, channel, ts) {
+// A busy channel asks for many threads back to back, so a rate-limited call waits and tries again.
+const RETRY_DELAYS_MS = [2000, 10000, 30000];
+
+async function patiently(call, params, delays) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await call('conversations.replies', params);
+    } catch (e) {
+      if (!/ratelimited/.test(e.message) || attempt >= delays.length) throw e;
+      await new Promise(resolve => setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
+async function allReplies(call, channel, ts, delays) {
   const out = [];
   let cursor = '';
   do {
-    const r = await call('conversations.replies', { channel, ts, limit: '200', ...(cursor ? { cursor } : {}) });
+    const r = await patiently(call, { channel, ts, limit: '200', ...(cursor ? { cursor } : {}) }, delays);
     out.push(...r.messages || []);
     cursor = (r.response_metadata && r.response_metadata.next_cursor) || '';
   } while (cursor);
@@ -17,11 +31,11 @@ async function allReplies(call, channel, ts) {
 
 // A timeline (oldest first) with each message's replies right after it. A reply also posted to the
 // channel appears once, under its thread.
-async function withThreads(call, channel, messages) {
+async function withThreads(call, channel, messages, delays = RETRY_DELAYS_MS) {
   const out = [];
   const seen = new Set();
   for (const m of messages) {
-    const thread = m.reply_count ? await allReplies(call, channel, m.ts) : [m];
+    const thread = m.reply_count ? await allReplies(call, channel, m.ts, delays) : [m];
     for (const t of thread) {
       if (!seen.has(t.ts)) out.push(t);
       seen.add(t.ts);

@@ -53,14 +53,14 @@ Under `scripts/` (run with `node`):
     Takes Slack's search syntax.
   - **Mentions in what these commands print.**
     Run `--resolve-name=<id>` on a raw chip like `<@U040TBXNFJT>` before saying who it is, and when that also returns only the id, report the id as unknown.
-  - History: `node slack.js --history --channel=<C> [--thread-ts=<tts>] [--limit=50] [--json]` — recent
+  - History: `node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]` — recent
     messages, oldest first: a whole thread (`conversations.replies`) when `--thread-ts` is given, else
     the channel/DM/group-DM timeline (`conversations.history`). Use this for a situational check — a
     captured item's `url`/`ts` points at one message, not the whole conversation, so pull the history
     around it to see anything posted after capture, in either direction (the contact's reply, or your
     own follow-up). `--json` emits an array of `{ts,threadTs,replyCount,from,fromId,isMe,received,text}`,
     where `isMe` marks a message you posted.
-    Each message lists its reactions, yours marked.
+    Each message lists its reactions, yours marked (`reactions` in `--json`, as `{name,mine}`).
     `--with-threads` puts every reply of each timeline message under it.
   - Read cursor: `node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]` - your `last_read`
     ts on the conversation, plus on the thread when `--thread-ts` is given.
@@ -173,7 +173,7 @@ Act on its `on-demand:` line:
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
 **The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session; a message he has read can still be waiting on him.
-Run `--history --with-threads --limit=100` on the conversation.
+Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there to catch a reply in a thread older than those.
 An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
