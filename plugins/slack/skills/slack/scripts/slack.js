@@ -79,7 +79,8 @@
 //                 --channel, only those addressed to that conversation (plus --thread-ts for one thread).
 //                 This is the server's own draft list, the one Russell's Slack apps sync from, so it is
 //                 where a staged draft's saved text is read back.
-//                 Each draft lists its attached files by name, via files.info)
+//                 Each draft lists its attached files by name, via files.info. --json also carries each
+//                 draft's rich_text `blocks`, which hold the link URLs and styles `text` leaves out)
 // Create draft:  node slack.js --create-draft --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--replace] [--file=<path>[,<path>...]]
 //                (drafts.create of the reviewed body as an unsent draft in that conversation - it reaches
 //                 no one, and shows under Drafts & sent in Russell's own Slack for him to review and send.
@@ -921,6 +922,7 @@ async function listDrafts() {
       destinations: (d.destinations || []).map(x => ({ channel: x.channel_id, threadTs: x.thread_ts || '', broadcast: !!x.broadcast })),
       updated: d.last_updated_ts ? tsToIso(d.last_updated_ts) : '',
       text: draftText(d.blocks),
+      blocks: d.blocks,
       rawTokens: rawTokensIn(d.blocks),
       files: d.file_ids,
     }));
