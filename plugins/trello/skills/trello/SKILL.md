@@ -88,7 +88,7 @@ instructions: |-
     Before setting a Start, name that day's step: a follow-up Russell will send, a decision he will make, an event he takes part in, a step of the card's own task, or a check on a session the card's work was handed to.
     Looking for another party's reply counts as no step.
     A follow-up counts when Russell will send it: the card's initiative or board, or the drainer's nudge cadence, plans one for this wait.
-    A reminder Russell sends to someone whose own step has a date counts too, timed by the stated-timeframe rule under the drainer's nudge cadence.
+    A reminder Russell sends to someone who owes a dated step, or a piece of work beyond a reply, counts too, timed by the drainer's nudge cadence.
     A wait whose initiative ends his part at the step he just took, with no follow-up after it, holds none.
     When looking for a reply is all that remains, his part is done and the card moves to Finished, with the comment saying a reply reopens the work.
     That later reply arrives as its own drainer item, which takes the card up again (next bullet).
