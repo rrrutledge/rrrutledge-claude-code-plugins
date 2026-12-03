@@ -2,6 +2,18 @@
   "docx2pdf": {
     "paths_inside_repo": true
   },
+  "go": {
+    "subcommands": [
+      "env",
+      "list",
+      "version"
+    ],
+    "unless_flags": [
+      "-C",
+      "-exec",
+      "-toolexec"
+    ]
+  },
   "gofmt": {
     "unless_flags": [
       "-w"
