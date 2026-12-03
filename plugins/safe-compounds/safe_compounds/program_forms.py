@@ -383,7 +383,8 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 #   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
-# only `claude <page> --help` was seen to print.
+# only `claude <page> --help`, with nothing between the page and the flag, is trusted to just print.
+# `plugin enable` and the nested aliases are listed as sharing their group's help handling, unrun.
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
         'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
@@ -392,9 +393,13 @@ _CLAUDE_HELP_PAGES = (
     | {(group, sub) for group, subs in {
         'auth': ('login', 'logout'),
         'auto-mode': ('reset',),
-        'mcp': ('serve', 'login'),
-        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'eval'),
-    }.items() for sub in subs})
+        'mcp': ('serve', 'login', 'logout', 'add', 'add-json', 'add-from-claude-desktop', 'remove',
+                'reset-project-choices'),
+        'plugin': ('marketplace', 'tag', 'test', 'configure', 'prune', 'autoremove', 'eval', 'install',
+                   'i', 'uninstall', 'remove', 'update', 'enable', 'disable', 'init', 'new',
+                   'restore-set-aside'),
+    }.items() for sub in subs}
+    | {('plugin', 'marketplace', sub) for sub in ('add', 'remove', 'rm', 'update')})
 _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--model', '--fallback-model',
                   '--system-prompt', '--append-system-prompt', '--max-turns', '--resume', '-r',
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
