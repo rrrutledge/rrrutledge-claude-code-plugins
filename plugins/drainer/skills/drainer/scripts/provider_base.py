@@ -387,8 +387,8 @@ send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False
 
 # ---------------------------------------------------------------------------- correspondent identity
 #
-# `ProviderBase.correspondent` needs a stable answer to "who is this from" per item. For a DIRECT sender the envelope From address
-# is that answer. For a RELAY sender it is NOT: a shared no-reply address (Securus/JPay's
+# `ProviderBase.correspondent` needs a stable answer to "who is this from" per item. For a DIRECT sender
+# the envelope From address is that answer. For a RELAY sender it is NOT: a shared no-reply address (Securus/JPay's
 # donotreply@jpay.com serves every incarcerated contact; LinkedIn notification mail comes from
 # LinkedIn, not the person who wrote) fronts many real people, so the real identity has to be parsed
 # out of the notification body. `RELAY_CORRESPONDENTS` is that per-relay parse; extend it by adding an
@@ -547,7 +547,8 @@ def relay_correspondent(item, get_body):
       - a namespaced identity string when the item is from a known relay and the correspondent's name is
         extractable from its subject / preview / body (e.g. Securus's "Message from: SAM RIVERA"),
       - None when there is no identity - a relay whose name can't be extracted, or a self-note -
-        rather than the shared From address, which would wrongly collapse two different real people (or every self-note) onto one key,
+        rather than the shared From address, which would wrongly collapse two different real people
+        (or every self-note) onto one key,
       - False when the sender is a plain direct sender, so the caller uses the ordinary from-address
         identity.
 

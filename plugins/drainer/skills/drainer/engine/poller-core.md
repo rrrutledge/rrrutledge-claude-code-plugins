@@ -165,8 +165,8 @@ A provider whose check fails is skipped for the cycle, and a session scan that f
 ## Hold by correspondent: a source's single-flight lock
 
 Every provider names an item's **correspondent identity** (`correspondent()`), and a provider that sets `holds_by_correspondent` also uses that identity as a dispatch lock: one open worker per identity at a time.
-The physical-task source holds on one constant identity, since Russell does one physical task at a time; the Trello source holds on the card id, so a card with an open worker never dispatches twice.
-Every other source shares a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
+Each holding source gives its reason at its adapter's `correspondent()`.
+A source that leaves it off shares a worker by conversation alone ("One conversation, one worker" below), so one sender's items in two different threads each get a worker.
 
 At dispatch, before spawning a worker for a needs-you item from a holding source, the poller compares its identity against the identities that currently have an open item.
 If one matches, the item is left **unrecorded** on the pending list - the same pattern the worker-buffer throttle uses - so it waits and re-evaluates on the next pass.
