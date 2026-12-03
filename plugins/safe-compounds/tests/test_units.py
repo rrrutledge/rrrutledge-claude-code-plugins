@@ -1662,6 +1662,14 @@ class TestWorktreeTmpIsTrusted:
             assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is True, wt
             assert paths.is_in_trusted_script_dir(str(_scratch(wt / 'src'))) is False, wt
 
+    def test_program_in_worktree_tmp_is_trusted(self, tmp_path):
+        main = self._main(tmp_path)
+        _scratch(self._worktree(main, main / '.claude' / 'worktrees' / 'a'), 'go.exe')
+        program = '.claude/worktrees/a/.tmp/go.exe'
+        assert paths.is_tmp_program(f'{program} version') is True
+        _git('-C', main / '.claude' / 'worktrees' / 'a', 'add', '-f', '.tmp/go.exe')
+        assert paths.is_tmp_program(f'{program} version') is False
+
     def test_msys_path_is_trusted(self, tmp_path):
         main = self._main(tmp_path)
         script = str(_scratch(self._worktree(main, main / '.worktrees' / 'a'))).replace('\\', '/')
