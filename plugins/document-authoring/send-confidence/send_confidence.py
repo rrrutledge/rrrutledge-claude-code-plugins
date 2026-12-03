@@ -107,13 +107,14 @@ REACTION_EMOJI_CHANGE = "different-emoji"
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
-# A bracketed slot left for Russell to fill: an all-caps label (`[PERSONAL NOTE]`), a slot opening
-# with CONFIRM, TODO, TBD, or insert, or one naming who fills it (`[Russell to add ...]`,
-# `[Name fills this in]`). A Markdown link's text (`[TEXT](url)`, `[TEXT][1]`) is not a slot, nor
-# is a ticket key (`[ABC-1234]`), and Slack's `<url|text>` uses no square brackets.
+# A bracketed slot left for Russell to fill: an all-caps label (`[PERSONAL NOTE]`, `[NOTE: the
+# date]`), a slot opening with confirm, todo, tbd, or insert in any case, or one naming who fills
+# it (`[Russell to add ...]`, `[Name fills this in]`). A Markdown link's text (`[TEXT](url)`,
+# `[TEXT][1]`, `[TEXT]: url`) is not a slot, nor is a ticket key (`[ABC-1234]`), and Slack's
+# `<url|text>` uses no square brackets.
 PLACEHOLDER_RE = re.compile(
-    r"\[(?:[A-Z][A-Z _/-]{3,}|(?:CONFIRM|TODO|TBD|[Ii]nsert)\b[^\]\n]*|Russell\b[^\]\n]*|"
-    r"[^\]\n]*\bfills? (?:this|it) in\b[^\]\n]*)\](?![(\[])")
+    r"\[(?:[A-Z][A-Z _/-]{3,}(?::[^\]\n]*)?|(?i:confirm|todo|tbd|insert)\b[^\]\n]*|Russell\b[^\]\n]*|"
+    r"[^\]\n]*\bfills? (?:this|it) in\b[^\]\n]*)\](?![(\[:])")
 
 RESOLVED_DISPOSITIONS = {"sent-as-is", "edited", "discarded"}
 FACTOR_NAMES = ["familiarity", "stakes", "content_latitude", "fact_support", "rule_coverage"]
