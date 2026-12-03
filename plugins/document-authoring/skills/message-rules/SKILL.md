@@ -75,6 +75,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 **One concrete question or request per message.**
 Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
+A personal friend's question about their situation under **Register** is friendly interest, so it stands beside that one ask.
 
 - **One decision's two points stay one ask**, worded as two short questions (the split rule under **Warm, direct, humble** in **Core voice**).
 - **Name the concrete need, not the options.**
@@ -110,7 +111,8 @@ Don't present a menu of options or stack a numbered list of questions.
   When the third party who must act is known to be unavailable, name that and ask only whether the recipient is tracking it for whenever they return.
 - **When a contact declines or gives a discouraging read, accept it humbly and stop** — don't tack on a new ask (a doubt that hedges an offer to help follows the hedged-offer rule under `1on1`; a rejection of a role Russell pursued may carry one feedback ask per **Register**).
   This covers someone who already tried the favor and hit repeated friction or failure, e.g. a bug reported after two failed attempts, not just an explicit no. Asking them to try yet again piles on instead of telling them the problem is understood.
-  Genuine warmth (a plain thanks, a "no worries") is fine to keep.
+  Genuine warmth (a plain thanks, a "no worries", the personal-friend question about their situation under **Register**) is fine to keep, while a wish to hear the story behind their news is a new ask.
+  **Where Register calls for warmth and a source shows Russell was lukewarm about the thing that fell through, say so right after the release,** which shows them he lost little.
   What isn't warmth, however warmly it's phrased, is reminding them of something they haven't agreed to yet — a standing invitation or open ask still sitting unanswered — since restating it puts them in the position of having to say no again, which is uncomfortable for them and, over time, habituates them to saying no to you. The same line would read as genuine warmth once they'd actually agreed to it.
   When their own decline reads as genuinely wanting this to happen and not just a polite close, and a concrete alternative avenue already exists (an event, a program), close by naming that avenue instead of leaning on personal warmth alone. It asks nothing of them, so it reads as accepting the decline, not as a new ask. Skip this on a decline that reads as merely polite; naming an avenue there is pushy, not gracious.
   Defer to their judgment and end.
@@ -128,6 +130,7 @@ Don't present a menu of options or stack a numbered list of questions.
   State what you need and trust them to fill it; cut every hint about how to do it or what to watch for, whatever its form (a supplied script, a suggested approach, step-by-step notes, a list of candidate answers) — hints quietly narrow and lead the reply you get back.
   When the read you want is an insider's view of a person, ask whether they have worked with the person; they volunteer the rest.
   Logistics the ask never settled follow **When unsure**.
+  **A question about how their company handles a process, where practice differs between companies, adds one short sentence saying that it differs,** which tells them why you're asking.
 - **Phrase a requested edit to someone else's draft as a question, not a flat correction** — "can you make it X?" reads as collaborative even when you already know exactly what should change; save the flat "should be X" framing for reference material, not a live ask.
   **When the edits are discrete errors in a finished piece, list them as a plain observation instead** - the owner can see what to do with the list, so asking them to fix it implies they needed telling.
   **With a peer or a superior, don't tell them what to do, even softened into a request.**
@@ -209,7 +212,7 @@ Look for relationship signals in the conversation the `document-authoring` draft
 If that conversation carries personal content — asking about family by name, sharing life milestones, the other person sharing personal updates in return — the contact is a personal friend, and the register shifts significantly: drop the salutation entirely, in any form that opens on their name rather than the reaction itself (email keeps a bare name-first form - see below), go much more casual, use emoji freely, and skip structured acknowledgment phrases.
 In Slack or Teams, a personal friend gets "Yup - no problem 👍", not "Hi Theo - Thanks for the update. I'll look forward to hearing from you next week!"
 This holds over email too, ahead of the email-keeps-its-greeting default in **Core voice**'s "1:1s often open with no greeting" bullet, which is for a professional/arms-length email thread, not a personal-friend one — except the greeting word itself: a personal friend over email still gets a bare name-first greeting ("Hey Sam," rather than a fully dropped "Yup - no problem"), just never the formal "Hi Name -" address form.
-A personal-friend reply that shares a life update of your own closes on a question about their situation ("Are you still in the old neighborhood?").
+A personal-friend reply that shares a life update of your own, or that takes up their help on a matter of Russell's, asks about their situation near the close ("Are you still in the old neighborhood?"), ahead of any closing thanks; a reply that another rule calls complete stays as that rule sets it.
 **Once a personal-friend email is moving as fast as a chat thread** (several replies back and forth with that friend within the same day), the greeting drops outright too, the same as a chat-style channel - the immediate, in-progress feel that normally only a Slack/Teams thread carries is what licenses dropping it, not the medium itself. (**Core voice**'s "Replying to someone who just messaged" bullet holds the email default and its exceptions; a personal-friend email at this fast-thread pace also drops the greeting the way that bullet reserves for chat.)
 
 **How warm a close is comes down to one axis: what kind of relationship this is or is becoming — not how long you've known the person, and not their role, rank, or org relative to yours; neither rank nor tenure overrides warmth in either direction, and what matters instead is whether this is a relationship worth investing energy in. Decide it here — this is the single source of truth, and the closing rules elsewhere describe only how to execute, not when.**
@@ -400,7 +403,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Bad news always gets a response, even a passing mention and even where another rule calls a shorter reply complete, since silence on it reads as insensitive.
   - **Personal or career bad news (the main point):** acknowledge briefly ("sorry to hear it") and follow with a genuine check-in ("How are things going for you now?"). Don't narrate the impact on others.
   - **Passing bad news no other case covers:** add one short line of sympathy or a well-wish after your answer and ahead of any closing thanks.
-  - **A stated constraint or caveat** (e.g. "budget climate is tough"), apart from a worry they ask about (see **Answer the question first**) or trouble that hedges an offer to help (see the hedged-offer rule under `1on1`): release the pressure plainly ("Either way is fine") and stop; don't echo the framing back.
+  - **A stated constraint or caveat** (e.g. "budget climate is tough"), apart from a worry they ask about (see **Answer the question first**) or trouble that hedges an offer to help (see the hedged-offer rule under `1on1`): release the pressure plainly ("Either way is fine") and stop, apart from the lukewarm line under **Asks**' decline bullet; don't echo the framing back.
     When an intermediary relays why a third party is silent (they're busy), name that reason and invite them to reach out once it clears — don't introduce a new or workaround ask.
     Relaying that someone else said the recipient never got back to them goes as a neutral checking question ("Did [name] reach out to you about it?"), so the recipient isn't put on the spot by the complaint itself.
   - **A frustration or discouraging update** (a passing aside or the substantive answer to a direct question you asked), apart from trouble that hedges an offer to help (see the hedged-offer rule under `1on1`): close on gratitude for their concrete contribution ("Thanks for the help!", "Thanks for keeping the meeting going"); don't open the thread by restating the negative content back to them, even in trimmed form.
