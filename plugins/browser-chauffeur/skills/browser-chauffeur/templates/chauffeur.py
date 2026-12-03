@@ -57,6 +57,25 @@ EDGE_DISABLE_FEATURES = (
     "msEdgeSyncPromoRollout,msEdgeWelcomePageEnabled"
 )
 
+# A tab left idle in the background gets throttled, frozen, or put to sleep, and
+# a frozen tab cannot answer CDP. connectOverCDP attaches to every tab, so one
+# frozen tab stalls every session's connect, and closing it to recover destroys
+# whatever page was staged there for the user's final press. These are the
+# switches Playwright adds on every launch to keep background tabs running.
+KEEP_TABS_AWAKE_ARGS = [
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
+]
+# Chromium's intensive throttling of long-hidden tabs, then Edge's own tab
+# freezing: Sleeping Tabs (msAutomaticTabFreeze), freezing under memory
+# pressure, and discarding tabs it considers expired.
+AWAKE_DISABLE_FEATURES = "IntensiveWakeUpThrottling"
+EDGE_AWAKE_DISABLE_FEATURES = (
+    "msAutomaticTabFreeze,msEnableAutomaticTabFreeze,"
+    "msFreezeOnMemoryPressure,msDiscardExpiredTabs"
+)
+
 # Global state directory shared across all Claude instances
 CHAUFFEUR_DIR = Path.home() / ".claude" / "browser-chauffeur"
 STATE_FILE = str(CHAUFFEUR_DIR / "state.json")
@@ -609,11 +628,13 @@ def hung_tab_owners(target_ids: list[str]) -> int:
 
     A hung tab stalls every session's connect, and waiting for its owner to
     answer a request to close it can take many minutes - long enough for a
-    time-limited site to sign out. Chauffeur tabs are ephemeral and a hung one
-    is no use to anyone, so the stuck session closes it at once and then tells
-    the owner. A tab no running session owns closes the same way: waiting on
-    the user would leave it blocking every session. Closing goes through the
-    browser's /json/close, which works on a tab whose renderer is wedged.
+    time-limited site to sign out. connectBrowser names a tab here only after
+    waking it failed, so closing it loses no page that waking could have kept.
+    A tab still silent then is no use to anyone, so the stuck session closes
+    it at once and then tells the owner. A tab no running session owns closes
+    the same way: waiting on the user would leave it blocking every session.
+    Closing goes through the browser's /json/close, which works on a tab whose
+    renderer is wedged.
 
     Sweeps first, so a tab whose owning session has ended is already closed by
     the time it is reported. Each tab gets one verdict:
@@ -715,6 +736,44 @@ def hung_tab_owners(target_ids: list[str]) -> int:
     return 0
 
 
+def turn_off_sleeping_tabs(profile_dir: str) -> None:
+    """Turn off Edge's Sleeping Tabs for this profile alone.
+
+    Sleeping Tabs is a per-profile setting (edge://settings/system), so writing
+    it into this profile's Preferences leaves the user's everyday Edge as it is,
+    where the SleepingTabsEnabled policy would change every profile on the
+    machine. The launch switches for the same feature back this up. Written
+    before launch, because a running browser rewrites the file from memory.
+    Best-effort: a file that can't be read or written leaves the launch as is.
+    """
+    prefs = Path(profile_dir) / "Default" / "Preferences"
+    try:
+        data = json.loads(prefs.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        return
+    try:
+        sleeping = data.setdefault("edge", {}).setdefault("sleeping_tabs", {})
+        if sleeping.get("enabled") is False:
+            return
+    except AttributeError:  # a Preferences shape this doesn't recognize
+        return
+    sleeping["enabled"] = False
+    tmp = prefs.with_name(f"Preferences.{os.getpid()}.tmp")
+    try:
+        prefs.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        replace_atomically(tmp, prefs)
+    except OSError:
+        pass
+    finally:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+
+
 def launch_browser(port: int, url: str, profile_dir: str) -> tuple[str, int]:
     Path(profile_dir).mkdir(parents=True, exist_ok=True)
 
@@ -725,14 +784,17 @@ def launch_browser(port: int, url: str, profile_dir: str) -> tuple[str, int]:
         "--no-default-browser-check",
         "--suppress-message-center-popups",
         "--start-maximized",
+        *KEEP_TABS_AWAKE_ARGS,
         url,
     ]
 
     if os.path.isfile(EDGE_PATH):
-        cmd = [EDGE_PATH, f"--disable-features={EDGE_DISABLE_FEATURES}", *common_args]
+        turn_off_sleeping_tabs(profile_dir)
+        features = f"{EDGE_DISABLE_FEATURES},{EDGE_AWAKE_DISABLE_FEATURES},{AWAKE_DISABLE_FEATURES}"
+        cmd = [EDGE_PATH, f"--disable-features={features}", *common_args]
         browser_name = "Edge"
     elif os.path.isfile(CHROME_PATH):
-        cmd = [CHROME_PATH, *common_args]
+        cmd = [CHROME_PATH, f"--disable-features={AWAKE_DISABLE_FEATURES}", *common_args]
         browser_name = "Chrome"
     else:
         print("No supported browser found (Edge or Chrome)", file=sys.stderr)
