@@ -403,7 +403,7 @@ Clearing is the last act after the whole span is handled, never a per-message st
 If the situational check finds a thread where they replied and the user already answered (an acknowledgement from the ack sweep is not that answer, per §2), resolve it quietly: clear it without surfacing anything to Russell.
 A Trello card whose Start has arrived follows the trello provider's DUE-CARD section, which alone says when its Start may move later.
 
-**Waiting on someone else → tracker card.**
+**Waiting on someone else → tracker card, or finished when no ping is left.**
 The delegation case from the framing above.
 The rule lives in `session-mgr`'s `skills/resume-sessions/third-party-wait.md`.
 
