@@ -27,8 +27,9 @@ Usage:
     python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --channel=<C> [--now] [--resume-me]
 
 On demand, --channel=<C> runs a cycle's enumerate, triage, screen, and dispatch on one Slack DM or
-group DM's items: only the Slack provider enumerates, and the conversation's top-level item goes on
-through the same conversation routing the keeper uses. Only the keeper's feed cycle runs reconcile and saves
+group DM's top-level items: only the Slack provider enumerates, and the conversation's top-level item goes on
+through the same conversation routing the keeper uses. A thread is its own conversation, so its replies,
+and a worker holding one, leave the top level free; the keeper's next cycle drains them. Only the keeper's feed cycle runs reconcile and saves
 provider health and the heartbeat, and only its dispatch passes save scan health. Two flags change how that
 conversation dispatches:
     --now        dispatch its item without waiting for a free worker slot (a failed session scan still holds).
@@ -2351,8 +2352,11 @@ def main():
             continue
         record_health_ok(health, provider.name)
         if args.channel:
+            # A thread is its own conversation, so a reply waiting in one leaves a new top-level message
+            # free to go; those items wait for the keeper's next cycle.
             new = [it for it in new
-                   if it.get("channel") == args.channel and it.get("channelType") in ("im", "mpim")]
+                   if it.get("channel") == args.channel and it.get("channelType") in ("im", "mpim")
+                   and not it.get("threadTs")]
         seen_by_source[provider.name] = seen
         totals[provider.name] = total
         offered[provider.name] = {it["_id"] for it in new}
@@ -2372,10 +2376,10 @@ def main():
             print(f"on-demand: held - the session scan failed, so a worker on {args.channel} can't be ruled out; "
                   "retry shortly.")
             return
-        # The DM itself, or any thread in it, counts as this conversation.
+        # The DM's top level is this conversation; a worker on a thread in it holds only that thread.
         key = providers[0].conversation_key({"channel": args.channel})
         holders = [h for k, h in open_conversations(cfg["runtime_dir"], live, paused_ids(agents)).items()
-                   if k == key or k.startswith(key + "|")]
+                   if k == key]
         holder = min(holders, key=lambda h: HOLDER_RANK[h[1]], default=None)
         if holder:
             print(f"on-demand: held behind {_held_word(holder[1])} worker {holder[0]} "
@@ -2846,13 +2850,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # that worker can receive them.
     open_convs = open_conversations(runtime_dir, live, paused_ids(agents))
     claimed_convs = set(holds["convs"])
-    # On demand, a worker on a thread in the DM holds the DM's new top-level item too, so the on-demand
-    # line names that worker and the launching session can wait on it.
-    thread_holder = None
-    if channel:
-        base = prov["slack"].conversation_key({"channel": channel})
-        thread_holders = [h for k, h in open_convs.items() if k.startswith(base + "|")]
-        thread_holder = min(thread_holders, key=lambda h: HOLDER_RANK[h[1]], default=None)
     # The duplicate check's session list, grown as this pass launches workers; None when the scan failed,
     # so a seed never claims a partial list is the machine's live sessions.
     peers = None if agents is None else list(agents)
@@ -2971,11 +2968,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         # Ahead of the correspondent hold and the buffer: a worker already open on this conversation takes
         # the item, which costs no new session.
         if routed(it, provider, key):
-            continue
-        if thread_holder and not it.get("_screen") and "_conversationHolder" not in it:
-            held += 1
-            on_demand.append(f"held behind {_held_word(thread_holder[1])} worker "
-                             f"{thread_holder[0]} on {channel}.")
             continue
         corr = hold_identity(provider, it)
         # A failed hand-over means the holder can't take the item, so it launches rather than waiting

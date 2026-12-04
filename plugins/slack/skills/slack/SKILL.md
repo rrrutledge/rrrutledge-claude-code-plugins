@@ -153,7 +153,12 @@ Under `scripts/` (run with `node`):
 
 Before a new message goes to a person, Russell answers what that person is already waiting on there.
 This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
-The test is whether an addressee has a message in that conversation that Russell has yet to answer, read or unread.
+
+The top level of a channel or DM and each thread in it are separate conversations.
+A new top-level post would look odd dropped into an exchange still going at the top level, so the top level's own state decides it.
+A message waiting in a thread, an old one especially, leaves a new top-level post free to go.
+
+The test is whether an addressee has a top-level message in that conversation that Russell has yet to answer, read or unread.
 Run the check below before authoring the new message.
 
 **A DM or group DM** starts by draining the conversation now:
@@ -174,8 +179,8 @@ Act on its `on-demand:` line:
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
 **The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
-Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there, to catch a reply in a thread whose parent is older than the 100 timeline messages `--history` returned.
-An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
+Run `--history --with-threads --limit=100` on the conversation and read its top-level messages; the threads show only where Russell answered a top-level message under it.
+An addressee's top-level message is answered by a later top-level message from Russell, his reply in its thread, or his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
 When every addressee's message is answered, author the new message now.
