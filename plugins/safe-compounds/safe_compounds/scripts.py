@@ -32,7 +32,7 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, local_script_path,
+    convert_msys_path_to_windows, is_in_trusted_location,is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, local_script_path,
     read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
@@ -213,6 +213,44 @@ def _runs_unread(target):
     left in it is literal; is_in_trusted_script_dir would expand it again and
     judge a different path, so such a name gets no trust from its folder."""
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
+
+
+def is_env_chdir_script_safe(seg):
+    """True for `env -C DIR <python or node> script args` (or `--chdir`) when
+    the script, looked up from DIR, sits in a trusted script folder.
+
+    Such a script runs without a read of its contents from any folder, so DIR
+    only decides which file runs. Any other command under `env -C` doesn't
+    pass, since every other check reads relative paths from the working
+    directory. So do a second env option, and a `..` in DIR or the script,
+    which a link could make land elsewhere than the text says."""
+    words = command_words(seg)
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
+        return False
+    option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
+    rest = words[2:]
+    if option == '--chdir' and has_value:
+        pass
+    elif option in ('-C', '--chdir') and not has_value and rest:
+        folder, rest = rest[0], rest[1:]
+    else:
+        return False
+    if not rest or rest[0] not in ('node', 'python', 'python3', 'py'):
+        return False
+    script = extract_script_filename(shlex.join(rest), rest[0])
+    if not folder or not script or any('..' in re.split(r'[/\\]', part) for part in (folder, script)):
+        return False
+    base = local_script_path(folder)
+    if base is None:
+        return False
+    if os.name == 'nt':
+        script = convert_msys_path_to_windows(script)
+        # A rooted path with no drive (/tmp/x.py), or one relative to a drive
+        # (C:x.py), names no folder this process can work out.
+        drive, tail = os.path.splitdrive(script)
+        if bool(drive) != tail.startswith(('/', '\\')):
+            return False
+    return _runs_unread(os.path.join(base, script))
 
 
 def _node_tests_stay_in_repo(files):
