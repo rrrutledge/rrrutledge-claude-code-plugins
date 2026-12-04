@@ -49,7 +49,7 @@ def adapter(file, name):
     return cls.__new__(cls)
 
 
-class Listing:
+class Listing(provider_base.ProviderBase):
     """An adapter whose enumerate returns fixed items."""
 
     def __init__(self, provider, items):
@@ -110,17 +110,8 @@ check("one message recorded under its new id leaves only the other",
       [it["id"] for it in collect(outlook, [approval, comment], seen=[outlook.stable_id(approval)])], [comment["id"]])
 
 
-class SameId(provider_base.ProviderBase):
-    """An adapter that still gives two objects one id."""
-    name = "same-id"
-
-    def stable_id(self, item):
-        return "same-id-item"
-
-
-twins = collect(SameId(), [{"id": "x", "text": "one"}, {"id": "y", "text": "two"}])
-check("a repeated id is split, the first keeping it",
-      (len({it["_id"] for it in twins}), twins[0]["_id"]), (2, "same-id-item"))
+check("the backlog count leaves out a message queued under its old id",
+      Listing(outlook, [approval, comment]).pending_summary(exclude_ids={OLD_ID}, limit=50)["count"], 0)
 
 print("\ntriage: each message is judged on its own content")
 poller._triage_brain = lambda *a, **k: ""

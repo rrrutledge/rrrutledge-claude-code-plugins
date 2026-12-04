@@ -198,9 +198,8 @@ ID_TAG_LEN = 8
 
 
 def readable_id(name, when, who, words):
-    """`<source>-<when>-<who>-<first words>`, capped at ID_MAX: the readable part of an item id, and on
-    its own the whole id the mail and Teams adapters minted before `tagged_id`. Items recorded seen
-    under this form still match it as their legacy id (`ProviderBase.legacy_ids`)."""
+    """`<source>-<when>-<who>-<first words>`, capped at ID_MAX: the readable part of an item id.
+    Items recorded seen under this readable form are matched through `ProviderBase.legacy_ids`."""
     return f"{name}-{when}-{slug(who)}-{slug(words)}".strip("-")[:ID_MAX]
 
 
@@ -208,10 +207,8 @@ def tagged_id(readable, source_key):
     """The item id: the readable part, then a short hash of the source's own unique key for the object
     (an email's message id, a Teams conversation id).
 
-    The readable part alone can repeat. GitLab sent an approval and a review comment on one merge
-    request in the same second, from the same sender, under the same subject; both got one id, so the
-    poller triaged one, filed both under its verdict, and the comment that asked for action was lost.
-    The hash keeps two distinct objects apart however alike they read. With no source key it falls back
+    The readable part alone can repeat: two messages from one sender in the same second under one
+    subject read identically, and the poller would treat them as one item. The hash keeps two distinct objects apart however alike they read. With no source key it falls back
     to the readable part."""
     if not source_key:
         return readable
@@ -855,7 +852,7 @@ class ProviderBase:
         A provider that can't enumerate this run raises `ProviderError`, which the caller isolates per
         source, so one dark source degrades to "unavailable" rather than aborting the whole report."""
         listing = self.enumerate(limit)
-        pending = [it for it in listing if self.stable_id(it) not in exclude_ids]
+        pending = [it for it in listing if not self.recorded(it, exclude_ids)]
         received = sorted(dt for dt in (received_dt(it) for it in pending) if dt)
         oldest = received[0].astimezone(timezone.utc).isoformat() if received else None
         return {"count": len(pending), "oldest_received": oldest, "capped": len(listing) >= limit}
@@ -930,16 +927,19 @@ class ProviderBase:
         return None
 
     def stable_id(self, item):
-        """A deterministic id for an item (stable across cycles), used for seen-state. Two distinct
-        objects must never share one: the poller keys triage, capture and dispatch on it, so a shared
-        id merges two messages into one item. Key it on the source's own unique id (see `tagged_id`)."""
+        """A deterministic id for an item (stable across cycles), used for seen-state. Give each
+        distinct object its own id by keying it on the source's own unique id (see `tagged_id`): the
+        poller keys triage, capture and dispatch on it, so a shared id merges two messages into one item."""
         raise NotImplementedError
 
     def legacy_ids(self, item):
-        """Ids this item may have been recorded seen under by an earlier id scheme. The poller counts the
-        item seen when any of them is, so changing `stable_id` never resurfaces already-handled items.
-        The default, no earlier scheme, is empty."""
+        """Ids this item may have been recorded under by an earlier id scheme, so changing `stable_id`
+        keeps already-handled items recorded (see `recorded`). The default, no earlier scheme, is empty."""
         return ()
+
+    def recorded(self, item, ids):
+        """True when `ids` (seen-state keys, digest-queue ids) holds the item under its id or a legacy id."""
+        return (item.get("_id") or self.stable_id(item)) in ids or any(i in ids for i in self.legacy_ids(item))
 
     def capture(self, item, iid, runtime_dir):
         """Write the item's files under <runtime_dir>/items/ and return the path to <id>.json."""

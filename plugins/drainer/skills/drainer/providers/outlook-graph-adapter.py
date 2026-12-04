@@ -154,7 +154,7 @@ class Provider(ProviderBase):
                            "-".join((item.get("subject") or "").split()[:3]))
 
     def stable_id(self, item):
-        # Tagged with the Graph message id: GitLab sends two messages in one second with one subject.
+        # Tagged with the Graph message id: two messages can share sender, second and subject.
         return tagged_id(self._readable_id(item), item.get("id"))
 
     def legacy_ids(self, item):

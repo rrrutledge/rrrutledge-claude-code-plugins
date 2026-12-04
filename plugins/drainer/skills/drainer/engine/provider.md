@@ -24,7 +24,7 @@ Every adapter defines these:
 - **`enumerate(limit)`** - return up to `limit` candidate item dicts (newest-first; Start-now-or-earlier for date-gated sources like Trello).
   Surface an auth failure clearly here (the poller skips the source on error).
 - **`stable_id(item)`** - a deterministic id, stable across cycles (the poller dedups on it via seen-state).
-  Two distinct objects never share one, so key it on the source's own unique id (`provider_base.tagged_id`); an id scheme change lists the old form in `legacy_ids` so handled items stay seen.
+  Give each distinct object its own id by keying it on the source's own unique id (`provider_base.tagged_id`); an id scheme change lists the old form in `legacy_ids` so handled items stay seen.
 - **`capture(item, iid, runtime_dir)`** - write `<runtime_dir>/items/<iid>.json` (fields: `id`, `source`, `triage`, `kind`, `from`, `received`, `snippet`, deep-link `url`, `messageId`, body-file pointer) plus the body file, and return the `<iid>.json` path.
   The poller calls this for every dispatched item.
 
