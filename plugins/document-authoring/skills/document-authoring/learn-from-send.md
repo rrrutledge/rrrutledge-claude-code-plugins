@@ -92,10 +92,10 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    A session that finds the process itself at fault fixes the process instead.
 5. **Report in one line** what was learned and changed, with the PR link.
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
+   When every change is a slot fill, it closes that way with no report.
    The terminal session is where Russell sees the draft and sent text side by side, so quote them here when the change needs them to make sense.
    Every report includes the brief's Redline section: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
    The redline carries real correspondence, so it stays in the reply and out of the PR.
-   When every change is a slot fill, close through `session-mgr:close` with no report.
 
 ## Convergence
 

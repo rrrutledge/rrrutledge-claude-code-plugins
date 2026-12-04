@@ -24,7 +24,7 @@ code and are exact.
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
-until a first model ships.
+for a draft with a slot left to fill, and until a first model ships.
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
 each judged factor taken from the low median of its readings: rule coverage, content latitude, stakes, fact support,
@@ -678,7 +678,7 @@ def score_and_log(body, sha256, ctx):
     """Load weights.json and uncertainty-aspects.md; call score_draft; score the attributes
     under the live coefficient file; snapshot the body to drafts/<draft_id>.txt; append a
     superseded outcome for any earlier pending draft in the same conversation; append the
-    scored event; return the draft_id."""
+    scored event; return the draft_id. A draft with a slot left to fill gets no model score."""
     weights = _load_weights()
     aspects, aspects_sha = _load_aspects()
     api_key = _anthropic_api_key()
@@ -1129,7 +1129,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     does, write the learning-session brief. Returns the outcome event plus "dispatch" (the
     spawn command string, or None) and "label_error".
 
-    A sent written draft with any change gets one labelling call; its labels give `edit_nature`
+    A sent, scored written draft with any change gets one labelling call; its labels give `edit_nature`
     unless the caller's `edit_nature` overrides them, and its judgment gives `material`, which
     the model's target reads. A reaction, and an outcome whose call failed, carries no
     `material`, and the target falls back to the edit distance.
