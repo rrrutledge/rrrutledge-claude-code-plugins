@@ -473,19 +473,49 @@ def _git_output_paths(sub, args):
     return paths
 
 
+# Config keys whose value is a folder git writes files into.
+_GIT_OUTPUT_CONFIG_KEYS = {'format.outputdirectory'}
+
+
 def _git_outputs_ok(tokens, sub, args):
-    """True when every file a git option writes (_git_output_paths) lands
-    where a command may write (_dest_allowed). A relative path is read from
-    the folder `-C` moves git into, since git writes it there."""
+    """True when every place git writes lands where a command may write
+    (_dest_allowed): the files git options name (_git_output_paths), a
+    `-c format.outputDirectory=<dir>` folder, the packs `index-pack` writes
+    beside, and the folder `git init` makes a repo in. Making a repo there
+    turns the folder into a trusted location (paths.git_work_tree_top), so
+    init must stay inside places already trusted for writes; one that places
+    its git dir or work tree elsewhere (--separate-git-dir, --git-dir,
+    --work-tree) prompts, as does one given a --template, and so does
+    `--config-env` on any subcommand, which hides a key's value.
+    A relative path is read from the folder `-C` moves git into, since git
+    writes it there."""
     paths = _git_output_paths(sub, args)
     if paths is None:
         return False
     base = None
     i = 1
     while i < len(tokens) and tokens[i].startswith('-'):
-        if tokens[i] == '-C' and i + 1 < len(tokens):
-            base = os.path.join(base, tokens[i + 1]) if base else tokens[i + 1]
-        i += 2 if tokens[i] in GIT_GLOBAL_OPTS_WITH_ARG else 1
+        token = tokens[i]
+        value = tokens[i + 1] if i + 1 < len(tokens) else ''
+        if token == '-C':
+            base = os.path.join(base, value) if base else value
+        elif token == '-c':
+            key, _, setting = value.partition('=')
+            if key.lower() in _GIT_OUTPUT_CONFIG_KEYS:
+                paths.append(setting)
+        elif token.startswith('--config-env'):
+            return False
+        elif sub == 'init' and token.startswith(('--git-dir', '--work-tree')):
+            return False
+        i += 2 if token in GIT_GLOBAL_OPTS_WITH_ARG else 1
+    if sub == 'init':
+        # A template folder's hooks are copied in and run on later git calls.
+        if any(a.startswith(('--separate-git-dir', '--template')) for a in args):
+            return False
+        targets = [a for a in args if not a.startswith('-')]
+        paths.append(targets[-1] if targets else '.')
+    if sub == 'index-pack':
+        paths += [a for a in args if not a.startswith('-')]
     for path in paths:
         if base and not (os.path.isabs(path) or path.startswith(('~', '/', '\\'))):
             path = os.path.join(base, path)

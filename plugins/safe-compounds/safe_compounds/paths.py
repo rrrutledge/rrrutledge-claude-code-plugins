@@ -436,17 +436,37 @@ def real_path_keep_last(path):
     return os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
 
 
+def _holds_repo_marker(folder):
+    """True if `folder` holds what git itself makes for a work tree: a `.git`
+    folder with a HEAD file, or a `.git` file naming its git dir (a linked
+    worktree or submodule). An empty `.git` folder, which a plain mkdir can
+    make, doesn't count."""
+    dot_git = os.path.join(folder, '.git')
+    if os.path.isdir(dot_git):
+        return os.path.isfile(os.path.join(dot_git, 'HEAD'))
+    try:
+        with open(dot_git, encoding='utf-8', errors='replace') as f:
+            return f.read(8) == 'gitdir: '
+    except OSError:
+        return False
+
+
 def git_work_tree_top(path):
     """The top folder of the git work tree `path` sits in, or None.
 
     The path is read through real_path_keep_last, so a link out of the repo
-    is judged where it lands and a link itself counts as inside. A folder holding a `.git` file or folder is a work tree top, a
-    linked worktree included.
+    is judged where it lands and a link itself counts as inside. A folder
+    holding a repo marker (_holds_repo_marker) is a work tree top, a linked
+    worktree included.
     None when the path is in `.git`, or in a work tree whose top is the home
-    folder or a drive root, since that would cover every file the user has.
+    folder, a folder above it, or a drive root, since that would cover every
+    file the user has.
     None too for a path bash would expand (a variable or glob), a POSIX root
     this process can't map, and a name Windows could open as another one (an
-    8.3 short name such as GIT~1, or a trailing dot or space)."""
+    8.3 short name such as GIT~1, or a trailing dot or space).
+    Making a repo is a write: git's rule (commands._git_outputs_ok) lets
+    `git init` make one only where a command may already write, so a command
+    can't turn a folder outside those places into a work tree."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     real = real_path_keep_last(path)
@@ -456,13 +476,12 @@ def git_work_tree_top(path):
     if any(p == '.git' or '~' in p or p.endswith(('.', ' ')) for p in parts[1:]):
         return None
     folder = real
-    while not os.path.exists(os.path.join(folder, '.git')):
+    while not _holds_repo_marker(folder):
         if folder == os.path.dirname(folder):
             return None
         folder = os.path.dirname(folder)
-    home = _canonical(os.path.realpath(os.path.expanduser('~')))
-    top = _canonical(folder)
-    if top == home or re.fullmatch(r'([a-z]:)?/?', top):
+    home = os.path.realpath(os.path.expanduser('~'))
+    if path_under(home, folder, resolve_cwd=False) or re.fullmatch(r'([a-z]:)?/?', _canonical(folder)):
         return None
     return folder
 

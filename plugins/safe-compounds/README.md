@@ -55,12 +55,13 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 - **A temp folder**: a `.tmp` folder anywhere, the Claude jobs folder, and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
-  A work tree whose top is the home folder or a drive root doesn't count, since it would cover everything.
+  A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
 
 Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
 
 - **Writes also take the working directory**: `cp`/`mv`/`touch`/`ln`/`chmod`, programs with an output file such as `tee`, `sort -o`, `pandoc`, `git diff --output`, archives, `>` targets, and Write/Edit; the `_dest_allowed` docstring in `commands.py` lists the rest.
-- **`rm` keeps its prompts**: in a Git work tree outside the working directory, a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) or a folder too large to check prompts, and so does a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
+- **`rm` keeps its prompts**: outside the working directory, a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) prompts, and so does a folder in a work tree too large to check, a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
+- **Making a repo is a write**: `git init` makes one only where a command may already write, so a command can't turn another folder into a trusted location, and a `.git` folder git didn't make (no `HEAD` inside) marks no work tree (`git_work_tree_top` in `paths.py`).
 - **Write/Edit keeps its redirect**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to the jobs folder are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.

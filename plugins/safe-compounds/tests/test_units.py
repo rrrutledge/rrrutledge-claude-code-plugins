@@ -1499,6 +1499,7 @@ class TestTrustedScriptDirsAreAnchored:
     def _repo(self, tmp_path):
         repo = tmp_path / 'repo'
         (repo / '.git').mkdir(parents=True)
+        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
         os.environ['CLAUDE_CWD'] = str(repo)
         return repo
 

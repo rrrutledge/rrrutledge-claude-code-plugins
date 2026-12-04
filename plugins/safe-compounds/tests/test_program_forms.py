@@ -144,6 +144,7 @@ def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
 def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
     other = tmp_path / 'other'
     (other / '.git').mkdir(parents=True)
+    (other / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
     (other / 'docs').mkdir()
     (other / 'trees' / 'wt').mkdir(parents=True)
     (other / 'trees' / 'wt' / '.git').write_text('gitdir: x')
