@@ -9,7 +9,7 @@ launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
     `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on
     the brief through session-mgr's spawn-session.py, and records the launch,
-    its lesson branch, and the new session's id in the ledger,
+    its depth and lesson branch, and the new session's id in the ledger,
     skipping the calls `launch` names and logging each skip to the hook's
     debug log. The brief lists the earlier launches and verdicts on the call's
     command shape (`shape_key`), and which of their lesson branches origin
@@ -232,35 +232,42 @@ DAILY_BRIEF = re.compile(r'safe-compounds-daily\W+[\d-]+\.md')
 SEED_LINES = 50
 
 
-def session_depth(transcript_path):
+def session_depth(transcript_path, session_id, ledger):
     """How many investigation launches lie behind the session that made a call:
     0 for an ordinary session, 1 for an investigation started by an ordinary
     session's prompt or for the daily lessons session, 2 for an investigation
-    started by an investigation's prompt. Read from the brief path in the
-    session's seed message, among the first SEED_LINES lines of its
-    transcript: spawn-session seeds a session with its brief's path, and an
-    investigation's brief name ends in `.d<depth>.md`. The seed exists before
-    the session's first call, so a call made while `launch` still waits on
-    spawn-session is read right. An investigation brief name with no depth
-    counts as 1."""
+    started by an investigation's prompt.
+    The higher of two readings. The first is the brief path in the session's
+    seed: spawn-session seeds a session with its brief's path, an
+    investigation's brief name ends in `.d<depth>.md` (one with no depth counts
+    as 1), and the first SEED_LINES lines of the transcript are searched in
+    every user message that is not a tool result. The seed exists before the
+    session's first call, so it covers a call made while `launch` still waits
+    on spawn-session. The second is the session's own ledger entry, a launch's
+    `depth` or the daily marker, which covers a transcript with no readable
+    seed."""
+    depth = max((e.get('depth', 1) for e in ledger if session_id and e.get('session_id') == session_id
+                 and e.get('status') in ('launched', 'daily')), default=0)
     try:
         with open(transcript_path, encoding='utf-8') as f:
             for line in itertools.islice(f, SEED_LINES):
                 try:
-                    message = json.loads(line)
+                    entry = json.loads(line)
                 except ValueError:
                     continue
-                if message.get('type') != 'user':
+                content = (entry.get('message') or {}).get('content') if entry.get('type') == 'user' else None
+                if not content or (isinstance(content, list)
+                                   and any(isinstance(c, dict) and c.get('type') == 'tool_result' for c in content)):
                     continue
-                text = json.dumps(message.get('message'))
+                text = json.dumps(content)
                 found = INVESTIGATION_BRIEF.search(text)
                 if found:
-                    return int(found.group(1) or 1)
+                    return max(depth, int(found.group(1) or 1))
                 if DAILY_BRIEF.search(text):
-                    return 1
-    except (OSError, TypeError):
+                    return max(depth, 1)
+    except (OSError, TypeError, AttributeError):
         pass
-    return 0
+    return depth
 
 
 # ------------------------------------------------------------------ launch ---
@@ -277,10 +284,7 @@ def lesson_branch(shape, launch_id):
 def branches_on_origin(repo, shape):
     """The shape's lesson branches origin still holds, or None when origin can't be read."""
     try:
-        listed = subprocess.run(
-            ['git', '-C', repo, 'ls-remote', '--heads', 'origin', f'{LESSON_PREFIX}{branch_id(shape)}*'],
-            env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never'),
-            capture_output=True, text=True, encoding='utf-8', timeout=30)
+        listed = git(repo, 'ls-remote', '--heads', 'origin', f'{LESSON_PREFIX}{branch_id(shape)}*', timeout=30)
     except Exception:
         return None
     if listed.returncode != 0:
@@ -388,7 +392,7 @@ def launch_shape(repo, shape, call, depth, history):
         session = None
     entry = {'time': int(time.time()), 'shape': shape,
              'status': 'launch-failed' if session is None else 'launched',
-             'branch': lesson_branch(shape, launch_id)}
+             'depth': depth, 'branch': lesson_branch(shape, launch_id)}
     if session:
         entry['session_id'] = session
     append(ledger_path(), entry)
@@ -420,7 +424,7 @@ def launch(call_file):
             return
         ledger = read_lines(ledger_path())
         shape = shape_key(entry)
-        depth = session_depth(entry.get('transcript_path')) + 1
+        depth = session_depth(entry.get('transcript_path'), entry.get('session_id'), ledger) + 1
         if depth > MAX_DEPTH:
             log_debug(f'explain: skipped `{shape}`, a call from session {entry.get("session_id")}, '
                       'an investigation started by another investigation\'s prompt')
@@ -434,9 +438,11 @@ def launch(call_file):
 
 
 # ------------------------------------------------------------------- daily ---
-def git(repo, *args):
-    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True,
-                          encoding='utf-8', timeout=300)
+def git(repo, *args, timeout=300):
+    """Run git with no credential prompt, since nobody watches the background launcher or the daily job."""
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, encoding='utf-8',
+                          env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never'),
+                          timeout=timeout)
 
 
 def run_sync(branch):

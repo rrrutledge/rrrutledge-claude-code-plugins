@@ -243,7 +243,35 @@ def test_an_investigations_prompt_starts_one_more_and_that_ones_prompts_start_no
 ])
 def test_session_depth(tmp_path, brief, depth):
     path = transcript(tmp_path, 's', brief) if brief else str(tmp_path / 'missing.jsonl')
-    assert explain.session_depth(path) == depth
+    assert explain.session_depth(path, 's', []) == depth
+
+
+@pytest.mark.parametrize('ledger, depth', [
+    ([{'status': 'launched', 'session_id': 's'}], 1),
+    ([{'status': 'launched', 'session_id': 's', 'depth': 2}], 2),
+    ([{'status': 'daily', 'session_id': 's'}], 1),
+    ([{'status': 'launched', 'session_id': 'other', 'depth': 2}], 0),
+])
+def test_session_depth_falls_back_to_the_ledger(tmp_path, ledger, depth):
+    assert explain.session_depth(str(tmp_path / 'missing.jsonl'), 's', ledger) == depth
+
+
+def test_a_brief_an_ordinary_session_reads_leaves_it_at_depth_zero(tmp_path):
+    path = tmp_path / 's.jsonl'
+    lines = [{'type': 'user', 'message': {'role': 'user', 'content': 'why did that prompt?'}},
+             {'type': 'user', 'message': {'role': 'user', 'content': [
+                 {'type': 'tool_result', 'content': '.tmp/safe-compounds-investigations/foo-1a2b3c-04ab12.d1.md'}]}}]
+    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
+    assert explain.session_depth(str(path), 's', []) == 0
+
+
+def test_a_seed_after_an_earlier_user_message_still_counts(tmp_path):
+    path = tmp_path / 's.jsonl'
+    seed = "Your task instructions are in 'C:\\r\\.tmp\\safe-compounds-investigations\\foo-1a2b3c-04ab12.d2.md'"
+    lines = [{'type': 'user', 'isMeta': True, 'message': {'role': 'user', 'content': '<local-command-caveat>'}},
+             {'type': 'user', 'message': {'role': 'user', 'content': seed}}]
+    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
+    assert explain.session_depth(str(path), 's', []) == 2
 
 
 # ------------------------------------------------------------------- daily ---
