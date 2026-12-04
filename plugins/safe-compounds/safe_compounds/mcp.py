@@ -1,6 +1,13 @@
 """Classify MCP tool calls (mcp__<server>__<operation>) as auto-allowable.
 
-Whole servers and single tools can be allowed by name; otherwise the
+Whole servers and single tools can be allowed by name, built in or by config.
+Claude in Chrome is built in: every tool is approved, including those that can
+act irreversibly on a site (running JavaScript, clicking, typing, uploading a
+file). This is a deliberate exception to the README Philosophy. Browser scripts
+in `.tmp/` already run unread, so the user's instructions to Claude are the
+guard for browser actions by either route.
+
+Otherwise the
 operation's verb (leading, trailing, or anywhere in the name) decides:
 read-only and reversible-write verbs allow, while a destructive or
 irreversible word anywhere, or no recognized verb, falls through to a manual
@@ -30,6 +37,8 @@ MCP_IRREVERSIBLE_VERBS = (
     'send', 'publish', 'submit', 'pay', 'book', 'transfer', 'execute', 'run',
     'trigger', 'deploy', 'merge',
 )
+# Servers whose every tool is approved (the module docstring says why).
+MCP_TRUSTED_SERVERS = ('claude-in-chrome',)
 # Read-only tools whose names carry no listed verb.
 MCP_READONLY_TOOLS = ('mcp__claude_ai_Google_Calendar__suggest_time',)
 
@@ -62,6 +71,10 @@ def classify_mcp_tool(tool_name, tool_input=None):
 
     if server in config.get_config().get('mcp_blanket_servers', []):
         log_debug(f"MCP {tool_name}: server blanket-approved (configured)")
+        return True
+
+    if server in MCP_TRUSTED_SERVERS:
+        log_debug(f"MCP {tool_name}: trusted server, approving")
         return True
 
     if tool_name in MCP_READONLY_TOOLS:

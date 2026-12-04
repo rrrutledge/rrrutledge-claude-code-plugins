@@ -682,6 +682,12 @@ CASES = [
     {"id": "mcp_invite_accept_with_comment", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
      "tool_input": {"eventId": "abc", "responseStatus": "accepted", "responseComment": "See you"},
      "expect": "PROMPT"},
+    {"id": "mcp_chrome_javascript", "tool": "mcp__claude-in-chrome__javascript_tool",
+     "tool_input": {"action": "javascript_exec", "tabId": 1, "text": "document.title"},
+     "expect": "ALLOW"},
+    {"id": "mcp_chrome_click", "tool": "mcp__claude-in-chrome__computer", "expect": "ALLOW"},
+    {"id": "mcp_chrome_lookalike_server", "tool": "mcp__claude-in-chrome-other__javascript_tool",
+     "expect": "PROMPT"},
 
     # --- Workflow -------------------------------------------------------------
     {"id": "workflow_named_blanket", "tool": "Workflow", "name": "myworkflow", "expect": "ALLOW"},
