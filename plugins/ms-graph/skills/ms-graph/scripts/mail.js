@@ -29,7 +29,9 @@
 //                 content, that the plaintext view strips out. Prints a "*** DRAFT - NOT SENT ***"
 //                 banner up top when the message is still sitting in Drafts, and an "Attachments:"
 //                 header line naming each file attachment when it carries any. An inline image
-//                 prints as `[image: <alt text>]` where it sits in the body.)
+//                 prints as `[image: <alt text>]` where it sits in the body, and each one of 10 KB or
+//                 more is named on an "Inline images:" header line: it is part of the message, so a
+//                 reader saves it with --get-attachments and looks at it.)
 // Auth headers:  node mail.js --auth=<messageId>
 //                (emits a JSON object with the message's envelope-authentication headers as the
 //                 receiving system stamped them - the raw Authentication-Results value(s) and any
@@ -78,10 +80,12 @@
 //                 one-click POST when offered, else a GET that may need a confirmation click. A
 //                 mailto-only sender is surfaced to send by hand. For mail addressed to the user
 //                 alone, never a shared list/group he doesn't own - archive-rule those instead.)
-// Get attachments: node mail.js --get-attachments=<messageId> [--out-dir=.tmp]
-//                (downloads every file attachment on a message to --out-dir, default the
-//                 current directory; prints each saved path. Skips non-file attachments, e.g.
-//                 inline/reference attachments Graph can't materialize as bytes.)
+// Get attachments: node mail.js --get-attachments=<messageId> [--content-only] [--out-dir=.tmp]
+//                (downloads every file attachment on a message, inline images included, to --out-dir,
+//                 default the current directory; prints each saved path. --content-only saves what
+//                 --show names: the files and the inline images of 10 KB or more, leaving out signature
+//                 icons. Skips non-file attachments, e.g. reference attachments Graph can't materialize
+//                 as bytes.)
 //
 // --- Inbox rules (server-side filters) ---
 // List rules:    node mail.js --list-rules [--json]
@@ -100,6 +104,7 @@ const fs = require('fs');
 const path = require('path');
 const { marked } = require('marked');
 const { getGraphClient } = require('./graph-client');
+const { contentFiles, savedNames, headerLines } = require('./content-files');
 
 // Outlook's own compose editor stamps newly-typed text with Calibri 12pt black. An HTML body posted
 // via the API with no font-family renders in the client's fallback font instead (often a serif), so
@@ -382,18 +387,16 @@ async function getAttachments(client) {
   const outDir = args['out-dir'] || '.';
   fs.mkdirSync(outDir, { recursive: true });
   const data = await client.api(`/me/messages/${id}/attachments`).get();
-  const atts = data.value || [];
+  const atts = args['content-only'] ? contentFiles(data.value || []) : data.value || [];
   if (!atts.length) { console.log('No attachments on this message.'); return []; }
+  const names = savedNames(atts);
   const saved = [];
-  for (const a of atts) {
+  for (const [i, a] of atts.entries()) {
     if (a['@odata.type'] !== '#microsoft.graph.fileAttachment' || !a.contentBytes) {
       console.log(`Skipped (not a downloadable file attachment): ${a.name} [${a['@odata.type']}]`);
       continue;
     }
-    // A sender controls the filename, so strip any directory part and characters Windows forbids.
-    const name = path.basename(String(a.name || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_')
-      .replace(/^\.+$/, '') || `attachment-${saved.length + 1}`;
-    const outPath = path.join(outDir, name);
+    const outPath = path.join(outDir, names[i]);
     fs.writeFileSync(outPath, Buffer.from(a.contentBytes, 'base64'));
     saved.push(outPath);
     console.log(`Saved: ${outPath} (${a.contentType || 'unknown type'}, ${a.size} bytes)`);
@@ -460,14 +463,11 @@ async function search(client) {
   }
 }
 
-// The `Attachments:` header line --show prints: each file attachment as `name (contentType)`, joined by
-// ` | `, inline images left out. Metadata only, so it never downloads the bytes; --get-attachments does that.
-// The drainer's email adapters parse this line, so keep its shape in step with ATTACHMENTS_LINE in the
-// drainer's provider_base.py.
-async function attachmentsLine(client, id) {
-  const data = await client.api(`/me/messages/${id}/attachments`).select('name,contentType,isInline').get();
-  const files = (data.value || []).filter(a => !a.isInline);
-  return files.length ? `Attachments: ${files.map(a => `${a.name} (${a.contentType || 'unknown type'})`).join(' | ')}` : '';
+// The `Attachments:` / `Inline images:` header lines --show prints. Metadata only, so it never downloads
+// the bytes; --get-attachments does that.
+async function attachmentLines(client, id) {
+  const data = await client.api(`/me/messages/${id}/attachments`).select('name,contentType,isInline,size').get();
+  return headerLines(data.value || [], "`node mail.js --get-attachments=<this message's id> --content-only --out-dir=<dir>`");
 }
 
 async function show(client) {
@@ -478,9 +478,10 @@ async function show(client) {
   console.log(`From: ${addr(m.from)}`);
   console.log(`To: ${(m.toRecipients || []).map(addr).join(', ')}`);
   if ((m.ccRecipients || []).length) console.log(`Cc: ${m.ccRecipients.map(addr).join(', ')}`);
-  if (m.hasAttachments) {
-    const line = await attachmentsLine(client, args.show);
-    if (line) console.log(line);
+  // Graph's hasAttachments is false when a message's only attachments are inline, so a `cid:` reference in
+  // the body is what marks a message that shows one.
+  if (m.hasAttachments || /cid:/i.test(m.body?.content || '')) {
+    for (const line of await attachmentLines(client, args.show)) console.log(line);
   }
   if (args.html) { console.log('\n' + (m.body?.content || '')); return; }
   console.log('\n' + toText(m.body?.content));
@@ -825,7 +826,7 @@ async function deleteRule(client) {
   console.log(`Deleted rule ${rule ? `"${rule.displayName}"` : id}.`);
 }
 
-module.exports = { createDraft, sentSince };
+module.exports = { createDraft, sentSince, show, getAttachments, args };
 
 // --- CLI (only when run directly, so `require` of this file is side-effect-free) ---
 if (require.main === module) {

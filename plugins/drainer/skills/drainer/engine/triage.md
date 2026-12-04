@@ -156,4 +156,6 @@ When it's genuinely unclear, use `false`.
   Better to ask once than to auto-act on something that wasn't actually a standing decision.
 - Unsure whether there's something to do → treat it as **needs-you** (prefer acting).
   An item whose text you couldn't read (an empty body, or one that is only HTML markup with no readable text) counts as unsure.
+  An `Inline images:` line, or an image on the `Attachments:` line, names a picture you can't see that is part of the message.
+  When the text leaves open what the message says without it, such as a one-word answer or a pointer to what's shown, the item counts as unread, so also unsure; when the text carries the whole message, judge by the text.
 - Nothing to do, unsure between **fyi** and **junk** → **fyi** (prefer keeping eyes on it).

@@ -44,7 +44,9 @@
 //                (<message-id> is the RFC822 Message-ID header, e.g. <abc@mail.gmail.com>; looked up
 //                 across All Mail, so it shows whether the message is still in the inbox or archived,
 //                 then in Spam and Trash when All Mail has no match;
-//                 an "Attachments:" header line names each file attachment when it carries any)
+//                 an "Attachments:" header line names each file attachment when it carries any, and an
+//                 "Inline images:" line each image of 10 KB or more the body shows: those are part of the
+//                 message, so a reader saves them and looks at them)
 // Auth headers:  node gmail.js --auth=<message-id>
 //                (emits a JSON object with the message's envelope-authentication headers as Gmail
 //                 stamped them - the raw Authentication-Results value(s) and any Received-SPF value(s),
@@ -68,15 +70,16 @@
 // Show a draft:  node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]
 //                (one draft as it stands in Drafts, edits made in Gmail included: headers, each file it
 //                 carries, and the HTML body; --out-dir also saves those files there. Read-only.)
-// Save attachments: node gmail.js --save-attachments=<message-id> [--out-dir=<dir>] [--name=<substring>]
+// Save attachments: node gmail.js --save-attachments=<message-id> [--content-only] [--out-dir=<dir>] [--name=<substring>]
 //                (downloads every attachment on a message to <dir> (default: cwd); looked up in All Mail
-//                 like --show; --name keeps only attachments whose filename contains the substring
+//                 like --show; --content-only saves what --show names, leaving out signature icons;
+//                 --name keeps only attachments whose filename contains the substring
 //                 (case-insensitive). Prints each saved path + size. Attachments with no filename are named
-//                 "attachment-N".)
+//                 "attachment-N", with an extension when they are images.)
 // Save attachments (IMAP): node gmail.js --save-attachments-imap=<uid> [--out-dir=<dir>] [--name=<substring>]
-//                (same as --save-attachments, fetched over IMAP by INBOX UID like --show-imap, off the
-//                 REST quota, and saving only the files --show lists (inline images left out); the
-//                 drainer's capture saves each item's attachments this way.)
+//                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
+//                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
+//                 this way.)
 // Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote]
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
 //                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail, then the
@@ -136,7 +139,8 @@ const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
 const { renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
-const { renderDraft, uniqueNames } = require('./draft-view');
+const { renderDraft } = require('./draft-view');
+const { contentFiles, savedNames, headerLines } = require('./content-files');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
@@ -447,8 +451,9 @@ async function search() {
 
 // The --show text dump (Subject/From/To/[Cc]/Date header lines, a blank line, then the body with its
 // quoted chain intact) from a parsed message. Factored out so the REST --show and the IMAP --show-imap
-// emit byte-identical output from the same parsed object.
-function renderShow(parsed) {
+// emit the same output from the same parsed object, apart from `saveFlag`, which names the transport's
+// own save command in the inline-images line.
+function renderShow(parsed, saveFlag) {
   const lines = [
     `Subject: ${parsed.subject || ''}`,
     `From: ${parsed.from ? parsed.from.text : ''}`,
@@ -456,13 +461,8 @@ function renderShow(parsed) {
   ];
   if (parsed.cc) lines.push(`Cc: ${parsed.cc.text}`);
   lines.push(`Date: ${parsed.date ? parsed.date.toISOString() : ''}`);
-  // Each file attachment as `name (contentType)`, joined by ` | `, leaving out the inline images a
-  // multipart/related body references (a signature logo). The drainer's email adapters parse this line,
-  // so keep its shape in step with ATTACHMENTS_LINE in the drainer's provider_base.py.
-  const files = (parsed.attachments || []).filter(a => !a.related);
-  if (files.length) {
-    lines.push(`Attachments: ${files.map((a, i) => `${a.filename || `attachment-${i + 1}`} (${a.contentType || 'unknown type'})`).join(' | ')}`);
-  }
+  const account = ACCOUNT_NAME ? ` --account=${ACCOUNT_NAME}` : '';
+  lines.push(...headerLines(parsed.attachments, `\`node gmail.js ${saveFlag}${account} --out-dir=<dir>\``));
   // An HTML-only message renders as its plain text: the drainer's triage reads only a leading excerpt
   // of this body, and an HTML body's leading excerpt is all <style>.
   lines.push('\n' + (parsed.text || htmlToPlainText(parsed.html) || '(no body)'));
@@ -599,13 +599,13 @@ async function show() {
   const gid = await findMessageId(args.show) || await findMessageId(args.show, 'in:anywhere');
   if (!gid) { console.log('Message not found.'); return; }
   const { parsed } = await getParsed(gid);
-  console.log(renderShow(parsed));
+  console.log(renderShow(parsed, "--save-attachments=<this message's id> --content-only"));
 }
 
 async function showImap() {
   const parsed = await fetchImap(args['show-imap']);
   if (!parsed) throw new Error(`Message with UID ${args['show-imap']} not found in INBOX via IMAP.`);
-  console.log(renderShow(parsed));
+  console.log(renderShow(parsed, "--save-attachments-imap=<this message's UID>"));
 }
 
 async function auth() {
@@ -626,31 +626,28 @@ async function saveAttachments() {
   const gid = await findMessageId(args['save-attachments']);
   if (!gid) { console.log('Message not found in inbox or All Mail.'); return; }
   const { parsed } = await getParsed(gid);
-  writeAttachments(parsed);
+  writeAttachments(parsed, args['content-only'] ? contentFiles : undefined);
 }
 
 async function saveAttachmentsImap() {
   const parsed = await fetchImap(args['save-attachments-imap']);
   if (!parsed) throw new Error(`Message with UID ${args['save-attachments-imap']} not found in INBOX via IMAP.`);
-  writeAttachments(parsed, a => !a.related);
+  writeAttachments(parsed, contentFiles);
 }
 
 // Write a parsed message's attachments to --out-dir, shared by the REST --save-attachments and the IMAP
-// --save-attachments-imap so both name files the same way. `keep` filters which attachments to write: the
-// IMAP path the drainer captures with keeps only the files --show lists, leaving out inline images.
-function writeAttachments(parsed, keep = () => true) {
-  const atts = (parsed.attachments || []).filter(keep);
+// --save-attachments-imap so both name files the same way. `select` picks which attachments to write:
+// contentFiles keeps what --show names (the files and the inline images the body shows).
+function writeAttachments(parsed, select = (all) => all) {
+  const atts = select(parsed.attachments || []);
   if (!atts.length) { console.log('Message has no attachments.'); return; }
   const outDir = args['out-dir'] ? String(args['out-dir']) : process.cwd();
   fs.mkdirSync(outDir, { recursive: true });
-  // A sender controls the filename, so strip any directory part and characters Windows forbids.
-  const safeName = (n, i) => path.basename(String(n || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+$/, '') || `attachment-${i + 1}`;
   const nameFilter = args.name ? String(args.name).toLowerCase() : null;
-  const originals = atts.map((a, i) => safeName(a.filename, i));
-  const names = uniqueNames(originals);
+  const names = savedNames(atts);
   let saved = 0;
   atts.forEach((a, i) => {
-    if (nameFilter && !originals[i].toLowerCase().includes(nameFilter)) return;
+    if (nameFilter && !names[i].toLowerCase().includes(nameFilter)) return;
     const dest = path.join(outDir, names[i]);
     fs.writeFileSync(dest, a.content);
     saved++;

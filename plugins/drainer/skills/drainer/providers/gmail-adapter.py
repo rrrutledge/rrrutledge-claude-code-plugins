@@ -31,7 +31,8 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
-                           node_failure_kind, parse_email_auth, parse_attachments, attachments_section)
+                           node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
+                           drop_look_line, attachments_section)
 
 
 class Provider(ProviderBase):
@@ -135,7 +136,7 @@ class Provider(ProviderBase):
         on purpose - they're how triage tells a message aimed at Russell from one where he's only a CC.
         The quote chain begins at the first `On <date> … wrote:` attribution or the first `>`-quoted line."""
         kept = []
-        for line in (raw or "").splitlines():
+        for line in drop_look_line(raw).splitlines():
             s = line.strip()
             if s.startswith(">") or re.match(r"^On .*wrote:\s*$", s):
                 break
@@ -246,8 +247,9 @@ class Provider(ProviderBase):
         show = run_node([self.gmailjs, f"--show-imap={uid}"]) if uid else None
         body = show.stdout if (show and show.returncode == 0) else "(could not load body)"
         att_dir = os.path.join(items_dir, f"{iid}.attachments")
-        if uid and parse_attachments(body):
+        if uid and (parse_attachments(body) or parse_inline_images(body)):
             run_node([self.gmailjs, f"--save-attachments-imap={uid}", f"--out-dir={att_dir}"])
+        body = drop_look_line(body)
         web_link = self._web_link(message_id)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"

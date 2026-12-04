@@ -151,18 +151,46 @@ for adapter, attr in (("outlook-graph", "mailjs"), ("gmail", "gmailjs")):
     check("no attachments -> no download", any(any(a.startswith("--out-dir=") for a in c) for c in calls), False)
     check("no attachments -> no section", "## Attachments" in email_md, False)
 
-# --- outlook-graph triage text ------------------------------------------------------------------
+# --- inline images ------------------------------------------------------------------------------
+LOOK = "Look at the inline images: they are part of the message. Save them with `x`"
+IMAGE_SHOW = ("Subject: Re: question\nFrom: Sam <sam@example.com>\nTo: Russ <russ@example.com>\n"
+              f"Inline images: image0.png (image/png, 748 KB)\n{LOOK}\n\nYes.\n\n[image: image0.png]")
+
+print("\ninline images")
+check("names the inline images on the header line", provider_base.parse_inline_images(IMAGE_SHOW),
+      ["image0.png (image/png, 748 KB)"])
+check("they are not file attachments", provider_base.parse_attachments(IMAGE_SHOW), [])
+check("an Inline images: line in the body is ignored",
+      provider_base.parse_inline_images("Subject: Hi\n\nInline images: fake.png (image/png, 1 KB)"), [])
+check("the look line leaves the header", "Look at the inline images" in provider_base.drop_look_line(IMAGE_SHOW), False)
+check("the same words in a body stay", provider_base.drop_look_line(f"Subject: Hi\n\n{LOOK}"), f"Subject: Hi\n\n{LOOK}")
+
+for adapter, attr in (("outlook-graph", "mailjs"), ("gmail", "gmailjs")):
+    print(f"\n{adapter} capture with an inline image")
+    email_md, calls = _capture(adapter, attr, IMAGE_SHOW, dict(base_item))
+    check("saves the shown image", sum(any(a.startswith("--out-dir=") for a in c) for c in calls), 1)
+    check("email.md names the inline image", "Inline images: image0.png" in email_md, True)
+    check("email.md says to look at the saved image", "open the saved file and look at it" in email_md, True)
+    check("email.md drops the command-line instruction", "Look at the inline images" in email_md, False)
+
+# --- triage text --------------------------------------------------------------------------------
 print("\noutlook-graph triage_text")
-calls = []
-graph = _provider("outlook-graph", "mailjs", SHOW, calls)
 preview = "Hi Russ, I just realised that I forgot to send you my invoice for September."
-check("a flagged message heads its preview with the attachment line",
-      graph.triage_text({"id": "m1", "preview": preview, "hasAttachments": True}),
+graph = _provider("outlook-graph", "mailjs", SHOW, [])
+check("file attachments head the preview", graph.triage_text({"id": "m1", "preview": preview}),
       f"Attachments: {DOCX} | logo.png (image/png)\n\n{preview}")
-calls.clear()
-check("an unflagged message is its preview alone",
-      graph.triage_text({"id": "m2", "preview": preview, "hasAttachments": False}), preview)
-check("an unflagged message makes no extra fetch", calls, [])
+graph = _provider("outlook-graph", "mailjs", IMAGE_SHOW, [])
+check("an inline image heads the preview of a message flagged as having no attachments",
+      graph.triage_text({"id": "m2", "preview": "Yes.", "hasAttachments": False}),
+      "Inline images: image0.png (image/png, 748 KB)\n\nYes.")
+graph = _provider("outlook-graph", "mailjs", PLAIN_SHOW, [])
+check("a message with neither is its preview alone", graph.triage_text({"id": "m3", "preview": preview}), preview)
+
+print("\ngmail triage_text")
+gmail = _provider("gmail", "gmailjs", IMAGE_SHOW, [])
+text = gmail.triage_text({"id": "<m@x>", "uid": 3})
+check("triage sees the inline image line", "Inline images: image0.png" in text, True)
+check("triage does not see the command-line instruction", "Look at the inline images" in text, False)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

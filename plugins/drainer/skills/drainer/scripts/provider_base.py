@@ -447,21 +447,39 @@ def self_directed(item):
     return bool(item.get("fromMe") and item.get("toMe"))
 
 
-# The `Attachments:` header line the email helpers' show output carries (ms-graph `mail.js --show`, gmail
-# `gmail.js --show-imap`): each file attachment as `name (contentType)`, joined by ` | `, inline images
-# left out. Both helpers print it in the header block above the body, so triage sees it in the text it
-# reads; a message with no file attachment has no such line.
+# The header lines the email helpers' show output carries (ms-graph `mail.js --show`, gmail
+# `gmail.js --show-imap`), in the block above the body: `Attachments:` names each file attachment as
+# `name (contentType)`, joined by ` | `; `Inline images:` names the images the body shows the same way,
+# with their size; and the "Look at the inline images" line after it tells a reader how to save them.
 ATTACHMENTS_LINE = re.compile(r"^Attachments: (.+)$", re.MULTILINE)
+INLINE_IMAGES_LINE = re.compile(r"^Inline images: (.+)$", re.MULTILINE)
+_LOOK_LINE = re.compile(r"^Look at the inline images:.*\n?", re.MULTILINE)
+
+
+def _header_entries(show_text, line_re):
+    # Only the header block is searched (everything before the first blank line), so a body that happens
+    # to quote one of these lines is never mistaken for it.
+    header = (show_text or "").split("\n\n", 1)[0]
+    m = line_re.search(header)
+    return [a.strip() for a in m.group(1).split(" | ") if a.strip()] if m else []
 
 
 def parse_attachments(show_text):
-    """The file attachments named in a show dump's `Attachments:` line, as `name (contentType)` strings in
-    the order the helper listed them. Only the header block is searched (everything before the first blank
-    line), so a body that happens to quote an `Attachments:` line is never mistaken for one. Empty when the
-    message carries no file attachment."""
-    header = (show_text or "").split("\n\n", 1)[0]
-    m = ATTACHMENTS_LINE.search(header)
-    return [a.strip() for a in m.group(1).split(" | ") if a.strip()] if m else []
+    """The file attachments named in a show dump's header, in the order the helper listed them."""
+    return _header_entries(show_text, ATTACHMENTS_LINE)
+
+
+def parse_inline_images(show_text):
+    """The inline images named in a show dump's header: pictures the message's body shows."""
+    return _header_entries(show_text, INLINE_IMAGES_LINE)
+
+
+def drop_look_line(show_text):
+    """A show dump without the header's "Look at the inline images" line. That line addresses a reader at
+    the command line: triage and the security screen can open nothing, and a captured item's images are
+    already saved. A body line with the same words stays, since only the header block is edited."""
+    header, sep, body = (show_text or "").partition("\n\n")
+    return _LOOK_LINE.sub("", header).rstrip("\n") + sep + body
 
 
 ATTACHMENT_TEXT_LIMIT = 20000
@@ -530,10 +548,16 @@ def _attachment_links(path, ext):
     return list(dict.fromkeys(urls))
 
 
+_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".heic", ".tif", ".tiff"}
+_IMAGE_NOTE = ("(an image in this message, part of what it says - open the saved file and look at it before "
+               "judging or answering the message)")
+
+
 def attachments_section(att_dir):
-    """The `## Attachments` section a captured email body ends with: one entry per file saved in att_dir,
-    each with its saved path and its text (or a line saying to open the file when it has no extractable
-    text). Empty when att_dir holds no files, so a message without attachments gets no section."""
+    """The `## Attachments` section a captured email body ends with: one entry per file saved in att_dir
+    (the file attachments and the inline images the body shows), each with its saved path and its text (or
+    a line saying to open the file when it has no extractable text). Empty when att_dir holds no files, so
+    a message without attachments gets no section."""
     files = sorted(os.listdir(att_dir)) if os.path.isdir(att_dir) else []
     if not files:
         return ""
@@ -541,8 +565,9 @@ def attachments_section(att_dir):
     for name in files:
         path = os.path.join(att_dir, name)
         text = attachment_text(path)
-        parts.append(f"\n### {name}\n\nSaved: {path}\n\n"
-                     + (text if text else "(no text extracted - open the saved file to read it)") + "\n")
+        unread = (_IMAGE_NOTE if os.path.splitext(name)[1].lower() in _IMAGE_EXTS
+                  else "(no text extracted - open the saved file to read it)")
+        parts.append(f"\n### {name}\n\nSaved: {path}\n\n{text or unread}\n")
     return "".join(parts)
 
 
