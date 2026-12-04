@@ -648,7 +648,8 @@ async function search() {
   const where = async (c) => (c.is_im ? `a DM with ${await userName(c.name)}` : c.is_mpim ? 'a group DM' : `#${c.name || c.id}`);
   const out = [];
   for (const hit of (r.messages || {}).matches || []) {
-    if (args['top-level'] && permalinkThreadTs(hit.permalink)) continue;
+    const rootTs = permalinkThreadTs(hit.permalink);
+    if (args['top-level'] && rootTs && rootTs !== hit.ts) continue;  // a reply; a thread's parent stays
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
       ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),

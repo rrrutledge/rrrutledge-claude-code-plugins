@@ -181,7 +181,7 @@ Act on its `on-demand:` line:
 
 **The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
 Run `--history --with-threads --limit=100` on the conversation and read its top-level messages, and each one's thread for Russell's reply to it.
-Also run `--search --top-level` for an addressee's recent messages there, to catch a top-level message older than the 100 timeline messages `--history` returned.
+Also run `--search --top-level --top=100` for an addressee's recent messages there, to catch a top-level message older than the 100 timeline messages `--history` returned.
 An addressee's top-level message is answered by a later top-level message from Russell, his reply in its thread, or his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
