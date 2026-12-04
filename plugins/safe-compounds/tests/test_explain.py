@@ -120,11 +120,11 @@ def test_record_defer_keeps_a_long_input_as_valid_json(env):
     assert len(entry['input']['command']) == 4000 and entry['input']['truncated']
 
 
-def test_record_defer_skips_an_investigation_sessions_own_calls(env):
+def test_record_defer_queues_an_investigation_sessions_call_for_the_launcher_to_judge(env):
     explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
     call('git push -u origin lesson', session='inv-1')
     prompts.record_defer('segment not trusted', 'git push -u origin lesson')
-    assert queued() == []
+    assert [e['session_id'] for e in queued()] == ['inv-1']
 
 
 def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path):
@@ -135,18 +135,61 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
     assert queued() == []
 
 
-def test_launch_starts_a_session_for_a_new_shape_once(env, monkeypatch):
+def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(env, monkeypatch):
     launched = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
-    first, second, settled = (write_call(bash_entry(c)) for c in ('foo bar 1', 'foo bar 2', 'baz list'))
-    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt'})
-    for path in (first, second, settled):
-        explain.launch(path)
-    assert [shape for shape, _ in launched] == ['foo bar']
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt',
+                                           'reason': 'writes a file'})
+    for command in ('foo bar 1', 'foo bar 2', 'baz list'):
+        explain.launch(write_call(bash_entry(command)))
+    assert [shape for shape, _ in launched] == ['foo bar', 'foo bar', 'baz list']
+    assert len({brief for _, brief in launched}) == 3
+    ledger = prompts.read_lines(prompts.ledger_path())
+    foo_branches = [e['branch'] for e in ledger if e.get('shape') == 'foo bar']
+    assert len(set(foo_branches)) == 2
+    assert all(b.startswith('safe-compounds-lesson/' + explain.branch_id('foo bar')) for b in foo_branches)
+    assert ledger[-1]['session_id'] == 'sid'
+    assert all(brief.endswith('.d1.md') for _, brief in launched)
     with open(launched[0][1], encoding='utf-8') as f:
-        assert '## Call: ' in f.read()
-    assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'sid'
+        first = f.read()
+    assert '## Call: ' in first and 'This is the first prompt of this shape.' in first
+    with open(launched[1][1], encoding='utf-8') as f:
+        second = f.read()
+    assert 'investigation launched (session `sid`)' in second and 'not yet gathered' not in second
+    with open(launched[2][1], encoding='utf-8') as f:
+        assert 'verdict `stays-prompt` - writes a file' in f.read()
     assert queued() == []
+
+
+def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: {'safe-compounds-lesson/open'})
+    for branch in ('open', 'gone'):
+        explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'block-rule',
+                                               'reason': 'r', 'branch': f'safe-compounds-lesson/{branch}'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                           'branch': 'safe-compounds-lesson/unpushed'})
+    explain.launch(write_call(bash_entry('foo')))
+    with open(launched[0], encoding='utf-8') as f:
+        text = f.read()
+    assert '`safe-compounds-lesson/open` (still on origin, not yet gathered by the daily job)' in text
+    assert '`safe-compounds-lesson/gone` (gone from origin' in text
+    assert 'unpushed' not in text
+
+
+def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    for n in range(explain.HISTORY_LINES + 3):
+        explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
+                                               'reason': f'reason {n}'})
+    explain.launch(write_call(bash_entry('foo')))
+    with open(launched[0], encoding='utf-8') as f:
+        text = f.read()
+    assert '3 older entries left out' in text and 'reason 2\n' not in text and 'reason 3\n' in text
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
@@ -167,35 +210,69 @@ def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypa
     assert not os.path.exists(orphan)
 
 
-def test_launch_skips_an_investigation_sessions_call(env, monkeypatch):
-    launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
-    explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
-    explain.launch(write_call(dict(bash_entry('foo'), session_id='inv-1')))
-    assert launched == []
+def transcript(tmp_path, name, brief):
+    """A session transcript whose seed names `brief`, as spawn-session writes it."""
+    path = tmp_path / f'{name}.jsonl'
+    seed = {'type': 'user', 'message': {'role': 'user',
+                                        'content': f"Your task instructions are in '{brief}' - open it"}}
+    path.write_text(json.dumps({'type': 'summary'}) + '\n' + json.dumps(seed) + '\n', encoding='utf-8')
+    return str(path)
 
 
-@pytest.mark.parametrize('last, settled', [
-    ({'status': 'launched', 'time': 0}, False),
-    ({'status': 'launched', 'time': 'now'}, True),
-    ({'status': 'launch-failed', 'time': 'now'}, False),
-    ({'status': 'allow-rule', 'time': 0}, True),
-])
-def test_settled_by(last, settled):
-    now = time.time()
-    entry = dict(last, shape='s', time=now if last['time'] == 'now' else 0)
-    assert explain.settled_by('s', [entry], now) == (entry if settled else None)
-
-
-def test_a_skipped_call_logs_the_verdict_that_settled_it(env, monkeypatch, tmp_path):
+def test_an_investigations_prompt_starts_one_more_and_that_ones_prompts_start_none(env, monkeypatch, tmp_path):
     log = tmp_path / 'hook.log'
     monkeypatch.setenv('SAFE_COMPOUNDS_LOG', str(log))
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
-    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'allow-rule',
-                                           'reason': 'read-only'})
-    explain.launch(write_call(bash_entry('baz list')))
-    assert 'skipped `baz list`, settled by allow-rule at ' in log.read_text(encoding='utf-8')
-    assert 'read-only' in log.read_text(encoding='utf-8')
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or '')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    explain.launch(write_call(dict(bash_entry('foo'), session_id='user')))
+    first = transcript(tmp_path, 'inv-1', briefs[0])
+    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-1', transcript_path=first)))
+    second = transcript(tmp_path, 'inv-2', briefs[1])
+    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-2', transcript_path=second)))
+    assert [os.path.basename(b).rsplit('.', 2)[1] for b in briefs] == ['d1', 'd2']
+    assert "skipped `git push`, a call from session inv-2" in log.read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize('brief, depth', [
+    (None, 0),
+    ('C:\\\\r\\\\.tmp\\\\notes.md', 0),
+    ('C:\\r\\.tmp\\safe-compounds-investigations\\git-push-1a2b3c-04ab12.d2.md', 2),
+    ('C:/r/.tmp/safe-compounds-investigations/python-yt-dlp-704a09.md', 1),
+    ('C:\\r\\.tmp\\safe-compounds-daily\\2026-12-04.md', 1),
+])
+def test_session_depth(tmp_path, brief, depth):
+    path = transcript(tmp_path, 's', brief) if brief else str(tmp_path / 'missing.jsonl')
+    assert explain.session_depth(path, 's', []) == depth
+
+
+@pytest.mark.parametrize('ledger, depth', [
+    ([{'status': 'launched', 'session_id': 's'}], 1),
+    ([{'status': 'launched', 'session_id': 's', 'depth': 2}], 2),
+    ([{'status': 'daily', 'session_id': 's'}], 1),
+    ([{'status': 'launched', 'session_id': 'other', 'depth': 2}], 0),
+])
+def test_session_depth_falls_back_to_the_ledger(tmp_path, ledger, depth):
+    assert explain.session_depth(str(tmp_path / 'missing.jsonl'), 's', ledger) == depth
+
+
+def test_a_brief_an_ordinary_session_reads_leaves_it_at_depth_zero(tmp_path):
+    path = tmp_path / 's.jsonl'
+    lines = [{'type': 'user', 'message': {'role': 'user', 'content':
+              'why did .tmp/safe-compounds-investigations/git-push-1a2b3c-04ab12.d1.md stall?'}},
+             {'type': 'user', 'message': {'role': 'user', 'content': [
+                 {'type': 'tool_result', 'content': '.tmp/safe-compounds-investigations/foo-1a2b3c-04ab12.d1.md'}]}}]
+    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
+    assert explain.session_depth(str(path), 's', []) == 0
+
+
+def test_a_seed_after_an_earlier_user_message_still_counts(tmp_path):
+    path = tmp_path / 's.jsonl'
+    seed = "Your task instructions are in 'C:\\r\\.tmp\\safe-compounds-investigations\\foo-1a2b3c-04ab12.d2.md'"
+    lines = [{'type': 'user', 'isMeta': True, 'message': {'role': 'user', 'content': '<local-command-caveat>'}},
+             {'type': 'user', 'message': {'role': 'user', 'content': seed}}]
+    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
+    assert explain.session_depth(str(path), 's', []) == 2
 
 
 # ------------------------------------------------------------------- daily ---
@@ -267,12 +344,11 @@ def test_daily_lists_a_conflict_and_keeps_its_branch(daily_env):
     assert 'Lessons merged (1)' in text
 
 
-def test_daily_writes_a_marker_with_the_sessions_id_that_hides_its_calls(daily_env):
+def test_daily_writes_a_marker_with_the_sessions_id(daily_env):
     daily_env.git = FakeGit(lessons=('aaa',))
     explain.daily()
     marker = prompts.read_lines(prompts.ledger_path())[-1]
     assert marker['status'] == 'daily' and marker['session_id'] == 'daily-sid'
-    assert prompts._is_investigation('daily-sid')
     assert daily_env.sessions[0][0].startswith('safe-compounds: lessons from ')
 
 

@@ -199,7 +199,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
-- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -223,9 +223,11 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 ## Investigating prompts
 
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
-The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for each new command shape through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
-That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to its own branch, and records the verdict you settle on in a ledger on this machine, which `explain.py launch` checks before starting a session for a shape.
-A call with an option nobody judged starts a new investigation; the `shape_key` docstring says what a shape holds and why.
+The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
+A repeat of a shape starts one too, and the session's brief lists that shape's earlier verdicts.
+A prompt from an investigation that another investigation's prompt started starts none; the `explain.py launch` docstring says why.
+The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
 ## Daily lessons PR
