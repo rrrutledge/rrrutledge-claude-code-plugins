@@ -43,19 +43,26 @@ def bash_entry(command, segment=None):
 
 
 @pytest.mark.parametrize('entry, shape', [
-    (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST'),
-    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST'),
-    (bash_entry('http --method=put example.com'), 'http example.com PUT'),
-    (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run'),
+    (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST -X -f'),
+    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST -X'),
+    (bash_entry('http --method=put example.com'), 'http example.com PUT --method'),
+    (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run --x'),
     (bash_entry('sudo -u root foo run'), 'foo run'),
     (bash_entry('sudo -E foo deploy'), 'foo deploy'),
-    (bash_entry('curl --request DELETE https://api.example.com/x'), 'curl DELETE'),
-    (bash_entry('curl -d a=b https://api.example.com/x'), 'curl POST'),
+    (bash_entry('curl --request DELETE https://api.example.com/x'), 'curl DELETE --request'),
+    (bash_entry('curl -d a=b https://api.example.com/x'), 'curl POST -d'),
     ({'tool': 'mcp__gmail__create_label', 'input': {'name': 'Receipts'}}, 'mcp__gmail__create_label'),
-    (bash_entry('git -C some/repo log --oneline'), 'git log'),
+    (bash_entry('git -C some/repo log --oneline'), 'git log --oneline -C'),
     ({'tool': 'Workflow', 'input': {'name': 'code-review'}}, 'Workflow code-review'),
-    (bash_entry('"C:/Program Files/Tool/tool.exe" export --out x'), 'tool export'),
-    (bash_entry('foo --verbose'), 'foo'),
+    (bash_entry('"C:/Program Files/Tool/tool.exe" export --out x'), 'tool export --out'),
+    (bash_entry('foo --verbose'), 'foo --verbose'),
+    (bash_entry('python -m pytest C:/me/repo/tests -q -p no:cacheprovider --ignore=C:/me/repo/t.py'),
+     'python pytest --ignore -m -p -q'),
+    (bash_entry('python -m pytest C:/me/repo/tests -q'), 'python pytest -m -q'),
+    (bash_entry('python C:/Users/me/.tmp/send-report.py --to x -- --not-an-option'), 'python send-report.py --to'),
+    (bash_entry('node ../other/.tmp/run.js'), 'node run.js'),
+    (bash_entry('foo -uroot -la --token=s3cret run'), 'foo run --token -la -u'),
+    (bash_entry('cat /c/Users/me/secret-folder/notes.txt'), 'cat'),
     ({'tool': 'Edit', 'input': {'file_path': 'C:\\Users\\x\\Notes\\a.md'}}, 'Edit c:/users/x/notes'),
     ({'tool': 'mcp__srv__delete_thing', 'input': {}}, 'mcp__srv__delete_thing'),
 ])
@@ -161,10 +168,21 @@ def test_launch_skips_an_investigation_sessions_call(env, monkeypatch):
     ({'status': 'launch-failed', 'time': 'now'}, False),
     ({'status': 'allow-rule', 'time': 0}, True),
 ])
-def test_is_settled(last, settled):
+def test_settled_by(last, settled):
     now = time.time()
     entry = dict(last, shape='s', time=now if last['time'] == 'now' else 0)
-    assert explain.is_settled('s', [entry], now) is settled
+    assert explain.settled_by('s', [entry], now) == (entry if settled else None)
+
+
+def test_a_skipped_call_logs_the_verdict_that_settled_it(env, monkeypatch, tmp_path):
+    log = tmp_path / 'hook.log'
+    monkeypatch.setenv('SAFE_COMPOUNDS_LOG', str(log))
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'allow-rule',
+                                           'reason': 'read-only'})
+    explain.launch(write_call(bash_entry('baz list')))
+    assert 'skipped `baz list`, settled by allow-rule at ' in log.read_text(encoding='utf-8')
+    assert 'read-only' in log.read_text(encoding='utf-8')
 
 
 # ------------------------------------------------------------------- daily ---

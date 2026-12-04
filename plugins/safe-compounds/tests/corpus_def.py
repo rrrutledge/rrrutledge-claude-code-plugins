@@ -706,6 +706,10 @@ CASES = [
      "files": {"src/run.py": "print(1)\n"}, "cwd": "plain", "expect": "PROMPT"},
     {"id": "py_compile_in_repo", "tool": "Bash", "command": "python -m py_compile src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "expect": "ALLOW"},
+    {"id": "pytest_ignore_narrows_collection", "tool": "Bash",
+     "command": "python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_slow.py --ignore-glob '*_e2e.py'"
+                " --deselect tests/test_a.py::test_b",
+     "files": {"tests/test_a.py": "def test_b():\n    pass\n", "tests/test_slow.py": ""}, "expect": "ALLOW"},
     {"id": "py_compile_stdin_prompts", "tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
     {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},

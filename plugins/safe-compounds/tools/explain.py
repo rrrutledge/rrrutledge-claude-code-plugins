@@ -8,7 +8,8 @@ other subcommands are what an investigation session runs
 launch CALL_FILE
     Skips a call whose command shape (`shape_key`) the ledger already holds, unless its
     last entry is a launch older than STALE_LAUNCH_SECONDS or a failed launch,
-    and a call from an investigation session. Otherwise writes a brief, and
+    and a call from an investigation session, and logs each skip with the
+    ledger entry behind it to the hook's debug log. Otherwise writes a brief, and
     the call as a JSON file, under `<repo>/.tmp/safe-compounds-investigations/`,
     starts a Sonnet session on the brief through session-mgr's spawn-session.py,
     and records the launch and the new session's id in the ledger. Removes
@@ -115,12 +116,37 @@ def _skip_options(words, i):
     return i
 
 
+SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)
+
+
+def _option_names(words):
+    """The sorted option names in `words`, up to a `--`, with no values: `--name`
+    for `--name=value`, and `-x` for a short option whose value is attached
+    (`-XPOST`, `-uroot`), so no private value reaches a shape."""
+    names = set()
+    for word in words:
+        if word == '--':
+            break
+        if re.match(r'^--[A-Za-z][\w-]*', word):
+            names.add(word.split('=', 1)[0])
+        elif re.match(r'^-[A-Za-z]', word):
+            names.add(word if re.fullmatch(r'-[A-Za-z]{1,2}', word) else word[:2])
+    return sorted(names)
+
+
 def shape_key(entry):
-    """The command shape a call belongs to: program, subcommand, and HTTP method
-    for a Bash segment (`glab api POST`, `git log` for `git -C repo log`), past
-    any leading NAME=value words and wrappers such as `sudo -u root` or
-    `timeout 5`; the tool and folder for Write/Edit; the tool name, with a
-    Workflow's name or an ExitWorktree action, for any other tool."""
+    """The command shape a call belongs to. For a Bash segment: the program, its
+    subcommand or the name of the script it runs (`python x.py` for
+    `python .tmp/x.py`), the HTTP method, then every option name, without values
+    (`git log --oneline` for `git -C repo log --oneline`), past any leading
+    NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A verdict
+    settles one shape for good, so a new option makes a new shape, and an
+    investigation sees a form nobody judged.
+    The shape reaches the public lessons PR (through the daily brief) and the
+    lesson branch's hash, so it carries option names and a script's file name,
+    and leaves out folders and option values.
+    For Write/Edit: the tool and folder. Any other tool: its name, with a
+    Workflow's name or an ExitWorktree action."""
     tool = entry.get('tool', '')
     tool_input = entry.get('input') or {}
     if tool == 'Bash':
@@ -134,12 +160,16 @@ def shape_key(entry):
         program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[i].replace('\\', '/')).lower())
         parts = [program]
         sub = _skip_options(words, i + 1)
-        if sub < len(words) and re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
-            parts.append(words[sub])
+        if sub < len(words):
+            script = os.path.basename(words[sub].replace('\\', '/'))
+            if re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
+                parts.append(words[sub])
+            elif SCRIPT_NAME.match(script):
+                parts.append(script)
         method = _method(words[i + 1:])
         if method:
             parts.append(method)
-        return ' '.join(parts)
+        return ' '.join(parts + _option_names(words[i + 1:]))
     if tool in ('Write', 'Edit'):
         folder = os.path.dirname(tool_input.get('file_path', '').replace('\\', '/')).lower()
         return f'{tool} {folder}'
@@ -160,16 +190,17 @@ def branch_id(shape):
     return hashlib.sha1(shape.encode('utf-8')).hexdigest()[:10]
 
 
-def is_settled(shape, ledger, now):
-    """True when the ledger has a verdict for the shape, or a launch still in flight.
-    A `timing` verdict describes one call, so it settles nothing."""
+def settled_by(shape, ledger, now):
+    """The ledger entry that settles the shape: its last verdict, or a launch
+    still in flight. None when nothing does. A `timing` verdict describes one
+    call, so it settles nothing."""
     entries = [e for e in ledger if e.get('shape') == shape]
     if not entries:
-        return False
+        return None
     last = entries[-1]
     if last.get('status') == 'launched':
-        return now - last.get('time', 0) < STALE_LAUNCH_SECONDS
-    return last.get('status') not in ('launch-failed', 'timing')
+        return last if now - last.get('time', 0) < STALE_LAUNCH_SECONDS else None
+    return None if last.get('status') in ('launch-failed', 'timing') else last
 
 
 # ------------------------------------------------------------------ launch ---
@@ -268,9 +299,16 @@ def launch(call_file):
             return
         ledger = read_lines(ledger_path())
         shape = shape_key(entry)
-        if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
-                and not is_settled(shape, ledger, time.time())):
-            launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
+        if entry.get('session_id') in {e.get('session_id') for e in ledger if e.get('session_id')}:
+            log_debug(f'explain: skipped `{shape}`, a call from investigation session {entry["session_id"]}')
+            return
+        settled = settled_by(shape, ledger, time.time())
+        if settled:
+            when = _local_time(settled['time']) if settled.get('time') else 'an unrecorded time'
+            log_debug(f'explain: skipped `{shape}`, settled by {settled.get("status")} at {when}: '
+                      f'{settled.get("reason") or "no reason recorded"}')
+            return
+        launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:
