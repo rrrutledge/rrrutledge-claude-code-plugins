@@ -717,6 +717,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - **Share event news through the reader** (a favor ask also follows **First-touch outreach**): for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
   **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
+  **Lead into follow-up news with an exclamation:** when the reader discussed its topic with Russell before it came out and they haven't met since, follow the opener about that talk with a short exclamation that he found something concrete to reach out about, in place of the missed-it allowance.
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).
