@@ -1,9 +1,9 @@
 """`go test` and `go vet` on a repo's own code, held to the standard python and node scripts meet.
 
-Both compile the package and, for `test`, run it, so they are approved by where the code sits, as a tracked script is (`is_tracked_in_dev_repo` in `paths.py`), not by reading it.
+Both compile the package and, for `test`, run it, so they are approved by where the code sits, as a script in a trusted location is (`is_in_trusted_script_dir` in `paths.py`), not by reading it.
 A call passes when all of these hold:
 
-- The folder it works in (the working directory, or `-C <dir>` as the first option) sits under the session's working directory or `~/Dev`, inside a git work tree.
+- The folder it works in (the working directory, or `-C <dir>` as the first option) sits inside a git work tree, under the session's working directory or in a trusted location.
 - The whole repo holds no build input git doesn't track (Go, cgo and assembly sources, `go.mod`, `go.work`), so scratch code written moments ago does not pass.
   A nested repo or submodule, whose files git doesn't list, and a `go.work` above the repo fail too.
 - Every option only picks tests, shapes output, sets a limit, or turns on a build tag or built-in check (`-tags`, `-race`, `-vet`, `-cover`).
@@ -21,7 +21,7 @@ import subprocess
 from pathlib import Path
 
 from .log import log_debug
-from .paths import is_path_within_cwd, local_script_path, path_under
+from .paths import is_in_trusted_location, is_path_within_cwd, local_script_path
 from .scripts import command_words
 
 _GO_BARE_FLAGS = {'-race', '-v', '-short', '-json', '-failfast', '-cover'}
@@ -46,12 +46,13 @@ def _git(directory, *args):
 
 
 def _stays_in_repo_code(directory):
-    """True when `directory` is in a git work tree under the working directory or ~/Dev,
-    and that whole repo holds only build inputs git tracks."""
+    """True when `directory` is in a git work tree, under the working directory or in a
+    trusted location (paths.is_in_trusted_location), and that whole repo holds only build
+    inputs git tracks."""
     path = local_script_path(directory)
     if path is None or not os.path.isdir(path):
         return False
-    if not (is_path_within_cwd(path) or path_under(path, os.path.expanduser('~/Dev'))):
+    if not (is_path_within_cwd(path) or is_in_trusted_location(path)):
         return False
     try:
         root = _git(path, 'rev-parse', '--show-toplevel').strip()

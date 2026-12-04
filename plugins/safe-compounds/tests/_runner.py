@@ -40,6 +40,8 @@ def ensure_fixtures(root):
     for d in (git_dir, plain_dir, home_dir):
         os.makedirs(d, exist_ok=True)
     os.makedirs(os.path.join(git_dir, ".git"), exist_ok=True)
+    with open(os.path.join(git_dir, ".git", "HEAD"), "w", encoding="utf-8") as f:
+        f.write("ref: refs/heads/main\n")
     os.makedirs(os.path.join(git_dir, ".tmp"), exist_ok=True)
     os.makedirs(os.path.join(plain_dir, ".tmp"), exist_ok=True)
     return git_dir, plain_dir, home_dir

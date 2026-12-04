@@ -5,7 +5,7 @@ import re
 
 from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
-from .paths import is_admin_only_program, is_tmp_program
+from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
 from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
 from .shell import (
@@ -31,7 +31,7 @@ CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
 
 def runs_unvetted_copy(seg):
     """True when a segment runs a program by a path outside the admin-only
-    folders and .tmp/ (is_tmp_program). The rest of the checks judge a program
+    folders and trusted locations (is_trusted_location_program). The rest of the checks judge a program
     by its file name, and a file elsewhere the user can write could carry any
     name.
 
@@ -44,7 +44,7 @@ def runs_unvetted_copy(seg):
         return False
     if token.endswith(CONTENT_CHECKED_SUFFIXES):
         return False
-    return not (is_admin_only_program(token) or is_tmp_program(seg))
+    return not (is_admin_only_program(token) or is_trusted_location_program(seg))
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
@@ -104,14 +104,14 @@ def is_run_trusted(run, trusted):
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
     LD_PRELOAD can each run another program). Given arguments the hook can't
-    see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any .tmp/
-    program, whatever its name says it reads (`find -execdir` also resolves its
-    path in another folder)."""
+    see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any
+    program run by its path in a trusted location, whatever its name says it
+    reads (`find -execdir` also resolves its path in another folder)."""
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)
     if run.env_set or enforce_bash(text):
         return False
-    if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_tmp_program(text)):
+    if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_trusted_location_program(text)):
         return False
     return is_segment_trusted(text, trusted)
 
@@ -248,7 +248,7 @@ def is_segment_trusted(seg, trusted):
     # Windows runs `Magick.exe` as `magick`, and trusted names match that spelling.
     if not own_checker and rules.rule_key(word) in trusted:
         return True
-    if is_tmp_program(seg):
+    if is_trusted_location_program(seg):
         # A name with its own checker that reaches this point is spelled in a
         # way the exact-name dispatch above missed, so it prompts.
         return not own_checker

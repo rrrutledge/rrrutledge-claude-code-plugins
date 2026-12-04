@@ -262,7 +262,7 @@ class TestFirstWord:
 
 class TestProgramByPath:
     """A program spelled out by path is approved from an admin-only folder or
-    .tmp/ (runs_unvetted_copy)."""
+    a trusted location (runs_unvetted_copy)."""
 
     @pytest.mark.parametrize('seg', [
         'ls -la',
@@ -286,7 +286,6 @@ class TestProgramByPath:
         '"/c/Users/someone/Downloads/any folder/git.exe" status',
         'C:/Users/someone/AppData/Local/Temp/x/ls.exe',
         '~/bin/ls',
-        './ls',
         '../../.tmp/tofu/tofu version',
         '/usr/local/bin/ls',
         '"/c/Program Files/../Users/someone/Downloads/ls.exe"',
@@ -297,7 +296,6 @@ class TestProgramByPath:
         '/usr/bin/{../../home/someone/x,.}/ls -la',
         '/home/someone/link/../../../usr/bin/ls',
         '//usr/bin/ls',
-        'then ./ls',
         'if /c/Users/someone/ls',
         'then git push --force',
         'PATH=/c/Users/someone/Downloads git status',
@@ -321,8 +319,12 @@ class TestProgramByPath:
         'timeout 600 .tmp/go-dl/go/bin/go vet ./...',
         'then .tmp/mytool',
         '.tmp/tofu/tofu version',
+        # The tests run from inside this repo, a trusted location.
+        './ls',
+        'then ./ls',
+        'sub/.tmp/mytool',
     ])
-    def test_program_in_tmp_approved(self, seg):
+    def test_program_in_trusted_location_approved(self, seg):
         assert is_segment_trusted(seg, get_trusted())
 
     @pytest.mark.parametrize('seg', [
@@ -330,7 +332,6 @@ class TestProgramByPath:
         '.tmp/*/mytool',
         '.tmp/{a,b}/mytool',
         '$HOME/.tmp/mytool',
-        'sub/.tmp/mytool',
         '.tmp/tofu/tofu apply',
         '.tmp/bin/bash -c ls',
         '.tmp/x/run.bat',
@@ -1498,6 +1499,7 @@ class TestTrustedScriptDirsAreAnchored:
     def _repo(self, tmp_path):
         repo = tmp_path / 'repo'
         (repo / '.git').mkdir(parents=True)
+        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
         os.environ['CLAUDE_CWD'] = str(repo)
         return repo
 
@@ -1507,26 +1509,13 @@ class TestTrustedScriptDirsAreAnchored:
         for d in ('.tmp', '.claude', 'plugins', 'scripts'):
             assert paths.is_in_trusted_script_dir(str(repo / d / 'x.py')) is True, d
 
-    def test_same_names_outside_session_repo_are_not_trusted(self, tmp_path):
+    def test_same_names_outside_any_repo_are_not_trusted(self, tmp_path):
         set_config()
         self._repo(tmp_path)
         archive = tmp_path / 'unzipped-archive'
-        for d in ('.tmp', '.claude', 'plugins', 'scripts', 'scratchpad'):
+        for d in ('.claude', 'plugins', 'scripts', 'scratchpad'):
             assert paths.is_in_trusted_script_dir(str(archive / d / 'setup.py')) is False, d
-
-    def test_linked_worktree_trusts_its_main_checkout(self, tmp_path):
-        set_config()
-        main = tmp_path / 'main'
-        (main / '.git' / 'worktrees' / 'wt').mkdir(parents=True)
-        wt = main / '.claude' / 'worktrees' / 'wt'
-        wt.mkdir(parents=True)
-        (wt / '.git').write_text(f'gitdir: {main}/.git/worktrees/wt\n', encoding='utf-8')
-        os.environ['CLAUDE_CWD'] = str(wt)
-        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
-        assert paths.is_in_trusted_script_dir(str(wt / 'scripts' / 'x.py')) is True
-        assert paths.is_in_trusted_script_dir(str(wt / 'vendor' / 'setup.py')) is False
-        (wt / '.git').write_text('gitdir: ../../../.git/worktrees/wt\n', encoding='utf-8')
-        assert paths.is_in_trusted_script_dir(str(main / '.tmp' / 'x.py')) is True
+        assert paths.is_in_trusted_script_dir(str(archive / '.tmp' / 'setup.py')) is True
 
     def test_shell_variable_in_path_is_expanded(self, tmp_path, monkeypatch):
         set_config()
@@ -1563,9 +1552,11 @@ class TestTrustedScriptDirsAreAnchored:
         assert paths.is_in_trusted_script_dir('/tmp/claude/proj/sess/scratchpad/a.py') is True
 
     def test_rooted_config_entry_is_absolute(self, tmp_path):
-        repo = self._repo(tmp_path)
+        plain = tmp_path / 'plain'
+        plain.mkdir()
+        os.environ['CLAUDE_CWD'] = str(plain)
         set_config(trusted_script_dirs=['/opt/tools'])
-        assert paths.is_in_trusted_script_dir(str(repo / 'opt' / 'tools' / 'a.py')) is False
+        assert paths.is_in_trusted_script_dir(str(plain / 'opt' / 'tools' / 'a.py')) is False
 
     def test_cwd_outside_any_repo_trusts_only_its_tmp(self, tmp_path):
         set_config()
@@ -1587,10 +1578,12 @@ class TestTrustedScriptDirsAreAnchored:
         monkeypatch.delenv('HOME', raising=False)
         assert paths.is_in_trusted_script_dir('$HOME/.claude/plugins/cache/p/run.py') is True
 
-    def test_blank_or_escaping_config_entry_trusts_nothing(self, tmp_path):
-        repo = self._repo(tmp_path)
-        set_config(trusted_script_dirs=['', '.', './', '..', '../other'])
-        assert paths.is_in_trusted_script_dir(str(repo / 'src' / 'evil.py')) is False
+    def test_blank_or_relative_config_entry_trusts_nothing(self, tmp_path):
+        plain = tmp_path / 'plain'
+        plain.mkdir()
+        os.environ['CLAUDE_CWD'] = str(plain)
+        set_config(trusted_script_dirs=['', '.', './', '..', '../other', 'src'])
+        assert paths.is_in_trusted_script_dir(str(plain / 'src' / 'evil.py')) is False
         assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'evil.py')) is False
 
     def test_home_claude_is_trusted(self, tmp_path):
@@ -1607,21 +1600,16 @@ class TestTrustedScriptDirsAreAnchored:
         assert paths.is_in_trusted_script_dir(str(repo / 'tools' / 'bin' / 'a.py')) is True
         assert paths.is_in_trusted_script_dir(str(tmp_path / 'other' / 'tools' / 'bin' / 'a.py')) is False
 
-    def test_untracked_script_in_another_repos_tmp_is_not_told_to_move(self, tmp_path):
+    def test_untracked_script_in_another_repo_runs(self, tmp_path):
         import subprocess
         set_config()
         reset_block_reason()
         self._repo(tmp_path)
         other = tmp_path / 'other'
         subprocess.run(['git', 'init', '-q', str(other)], check=True)
-        (other / '.tmp').mkdir()
-        script = other / '.tmp' / 'x.py'
+        script = other / 'build.py'
         script.write_text("print('hi')", encoding='utf-8')
-        os.environ['SAFE_COMPOUNDS_DISABLE_AI'] = '1'
-        try:
-            assert check_python_segment(f'python "{script}"', 'python') is False
-        finally:
-            del os.environ['SAFE_COMPOUNDS_DISABLE_AI']
+        assert check_python_segment(f'python "{script}"', 'python') is True
         assert get_block_reason() is None
 
 
@@ -1630,106 +1618,90 @@ def _git(*args):
                    check=True, capture_output=True)
 
 
-def _scratch(folder, name='click.js'):
-    (folder / '.tmp').mkdir(parents=True, exist_ok=True)
-    script = folder / '.tmp' / name
-    script.write_text('1', encoding='utf-8')
-    return script
+def _link(target, link):
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != 'nt':
+            pytest.skip('this machine cannot create symlinks')
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
 
 
-class TestWorktreeTmpIsTrusted:
-    """A session in the main checkout trusts the untracked scratch in the .tmp/
-    at the root of each of its repo's real worktrees, and nothing that only
-    looks like one."""
+class TestGitWorkTreeIsTrusted:
+    """Any git work tree is a trusted location, wherever it sits, apart from its
+    .git folder and a tree rooted at home (paths.git_work_tree_top)."""
 
-    def _main(self, tmp_path):
+    def _repo(self, folder):
         set_config()
-        main = tmp_path / 'main'
-        _git('init', '-q', main)
-        _git('-C', main, 'commit', '-q', '--allow-empty', '-m', 'init')
-        os.environ['CLAUDE_CWD'] = str(main)
-        return main
+        _git('init', '-q', folder)
+        _git('-C', folder, 'commit', '-q', '--allow-empty', '-m', 'init')
+        return folder
 
-    def _worktree(self, main, wt):
+    def test_any_file_in_any_repo_is_trusted(self, tmp_path):
+        repo = self._repo(tmp_path / 'other')
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        for rel in ('build.py', 'src/deep/x.js', 'new-folder/not-yet.py'):
+            assert paths.is_in_trusted_location(str(repo / rel)) is True, rel
+            assert paths.is_in_trusted_script_dir(str(repo / rel)) is True, rel
+        assert paths.git_work_tree_top(str(repo / 'src' / 'x.js')) == os.path.realpath(repo)
+
+    def test_linked_worktree_is_trusted(self, tmp_path):
+        main = self._repo(tmp_path / 'main')
+        wt = tmp_path / 'elsewhere' / 'wt'
         _git('-C', main, 'worktree', 'add', '-q', '--detach', wt)
-        return wt
+        assert paths.is_in_trusted_location(str(wt / 'src' / 'a.py')) is True
 
-    def test_every_worktree_tmp_is_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        for wt in (main / '.worktrees' / 'a', main / '.claude' / 'worktrees' / 'b',
-                   tmp_path / 'elsewhere' / 'c', tmp_path / '.dotted'):
-            self._worktree(main, wt)
-            assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is True, wt
-            assert paths.is_in_trusted_script_dir(str(_scratch(wt / 'src'))) is False, wt
-
-    def test_program_in_worktree_tmp_is_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        _scratch(self._worktree(main, main / '.claude' / 'worktrees' / 'a'), 'go.exe')
-        program = '.claude/worktrees/a/.tmp/go.exe'
-        assert paths.is_tmp_program(f'{program} version') is True
-        _git('-C', main / '.claude' / 'worktrees' / 'a', 'add', '-f', '.tmp/go.exe')
-        assert paths.is_tmp_program(f'{program} version') is False
+    def test_program_in_linked_worktree_is_trusted(self, tmp_path):
+        main = self._repo(tmp_path / 'main')
+        os.environ['CLAUDE_CWD'] = str(main)
+        _git('-C', main, 'worktree', 'add', '-q', '--detach', main / '.claude' / 'worktrees' / 'a')
+        assert paths.is_trusted_location_program('.claude/worktrees/a/.tmp/go.exe version') is True
+        assert paths.is_trusted_location_program('.claude/worktrees/a/bin/go.exe version') is True
 
     def test_msys_path_is_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        script = str(_scratch(self._worktree(main, main / '.worktrees' / 'a'))).replace('\\', '/')
-        if re.match(r'^[A-Za-z]:/', script):
-            script = '/' + script[0].lower() + script[2:]
-        assert paths.is_in_trusted_script_dir(script) is True
+        repo = self._repo(tmp_path / 'other')
+        path = str(repo / 'a.py').replace('\\', '/')
+        if re.match(r'^[A-Za-z]:/', path):
+            path = '/' + path[0].lower() + path[2:]
+        assert paths.is_in_trusted_location(path) is True
 
-    def test_relative_worktree_record_is_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        wt = self._worktree(main, main / '.worktrees' / 'a')
-        (main / '.git' / 'worktrees' / 'a' / 'gitdir').write_text('../../../.worktrees/a/.git\n', encoding='utf-8')
-        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is True
+    def test_git_folder_is_not_trusted(self, tmp_path):
+        repo = self._repo(tmp_path / 'other')
+        for rel in ('.git/hooks/pre-commit', '.git/config', '.GIT/config'):
+            assert paths.is_in_trusted_location(str(repo / rel)) is False, rel
 
-    def test_tracked_tmp_file_is_not_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        _scratch(main, 'setup.py')
-        _git('-C', main, 'add', '.tmp/setup.py')
-        _git('-C', main, 'commit', '-q', '-m', 'ship a .tmp file')
-        wt = self._worktree(main, main / '.worktrees' / 'pr')
-        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'setup.py')) is False
+    def test_outside_any_repo_is_not_trusted(self, tmp_path):
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+        assert paths.is_in_trusted_location(str(tmp_path / 'plain' / 'a.py')) is False
 
-    def test_other_repos_worktree_is_not_trusted(self, tmp_path):
-        self._main(tmp_path)
-        other = tmp_path / 'other'
-        _git('init', '-q', other)
-        _git('-C', other, 'commit', '-q', '--allow-empty', '-m', 'init')
-        wt = tmp_path / 'other-wt'
-        _git('-C', other, 'worktree', 'add', '-q', '--detach', wt)
-        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is False
-        assert paths.is_in_trusted_script_dir(str(_scratch(tmp_path / 'plain'))) is False
+    def test_repo_at_home_is_not_trusted(self, tmp_path, monkeypatch):
+        home = tmp_path / 'home'
+        (home / '.git').mkdir(parents=True)
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        assert paths.is_in_trusted_location(str(home / 'notes' / 'a.md')) is False
 
-    def test_git_file_reusing_a_real_worktree_name_is_not_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        self._worktree(main, main / '.worktrees' / 'a')
-        fake = tmp_path / 'unzipped'
-        fake.mkdir()
-        (fake / '.git').write_text(f'gitdir: {main}/.git/worktrees/a\n', encoding='utf-8')
-        assert paths.is_in_trusted_script_dir(str(_scratch(fake))) is False
+    def test_glob_or_variable_is_not_judged(self, tmp_path):
+        repo = self._repo(tmp_path / 'other')
+        assert paths.git_work_tree_top(str(repo) + '/*/x.py') is None
+        assert paths.git_work_tree_top(str(repo) + '/$X/x.py') is None
 
-    def test_link_out_of_worktree_tmp_is_not_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        wt = self._worktree(main, main / '.worktrees' / 'a')
+    def test_link_out_of_a_repo_is_judged_where_it_lands(self, tmp_path):
+        repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
-        _git('init', '-q', outside)
-        (outside / 'install.js').write_text('1', encoding='utf-8')
-        (wt / '.tmp').mkdir()
-        try:
-            os.symlink(outside, wt / '.tmp' / 'deps', target_is_directory=True)
-        except OSError:
-            if os.name != 'nt':
-                pytest.skip('this machine cannot create symlinks')
-            import _winapi
-            _winapi.CreateJunction(str(outside), str(wt / '.tmp' / 'deps'))
-        assert paths.is_in_trusted_script_dir(str(wt / '.tmp' / 'deps' / 'install.js')) is False
+        outside.mkdir()
+        _link(outside, repo / 'deps')
+        assert paths.is_in_trusted_location(str(repo / 'deps' / 'install.js')) is False
 
-    def test_deleted_worktrees_leftover_record_is_not_trusted(self, tmp_path):
-        main = self._main(tmp_path)
-        wt = self._worktree(main, tmp_path / 'gone')
-        shutil.rmtree(wt)
-        assert paths.is_in_trusted_script_dir(str(_scratch(wt))) is False
+    def test_link_out_of_repo_is_judged_where_it_lands(self, tmp_path):
+        repo = self._repo(tmp_path / 'other')
+        outside = tmp_path / 'downloads'
+        outside.mkdir()
+        _link(outside, repo / 'deps')
+        assert paths.is_in_trusted_location(str(repo / 'deps')) is False
+        assert paths.is_in_trusted_location(str(repo / 'deps' / 'x.py')) is False
+        assert paths.is_in_git_work_tree(str(repo / 'deps'), keep_last=True) is True
 
 
 class TestHasUnquotedWindowsDrivePath:
@@ -1855,10 +1827,14 @@ class TestMissingScriptBlocks(object):
         assert paths.is_script_missing(word) is False
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
-    def test_unmappable_posix_root_prompts_without_block(self):
+    def test_unmappable_posix_root_is_not_reported_missing(self):
         set_config()
-        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is False
+        assert check_python_segment('python /usr/share/no-such-tool.py', 'python') is False
         assert get_block_reason() is None
+
+    def test_posix_tmp_is_system_temp(self):
+        set_config()
+        assert check_python_segment('python /tmp/no-such-tool.py', 'python') is True
 
 
 class TestInterpreterRunsOnlyCheckedCode(object):
@@ -1917,14 +1893,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m py_compile evil.js',
         'python -m py_compile ../elsewhere/x.py',
         'python -m py_compile app/__main__.py "$HOME/Downloads/x.py"',
+        # This cwd is in no repo, so its own test files are outside any trusted location.
+        'python -u -m pytest tests',
+        'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
 
     @pytest.mark.parametrize('seg', [
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
-        'node --check evil.js', 'node --test', 'python -m pytest -q', 'python -u -m pytest tests',
-        'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
+        'node --check evil.js', 'node --test', 'python -m pytest -q',
         'python -m pytest .tmp/test_x.py',
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
@@ -1933,43 +1911,40 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
 
-    def test_node_test_runs_only_tracked_files_in_the_repo(self, tmp_path, monkeypatch):
+    def test_node_test_runs_files_and_folders_in_the_repo(self, tmp_path, monkeypatch):
         import subprocess
         repo = tmp_path / "gitrepo"
         (repo / "lib").mkdir(parents=True)
         (repo / ".tmp").mkdir()
-        for name in ('lib/a.test.js', 'lib/b.test.js', 'lib/new.test.js', '.tmp/c.test.js'):
+        for name in ('lib/a.test.js', 'lib/new.test.js', '.tmp/c.test.js'):
             (repo / name).write_text("", encoding="utf-8")
-        git = ['git', '-C', str(repo)]
-        subprocess.run([*git, 'init', '-q'], check=True)
-        subprocess.run([*git, 'add', 'lib/a.test.js', 'lib/b.test.js', '-f', '.tmp/c.test.js'], check=True)
+        subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
         set_config()
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
-        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
-        for seg in ('node --test lib/a.test.js lib/b.test.js', 'node --test lib/a.test.js', 'node --test .tmp/c.test.js'):
-            assert is_segment_trusted(seg, set()) is True
+        for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
+            assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test lib/a.test.js lib/new.test.js', 'node --test lib',
-            'node --test "lib/*.test.js"', 'node --test ../x.test.js', 'node --test lib/missing.test.js',
+            'node --test "lib/*.test.js"', 'node --test ../x.test.js',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
-    def test_pytest_runs_tests_in_another_repo_under_dev_only(self, cwd, tmp_path, monkeypatch):
-        monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
-        other = tmp_path / "home" / "Dev" / "other-repo" / "tests"
-        other.mkdir(parents=True)
-        (other / "test_a.py").write_text("", encoding="utf-8")
+    def test_pytest_runs_tests_in_any_repo(self, cwd, tmp_path):
+        import subprocess
+        other = tmp_path / "anywhere" / "other-repo"
+        (other / "tests").mkdir(parents=True)
+        (other / "tests" / "test_a.py").write_text("", encoding="utf-8")
+        subprocess.run(['git', '-C', str(other), 'init', '-q'], check=True)
         elsewhere = tmp_path / "elsewhere"
         elsewhere.mkdir()
         (elsewhere / "test_a.py").write_text("", encoding="utf-8")
-        assert is_segment_trusted(f'python -m pytest -q "{(other / "test_a.py").as_posix()}" -k "a or b"', set()) is True
+        target = (other / "tests" / "test_a.py").as_posix()
+        assert is_segment_trusted(f'python -m pytest -q "{target}" -k "a or b"', set()) is True
         assert is_segment_trusted(f'python -m pytest -q "{(elsewhere / "test_a.py").as_posix()}"', set()) is False
 
-    def test_script_tracked_in_a_dev_repo_runs_without_the_ai_check(self, cwd, tmp_path, monkeypatch):
+    def test_any_script_in_a_repo_runs_without_the_ai_check(self, cwd, tmp_path):
         import subprocess
-        monkeypatch.setenv('USERPROFILE', str(tmp_path / "home"))
-        repo = tmp_path / "home" / "Dev" / "other-repo"
+        repo = tmp_path / "anywhere" / "other-repo"
         repo.mkdir(parents=True)
         for name in ('tracked.py', 'tracked.js', 'scratch.py'):
             (repo / name).write_text("print(1)", encoding="utf-8")
@@ -1978,7 +1953,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         subprocess.run([*git, 'add', 'tracked.py', 'tracked.js'], check=True)
         assert is_segment_trusted(f'python "{(repo / "tracked.py").as_posix()}"', set()) is True
         assert is_segment_trusted(f'node "{(repo / "tracked.js").as_posix()}"', set()) is True
-        assert is_segment_trusted(f'python "{(repo / "scratch.py").as_posix()}"', set()) is False
+        assert is_segment_trusted(f'python "{(repo / "scratch.py").as_posix()}"', set()) is True
+        assert is_segment_trusted(f'python "{(cwd / "evil.js").as_posix()}"', set()) is False
 
     def test_go_test_and_vet_run_in_a_repo_with_every_go_file_tracked(self, cwd, tmp_path, monkeypatch):
         import subprocess
@@ -2100,10 +2076,9 @@ class TestBashWords(object):
         assert bash_words(seg) is None
 
 
-class TestUntrackedScriptBlocks(object):
-    """A script inside a git repo that git doesn't track, outside a trusted
-    script dir, reads as a throwaway helper: block with a move-to-.tmp/ message
-    instead of asking the AI or prompting."""
+class TestUntrackedScriptRuns(object):
+    """A script inside a git repo runs without the AI check whether git tracks
+    it or not, since the work tree is a trusted location."""
 
     def setup_method(self):
         reset_block_reason()
@@ -2113,17 +2088,14 @@ class TestUntrackedScriptBlocks(object):
         subprocess.run(['git', 'init', '-q', str(tmp_path)], check=True)
         return tmp_path
 
-    def test_untracked_script_in_repo_blocks_with_move_to_tmp(self, tmp_path):
+    def test_untracked_script_in_repo_runs(self, tmp_path):
         set_config()
         repo = self._repo(tmp_path)
         script = repo / "sweep.py"
         script.write_text("print('hi')", encoding="utf-8")
         os.environ['CLAUDE_CWD'] = str(repo)
-        assert check_python_segment(f'python "{script}"', 'python') is False
-        reason = get_block_reason()
-        assert "BLOCKED" in reason
-        assert ".tmp/" in reason
-        assert "not tracked by git" in reason
+        assert check_python_segment(f'python "{script}"', 'python') is True
+        assert get_block_reason() is None
 
     def test_tracked_script_does_not_trip_untracked_block(self, tmp_path):
         import subprocess
@@ -2356,11 +2328,11 @@ class TestCpFromSystemTemp:
 
 
 class TestSystemTempHarnessArea:
-    def test_scratchpad_under_relocated_claude_tmpdir_is_exempt(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(tempfile, "gettempdir", lambda: str(tmp_path))
+    def test_relocated_claude_tmpdir_is_system_temp(self, tmp_path, monkeypatch):
         monkeypatch.setenv("CLAUDE_CODE_TMPDIR", str(tmp_path / "relocated"))
-        assert writes._is_system_temp(str(tmp_path / "relocated" / "claude" / "x.py")) is False
-        assert writes._is_system_temp(str(tmp_path / "relocated" / "x.py")) is True
+        assert paths.is_in_system_temp(str(tmp_path / "relocated" / "claude" / "x.py")) is True
+        assert paths.is_in_system_temp(str(tmp_path / "relocated" / "x.py")) is True
+        assert paths.is_in_system_temp(str(tmp_path / "elsewhere" / "x.py")) is False
 
 
 class TestTouchRespectsAllowedEditDirs:

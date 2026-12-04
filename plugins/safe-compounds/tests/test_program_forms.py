@@ -141,6 +141,25 @@ def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):
     assert program_forms.is_program_form_safe('rm', f'rm -rf "{granted}"') is False
 
 
+def test_rm_inside_another_repo_spares_repo_roots(tmp_path):
+    other = tmp_path / 'other'
+    (other / '.git').mkdir(parents=True)
+    (other / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+    (other / 'docs').mkdir()
+    (other / 'trees' / 'wt').mkdir(parents=True)
+    (other / 'trees' / 'wt' / '.git').write_text('gitdir: x')
+    root = other.as_posix()
+
+    def approved(target):
+        return program_forms.is_program_form_safe('rm', f'rm -rf "{target}"')
+
+    for target in (f'{root}/scratch.diff', f'{root}/docs', f'{root}/trees/wt/scratch.diff'):
+        assert approved(target) is True, target
+    for target in (root, f'{root}/', f'{root}/.git/config', f'{root}/trees', f'{root}/trees/wt',
+                   f'{root}/docs/../..', f'{root}/../loose.txt'):
+        assert approved(target) is False, target
+
+
 def test_rule_holds_when_settings_trust_the_name(monkeypatch):
     monkeypatch.setattr(trust, 'load_trusted_from_settings', lambda: {'rm', 'kill'})
     monkeypatch.delenv('SAFE_COMPOUNDS_TRUSTED_JSON', raising=False)
