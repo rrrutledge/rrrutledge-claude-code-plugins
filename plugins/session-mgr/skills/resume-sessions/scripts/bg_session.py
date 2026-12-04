@@ -953,7 +953,7 @@ def forget_session(session_guid):
 
 
 # ------------------------------------------------------------------------------- before-you-start check
-# Every fresh launch gets this section at the end of its brief or prompt file (launch, through
+# Every fresh launch gets this section in its brief or prompt file (launch, through
 # add_duplicate_check), and a woken orphan gets it in its wake note (orphan_wake_note): check where the work
 # stands at its source, then compare it against the live sessions and settle any overlap by
 # duplicate-sessions.md. Built here once so births and wakes say the same thing.
@@ -999,30 +999,26 @@ def live_peers(agents, parent_id):
     return lines[-MAX_PEERS:], parent_title
 
 
-def duplicate_check_section(agents, parent_id=None, always=False):
+def duplicate_check_section(agents, parent_id=None):
     """The before-you-start section of a launch prompt or wake note: STATUS_CHECK, then the live sessions to
     compare against (the newest MAX_PEERS, the parent left out and named) and the paused ones with the guid
     a resume takes, pointing at duplicate-sessions.md. When the scan failed (`agents` is None) or there is
-    nothing to list, a launch gets "" so it never waits on this, and `always` (a wake note) gets the
-    STATUS_CHECK alone."""
+    nothing to list, it is STATUS_CHECK alone."""
     peers, parent_title = live_peers(agents, parent_id) if agents is not None else ([], "")
     if agents is not None:
         peers += [f"- {' '.join((e.get('name') or '').split()) or '(untitled)'} (paused, resume id {guid})"
                   for guid, e in paused_sessions(agents).items()]
     if not peers and not parent_title:
-        return DUPLICATE_CHECK.format(peers_part="") if always else ""
+        return DUPLICATE_CHECK.format(peers_part="")
     parent_line = DUPLICATE_PARENT_LINE.format(title=parent_title) + "\n" if parent_title else ""
     return DUPLICATE_CHECK.format(peers_part=DUPLICATE_PEERS.format(
         parent_line=parent_line, doc=DUPLICATE_DOC.replace("\\", "/"),
         peers="\n".join(peers) or "(no other live sessions)"))
 
 
-_SCAN = object()
-
-
-def add_duplicate_check(path, agents=_SCAN, parent_id=None):
+def add_duplicate_check(path, parent_id=None):
     """Append the before-you-start section to the brief or prompt file at `path`, from a fresh `claude
-    agents` scan unless `agents` is given, with `parent_id` (the launching session) named as the parent.
+    agents` scan, with `parent_id` (the launching session) named as the parent.
     A file that already holds the section keeps it, so a launcher that placed it ahead of a tail that must
     stay last (spawn-session.py's resume instruction or worker contract, the drainer's resume instruction)
     keeps that order. A failed scan still adds STATUS_CHECK; any other failure adds nothing and never
@@ -1032,7 +1028,7 @@ def add_duplicate_check(path, agents=_SCAN, parent_id=None):
             body = f.read()
         if DUPLICATE_CHECK_HEADING.split(",")[0] in body:  # "## Before you start", in any heading's wording
             return
-        section = duplicate_check_section(claude_agents() if agents is _SCAN else agents, parent_id, always=True)
+        section = duplicate_check_section(claude_agents(), parent_id)
         with open(path, "w", encoding="utf-8") as f:
             f.write(body.rstrip() + "\n" + section)
     except Exception:
@@ -1060,7 +1056,7 @@ Then do exactly one of these:
 def orphan_wake_note(agents):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
     before-you-start section against `agents` (a `claude agents` scan), then ORPHAN_WAKE_OUTCOMES."""
-    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents, always=True) + ORPHAN_WAKE_OUTCOMES
+    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents) + ORPHAN_WAKE_OUTCOMES
 
 
 def prompt_seed(prompt_file, lead=""):

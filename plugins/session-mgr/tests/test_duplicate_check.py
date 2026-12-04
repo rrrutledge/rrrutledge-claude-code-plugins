@@ -196,7 +196,7 @@ def test_direct_launch_gets_it():
         check("section added with the parent named",
               HEADING in text and "handed off from `Launcher session`" in text, text)
 
-        placed = write(os.path.join(tmp, "q.txt"), "Body\n" + bg_session.duplicate_check_section([], always=True)
+        placed = write(os.path.join(tmp, "q.txt"), "Body\n" + bg_session.duplicate_check_section([])
                        + "\n## Tail that stays last\n")
         with Stubbed(AGENTS):
             bg_session.launch(cwd=tmp, model="m", name="n", prompt_file=placed)

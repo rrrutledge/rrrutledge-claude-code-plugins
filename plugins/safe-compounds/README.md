@@ -226,7 +226,7 @@ With `auto_explain_repo` set in your config, every call the hook defers to a pro
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A repeat of a shape starts one too, and the session's brief lists that shape's earlier verdicts.
-A repeat that arrives while an investigation of its shape is still running, an investigation's own prompt included, is settled by session-mgr's duplicate check: the new session hands its call to the running one and closes.
+A repeat that arrives while an investigation of its shape is still running, an investigation's own prompt included, goes through session-mgr's duplicate check; the `explain.py launch` docstring says how.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 

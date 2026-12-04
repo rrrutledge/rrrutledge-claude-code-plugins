@@ -40,7 +40,7 @@ Every fresh launch, whichever flag carries its instructions, ends its brief or p
 before-you-start section (bg_session.add_duplicate_check): check where the work stands, then compare it
 against the sessions live at launch, minus the launching session (named as the parent), and settle any
 overlap by duplicate-sessions.md. It goes ahead of the --resume-me tail and, in a worker's copy, ahead
-of the worker contract. A failed `claude agents` scan leaves the status check alone and never blocks.
+of the worker contract. A failed `claude agents` scan adds the status check without a peer list and never blocks the launch.
 
 What the launching session does next is the launch's third answer, and a fresh launch from inside a
 session records it (launch_marker.py) so the Stop hook can hold the session to it:
@@ -270,11 +270,10 @@ def main(argv=None):
             print("spawn-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
-    # Ahead of the resume-me tail, so the brief still ends on the resume instruction. A worker's copy
-    # gets the section in _worker_seed_file instead, ahead of its contract.
-    if anchor and not a.resume and not a.worker_of:
-        add_duplicate_check(anchor, parent_id=launcher_id)
     if a.resume_me:
+        # launch adds the before-you-start section itself; it goes in here first so the brief still
+        # ends on the resume instruction. A worker's copy gets it in _worker_seed_file, ahead of its contract.
+        add_duplicate_check(brief, parent_id=launcher_id)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
             print("spawn-session: --resume-me could not locate spawn-session.py to build the resume command.")
