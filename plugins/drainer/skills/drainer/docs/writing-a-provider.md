@@ -20,7 +20,7 @@ import os, sys
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, run_node, slug
+from provider_base import ProviderBase, run_node, slug, tagged_id
 
 class Provider(ProviderBase):
     name = "<source>"                       # matches the drainer.local.md providers key
@@ -29,8 +29,8 @@ class Provider(ProviderBase):
         ...                                 # surface auth failures here; poller skips on error
         return items
 
-    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it)
-        return f"{self.name}-..."
+    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it),
+        return tagged_id(f"{self.name}-...", item["id"])  # and unique per object: tag it with the source's own id
 
     def capture(self, item, iid, runtime_dir):  # write items/<iid>.json (+ body file); return the json path
         ...

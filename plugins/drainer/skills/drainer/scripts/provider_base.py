@@ -6,6 +6,7 @@ Each source the poller drives ships a `providers/<name>-adapter.py` next to its 
 poller itself. This module is the small shared surface (subprocess + slug helpers + the interface).
 """
 import glob
+import hashlib
 import html
 import importlib.util
 import json
@@ -190,6 +191,29 @@ def node_failure_kind(stderr):
 def slug(s, maxlen=18):
     s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
     return s[:maxlen].strip("-")
+
+
+ID_MAX = 72
+ID_TAG_LEN = 8
+
+
+def readable_id(name, when, who, words):
+    """`<source>-<when>-<who>-<first words>`, capped at ID_MAX: the readable part of an item id.
+    Items recorded seen under this readable form are matched through `ProviderBase.legacy_ids`."""
+    return f"{name}-{when}-{slug(who)}-{slug(words)}".strip("-")[:ID_MAX]
+
+
+def tagged_id(readable, source_key):
+    """The item id: the readable part, then a short hash of the source's own unique key for the object
+    (an email's message id, a Teams conversation id).
+
+    The readable part alone can repeat: two messages from one sender in the same second under one
+    subject read identically, and the poller would treat them as one item. The hash keeps two distinct
+    objects apart however alike they read. With no source key it falls back to the readable part."""
+    if not source_key:
+        return readable
+    tag = hashlib.sha1(str(source_key).encode("utf-8")).hexdigest()[:ID_TAG_LEN]
+    return f"{readable[:ID_MAX - ID_TAG_LEN - 1].rstrip('-')}-{tag}"
 
 
 def find_skill_script(start_file, plugin, rel_path, skill=None):
@@ -817,7 +841,8 @@ class ProviderBase:
 
         The default reads it straight off `enumerate(limit)` - the same envelope-only candidate listing
         the poller starts a cycle from, which captures no bodies, so this adds no body-fetch cost. Each
-        listed item whose `stable_id` is NOT in `exclude_ids` counts as pending; `exclude_ids` is the set
+        listed item not `recorded` in `exclude_ids` (under its `stable_id` or a legacy id) counts as
+        pending; `exclude_ids` is the set
         of this provider's ids already parked in the digest queue (fyi/junk/auto-handle items
         intentionally awaiting the digest), so those never inflate the needs-you barometer. `oldest_received`
         is the earliest real arrival time among the pending items (via `received_dt`, which skips items with
@@ -828,7 +853,7 @@ class ProviderBase:
         A provider that can't enumerate this run raises `ProviderError`, which the caller isolates per
         source, so one dark source degrades to "unavailable" rather than aborting the whole report."""
         listing = self.enumerate(limit)
-        pending = [it for it in listing if self.stable_id(it) not in exclude_ids]
+        pending = [it for it in listing if not self.recorded(it, exclude_ids)]
         received = sorted(dt for dt in (received_dt(it) for it in pending) if dt)
         oldest = received[0].astimezone(timezone.utc).isoformat() if received else None
         return {"count": len(pending), "oldest_received": oldest, "capped": len(listing) >= limit}
@@ -903,8 +928,21 @@ class ProviderBase:
         return None
 
     def stable_id(self, item):
-        """A deterministic id for an item (stable across cycles), used for seen-state."""
+        """A deterministic id for an item (stable across cycles), used for seen-state. Give each
+        distinct object its own id by keying it on the source's own unique id (see `tagged_id`): the
+        poller keys triage, capture and dispatch on it, so a shared id merges two messages into one item."""
         raise NotImplementedError
+
+    def legacy_ids(self, item):
+        """Ids this item may have been recorded under by an earlier id scheme, so changing `stable_id`
+        keeps already-handled items recorded (see `recorded`). The default, no earlier scheme, is empty.
+        Any item whose old id matches a key recorded before the change counts as recorded, so a message
+        the old scheme merged into another stays merged."""
+        return ()
+
+    def recorded(self, item, ids):
+        """True when `ids` (seen-state keys, digest-queue ids) holds the item under its id or a legacy id."""
+        return (item.get("_id") or self.stable_id(item)) in ids or any(i in ids for i in self.legacy_ids(item))
 
     def capture(self, item, iid, runtime_dir):
         """Write the item's files under <runtime_dir>/items/ and return the path to <id>.json."""

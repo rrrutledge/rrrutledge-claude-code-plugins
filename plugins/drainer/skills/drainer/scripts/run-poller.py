@@ -2224,14 +2224,15 @@ def judge_items(items, repo, cfg, providers_by_name, cache, breaker):
 
 
 def collect_new(provider, cfg):
-    """Enumerate a provider, stamp ids/source, drop already-seen; return (new_items, total, seen)."""
+    """Enumerate a provider, stamp ids/source, drop already-seen (under its id or a legacy id); return
+    (new_items, total, seen)."""
     raw = provider.enumerate(ENUMERATE_PAGE_SIZE)
     seen = load_seen(cfg["runtime_dir"], provider.name)
     new = []
     for it in raw:
         it["_id"] = provider.stable_id(it)
         it["_source"] = provider.name
-        if it["_id"] not in seen:
+        if not provider.recorded(it, seen):
             new.append(it)
     return new, len(raw), seen
 
@@ -2773,7 +2774,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         if it["_source"] not in seen_by:
             seen_by[it["_source"]] = load_seen(runtime_dir, it["_source"])
-        if it["_id"] in seen_by[it["_source"]]:
+        if prov[it["_source"]].recorded(it, seen_by[it["_source"]]):
             pending.remove(runtime_dir, it["_source"], it["_id"])
             continue
         fresh.append(it)
