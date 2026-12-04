@@ -7,14 +7,15 @@ through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
-runs, or the call runs none (help, version, a syntax check). Code it can't read,
-such as code piped in on stdin, prompts, except where
-`approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
+runs, or the call runs none (help, version, a syntax check). Code it can't read
+prompts, except where `approve.find_unquoted_url_block` BLOCKs the call with a
+request to quote a URL.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
-(Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
-which can be read and checked; other inline forms such as `node -p` are judged.)
+(Enforcement blocks `python -c`, `node -e`, and code read from stdin, and asks for
+a .tmp/ file instead, which can be read and checked; other inline forms such as
+`node -p` are judged.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -247,8 +248,10 @@ def classify_interpreter_call(segment, command):
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
       ('test-files', paths)   `node --test file...`: the named files run, with no
                               option that writes a report file.
+      ('stdin', None)         the interpreter reads its code from stdin: `-` for
+                              the script, or no script at all.
       ('unknown', None)       code runs that the hook can't name or read, such as
-                              code piped in on stdin, an unrecognized option, a
+                              an unrecognized option, a
                               command bash may read differently, or a command
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
@@ -296,14 +299,14 @@ def classify_interpreter_call(segment, command):
     if not positional:
         if test_runner:
             return 'test-runner', None
-        return 'unknown', None
+        return ('unknown' if syntax_only else 'stdin'), None
     script = positional[0]
     if test_runner and not syntax_only:
         if '-' in positional or any(w.partition('=')[0] == '--test-reporter-destination' for w in rest[:i]):
             return 'unknown', None
         return 'test-files', positional
     if script == '-':
-        return 'unknown', None
+        return ('unknown' if syntax_only else 'stdin'), None
     if syntax_only:
         return 'no-code', None
     return 'file', script
