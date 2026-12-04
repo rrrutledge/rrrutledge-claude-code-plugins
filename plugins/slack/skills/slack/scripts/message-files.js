@@ -1,0 +1,38 @@
+// Which of a Slack message's files can be saved, and the names they are saved under. A screenshot posted
+// as the whole answer is part of what the message says, so `--save-files` fetches the bytes for a reader
+// to open; this module holds the decisions that need no network.
+const path = require('path');
+
+// Larger than this is a video or an archive, not something a reader looks at to judge a message.
+const MAX_SAVE_BYTES = 25 * 1024 * 1024;
+
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i;
+const isImage = (f) => /^image\//i.test(f.mimetype || '') || IMAGE_NAME.test(f.name || '');
+
+// Why a file can't be saved, or '' when it can: a deleted file, a link to another service (Google Drive
+// and the like), and a file too large to look at have no bytes worth fetching.
+function unsavable(f) {
+  if (!f || f.mode === 'tombstone') return 'deleted';
+  if (f.is_external || f.mode === 'external') return 'stored outside Slack';
+  if (!f.url_private_download) return 'no download link';
+  if (f.size > MAX_SAVE_BYTES) return `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
+  return '';
+}
+
+// The name one file is saved under, unique against the names already `taken` (lowercased, and updated
+// here). A sender controls the name, so any directory part and the characters Windows forbids are
+// stripped; an image whose name lacks an image extension gets one, so a reader can open it.
+function savedName(f, index, taken) {
+  let name = path.posix.basename(String(f.name || f.title || '').replace(/\\/g, '/'))
+    .replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+$/, '') || `file-${index + 1}`;
+  const type = (String(f.mimetype || '').match(/^image\/(?:x-)?(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff)/i) || [])[1];
+  if (type && !IMAGE_NAME.test(name)) name = `${name}.${type.toLowerCase().replace('jpeg', 'jpg')}`;
+  const dot = name.lastIndexOf('.');
+  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let candidate = name;
+  for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${ext}`;
+  taken.add(candidate.toLowerCase());
+  return candidate;
+}
+
+module.exports = { MAX_SAVE_BYTES, isImage, unsavable, savedName };

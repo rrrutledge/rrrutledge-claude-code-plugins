@@ -45,6 +45,9 @@ Under `scripts/` (run with `node`):
   - Show one: `node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]` — the message
     text plus a `chat.getPermalink` url. Pass `--thread-ts` to read a threaded reply. `--json` emits
     `{channel,ts,threadTs,from,fromId,isMe,received,text,permalink}`, with `isMe` as in History.
+    A message's files are part of what it says: `--show` and History print an `[Attachment: <name> (<mimetype>)]` line for each (`files` in `--json`).
+  - Save files: `node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]` - downloads every file the message carries into `<dir>` and prints each saved path, or why a file wasn't saved.
+    Open each saved image before judging or answering the message, reading it inside a subagent when the session's context is precious.
   - Sent since: `node slack.js --sent-since=<YYYY-MM-DD> [--json]` - every message you posted on or
     after that day, oldest first, from `search.messages` `from:me`: channel, ts, threadTs, send time, and
     the raw mrkdwn text.
@@ -143,6 +146,7 @@ Under `scripts/` (run with `node`):
 - `drafts.list` / `drafts.create` / `drafts.delete` - read the server-side draft list, save an unsent draft,
   and delete one (`--list-drafts`, `--create-draft`, `--delete-draft`, `--create-draft --replace`).
 - `files.info` - name each file a listed draft carries (`--list-drafts`).
+- A file's `url_private_download`, fetched with the same token and `d` cookie - the bytes `--save-files` writes.
 - `files.delete` - remove the files a `--create-draft --file` run uploaded when that draft then fails to save.
 - `conversations.open` - open or find the existing 1:1 DM for a known user ID (`--open-dm`; also used
   internally by `--find-dm` once it's matched a name to a user).
