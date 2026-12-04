@@ -1993,6 +1993,13 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
 
+    @pytest.mark.parametrize('planted', ['pyflakes.py', 'pyflakes/__init__.py', 'argparse.py'])
+    def test_pyflakes_module_prompts_when_cwd_shadows_it(self, cwd, planted):
+        assert is_segment_trusted('python -m pyflakes app/__main__.py', set()) is True
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m pyflakes app/__main__.py', set()) is False
+
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
         claude_cwd.mkdir(parents=True)

@@ -35,6 +35,7 @@ TRUSTED_COMMANDS = {
     'netstat', 'nl', 'npm', 'nproc', 'nslookup', 'numfmt', 'nvm',
     'od',
     'paste', 'pdffonts', 'pdfinfo', 'pg_isready', 'ping', 'pip', 'pnpm', 'printenv', 'ps', 'pwd',
+    'pyflakes',
     'Read', 'readlink', 'realpath', 'rev', 'rmdir',
     'seq', 'sha1sum', 'sha256sum', 'sha512sum', 'sleep', 'stat', 'strings', 'systeminfo',
     'tac', 'tail', 'tasklist', 'test', 'touch', 'tr', 'tree', 'tty', 'type',

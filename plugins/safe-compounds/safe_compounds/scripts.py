@@ -221,15 +221,20 @@ def _node_tests_stay_in_repo(files):
     return all(_runs_unread(target) for target in files)
 
 
+def _cwd_shadows(*names):
+    """True when a module or package in CWD has a standard library module's name
+    or one of `names`: `python -m` searches CWD first, so it would run in place
+    of the one the command means."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
+
+
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD or
-    in a trusted location, with -q or --quiet the only options, and no module or package in CWD has a
-    standard library module's name: `python -m` searches CWD first, so a module
-    with such a name would run in place of the standard library's. py_compile
-    compiles each file without running it and writes the file's __pycache__
-    entry."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    if any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd])):
+    in a trusted location, with -q or --quiet the only options, and CWD shadows
+    nothing (_cwd_shadows). py_compile compiles each file without running it
+    and writes the file's __pycache__ entry."""
+    if _cwd_shadows():
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
@@ -484,6 +489,10 @@ def _check_segment(seg, command, language):
             return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
+        # pyflakes parses the files (or stdin) it is given without running them
+        # and writes none; its only options are help and version.
+        if name == 'pyflakes':
+            return not _cwd_shadows('pyflakes')
         return name == 'pytest' and _pytest_stays_in_repo(args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
