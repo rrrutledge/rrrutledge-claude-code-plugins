@@ -18,7 +18,7 @@ from . import procs
 from .commands import _dest_allowed
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
-    local_script_path, path_under, resolve_against_cwd, system_temp_roots,
+    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
 from .shell import bash_words, split_leading_assignments, split_options
 
@@ -38,15 +38,11 @@ _REPO_SCAN_LIMIT = 5000
 def _takes_no_repo(path):
     """True if deleting `path` takes no repo with it: it holds no `.git` at any
     depth (so it is neither a repo's top folder nor a folder holding a nested
-    repo or linked worktree), and it is small enough to check. Links in the
-    path are followed, as git_work_tree_top follows them."""
-    local = local_script_path(os.path.expanduser(path))
-    if not local:
+    repo or linked worktree), and it is small enough to check. The path is
+    read through paths.real_path_keep_last."""
+    real = real_path_keep_last(path)
+    if not real:
         return False
-    if local.endswith(('/', '\\')):
-        real = os.path.realpath(local)
-    else:
-        real = os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
     seen = 0
     for _, dirs, files in os.walk(real):
         seen += len(dirs) + len(files)

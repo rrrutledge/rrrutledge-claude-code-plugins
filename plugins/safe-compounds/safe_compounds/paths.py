@@ -423,12 +423,24 @@ def is_in_temp_location(path):
     return is_within_any_tmp_dir(path) or is_within_claude_jobs_dir(path) or is_in_system_temp(path)
 
 
+def real_path_keep_last(path):
+    """`path` with the links in its folders followed and its last name kept
+    unresolved, so a link out of a folder is judged where it lands while a
+    link itself stays where it sits. A trailing slash resolves the last name
+    too. None for a POSIX root this process can't map."""
+    local = local_script_path(os.path.expanduser(path))
+    if not local:
+        return None
+    if local.endswith(('/', '\\')):
+        return os.path.realpath(local)
+    return os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
+
+
 def git_work_tree_top(path):
     """The top folder of the git work tree `path` sits in, or None.
 
-    Links in the path are followed, so a link out of the repo is judged where
-    it lands; the last name is kept unresolved, so a link itself counts as
-    inside. A folder holding a `.git` file or folder is a work tree top, a
+    The path is read through real_path_keep_last, so a link out of the repo
+    is judged where it lands and a link itself counts as inside. A folder holding a `.git` file or folder is a work tree top, a
     linked worktree included.
     None when the path is in `.git`, or in a work tree whose top is the home
     folder or a drive root, since that would cover every file the user has.
@@ -437,13 +449,9 @@ def git_work_tree_top(path):
     8.3 short name such as GIT~1, or a trailing dot or space)."""
     if re.search(r'[$%*?\[{`]', path):
         return None
-    local = local_script_path(os.path.expanduser(path))
-    if not local:
+    real = real_path_keep_last(path)
+    if not real:
         return None
-    if local.endswith(('/', '\\')):
-        real = os.path.realpath(local)
-    else:
-        real = os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
     parts = [p.lower() for p in re.split(r'[\\/]+', real) if p]
     if any(p == '.git' or '~' in p or p.endswith(('.', ' ')) for p in parts[1:]):
         return None

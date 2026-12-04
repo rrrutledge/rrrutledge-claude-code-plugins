@@ -24,7 +24,7 @@ What is *not* safe - irreversible or unknowable - is never auto-approved. It
 isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
-What happens in a [trusted location](#trusted-locations) is the exception, approved by where it sits: a script or program there runs, and a file there may be written, edited, or deleted.
+What happens in a [trusted location](#trusted-locations) is the exception, approved by where it sits.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
 
@@ -59,9 +59,9 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 
 Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
 
-- Writes (`cp`/`mv`/`touch`/`ln`/`chmod`, programs with an output file such as `tee`, `sort -o`, `pandoc`, `git diff --output`, archives, `>` targets, and Write/Edit) also take the working directory; the `_dest_allowed` docstring in `commands.py` lists the rest.
-- `rm` in a Git work tree outside the working directory still prompts for a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) or a folder too large to check, and for a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
-- Write/Edit still redirects a temp-named file in a work tree into `.tmp/`, and the jobs folder stays BLOCKed for writes, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
+- **Writes also take the working directory**: `cp`/`mv`/`touch`/`ln`/`chmod`, programs with an output file such as `tee`, `sort -o`, `pandoc`, `git diff --output`, archives, `>` targets, and Write/Edit; the `_dest_allowed` docstring in `commands.py` lists the rest.
+- **`rm` keeps its prompts**: in a Git work tree outside the working directory, a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) or a folder too large to check prompts, and so does a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
+- **Write/Edit keeps its redirect**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to the jobs folder are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
@@ -327,7 +327,7 @@ CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
 Tools whose safety isn't
 subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
-CWD-scoped file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
+working-directory and trusted-location file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
 `taskkill` (see `procs.py` above), `go test`/`go vet` (see `go_tests.py` above), and the programs whose rule lives in code
 (see `program_forms.py` above)) stay
 as small purpose-built checkers.

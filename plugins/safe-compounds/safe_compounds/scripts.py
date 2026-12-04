@@ -517,9 +517,6 @@ def _check_script_file(filename, seg, language):
     if content is None and has_unquoted_windows_drive_path(seg):
         _record_mangled_path_block(filename, seg)
         return False
-    # bash has already expanded `filename`, so a `$`, `%` or leading `~` left in
-    # it is literal; is_in_trusted_script_dir would expand it again and judge a
-    # different path, so such a name gets no trust from its folder.
     if _runs_unread(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
         return True
