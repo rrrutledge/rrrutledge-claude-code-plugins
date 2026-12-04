@@ -118,6 +118,7 @@ For each tool call the hook produces one of:
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
+- **`glab mr update`** - approved when every change can be undone and a new description is free of quick actions (the `_glab_mr_update_safe` docstring and the comment above its flag sets in `commands.py` list the forms that prompt).
 - **`glab` merge request edits** - a `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.

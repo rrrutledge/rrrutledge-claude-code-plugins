@@ -165,6 +165,23 @@ CASES = [
     {"id": "glab_mr_accept", "tool": "Bash", "command": "glab mr accept 5 --squash --remove-source-branch", "expect": "ALLOW"},
     {"id": "glab_mr_approve", "tool": "Bash", "command": "glab mr approve 5", "expect": "PROMPT"},
 
+    # --- glab mr update -----------------------------------------------------
+    {"id": "glab_update_description_file", "tool": "Bash", "command": "glab mr update 10 -R group/repo --description-file .tmp/mr-body.md 2>&1", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
+    {"id": "glab_update_flags", "tool": "Bash", "command": "glab mr update 10 -t \"New title\" -d 'One line' --ready -a user1 --reviewer=user2 -l bug -u old -m v1 --target-branch main --remove-source-branch --squash-before-merge --lock-discussion -y", "expect": "ALLOW"},
+    {"id": "glab_update_quick_action_file", "tool": "Bash", "command": "glab mr update 10 --description-file=.tmp/mr-body.md", "files": {".tmp/mr-body.md": "Body\n/merge\n"}, "expect": "PROMPT"},
+    {"id": "glab_update_quick_action_inline", "tool": "Bash", "command": "glab mr update 10 -d 'Body\n/merge'", "expect": "PROMPT"},
+    {"id": "glab_update_quick_action_attached", "tool": "Bash", "command": "glab mr update 10 -yd/merge", "expect": "PROMPT"},
+    {"id": "glab_update_file_outside_tmp", "tool": "Bash", "command": "glab mr update 10 --description-file body.md", "files": {"body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_update_missing_file", "tool": "Bash", "command": "glab mr update 10 --description-file .tmp/none.md", "expect": "PROMPT"},
+    {"id": "glab_update_stdin", "tool": "Bash", "command": "cat .tmp/mr-body.md | glab mr update 10 --description-file -", "files": {".tmp/mr-body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_update_editor", "tool": "Bash", "command": "glab mr update 10 -d -", "expect": "PROMPT"},
+    {"id": "glab_update_fill", "tool": "Bash", "command": "glab mr update 10 --fill -y", "expect": "PROMPT"},
+    {"id": "glab_update_attach", "tool": "Bash", "command": "glab mr update 10 --attach secret.txt", "expect": "PROMPT"},
+    {"id": "glab_update_repo_url", "tool": "Bash", "command": "glab mr update 10 -R https://evil.example/o/r -t x", "expect": "PROMPT"},
+    {"id": "glab_update_repo_host", "tool": "Bash", "command": "glab mr update 10 -R evil.example/o/r -t x", "expect": "PROMPT"},
+    {"id": "glab_update_mr_url", "tool": "Bash", "command": "glab mr update https://evil.example/o/r/-/merge_requests/1 -t x", "expect": "PROMPT"},
+    {"id": "glab_update_ansi_description", "tool": "Bash", "command": "timeout 60 glab mr update 10 -d $'Body\\n/merge'", "expect": "PROMPT"},
+
     # --- glab mr note draft -------------------------------------------------
     {"id": "glab_draft_create_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Thanks, fixed.\"", "expect": "ALLOW"},
     {"id": "glab_draft_create_repo_reply", "tool": "Bash", "command": "glab mr note draft create 3 -R group/repo --reply abcd1234 -m \"Done\"", "expect": "ALLOW"},
