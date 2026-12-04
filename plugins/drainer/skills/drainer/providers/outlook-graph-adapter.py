@@ -16,11 +16,13 @@ _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scrip
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
-                           node_failure_kind, parse_email_auth, parse_attachments, attachments_section)
+                           node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
+                           drop_look_line, attachments_section)
 
 
 class Provider(ProviderBase):
     name = "outlook-graph"
+    _shows = None  # message id -> `--show` output, filled by triage_text
 
     def __init__(self):
         self.mailjs = self._find_mail_js()
@@ -80,15 +82,22 @@ class Provider(ProviderBase):
                                 data.get("authenticationResults"), data.get("receivedSpf"))
 
     def triage_text(self, item):
-        """The preview triage reads, headed by the message's `Attachments:` line when the listing flagged a
-        file attachment, so triage sees the files the way a reader sees them on opening the message. The
-        extra `--show` runs only for those flagged messages."""
+        """The preview triage reads, headed by the message's `Attachments:` and `Inline images:` lines, so
+        triage sees what a reader sees on opening the message. Each message takes its own `--show`: the
+        listing flags file attachments alone, and says nothing about an image the body shows."""
         preview = item.get("preview") or ""
-        if not item.get("hasAttachments"):
-            return preview
-        show = run_node([self.mailjs, f"--show={item['id']}"])
-        names = parse_attachments(show.stdout) if show.returncode == 0 else []
-        return f"Attachments: {' | '.join(names)}\n\n{preview}" if names else preview
+        # The content hash, triage, and the screen each ask within one cycle, so one read serves all three.
+        if self._shows is None:
+            self._shows = {}
+        text = self._shows.get(item["id"])
+        if text is None:
+            show = run_node([self.mailjs, f"--show={item['id']}"])
+            if show.returncode != 0:
+                return preview
+            text = self._shows[item["id"]] = show.stdout
+        found = (("Attachments", parse_attachments(text)), ("Inline images", parse_inline_images(text)))
+        lines = [f"{label}: {' | '.join(names)}" for label, names in found if names]
+        return "\n".join(lines) + f"\n\n{preview}" if lines else preview
 
     def _fetch_body(self, item):
         """The message body, for relay-correspondent extraction when a relay's name isn't already in the
@@ -167,12 +176,14 @@ class Provider(ProviderBase):
         show = run_node([self.mailjs, f"--show={item['id']}"])
         body = show.stdout if show.returncode == 0 else "(could not load body)"
         att_dir = os.path.join(items_dir, f"{iid}.attachments")
-        if parse_attachments(body):
-            run_node([self.mailjs, f"--get-attachments={item['id']}", f"--out-dir={att_dir}"])
+        images = parse_inline_images(body)
+        if parse_attachments(body) or images:
+            run_node([self.mailjs, f"--get-attachments={item['id']}", "--content-only", f"--out-dir={att_dir}"])
+        body = drop_look_line(body)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"
                     f"Link: {item.get('webLink')}\nMessageId: {item['id']}\n\n---\n\n{body}\n"
-                    f"{attachments_section(att_dir)}")
+                    f"{attachments_section(att_dir, images)}")
         record = {
             "id": iid, "source": self.name, "triage": item["_bucket"], "kind": item.get("_kind"),
             "triageReason": item.get("_triageReason"),
