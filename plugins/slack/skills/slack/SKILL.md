@@ -49,8 +49,9 @@ Under `scripts/` (run with `node`):
     after that day, oldest first, from `search.messages` `from:me`: channel, ts, threadTs, send time, and
     the raw mrkdwn text.
     Read by the send-confidence outcome sweep.
-  - Search: `node slack.js --search=<query> [--top=20] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
+  - Search: `node slack.js --search=<query> [--top=20] [--top-level] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
     Takes Slack's search syntax.
+    `--top-level` keeps the hits posted at a conversation's top level.
   - **Mentions in what these commands print.**
     Run `--resolve-name=<id>` on a raw chip like `<@U040TBXNFJT>` before saying who it is, and when that also returns only the id, report the id as unknown.
   - History: `node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]` — recent
@@ -157,7 +158,6 @@ This covers a message that starts something new in a DM or group DM, and a chann
 The top level of a channel or DM and each thread in it are separate conversations.
 A new top-level post would look odd dropped into an exchange still going at the top level, so the top level's own state decides it.
 A message waiting in a thread leaves a new top-level post free to go.
-A new message posted inside a thread answers to that thread's own waiting messages the same way.
 
 The test is whether an addressee has a top-level message in that channel or DM that Russell has yet to answer, read or unread.
 Run the check below before authoring the new message.
@@ -181,7 +181,7 @@ Act on its `on-demand:` line:
 
 **The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
 Run `--history --with-threads --limit=100` on the conversation and read its top-level messages, and each one's thread for Russell's reply to it.
-Also `--search --json` for an addressee's recent messages there and keep the hits with an empty `threadTs`, to catch a top-level message older than the 100 timeline messages `--history` returned.
+Also run `--search --top-level` for an addressee's recent messages there, to catch a top-level message older than the 100 timeline messages `--history` returned.
 An addressee's top-level message is answered by a later top-level message from Russell, his reply in its thread, or his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.

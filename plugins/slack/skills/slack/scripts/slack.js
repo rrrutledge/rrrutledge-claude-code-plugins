@@ -37,11 +37,12 @@
 //                 `from:me`: channel, ts, threadTs, sent time, and the raw mrkdwn text as posted. Read-only;
 //                 the send-confidence outcome sweep matches staged drafts against it. Search indexing lags
 //                 a post by a few seconds, so a just-sent message can be missing for a moment)
-// Search:        node slack.js --search=<query> [--top=20] [--json]
+// Search:        node slack.js --search=<query> [--top=20] [--top-level] [--json]
 //                (search.messages across every DM, group DM, and channel you can read, newest first:
 //                 channel, sender, sent time, text, and permalink. Takes Slack's search syntax, so a
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
-//                 Read-only)
+//                 --top-level keeps the hits posted at a conversation's top level, dropping thread
+//                 replies. Read-only)
 // Every read command above prints message text with its mention chips rendered as names (chips.js);
 // --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
 // Resolve name:  node slack.js --resolve-name=<U|W|S|D|C|G id> [--json]
@@ -647,6 +648,7 @@ async function search() {
   const where = async (c) => (c.is_im ? `a DM with ${await userName(c.name)}` : c.is_mpim ? 'a group DM' : `#${c.name || c.id}`);
   const out = [];
   for (const hit of (r.messages || {}).matches || []) {
+    if (args['top-level'] && permalinkThreadTs(hit.permalink)) continue;
     out.push({
       channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
       ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),

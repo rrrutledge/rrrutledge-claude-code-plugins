@@ -28,8 +28,8 @@ Usage:
 
 On demand, --channel=<C> runs a cycle's enumerate, triage, screen, and dispatch on one Slack DM or
 group DM's top-level items: only the Slack provider enumerates, and the conversation's top-level item goes on
-through the same conversation routing the keeper uses. A thread is its own conversation: the on-demand
-drain leaves its replies for the keeper's next cycle, and a worker holding a thread does not hold the top level. Only the keeper's feed cycle runs reconcile and saves
+through the same conversation routing the keeper uses. A thread is its own conversation: the keeper's
+next cycle drains its replies, and a worker on a thread holds that thread alone. Only the keeper's feed cycle runs reconcile and saves
 provider health and the heartbeat, and only its dispatch passes save scan health. Two flags change how that
 conversation dispatches:
     --now        dispatch its item without waiting for a free worker slot (a failed session scan still holds).
@@ -2352,8 +2352,8 @@ def main():
             continue
         record_health_ok(health, provider.name)
         if args.channel:
-            # A thread item's channelType is "thread", so this keeps the DM's top level alone: a thread is
-            # its own conversation, and its replies wait for the keeper's next cycle.
+            # A thread item's channelType is "thread", so this keeps the DM's top level alone (the header
+            # says where thread replies go).
             new = [it for it in new
                    if it.get("channel") == args.channel and it.get("channelType") in ("im", "mpim")]
         seen_by_source[provider.name] = seen
