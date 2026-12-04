@@ -27,3 +27,9 @@ test('repeated, unnamed, and hostile names become distinct safe file names', () 
   const names = savedNames([shot, shot, { contentType: 'image/jpeg' }, { name: '..\\..\\x|y\n.png' }]);
   assert.deepStrictEqual(names, ['image0.png', 'image0-2.png', 'attachment-3.jpg', 'x_y_.png']);
 });
+
+test('an image named without an image extension gets one, and an inline document is kept', () => {
+  assert.deepStrictEqual(savedNames([{ name: 'Screen at 10.30', contentType: 'image/x-png' }]), ['Screen at 10.30.png']);
+  const doc = { name: 'notes.pdf', contentType: 'application/pdf', isInline: true, size: 900 };
+  assert.deepStrictEqual(headerLines([doc], '`save`'), ['Attachments: notes.pdf (application/pdf)']);
+});

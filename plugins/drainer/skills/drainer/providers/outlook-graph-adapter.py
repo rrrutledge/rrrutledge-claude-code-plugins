@@ -22,6 +22,7 @@ from provider_base import (ProviderBase, ProviderError, run_node, readable_id, t
 
 class Provider(ProviderBase):
     name = "outlook-graph"
+    _shows = None  # message id -> `--show` output, filled by triage_text
 
     def __init__(self):
         self.mailjs = self._find_mail_js()
@@ -85,10 +86,16 @@ class Provider(ProviderBase):
         triage sees what a reader sees on opening the message. Each message takes its own `--show`: the
         listing flags file attachments alone, and says nothing about an image the body shows."""
         preview = item.get("preview") or ""
-        show = run_node([self.mailjs, f"--show={item['id']}"])
-        if show.returncode != 0:
-            return preview
-        found = (("Attachments", parse_attachments(show.stdout)), ("Inline images", parse_inline_images(show.stdout)))
+        # The content hash, triage, and the screen each ask within one cycle, so one read serves all three.
+        if self._shows is None:
+            self._shows = {}
+        text = self._shows.get(item["id"])
+        if text is None:
+            show = run_node([self.mailjs, f"--show={item['id']}"])
+            if show.returncode != 0:
+                return preview
+            text = self._shows[item["id"]] = show.stdout
+        found = (("Attachments", parse_attachments(text)), ("Inline images", parse_inline_images(text)))
         lines = [f"{label}: {' | '.join(names)}" for label, names in found if names]
         return "\n".join(lines) + f"\n\n{preview}" if lines else preview
 
@@ -169,13 +176,14 @@ class Provider(ProviderBase):
         show = run_node([self.mailjs, f"--show={item['id']}"])
         body = show.stdout if show.returncode == 0 else "(could not load body)"
         att_dir = os.path.join(items_dir, f"{iid}.attachments")
-        if parse_attachments(body) or parse_inline_images(body):
+        images = parse_inline_images(body)
+        if parse_attachments(body) or images:
             run_node([self.mailjs, f"--get-attachments={item['id']}", "--content-only", f"--out-dir={att_dir}"])
         body = drop_look_line(body)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"
                     f"Link: {item.get('webLink')}\nMessageId: {item['id']}\n\n---\n\n{body}\n"
-                    f"{attachments_section(att_dir)}")
+                    f"{attachments_section(att_dir, images)}")
         record = {
             "id": iid, "source": self.name, "triage": item["_bucket"], "kind": item.get("_kind"),
             "triageReason": item.get("_triageReason"),

@@ -103,7 +103,7 @@ Under `scripts/` (run with `node`):
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
     angle brackets, e.g. `<abc@mail.gmail.com>`)
     An `Inline images:` header line names pictures that are part of the message: save them and look at each
-    before judging or answering it.
+    before judging or answering the message.
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--content-only] [--out-dir=<dir>] [--name=<substring>]`
     (writes each attachment to `<dir>`, default cwd, under its sanitized original filename and prints one
     `Saved <path>` line per file; `--content-only` saves what `--show` names, leaving out signature icons;

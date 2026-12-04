@@ -173,6 +173,10 @@ for adapter, attr in (("outlook-graph", "mailjs"), ("gmail", "gmailjs")):
     check("email.md says to look at the saved image", "open the saved file and look at it" in email_md, True)
     check("email.md drops the command-line instruction", "Look at the inline images" in email_md, False)
 
+check("a failed image save is called out in the capture",
+      "Saving this message's inline images failed" in provider_base.attachments_section(
+          os.path.join(HERE, "no-such-dir"), ["image0.png (image/png, 748 KB)"]), True)
+
 # --- triage text --------------------------------------------------------------------------------
 print("\noutlook-graph triage_text")
 preview = "Hi Russ, I just realised that I forgot to send you my invoice for September."

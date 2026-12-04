@@ -28,3 +28,9 @@ test('repeated and unnamed images get distinct openable names', () => {
   assert.deepStrictEqual(savedNames([shot, shot, att(undefined, 'image/jpeg', 1, true)]),
     ['image0.png', 'image0-2.png', 'attachment-3.jpg']);
 });
+
+test('an image named without an image extension gets one, and an inline document is kept', () => {
+  assert.deepStrictEqual(savedNames([att('Screen at 10.30', 'image/x-png', 1, true)]), ['Screen at 10.30.png']);
+  assert.deepStrictEqual(headerLines([att('notes.pdf', 'application/pdf', 900, true)], '`save`'),
+    ['Attachments: notes.pdf (application/pdf)']);
+});

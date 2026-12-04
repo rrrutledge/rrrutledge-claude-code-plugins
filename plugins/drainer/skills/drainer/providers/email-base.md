@@ -11,7 +11,7 @@ Everything here applies as-is.
 Every email provider writes two files per dispatched item:
 - `items/<id>.email.md` - header block (From, Received, Link, MessageId) + full body text, ending with an `## Attachments` section when the message carries files or shows inline images: each one saved under `items/<id>.attachments/`, with its text and, for a PDF or .docx, the link targets behind its words (a source link is often only a link) when it has extractable text, so reading the email reads its attachments.
   Images are read by opening them, per worker-core §2 "Look at every image a message shows".
-  The outlook-rest capture is the body text alone.
+  The outlook-rest capture has no `## Attachments` section.
 - `items/<id>.json` - `{ "id","source","triage","kind","from","subject","received","snippet","url",` `"messageId","correspondent","emailFile","ts" }`.
 
 `messageId` is the **load-bearing field** - the worker needs it for the reply draft and for CLEAR.

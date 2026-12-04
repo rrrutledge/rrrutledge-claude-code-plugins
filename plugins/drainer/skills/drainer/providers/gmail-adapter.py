@@ -247,13 +247,14 @@ class Provider(ProviderBase):
         show = run_node([self.gmailjs, f"--show-imap={uid}"]) if uid else None
         body = show.stdout if (show and show.returncode == 0) else "(could not load body)"
         att_dir = os.path.join(items_dir, f"{iid}.attachments")
-        if uid and (parse_attachments(body) or parse_inline_images(body)):
+        images = parse_inline_images(body)
+        if uid and (parse_attachments(body) or images):
             run_node([self.gmailjs, f"--save-attachments-imap={uid}", f"--out-dir={att_dir}"])
         body = drop_look_line(body)
         web_link = self._web_link(message_id)
         with open(email_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}\nReceived: {item.get('received')}\n"
-                    f"Link: {web_link}\nMessageId: {message_id}\n\n---\n\n{body}\n{attachments_section(att_dir)}")
+                    f"Link: {web_link}\nMessageId: {message_id}\n\n---\n\n{body}\n{attachments_section(att_dir, images)}")
         record = {
             "id": iid, "source": self.name, "triage": item["_bucket"], "kind": item.get("_kind"),
             "triageReason": item.get("_triageReason"),

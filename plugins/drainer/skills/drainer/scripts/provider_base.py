@@ -553,14 +553,19 @@ _IMAGE_NOTE = ("(an image in this message, part of what it says - open the saved
                "judging or answering the message)")
 
 
-def attachments_section(att_dir):
+_IMAGES_UNSAVED = ("\n\n## Attachments\n\nSaving this message's inline images failed. Save them with the mail "
+                   "skill's save command for the MessageId above, and look at them before judging or answering "
+                   "the message.\n")
+
+
+def attachments_section(att_dir, inline_images=()):
     """The `## Attachments` section a captured email body ends with: one entry per file saved in att_dir
     (the file attachments and the inline images the body shows), each with its saved path and its text (or
-    a line saying to open the file when it has no extractable text). Empty when att_dir holds no files, so
-    a message without attachments gets no section."""
+    a line saying to open the file when it has no extractable text). When att_dir holds no files the section
+    is empty, unless the message names `inline_images`, in which case it says they still need saving."""
     files = sorted(os.listdir(att_dir)) if os.path.isdir(att_dir) else []
     if not files:
-        return ""
+        return _IMAGES_UNSAVED if inline_images else ""
     parts = ["\n\n## Attachments\n"]
     for name in files:
         path = os.path.join(att_dir, name)

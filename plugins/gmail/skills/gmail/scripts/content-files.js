@@ -6,19 +6,21 @@ const { uniqueNames } = require('./draft-view');
 // An inline image under this size is a signature icon or a tracking pixel.
 const MIN_INLINE_IMAGE_BYTES = 10 * 1024;
 
-const isImage = (a) => /^image\//i.test(a.contentType || '') || /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i.test(a.filename || '');
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i;
+const isImage = (a) => /^image\//i.test(a.contentType || '') || IMAGE_NAME.test(a.filename || '');
 // mailparser marks a part `related` when a multipart/related body references it.
 const isShownImage = (a) => !!a.related && isImage(a) && a.content.length >= MIN_INLINE_IMAGE_BYTES;
-const contentFiles = (attachments) => (attachments || []).filter(a => !a.related || isShownImage(a));
+const contentFiles = (attachments) => (attachments || []).filter(a => !a.related || !isImage(a) || isShownImage(a));
 
 // One file name per attachment, in order. A sender controls the name, so any directory part and the
-// characters Windows forbids are stripped; an unnamed image gets an extension so a reader can open it.
+// characters Windows forbids are stripped; an image whose name lacks an image extension gets one, so a
+// reader can open it.
 function savedNames(attachments) {
   return uniqueNames(attachments.map((a, i) => {
     const name = path.basename(String(a.filename || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_')
       .replace(/^\.+$/, '') || `attachment-${i + 1}`;
-    const subtype = (String(a.contentType || '').match(/^image\/([a-z]+)/i) || [])[1];
-    return subtype && !path.extname(name) ? `${name}.${subtype.toLowerCase().replace('jpeg', 'jpg')}` : name;
+    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpeg|gif|webp|bmp|heic|tiff)/i) || [])[1];
+    return type && !IMAGE_NAME.test(name) ? `${name}.${type.toLowerCase().replace('jpeg', 'jpg')}` : name;
   }));
 }
 
@@ -28,9 +30,10 @@ function savedNames(attachments) {
 function headerLines(attachments, saveCommand) {
   const files = contentFiles(attachments);
   const names = savedNames(files);
-  const entry = (a, i, size) => `${names[i]} (${a.contentType || 'unknown type'}${size ? `, ${Math.round(a.content.length / 1024)} KB` : ''})`;
-  const attached = files.map((a, i) => a.related ? null : entry(a, i, false)).filter(Boolean);
-  const shown = files.map((a, i) => a.related ? entry(a, i, true) : null).filter(Boolean);
+  const entries = files.map((a, i) =>
+    `${names[i]} (${a.contentType || 'unknown type'}${isShownImage(a) ? `, ${Math.round(a.content.length / 1024)} KB` : ''})`);
+  const attached = entries.filter((e, i) => !isShownImage(files[i]));
+  const shown = entries.filter((e, i) => isShownImage(files[i]));
   const lines = [];
   if (attached.length) lines.push(`Attachments: ${attached.join(' | ')}`);
   if (shown.length) {
@@ -41,4 +44,4 @@ function headerLines(attachments, saveCommand) {
   return lines;
 }
 
-module.exports = { MIN_INLINE_IMAGE_BYTES, contentFiles, savedNames, headerLines };
+module.exports = { contentFiles, savedNames, headerLines };

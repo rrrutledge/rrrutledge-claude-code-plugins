@@ -623,23 +623,23 @@ async function authImap() {
 }
 
 async function saveAttachments() {
-  const gid = await findMessageId(args['save-attachments']);
-  if (!gid) { console.log('Message not found in inbox or All Mail.'); return; }
+  // Spam and Trash too, as --show reads them: its inline-images line names this command.
+  const gid = await findMessageId(args['save-attachments']) || await findMessageId(args['save-attachments'], 'in:anywhere');
+  if (!gid) { console.log('Message not found.'); return; }
   const { parsed } = await getParsed(gid);
-  writeAttachments(parsed, args['content-only'] ? contentFiles : undefined);
+  const all = parsed.attachments || [];
+  writeAttachments(args['content-only'] ? contentFiles(all) : all);
 }
 
 async function saveAttachmentsImap() {
   const parsed = await fetchImap(args['save-attachments-imap']);
   if (!parsed) throw new Error(`Message with UID ${args['save-attachments-imap']} not found in INBOX via IMAP.`);
-  writeAttachments(parsed, contentFiles);
+  writeAttachments(contentFiles(parsed.attachments));
 }
 
-// Write a parsed message's attachments to --out-dir, shared by the REST --save-attachments and the IMAP
-// --save-attachments-imap so both name files the same way. `select` picks which attachments to write:
-// contentFiles keeps what --show names (the files and the inline images the body shows).
-function writeAttachments(parsed, select = (all) => all) {
-  const atts = select(parsed.attachments || []);
+// Write attachments to --out-dir, shared by --save-attachments, --save-attachments-imap, and --show-draft
+// so all name files the same way. --name matches the sender's file name, so it keeps every repeat of one.
+function writeAttachments(atts) {
   if (!atts.length) { console.log('Message has no attachments.'); return; }
   const outDir = args['out-dir'] ? String(args['out-dir']) : process.cwd();
   fs.mkdirSync(outDir, { recursive: true });
@@ -647,7 +647,7 @@ function writeAttachments(parsed, select = (all) => all) {
   const names = savedNames(atts);
   let saved = 0;
   atts.forEach((a, i) => {
-    if (nameFilter && !names[i].toLowerCase().includes(nameFilter)) return;
+    if (nameFilter && !String(a.filename || names[i]).toLowerCase().includes(nameFilter)) return;
     const dest = path.join(outDir, names[i]);
     fs.writeFileSync(dest, a.content);
     saved++;
@@ -692,7 +692,7 @@ async function showDraft() {
   // skipImageLinks keeps `cid:` references in the HTML; mailparser otherwise inlines each image as data.
   const parsed = await simpleParser(Buffer.from(raw, 'base64url'), { skipImageLinks: true });
   console.log(renderDraft(parsed));
-  if (args['out-dir'] && (parsed.attachments || []).length) writeAttachments(parsed);
+  if (args['out-dir'] && (parsed.attachments || []).length) writeAttachments(parsed.attachments);
 }
 
 function inlineList() {

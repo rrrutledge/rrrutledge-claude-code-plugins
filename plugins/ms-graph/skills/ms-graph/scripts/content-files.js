@@ -6,20 +6,21 @@ const path = require('path');
 // An inline image under this size is a signature icon or a tracking pixel.
 const MIN_INLINE_IMAGE_BYTES = 10 * 1024;
 
-const isImage = (a) => /^image\//i.test(a.contentType || '') || /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i.test(a.name || '');
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i;
+const isImage = (a) => /^image\//i.test(a.contentType || '') || IMAGE_NAME.test(a.name || '');
 const isShownImage = (a) => !!a.isInline && isImage(a) && a.size >= MIN_INLINE_IMAGE_BYTES;
-const contentFiles = (attachments) => attachments.filter(a => !a.isInline || isShownImage(a));
+const contentFiles = (attachments) => attachments.filter(a => !a.isInline || !isImage(a) || isShownImage(a));
 
 // One file name per attachment, in order. A sender controls the name, so any directory part and the
-// characters Windows forbids are stripped; an unnamed image gets an extension so a reader can open it; a
-// repeat (pasted images are often all `image.png`) is numbered before its extension.
+// characters Windows forbids are stripped; an image whose name lacks an image extension gets one, so a
+// reader can open it; a repeat (pasted images are often all `image.png`) is numbered before its extension.
 function savedNames(attachments) {
   const taken = new Set();
   return attachments.map((a, i) => {
     let name = path.basename(String(a.name || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_')
       .replace(/^\.+$/, '') || `attachment-${i + 1}`;
-    const subtype = (String(a.contentType || '').match(/^image\/([a-z]+)/i) || [])[1];
-    if (subtype && !path.extname(name)) name += `.${subtype.toLowerCase().replace('jpeg', 'jpg')}`;
+    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpeg|gif|webp|bmp|heic|tiff)/i) || [])[1];
+    if (type && !IMAGE_NAME.test(name)) name += `.${type.toLowerCase().replace('jpeg', 'jpg')}`;
     const ext = path.extname(name);
     const stem = name.slice(0, name.length - ext.length);
     let candidate = name;
@@ -35,9 +36,10 @@ function savedNames(attachments) {
 function headerLines(attachments, saveCommand) {
   const files = contentFiles(attachments);
   const names = savedNames(files);
-  const entry = (a, i, size) => `${names[i]} (${a.contentType || 'unknown type'}${size ? `, ${Math.round(a.size / 1024)} KB` : ''})`;
-  const attached = files.map((a, i) => a.isInline ? null : entry(a, i, false)).filter(Boolean);
-  const shown = files.map((a, i) => a.isInline ? entry(a, i, true) : null).filter(Boolean);
+  const entries = files.map((a, i) =>
+    `${names[i]} (${a.contentType || 'unknown type'}${isShownImage(a) ? `, ${Math.round(a.size / 1024)} KB` : ''})`);
+  const attached = entries.filter((e, i) => !isShownImage(files[i]));
+  const shown = entries.filter((e, i) => isShownImage(files[i]));
   const lines = [];
   if (attached.length) lines.push(`Attachments: ${attached.join(' | ')}`);
   if (shown.length) {
@@ -48,4 +50,4 @@ function headerLines(attachments, saveCommand) {
   return lines;
 }
 
-module.exports = { MIN_INLINE_IMAGE_BYTES, contentFiles, savedNames, headerLines };
+module.exports = { contentFiles, savedNames, headerLines };
