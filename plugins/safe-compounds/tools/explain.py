@@ -6,10 +6,9 @@ other subcommands are what an investigation session runs
 (plugins/safe-compounds/investigate-prompt.md says when).
 
 launch CALL_FILE
-    Skips a call whose command shape (`shape_key`) the ledger already holds, unless its
-    last entry is a launch older than STALE_LAUNCH_SECONDS or a failed launch,
-    and a call from an investigation session, and logs each skip with the
-    ledger entry behind it to the hook's debug log. Otherwise writes a brief, and
+    Skips a call whose command shape (`shape_key`) is settled (`settled_by`)
+    and a call from an investigation session, logging each skip to the hook's
+    debug log with the reason behind it. Otherwise writes a brief, and
     the call as a JSON file, under `<repo>/.tmp/safe-compounds-investigations/`,
     starts a Sonnet session on the brief through session-mgr's spawn-session.py,
     and records the launch and the new session's id in the ledger. Removes
@@ -89,9 +88,10 @@ def _words(text):
         return text.split()
 
 
+HTTP_CLIENTS = {'curl', 'wget', 'http', 'https', 'xh', 'httpie', 'glab', 'gh'}
 HTTP_METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
 DATA_FLAGS = ('-d', '--data', '-F', '--form', '--json')
-# Short options that take a separate value, for the wrappers and the global options shape_key skips.
+# Options that take a separate value, for the wrappers and the global options shape_key skips.
 VALUE_OPTIONS = {'-C', '-c', '-u', '-g', '-s', '-k', '-R', '-X', '--request', '--method', '-d', '-H', '-F'}
 
 
@@ -122,8 +122,10 @@ INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'node', 'deno', 'bun', 'ts
 # An interpreter's own options that take a separate value, skipped to reach the script.
 INTERPRETER_VALUE_OPTIONS = {'-X', '-W', '-r', '--require', '--import', '--loader'}
 SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)
-# Short option letters that commonly take a value (`-m msg`, `-pSECRET`, `-XPOST`).
-VALUE_LETTERS = set('CcugXdHFmpeoW')
+# Letters whose short option `_option_names` treats as taking a value (`-m msg`, `-pSECRET`, `-XPOST`),
+# for any program. VALUE_OPTIONS finds the subcommand, so it lists only the options safe to step
+# over there; this list is wider, since dropping a word wrongly here costs only a coarser shape.
+VALUE_LETTERS = set('CcugXdDHFmpeoWtPk')
 
 
 def _before_separator(words):
@@ -131,34 +133,40 @@ def _before_separator(words):
 
 
 def _option_names(words):
-    """The sorted option names in `words`, up to a `--`, with no values, so no
-    private value reaches a shape. A long option keeps its name alone (`--name`
-    for `--name=value`). A single-dash word starting with a letter in
-    VALUE_LETTERS keeps that letter alone, dropping any attached value
-    (`-pSECRET` gives `-p`), and written bare it skips the next word, its value.
-    Any other single-dash word gives one name per leading letter, so `-la`, `-al`
-    and `-l -a` match."""
+    """The sorted option names in `words`, up to a `--`, with no values. A long
+    option keeps its name alone (`--name` for `--name=value`). A single-dash word
+    gives one name per letter, so `-la`, `-al` and `-l -a` match and `-dfx`
+    shows its `-f` and `-x`. The exception is an attached value, read as one when
+    the first letter is in VALUE_LETTERS and anything after it is not a
+    lowercase letter (`-pHunter2`, `-XPOST`, `-C/path`, `-Dkey=v`): that word
+    keeps its first letter alone, so no private value reaches a shape. A bare
+    VALUE_LETTERS option skips the next word, its value, unless that word is an
+    option itself (`git push -u --force` keeps `--force`).
+    A lowercase value attached to a letter (`-uroot`) still gives its letters,
+    which shows the value's letter set and nothing else."""
     names = set()
     i = 0
     while i < len(words) and words[i] != '--':
         word = words[i]
         i += 1
         long_name = re.match(r'^--[A-Za-z][\w-]*', word)
-        short = re.match(r'^-([A-Za-z]+)', word)
+        short = re.match(r'^-([A-Za-z])(.*)$', word)
         if long_name:
             names.add(long_name.group(0))
-        elif short and short.group(1)[0] in VALUE_LETTERS:
+        elif short and short.group(1) in VALUE_LETTERS and re.search(r'[^a-z]', short.group(2)):
             names.add(word[:2])
-            i += len(word) == 2
         elif short:
-            names.update(f'-{letter}' for letter in short.group(1))
+            names.update(f'-{letter}' for letter in re.match(r'^-([A-Za-z]+)', word).group(1))
+            if (word[1:] in VALUE_LETTERS and i < len(words)
+                    and not words[i].startswith('-')):
+                i += 1
     return sorted(names)
 
 
 def shape_key(entry):
     """The command shape a call belongs to. For a Bash segment: the program, its
     subcommand, or for an interpreter the file name of the script it runs
-    (`python x.py` for `python .tmp/x.py`), the HTTP method for any other program, then every option
+    (`python x.py` for `python .tmp/x.py`), the HTTP method for an HTTP client (HTTP_CLIENTS), then every option
     name (`_option_names`), without values
     (`git log --oneline` for `git -C repo log --oneline`), past any leading
     NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A verdict
@@ -189,7 +197,7 @@ def shape_key(entry):
                 parts.append(words[sub])
             elif interpreter and SCRIPT_NAME.match(script):
                 parts.append(script)
-        method = None if interpreter else _method(words[i + 1:])
+        method = _method(words[i + 1:]) if program in HTTP_CLIENTS else None
         if method:
             parts.append(method)
         return ' '.join(parts + _option_names(words[i + 1:]))
