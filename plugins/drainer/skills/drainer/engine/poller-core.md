@@ -210,7 +210,7 @@ Same work arriving by another source shares no key; the launch-time duplicate ch
 
 `python run-poller.py --repo <project> --channel=<C> [--now] [--resume-me]` runs enumerate, triage, and screen on one Slack DM or group DM's top level, then a dispatch pass over its items, so an item drained on demand gets the same verdicts, routing, and worker the scheduled poller gives it.
 Its dispatch pass holds the same dispatch lock as the scheduled poller's, so the two never open workers at once.
-A session about to start something new in a Slack DM or group DM runs it first, per the `slack` skill's **Answer before a new message**.
+A session about to post a new top-level message in a Slack DM or group DM runs it first, per the `slack` skill's **Answer before a new message**.
 The flags and the `on-demand:` outcome lines are in the script's header.
 
 ## Fail-safe (why "process twice" is fine, "miss once" never happens)

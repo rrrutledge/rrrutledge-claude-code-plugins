@@ -2375,7 +2375,7 @@ def main():
             print(f"on-demand: held - the session scan failed, so a worker on {args.channel} can't be ruled out; "
                   "retry shortly.")
             return
-        # The DM's top level is this conversation; a worker on a thread in it holds only that thread.
+        # The DM's top level is this conversation (the header says what a thread worker holds).
         key = providers[0].conversation_key({"channel": args.channel})
         holder = open_conversations(cfg["runtime_dir"], live, paused_ids(agents)).get(key)
         if holder:
