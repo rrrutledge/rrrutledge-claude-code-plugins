@@ -745,6 +745,21 @@ def detect_git_force_push(command):
     return False
 
 
+def detect_git_gh(command):
+    """True if a segment runs `git gh`. Git has no `gh` subcommand: it would run
+    whatever alias or `git-gh` program the machine happens to have, which the
+    hook can't read from the text. The GitHub CLI is `gh` on its own, so the
+    call is blocked with a pointer to that form."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if not tokens or tokens[0] != 'git':
+            continue
+        sub, _ = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
+        if sub == 'gh':
+            return True
+    return False
+
+
 _CLAUDE_LAUNCH_FLAGS = {
     '-p', '--print', '--bg', '--background', '--allowedTools', '--allowed-tools',
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
@@ -864,6 +879,12 @@ def enforce_bash(command):
                 'approval. To clean up an abandoned branch, delete it with '
                 '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
                 'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
+
+    if detect_git_gh(command):
+        return ('BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: '
+                '`gh <command> ...`, with `-R <owner>/<repo>` to name another repository in place '
+                'of `git -C <path>`. If the `git gh` part was a stray fragment with nothing to run, '
+                'drop it and re-run the rest.')
 
     launch_flag = detect_claude_launch(command)
     if launch_flag:
