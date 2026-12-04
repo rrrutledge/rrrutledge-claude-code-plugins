@@ -17,12 +17,17 @@ Enter a worktree on the branch the brief names, cut from `origin/main`, and work
 Run `explain.py trace <call file>` on each call file the brief lists.
 The log names the check that refused the call, and the AI judge's reason when the judge ran.
 
-The trace shows one of three results: main already covers the call (it says allow), the refusal turned on timing (a path that an earlier command in the same turn created), or main still refuses the call.
+The trace shows one of three results: main already covers the call (it says allow or deny), the refusal turned on timing, or main still refuses the call.
+
+The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
+When it lists any, this prompt reached Russell after them, so none of their outcomes kept this call from him.
+Read each earlier verdict's reason and lesson branch against this call to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
 
 ## 3. Judge the call yourself
 
 Decide whether the call meets the Philosophy, apart from what the hook or its AI judge decided.
 Judge the command shape: a rule approves every call of its form.
+Look for the change from step 4's outcomes that keeps this call from reaching Russell again.
 
 ## 4. Bring the result to Russell
 
@@ -30,9 +35,10 @@ Tell Russell the shape, what the trace and your judgment found, and the outcome 
 The outcome is one of:
 
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
-- **Block rule**: the shape is safe only in a form the hook can approve, so a BLOCK whose message names that form rewrites the next call into an approved one.
-- **Stays a prompt**: no rule makes every call of the shape reversible or provable, so nothing changes.
-- **Fixed on main** or **timing**: nothing to change.
+- **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
+- **Stays a prompt**: the shape needs Russell's judgment on every call, so neither an allow rule nor a block that redirects to an approved form can work; give the reason each of those two fails.
+- **Fixed on main**: the trace on current main says allow or deny for this exact call.
+- **Timing**: the refusal turned on a path an earlier command in the same turn created.
 
 Talk it through with him in this session and stay open until he decides or says to leave a question open.
 
