@@ -44,7 +44,7 @@ def bash_entry(command, segment=None):
 
 @pytest.mark.parametrize('entry, shape', [
     (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST -X -f'),
-    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST -O -P -S -T -X'),
+    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST -X'),
     (bash_entry('http --method=put example.com'), 'http example.com PUT --method'),
     (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run --x'),
     (bash_entry('sudo -u root foo run'), 'foo run'),
@@ -65,7 +65,10 @@ def bash_entry(command, segment=None):
     (bash_entry('ls -la'), 'ls -a -l'),
     (bash_entry('ls -l -a'), 'ls -a -l'),
     (bash_entry('rm -rfv /tmp/x'), 'rm -f -r -v'),
-    (bash_entry('git commit -m "--force push to a client repo"'), 'git commit --force -m'),
+    (bash_entry('git commit -m "--force push to a client repo"'), 'git commit -m'),
+    (bash_entry('mysql -pHunter2 db'), 'mysql db -p'),
+    (bash_entry('python -u .tmp/a.py'), 'python a.py -u'),
+    (bash_entry('python -X utf8 .tmp/a.py DELETE'), 'python a.py -X'),
     (bash_entry('python send.py --to x -- -dfoo'), 'python send.py --to'),
     (bash_entry('cat /c/Users/me/secret-folder/notes.txt'), 'cat'),
     (bash_entry('cat /c/Users/me/clients/payroll.sh'), 'cat'),

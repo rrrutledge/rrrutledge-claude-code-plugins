@@ -109,17 +109,21 @@ def _method(words):
     return 'POST' if any(w.startswith(DATA_FLAGS) for w in words) else None
 
 
-def _skip_options(words, i):
+def _skip_options(words, i, value_options=VALUE_OPTIONS):
     """The index of the first word from `i` that is not an option, nor the value
-    of an option in VALUE_OPTIONS written apart from it (`-C repo`, `-u root`)."""
+    of an option in `value_options` written apart from it (`-C repo`, `-u root`)."""
     while i < len(words) and words[i].startswith('-'):
-        i += 2 if words[i] in VALUE_OPTIONS else 1
+        i += 2 if words[i] in value_options else 1
     return i
 
 
 INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'node', 'deno', 'bun', 'tsx', 'ts-node',
                 'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'perl'}
+# An interpreter's own options that take a separate value, skipped to reach the script.
+INTERPRETER_VALUE_OPTIONS = {'-X', '-W', '-r', '--require', '--import', '--loader'}
 SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)
+# Short option letters that commonly take a value (`-m msg`, `-pSECRET`, `-XPOST`).
+VALUE_LETTERS = set('CcugXdHFmpeoW')
 
 
 def _before_separator(words):
@@ -127,17 +131,25 @@ def _before_separator(words):
 
 
 def _option_names(words):
-    """The sorted option names in `words`, up to a `--`, with no values. A long
-    option keeps its name alone (`--name` for `--name=value`). A single-dash word
-    becomes one name per leading letter, so `-la`, `-al` and `-l -a` match, while
-    `-delete` and `-depth` differ; a value attached after a non-letter
-    (`-C/path`) is dropped, so no private value reaches a shape."""
+    """The sorted option names in `words`, up to a `--`, with no values, so no
+    private value reaches a shape. A long option keeps its name alone (`--name`
+    for `--name=value`). A single-dash word starting with a letter in
+    VALUE_LETTERS keeps that letter alone, dropping any attached value
+    (`-pSECRET` gives `-p`), and written bare it skips the next word, its value.
+    Any other single-dash word gives one name per leading letter, so `-la`, `-al`
+    and `-l -a` match."""
     names = set()
-    for word in _before_separator(words):
+    i = 0
+    while i < len(words) and words[i] != '--':
+        word = words[i]
+        i += 1
         long_name = re.match(r'^--[A-Za-z][\w-]*', word)
         short = re.match(r'^-([A-Za-z]+)', word)
         if long_name:
             names.add(long_name.group(0))
+        elif short and short.group(1)[0] in VALUE_LETTERS:
+            names.add(word[:2])
+            i += len(word) == 2
         elif short:
             names.update(f'-{letter}' for letter in short.group(1))
     return sorted(names)
@@ -146,7 +158,7 @@ def _option_names(words):
 def shape_key(entry):
     """The command shape a call belongs to. For a Bash segment: the program, its
     subcommand, or for an interpreter the file name of the script it runs
-    (`python x.py` for `python .tmp/x.py`), the HTTP method, then every option
+    (`python x.py` for `python .tmp/x.py`), the HTTP method for any other program, then every option
     name (`_option_names`), without values
     (`git log --oneline` for `git -C repo log --oneline`), past any leading
     NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A verdict
@@ -169,14 +181,15 @@ def shape_key(entry):
             return 'Bash'
         program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[i].replace('\\', '/')).lower())
         parts = [program]
-        sub = _skip_options(words, i + 1)
+        interpreter = program in INTERPRETERS
+        sub = _skip_options(words, i + 1, INTERPRETER_VALUE_OPTIONS if interpreter else VALUE_OPTIONS)
         if sub < len(words):
             script = os.path.basename(words[sub].replace('\\', '/'))
             if re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
                 parts.append(words[sub])
-            elif program in INTERPRETERS and SCRIPT_NAME.match(script):
+            elif interpreter and SCRIPT_NAME.match(script):
                 parts.append(script)
-        method = _method(words[i + 1:])
+        method = None if interpreter else _method(words[i + 1:])
         if method:
             parts.append(method)
         return ' '.join(parts + _option_names(words[i + 1:]))
