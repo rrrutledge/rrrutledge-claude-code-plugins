@@ -1,41 +1,47 @@
 #!/usr/bin/env python3
-"""Browser guard - keeps every browser tool off the domains Russell has ruled out.
+"""Browser guard - keeps every browser MCP tool off the domains Russell has ruled out.
 
 LinkedIn suspended Russell's account for automation, so no browser tool Claude drives may
-load linkedin.com, for any reason.
-browser-chauffeur's own scripts are only told this in prose; Claude in Chrome runs in
-Russell's real Chrome profile with his real LinkedIn login, so for the MCP browser tools
-this hook is the enforcement.
+load or act on linkedin.com, for any reason.
+Claude in Chrome runs in Russell's real Chrome profile with his real LinkedIn login, so for
+the MCP browser tools this hook is the enforcement.
+browser-chauffeur's own scripts run through Bash, where this hook does not look.
 
-Two hook events, one file:
+Two hook events, one file, covering Claude in Chrome (`mcp__claude-in-chrome__*`) and the
+Playwright MCP (`mcp__playwright__*`):
 
-  * PreToolUse (Claude in Chrome `mcp__claude-in-chrome__*`, Playwright `mcp__playwright__*`)
-    denies a call that would load a blocked domain before the browser sees it:
-      - any `url` field anywhere in the input (navigate, a new tab with a URL, Playwright's
-        browser_navigate / browser_tabs);
-      - any script field (Chrome's javascript_tool `text`, Playwright's browser_evaluate
-        `function` / browser_run_code `code`) whose source names a blocked domain, which
-        covers `location = ...`, `window.open(...)`, and a fetch to the domain.
+  * PreToolUse denies a call before the browser sees it when
+      - any `url` field anywhere in the input names a blocked domain (navigate, a new tab
+        with a URL, Playwright's browser_navigate / browser_tabs);
+      - a page script (Chrome's javascript_tool `text`, Playwright's browser_evaluate
+        `function` / browser_run_code `code`) names one after its string escapes are
+        decoded and adjacent string literals joined;
+      - the call acts on a Chrome tab last seen on a blocked domain.
+        Navigating that tab to an allowed URL, and closing it, still pass.
     Chrome's browser_batch is unpacked, so each batched action is judged on its own.
-    The match runs on the URL-decoded text, so a redirector carrying the domain in its query
-    string (google.com/url?q=https%3A%2F%2Flinkedin.com...) is caught too.
-    Typing text into a page (form_input `value`, computer `text`) is left alone: filling a
-    job application's "LinkedIn profile URL" field types a LinkedIn URL without loading it.
-    On an internal error the guard denies, because a wrong deny costs one retry and a wrong
-    allow can cost the account.
+    Matching runs on URL-decoded, lowercased text, so a redirector carrying the domain in
+    its query string is caught too.
+    Typing text into a page (form_input `value`, computer `text`) passes: filling a job
+    application's "LinkedIn profile URL" field types a LinkedIn URL without loading it.
+    A malformed payload for a guarded tool, or an internal error, denies, because a wrong
+    deny costs one retry and a wrong allow can cost the account.
 
-  * PostToolUse (Claude in Chrome tools) catches the case no input can predict: a click that
-    lands the tab on a blocked domain.
-    When the result's "Navigated to" line or the acted-on tab's entry in its Tab Context
-    block is on a blocked domain, the hook blocks and tells Claude to leave the page and do
-    nothing on it. A LinkedIn link inside page content is not a landing and passes.
+  * PostToolUse reads where the call left the page.
+    For Chrome that is the result's "Navigated to" line and the acted-on tab's entry in its
+    Tab Context block; for Playwright it is the "Page URL:" line.
+    Every Chrome tab URL the result lists is remembered in a small state file
+    (~/.claude/browser-guard-tabs.json, override BROWSER_GUARD_TABS), which is what lets
+    PreToolUse refuse a later call on a tab sitting on LinkedIn.
+    When the acted-on page is on a blocked domain, the hook blocks with a message telling
+    Claude to leave the page; the action that got it there has already run.
+    A LinkedIn link inside page content is not a landing and passes.
 
-Blocked domains: linkedin.com and lnkd.in (and their subdomains), always.
+Blocked domains: linkedin.com, linkedin.cn, and lnkd.in (and their subdomains), always.
 More can be added, without a code change, as a "blocked_domains" list in
 ~/.claude/browser-guard.json (path override: BROWSER_GUARD_CONFIG).
 
-The hook is a pure veto: it denies or stays silent, never approves, so it composes with
-safe-compounds and with permission allow rules; a deny from any hook wins over an allow.
+The hook never approves a call, so it composes with safe-compounds and with permission
+allow rules; a deny from any hook wins over an allow.
 """
 
 import json
@@ -44,25 +50,28 @@ import re
 import sys
 from urllib.parse import unquote
 
-ALWAYS_BLOCKED = ("linkedin.com", "lnkd.in")
+ALWAYS_BLOCKED = ("linkedin.com", "linkedin.cn", "lnkd.in")
 GUARDED_PREFIXES = ("mcp__claude-in-chrome__", "mcp__playwright__")
-SCRIPT_KEYS = ("text", "function", "code", "script", "expression")
+SCRIPT_KEYS = ("text", "function", "code")
 SCRIPT_OPS = ("javascript_tool", "browser_evaluate", "browser_run_code")
-URL_KEYS = ("url",)
+LEAVE_TAB_OPS = ("navigate", "tabs_close_mcp")
+
+
+def home_file(env, name):
+    return os.environ.get(env) or os.path.join(os.path.expanduser("~"), ".claude", name)
 
 
 def blocked_domains():
-    path = os.environ.get("BROWSER_GUARD_CONFIG") or os.path.join(
-        os.path.expanduser("~"), ".claude", "browser-guard.json"
-    )
     extra = []
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(home_file("BROWSER_GUARD_CONFIG", "browser-guard.json"), encoding="utf-8") as f:
             extra = json.load(f).get("blocked_domains", [])
     except (OSError, ValueError, AttributeError):
         pass
-    domains = [d.strip().lower().lstrip(".") for d in (*ALWAYS_BLOCKED, *extra) if isinstance(d, str)]
-    return tuple(d for d in domains if d)
+    if isinstance(extra, str):
+        extra = [extra]
+    domains = [host_of(d) for d in (*ALWAYS_BLOCKED, *extra) if isinstance(d, str)]
+    return tuple(d.lstrip(".") for d in domains if d.strip("."))
 
 
 def decoded(text):
@@ -75,13 +84,24 @@ def decoded(text):
     return out.replace("\\/", "/")
 
 
+def host_of(url):
+    return re.sub(r"^[a-z]+://", "", decoded(url).strip()).split("/", 1)[0].split(":", 1)[0]
+
+
+def script_text(source):
+    """A script's source with \\uXXXX / \\xXX escapes decoded and 'a' + 'b' joined."""
+    out = re.sub(r"\\u\{([0-9a-fA-F]{1,6})\}|\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})",
+                 lambda m: chr(int(next(g for g in m.groups() if g), 16)), source)
+    return re.sub(r"[\"'`]\s*\+\s*[\"'`]", "", out)
+
+
 def find_blocked(text, domains):
     """Return the blocked domain named in text, or None.
 
     A domain counts when it stands alone or as the tail of a host name
     (www.linkedin.com), not when it is part of a longer name (notlinkedin.com).
     """
-    if not isinstance(text, str) or not text:
+    if not text:
         return None
     low = decoded(text)
     for d in domains:
@@ -113,98 +133,132 @@ def calls(tool_name, tool_input):
                 yield from calls(str(action.get("name") or ""), action.get("input"))
 
 
-def pre_tool_use_verdict(tool_name, tool_input, domains):
-    """Return a deny reason for a call that would load a blocked domain, else None.
+def load_tabs():
+    try:
+        with open(home_file("BROWSER_GUARD_TABS", "browser-guard-tabs.json"), encoding="utf-8") as f:
+            tabs = json.load(f)
+        return tabs if isinstance(tabs, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_tabs(tabs):
+    path = home_file("BROWSER_GUARD_TABS", "browser-guard-tabs.json")
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(dict(list(tabs.items())[-200:]), f)
+    os.replace(tmp, path)
+
+
+def deny_reason(tool_name, op, what, hit):
+    return (
+        f"Blocked: this {tool_name} call ({op}) {what} {hit}, and no browser tool may load "
+        f"or act on {hit} (Russell's rule in ~/.claude/CLAUDE.md, \"LinkedIn - no automation, "
+        "ever\"). Hand Russell a plain link to open himself, or use web search instead."
+    )
+
+
+def pre_tool_use_verdict(tool_name, tool_input, domains, tabs):
+    """Return a deny reason for a call that would load or act on a blocked domain, else None.
 
     A `url` field counts in every operation; the script fields count only in the
     operations that run a script, so typing a LinkedIn URL into a form stays allowed.
     """
     for op, op_input in calls(tool_name, tool_input):
+        tab_id = op_input.get("tabId")
+        if tab_id is not None and op not in LEAVE_TAB_OPS:
+            hit = find_blocked(host_of(tabs.get(str(tab_id), "")), domains)
+            if hit:
+                return deny_reason(tool_name, op, f"acts on tab {tab_id}, which is on", hit)
         for key, text in walk(op_input):
             k = (key or "").lower()
-            if k in URL_KEYS:
-                what = "a URL"
+            if k == "url":
+                hit, what = find_blocked(text, domains), "carries a URL naming"
             elif k in SCRIPT_KEYS and op in SCRIPT_OPS:
-                what = "a script"
+                hit, what = find_blocked(script_text(text), domains), "runs a script naming"
             else:
                 continue
-            hit = find_blocked(text, domains)
             if hit:
-                return (
-                    f"Blocked: this {tool_name} call ({op}) carries {what} naming {hit}, and no "
-                    f"browser tool may load {hit} (Russell's rule in ~/.claude/CLAUDE.md, "
-                    "\"LinkedIn - no automation, ever\"). "
-                    "Hand Russell a plain link to open himself, or use web search instead."
-                )
+                return deny_reason(tool_name, op, what, hit)
     return None
 
 
-TAB_LINE = re.compile(r"tabId (\d+): .*\(\"([^\"]*)\"\)\s*$", re.MULTILINE)
+TAB_LINE = re.compile(r"tabId (\d+): .*\(\"?([^\"()\s]+)\"?\)\s*$", re.MULTILINE)
 EXECUTED_ON = re.compile(r"Executed on tabId: (\d+)")
 NAVIGATED_TO = re.compile(r"Navigated to (\S+)")
+PAGE_URL = re.compile(r"Page URL: (\S+)")
 
 
-def landed_urls(tool_response):
-    """URLs the result says the acted-on tab is at: a "Navigated to" line, and the
-    executed tab's entry in the Tab Context block. Page content (links in read_page or
-    get_page_text output) is not a landing and is ignored."""
-    for _, text in walk(tool_response):
-        yield from NAVIGATED_TO.findall(text)
-        executed = set(EXECUTED_ON.findall(text))
-        for tab_id, url in TAB_LINE.findall(text):
-            if tab_id in executed:
-                yield url
+def read_result(tool_response):
+    """Return (landed URLs, {tabId: url}) from a tool result.
+
+    Landed URLs are the pages the call left behind: Chrome's "Navigated to" lines and the
+    executed tab's Tab Context entry, and Playwright's "Page URL:" line.
+    """
+    text = "\n".join(t for _, t in walk(tool_response))
+    tab_urls = dict(TAB_LINE.findall(text))
+    landed = NAVIGATED_TO.findall(text) + PAGE_URL.findall(text)
+    landed += [tab_urls[t] for t in EXECUTED_ON.findall(text) if t in tab_urls]
+    return landed, tab_urls
 
 
-def post_tool_use_verdict(tool_response, domains):
-    """Return a block reason when a Chrome tool's result shows its tab on a blocked domain."""
-    for url in landed_urls(tool_response):
-        host = re.sub(r"^[a-z]+://", "", decoded(url)).split("/", 1)[0].split(":", 1)[0]
-        hit = find_blocked(host, domains)
+def post_tool_use_verdict(tool_response, domains, tabs):
+    """Remember the result's tab URLs in tabs; return a block reason for a landing on a
+    blocked domain."""
+    landed, tab_urls = read_result(tool_response)
+    tabs.update(tab_urls)
+    for url in landed:
+        hit = find_blocked(host_of(url), domains)
         if hit:
             return (
-                f"The tab this call acted on is now on {hit} ({url}). No browser tool may act "
+                f"The page this call acted on is now on {hit} ({url}). No browser tool may act "
                 f"on {hit}. Take no further action on that page: close the tab or navigate it "
                 "away, and tell Russell what led there."
             )
     return None
 
 
-def emit(obj):
-    print(json.dumps(obj))
-    sys.exit(0)
+def deny(reason):
+    print(json.dumps({
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        }
+    }))
 
 
 def main():
     raw = sys.stdin.read()
+    guarded = any(p in raw for p in GUARDED_PREFIXES)
     try:
         payload = json.loads(raw)
-    except ValueError:
+        tool = payload.get("tool_name")
+        event = payload.get("hook_event_name")
+        if not isinstance(tool, str):
+            raise ValueError("payload has no tool_name")
+    except (ValueError, AttributeError) as exc:
+        if guarded:
+            deny(f"Blocked: the browser guard could not read this call's payload ({exc!r}) and fails closed.")
         return
-    tool = payload.get("tool_name") or ""
     if not tool.startswith(GUARDED_PREFIXES):
         return
-    event = payload.get("hook_event_name") or "PreToolUse"
     try:
         domains = blocked_domains()
+        tabs = load_tabs()
         if event == "PostToolUse":
-            reason = post_tool_use_verdict(payload.get("tool_response"), domains)
+            reason = post_tool_use_verdict(payload.get("tool_response"), domains, tabs)
             if reason:
-                emit({"decision": "block", "reason": reason})
+                print(json.dumps({"decision": "block", "reason": reason}))
+            save_tabs(tabs)
             return
-        reason = pre_tool_use_verdict(tool, payload.get("tool_input"), domains)
+        reason = pre_tool_use_verdict(tool, payload.get("tool_input"), domains, tabs)
     except Exception as exc:  # fail closed: a wrong allow can cost the account
         if event == "PostToolUse":
             return
         reason = f"Blocked: the browser guard hit an internal error ({exc!r}) and fails closed."
     if reason:
-        emit({
-            "hookSpecificOutput": {
-                "hookEventName": "PreToolUse",
-                "permissionDecision": "deny",
-                "permissionDecisionReason": reason,
-            }
-        })
+        deny(reason)
 
 
 if __name__ == "__main__":

@@ -38,14 +38,5 @@ Auto-invokes when you ask Claude to perform a task on a website - filling a form
 
 ## Browser guard
 
-The plugin ships a hook, `hooks/browser_guard.py`, that keeps the browser MCP tools off linkedin.com and lnkd.in.
-It covers Claude in Chrome (`mcp__claude-in-chrome__*`) and the Playwright MCP (`mcp__playwright__*`).
-
-- **Before a call,** it denies any call whose `url` names a blocked domain, and any page script (Chrome's `javascript_tool`, Playwright's `browser_evaluate` and `browser_run_code`) whose source names one.
-  It unpacks Chrome's `browser_batch` and URL-decodes before matching, so a batched navigate or a redirector link is caught too.
-- **After a Chrome call,** it checks where the acted-on tab landed, and when a click took it to a blocked domain, it tells Claude to leave the page and do nothing there.
-- **Typing a LinkedIn URL into a form field passes**, since filling in a profile link on a job application loads nothing.
-
+The plugin ships a hook, `hooks/browser_guard.py`, that keeps the Claude in Chrome and Playwright MCP tools off linkedin.com and lnkd.in; its docstring describes what it checks and what it leaves alone.
 Add more blocked domains as a `"blocked_domains"` list in `~/.claude/browser-guard.json`.
-The hook only ever denies, so it composes with safe-compounds and with permission allow rules.
-browser-chauffeur's own scripts run through Bash, where this hook does not look, so for them the LinkedIn rule is still the instruction in `~/.claude/CLAUDE.md`.

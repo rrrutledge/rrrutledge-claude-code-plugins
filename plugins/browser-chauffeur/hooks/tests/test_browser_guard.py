@@ -19,6 +19,7 @@ CHROME = "mcp__claude-in-chrome__"
 def _config(tmp_path, monkeypatch):
     cfg = tmp_path / "browser-guard.json"
     monkeypatch.setenv("BROWSER_GUARD_CONFIG", str(cfg))
+    monkeypatch.setenv("BROWSER_GUARD_TABS", str(tmp_path / "browser-guard-tabs.json"))
     return cfg
 
 
@@ -177,3 +178,57 @@ def test_linkedin_link_in_page_content_passes():
 def test_other_tab_on_linkedin_passes():
     response = ["ok", tab_context(7, [(6, "https://www.linkedin.com/feed/"), (7, "https://example.com/")])]
     assert post(CHROME + "computer", response) is None
+
+
+def test_tab_context_split_across_blocks_and_unquoted_url_blocks():
+    response = [{"type": "text", "text": "Executed on tabId: 7"},
+                {"type": "text", "text": "  • tabId 7: \"Feed\" (https://www.linkedin.com/feed/)"}]
+    result = post(CHROME + "computer", response)
+    assert result and result["decision"] == "block"
+
+
+def test_playwright_landing_on_linkedin_blocks():
+    response = [{"type": "text", "text": "### Page state\n- Page URL: https://www.linkedin.com/in/x\n- Page Title: X"}]
+    result = post("mcp__playwright__browser_click", response)
+    assert result and result["decision"] == "block"
+
+
+def test_action_on_tab_known_to_be_on_linkedin_denied():
+    post(CHROME + "tabs_context_mcp",
+         ["ok", tab_context(0, [(5, "https://www.linkedin.com/messaging/"), (6, "https://example.com/")])])
+    assert denied(pre(CHROME + "computer", {"action": "left_click", "coordinate": [1, 2], "tabId": 5}))
+    assert denied(pre(CHROME + "get_page_text", {"tabId": 5}))
+    batch = {"actions": [{"name": "form_input", "input": {"ref": "r", "value": "hi", "tabId": 5}}]}
+    assert denied(pre(CHROME + "browser_batch", batch))
+    assert pre(CHROME + "computer", {"action": "left_click", "coordinate": [1, 2], "tabId": 6}) is None
+
+
+def test_leaving_a_linkedin_tab_passes_and_clears_it():
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(5, "https://www.linkedin.com/feed/")])])
+    assert pre(CHROME + "navigate", {"url": "https://example.com/", "tabId": 5}) is None
+    assert denied(pre(CHROME + "navigate", {"url": "https://linkedin.com/", "tabId": 5}))
+    post(CHROME + "navigate", ["Navigated to https://example.com/", tab_context(5, [(5, "https://example.com/")])])
+    assert pre(CHROME + "get_page_text", {"tabId": 5}) is None
+
+
+@pytest.mark.parametrize("js", [
+    "location.href = 'https://linked' + 'in.com/feed'",
+    "location.href = 'https://linkedin\\u002ecom/feed'",
+    "location.href = 'https://linkedin\\x2ecom/feed'",
+])
+def test_obfuscated_script_denied(js):
+    assert denied(pre(CHROME + "javascript_tool",
+                      {"action": "javascript_exec", "tabId": 1, "text": js}))
+
+
+def test_string_config_is_one_domain(_config):
+    _config.write_text(json.dumps({"blocked_domains": "https://examplebank.com/"}))
+    assert denied(pre(CHROME + "navigate", {"url": "https://www.examplebank.com/"}))
+    assert pre(CHROME + "navigate", {"url": "https://example.com/o"}) is None
+
+
+def test_malformed_guarded_payload_denied():
+    out = subprocess.run([sys.executable, HOOK], input='{"tool_name": ["mcp__claude-in-chrome__navigate"]}',
+                         capture_output=True, text=True)
+    assert out.returncode == 0
+    assert json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
