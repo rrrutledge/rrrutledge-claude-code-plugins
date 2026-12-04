@@ -795,6 +795,12 @@ CASES = [
     {"id": "tofu_init_chdir_variable_prompts", "tool": "Bash",
      "command": "tofu -chdir=$HOME init -backend=false", "expect": "PROMPT"},
 
+    # --- env -C running a script ----------------------------------------------
+    {"id": "env_chdir_tmp_script", "tool": "Bash",
+     "command": "env --chdir=.tmp node step.js --port=9222", "expect": "ALLOW"},
+    {"id": "env_chdir_other_command_prompts", "tool": "Bash",
+     "command": "env -C .tmp git push", "expect": "PROMPT"},
+
     # --- TaskStop -------------------------------------------------------------
     {"id": "taskstop_by_id", "tool": "TaskStop", "tool_input": {"task_id": "abc123"}, "expect": "ALLOW"},
     {"id": "taskstop_no_id", "tool": "TaskStop", "expect": "PROMPT"},

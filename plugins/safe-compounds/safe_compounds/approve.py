@@ -7,7 +7,9 @@ from . import archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
-from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
+from .scripts import (
+    check_direct_script_segment, check_node_segment, check_python_segment, is_env_chdir_script_safe,
+)
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
@@ -180,6 +182,9 @@ def is_segment_trusted(seg, trusted):
     program = _program(word)
     if program in wrappers.SHELLS:
         return False
+    # Ahead of unwrap, whose env options leave out the ones that change folder.
+    if program == 'env' and is_env_chdir_script_safe(seg):
+        return True
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
