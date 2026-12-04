@@ -417,9 +417,13 @@ _CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--re
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
+# Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
+# recover when it starts again:
+_CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm, stop|kill, respawn                  end or restart another live session mid-turn
+#   rm                                      removes a session and deletes its worktree
+#   respawn                                 restarts one live session, or all of them, mid-turn
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
@@ -482,6 +486,8 @@ def _claude_ok(args):
         return True
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
+    if words[0] in _CLAUDE_STOP_COMMANDS:
+        return len(words) == 2 and not opts
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
         return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
                 and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
