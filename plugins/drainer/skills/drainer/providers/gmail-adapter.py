@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import (ProviderBase, ProviderError, run_node, slug, find_skill_script,  # noqa: E402
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
                            node_failure_kind, parse_email_auth, parse_attachments, attachments_section)
 
 
@@ -220,14 +220,20 @@ class Provider(ProviderBase):
         thread = item.get("threadId")
         return f"{self.name}|{thread}" if thread else None
 
-    def stable_id(self, item):
-        # Timestamp to the second so two messages from the same sender with the same opening subject in
-        # the same minute don't collide and silently drop one. Mirrors the outlook-graph scheme.
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:14]}"  # YYYYMMDD-HHMMSS
-        sender = slug((item.get("fromAddress") or item.get("from") or "").split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, (item.get("fromAddress") or item.get("from") or "").split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the Message-ID, as outlook-graph is: two messages can share sender, second and subject.
+        # A message without one is listed as `seq-<n>`, a position that shifts, so it tags with its IMAP uid.
+        key = item.get("id") or ""
+        return tagged_id(self._readable_id(item), item.get("uid") if key.startswith("seq-") else key)
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")

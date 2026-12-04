@@ -18,6 +18,7 @@ spec = importlib.util.spec_from_file_location("run_poller", os.path.join(SCRIPTS
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
 import pending  # noqa: E402
+from provider_base import ProviderBase  # noqa: E402
 
 failures = []
 
@@ -119,7 +120,7 @@ check("a cycle where every source failed to list keeps every entry",
 print("\ndispatch_pass: opens workers up to the free slots and leaves the rest pending")
 
 
-class Provider:
+class Provider(ProviderBase):
     holds_by_correspondent = True
 
     def __init__(self, name):

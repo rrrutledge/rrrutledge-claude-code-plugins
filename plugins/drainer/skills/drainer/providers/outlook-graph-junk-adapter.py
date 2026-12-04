@@ -16,7 +16,8 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, run_node, slug, find_skill_script  # noqa: E402
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id,  # noqa: E402
+                           find_skill_script)
 
 
 class Provider(ProviderBase):
@@ -40,14 +41,17 @@ class Provider(ProviderBase):
                                 kind="auth")
         return json.loads(res.stdout or "[]")
 
-    def stable_id(self, item):
-        # Timestamp to the second (plus ms when Graph supplies them) so two messages from the same
-        # sender with the same opening subject in the same minute don't collide and silently drop one.
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:14]}{digits[14:17]}"  # YYYYMMDD-HHMMSS(ms)
-        sender = slug((item.get("fromAddress") or item.get("from") or "").split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, (item.get("fromAddress") or item.get("from") or "").split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        return tagged_id(self._readable_id(item), item.get("id"))
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def rescue(self, item):
         # Un-junk into the Inbox and retrain Microsoft's filter (one atomic mail.js action). The inbox

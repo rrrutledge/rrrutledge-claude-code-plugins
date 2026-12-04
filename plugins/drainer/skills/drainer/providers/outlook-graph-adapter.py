@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import (ProviderBase, ProviderError, run_node, slug, find_skill_script,  # noqa: E402
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
                            node_failure_kind, parse_email_auth, parse_attachments, attachments_section)
 
 
@@ -147,14 +147,18 @@ class Provider(ProviderBase):
         conversation = item.get("conversationId")
         return f"{self.name}|{conversation}" if conversation else None
 
-    def stable_id(self, item):
-        # Timestamp to the second (plus ms when Graph supplies them) so two messages from the same
-        # sender with the same opening subject in the same minute don't collide and silently drop one.
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:14]}{digits[14:17]}"  # YYYYMMDD-HHMMSS(ms)
-        sender = slug((item.get("fromAddress") or item.get("from") or "").split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, (item.get("fromAddress") or item.get("from") or "").split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the Graph message id: two messages can share sender, second and subject.
+        return tagged_id(self._readable_id(item), item.get("id"))
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")
