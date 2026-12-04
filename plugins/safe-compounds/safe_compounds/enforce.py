@@ -771,6 +771,26 @@ def detect_claude_launch(command):
     return None
 
 
+def detect_claude_agents_view(command):
+    """True if a segment runs `claude agents` with neither `--json` nor a help
+    flag. Without `--json` the command opens the interactive agent view, which
+    waits for keys and can dispatch sessions, so no rule can approve it; the
+    `--json` listing prints and exits, so the block names that form.
+    The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
+            if not words or _program(words[0]) != 'claude':
+                continue
+            args = words[1:words.index('--')] if '--' in words else words[1:]
+            positionals = [w for w in args if not w.startswith('-')]
+            flags = {w.partition('=')[0] for w in args if w.startswith('-')}
+            if positionals[:1] == ['agents'] and not flags & {'--json', '--help', '-h'}:
+                return True
+    return False
+
+
 def enforce_bash(command):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly."""
@@ -855,6 +875,13 @@ def enforce_bash(command):
                 'the same way. The session-mgr:resume-sessions skill reopens an existing session. '
                 'When the session needs Chrome turned on or a tool granted at launch, ask the user to '
                 'launch it by hand.')
+
+    if detect_claude_agents_view(command):
+        return ('BLOCKED: `claude agents` without `--json` opens the interactive agent view, which '
+                'waits for keys and can dispatch sessions. List sessions with `claude agents --json` '
+                'instead (add `--all` to include completed background sessions, or `--cwd <path>` for '
+                'sessions started under a folder), and filter the JSON with `jq`, e.g. '
+                '`claude agents --json | jq -r \'.[] | .name\'`.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '

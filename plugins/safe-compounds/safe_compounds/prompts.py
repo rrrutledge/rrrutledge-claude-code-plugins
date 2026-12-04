@@ -5,14 +5,12 @@ in a file of its own: the tool, its input, the session, the working directory,
 why the hook deferred it, and the AI judge's verdict when the judge ruled on the
 segment that was refused. It then starts `tools/explain.py launch` on that file
 as a background process and exits, so the prompt appears without waiting on the
-investigation. That script starts an investigation session when the call's
-command shape is new; its docstring says how.
+investigation. That script starts an investigation session for the call, and
+its docstring says which calls from investigation sessions it skips.
 
 Off until the config names the local checkout of this repo in
 `auto_explain_repo`, which is where investigations write their fixes. It is also
-off under the test suite (`SAFE_COMPOUNDS_NO_LAUNCH=1`), and for a call from an
-investigation session itself, which the ledger names, so an investigation's own
-prompts start no further investigations.
+off under the test suite and a trace (`SAFE_COMPOUNDS_NO_LAUNCH=1`).
 
 Recording never changes the decision: any failure here is logged, and the call
 still defers.
@@ -63,10 +61,6 @@ def set_call(data):
     _call = data
 
 
-def _is_investigation(session_id):
-    return bool(session_id) and any(e.get('session_id') == session_id for e in read_lines(ledger_path()))
-
-
 def record_defer(reason, segment=None):
     """Record the current call with why it deferred (and, for Bash, the segment
     that wasn't trusted), and start the launcher on it."""
@@ -76,8 +70,6 @@ def record_defer(reason, segment=None):
         if not config.get_config().get('auto_explain_repo'):
             return
         session_id = _call.get('session_id', '')
-        if _is_investigation(session_id):
-            return
         tool_input = _call.get('tool_input', {})
         if len(json.dumps(tool_input)) > _MAX_INPUT_CHARS:
             tool_input = dict({k: v[:_MAX_INPUT_CHARS] if isinstance(v, str) else v
