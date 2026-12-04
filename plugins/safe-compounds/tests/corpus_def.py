@@ -590,6 +590,21 @@ CASES = [
      "command": 'cat ~/.claude/CLAUDE.md | head -5; mkdir -p /c/Users/russe/.claude/jobs/cd7048a0/tmp',
      "expect": "BLOCK"},
     {"id": "mkdir_tmp_ok", "tool": "Bash", "command": "mkdir -p .tmp/x", "expect": "ALLOW"},
+    {"id": "tee_claude_jobs", "tool": "Bash", "command": "echo x | tee ~/.claude/jobs/x/note.txt",
+     "expect": "BLOCK"},
+    # A new file directly in a Claude project folder is a stray; subfolders and existing files are not.
+    {"id": "cp_new_loose_project_file", "tool": "Bash", "command": "cp a.txt ~/.claude/projects/p/note",
+     "files": {"a.txt": "x"}, "expect": "BLOCK"},
+    {"id": "mv_into_project_folder", "tool": "Bash", "command": 'mv a.txt "{HOME}/.claude/projects/p/"',
+     "files": {"a.txt": "x"}, "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "BLOCK"},
+    {"id": "touch_new_loose_project_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/note",
+     "expect": "BLOCK"},
+    {"id": "tee_new_loose_project_file", "tool": "Bash", "command": "echo x | tee ~/.claude/projects/p/note",
+     "expect": "BLOCK"},
+    {"id": "touch_existing_project_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/s.jsonl",
+     "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "PROMPT"},
+    {"id": "touch_project_memory_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/memory/n.md",
+     "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},
@@ -859,6 +874,13 @@ CASES = [
      "file_path": "{HOME}/.claude/jobs/7c53ac71/tmp/.tmp/reply-antje.md", "expect": "BLOCK"},
     {"id": "edit_claude_jobs_tmp", "tool": "Edit",
      "file_path": "{HOME}/.claude/jobs/7c53ac71/tmp/notes.md", "expect": "BLOCK"},
+
+    {"id": "write_new_loose_project_file", "tool": "Write",
+     "file_path": "{HOME}/.claude/projects/p/placeholder", "expect": "BLOCK"},
+    {"id": "edit_existing_project_file", "tool": "Edit", "file_path": "{HOME}/.claude/projects/p/s.jsonl",
+     "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "PROMPT"},
+    {"id": "write_project_memory_file", "tool": "Write",
+     "file_path": "{HOME}/.claude/projects/p/memory/n.md", "expect": "PROMPT"},
 
     # Write/Edit allows the same outside-the-repo dirs cp/mv/ln do (~/Downloads), and redirects a
     # loose non-dotfile at the root of home, which is what a scratch write with a dropped dir looks like.

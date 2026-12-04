@@ -193,6 +193,24 @@ def is_within_claude_jobs_dir(path):
     return any(segs[i] == '.claude' and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
+def file_exists(path):
+    """Whether the file exists, reading ~, relative, and MSYS /c/... forms the way the path checks do."""
+    path = resolve_against_cwd(path)
+    if os.name == 'nt':
+        path = convert_msys_path_to_windows(path)
+    return os.path.exists(path)
+
+
+def is_new_loose_project_file(path):
+    """True for a file that doesn't exist yet, directly in a project folder
+    (.claude/projects/<project>/<file>). Claude Code writes the transcripts at
+    that level itself, so a new file there is a stray. Files in its subfolders
+    (memory/, a session's workflow scripts) and existing files don't count.
+    """
+    segs = _canonical(_abs_against_cwd(path)).split('/')
+    return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
+
+
 def is_within_any_tmp_dir(path):
     """True if `.tmp` appears as its own path segment, anywhere -- not just
     under the current repo's CWD. `.tmp/` is the user's universal scratch
