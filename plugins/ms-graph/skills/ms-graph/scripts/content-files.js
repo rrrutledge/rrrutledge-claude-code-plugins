@@ -6,7 +6,7 @@ const path = require('path');
 // An inline image under this size is a signature icon or a tracking pixel.
 const MIN_INLINE_IMAGE_BYTES = 10 * 1024;
 
-const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i;
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i;
 const isImage = (a) => /^image\//i.test(a.contentType || '') || IMAGE_NAME.test(a.name || '');
 const isShownImage = (a) => !!a.isInline && isImage(a) && a.size >= MIN_INLINE_IMAGE_BYTES;
 const contentFiles = (attachments) => attachments.filter(a => !a.isInline || !isImage(a) || isShownImage(a));
@@ -19,7 +19,7 @@ function savedNames(attachments) {
   return attachments.map((a, i) => {
     let name = path.basename(String(a.name || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_')
       .replace(/^\.+$/, '') || `attachment-${i + 1}`;
-    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpeg|gif|webp|bmp|heic|tiff)/i) || [])[1];
+    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff)/i) || [])[1];
     if (type && !IMAGE_NAME.test(name)) name += `.${type.toLowerCase().replace('jpeg', 'jpg')}`;
     const ext = path.extname(name);
     const stem = name.slice(0, name.length - ext.length);

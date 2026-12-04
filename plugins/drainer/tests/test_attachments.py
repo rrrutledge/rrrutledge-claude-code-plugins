@@ -54,6 +54,12 @@ def fake_download(out_dir):
         f.write(b"\x89PNG\r\n")
 
 
+def fake_image_download(out_dir):
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "image0.png"), "wb") as f:
+        f.write(b"\x89PNG\r\n")
+
+
 # --- parse_attachments --------------------------------------------------------------------------
 print("parse_attachments")
 check("names every file on the header line", provider_base.parse_attachments(SHOW), [DOCX, "logo.png (image/png)"])
@@ -112,7 +118,7 @@ def _stub_node(show_text, calls):
         calls.append(args)
         out_dir = next((a.split("=", 1)[1] for a in args if a.startswith("--out-dir=")), None)
         if out_dir:
-            fake_download(out_dir)
+            (fake_image_download if "\nInline images:" in show_text else fake_download)(out_dir)
             return SimpleNamespace(returncode=0, stdout="Saved", stderr="")
         return SimpleNamespace(returncode=0, stdout=show_text, stderr="")
     return run
@@ -173,9 +179,11 @@ for adapter, attr in (("outlook-graph", "mailjs"), ("gmail", "gmailjs")):
     check("email.md says to look at the saved image", "open the saved file and look at it" in email_md, True)
     check("email.md drops the command-line instruction", "Look at the inline images" in email_md, False)
 
-check("a failed image save is called out in the capture",
-      "Saving this message's inline images failed" in provider_base.attachments_section(
-          os.path.join(HERE, "no-such-dir"), ["image0.png (image/png, 748 KB)"]), True)
+with tempfile.TemporaryDirectory() as d:
+    fake_download(d)
+    section = provider_base.attachments_section(d, ["image0.png (image/png, 748 KB)"])
+    check("an image that never saved is called out beside the files that did",
+          "Saving these inline images failed: image0.png." in section and "### logo.png" in section, True)
 
 # --- triage text --------------------------------------------------------------------------------
 print("\noutlook-graph triage_text")

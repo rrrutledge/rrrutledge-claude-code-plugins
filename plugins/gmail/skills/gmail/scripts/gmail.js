@@ -638,7 +638,8 @@ async function saveAttachmentsImap() {
 }
 
 // Write attachments to --out-dir, shared by --save-attachments, --save-attachments-imap, and --show-draft
-// so all name files the same way. --name matches the sender's file name, so it keeps every repeat of one.
+// so all name files the same way. --name matches the sender's file name, which keeps every repeat of one,
+// or the name the file is saved under.
 function writeAttachments(atts) {
   if (!atts.length) { console.log('Message has no attachments.'); return; }
   const outDir = args['out-dir'] ? String(args['out-dir']) : process.cwd();
@@ -647,7 +648,7 @@ function writeAttachments(atts) {
   const names = savedNames(atts);
   let saved = 0;
   atts.forEach((a, i) => {
-    if (nameFilter && !String(a.filename || names[i]).toLowerCase().includes(nameFilter)) return;
+    if (nameFilter && ![a.filename, names[i]].some(n => String(n || '').toLowerCase().includes(nameFilter))) return;
     const dest = path.join(outDir, names[i]);
     fs.writeFileSync(dest, a.content);
     saved++;

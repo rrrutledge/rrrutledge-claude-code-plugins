@@ -6,7 +6,7 @@ const { uniqueNames } = require('./draft-view');
 // An inline image under this size is a signature icon or a tracking pixel.
 const MIN_INLINE_IMAGE_BYTES = 10 * 1024;
 
-const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|tiff?)$/i;
+const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i;
 const isImage = (a) => /^image\//i.test(a.contentType || '') || IMAGE_NAME.test(a.filename || '');
 // mailparser marks a part `related` when a multipart/related body references it.
 const isShownImage = (a) => !!a.related && isImage(a) && a.content.length >= MIN_INLINE_IMAGE_BYTES;
@@ -19,7 +19,7 @@ function savedNames(attachments) {
   return uniqueNames(attachments.map((a, i) => {
     const name = path.basename(String(a.filename || '').replace(/\\/g, '/')).replace(/[<>:"|?*\x00-\x1f]/g, '_')
       .replace(/^\.+$/, '') || `attachment-${i + 1}`;
-    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpeg|gif|webp|bmp|heic|tiff)/i) || [])[1];
+    const type = (String(a.contentType || '').match(/^image\/(?:x-)?(?:ms-)?p?(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff)/i) || [])[1];
     return type && !IMAGE_NAME.test(name) ? `${name}.${type.toLowerCase().replace('jpeg', 'jpg')}` : name;
   }));
 }
