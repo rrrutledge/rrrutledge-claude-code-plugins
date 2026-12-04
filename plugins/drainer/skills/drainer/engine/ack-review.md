@@ -64,6 +64,7 @@ Once he gives it, act on each entry as follows:
   When Russell edited a draft, write his text to a new body file, run `writing-review` on it and mint it, then send that file with `--scored-body <the original body>` so the outcome records his edit.
 - **An entry he left out** - `python <ack script> skip --repo <repo> --key <key> --body-file <body>` (omit `--body-file` when nothing was drafted).
   Every already-resolved and asks-someone-else row he didn't send back is skipped this way.
+  An in-progress-elsewhere row he didn't send back takes no command, so it comes back in a later batch if its session closes with no reply.
 - **A row he sent back for an ack** - draft and review its ack per §2, and present it per §3 before anything is sent.
   Once he approves an ack for a row that had an `inProgress` session, send it with `--despite-holder`.
 - **A by-hand row marked done** - `python <ack script> hand-done --repo <repo> --key <key>`; one marked skipped takes `skip`.

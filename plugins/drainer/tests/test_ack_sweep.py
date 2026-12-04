@@ -519,6 +519,15 @@ check("a newer message from someone else in the thread restarts a dispatched ite
       ack_sweep.daily_sweep(r, now=NOW), [])
 
 r, demo = review_for([], [])
+slack_rec = capture(r.runtime_dir, item("dm", "c-dm", OLD, _kind="reply"))
+with open(slack_rec, encoding="utf-8") as f:
+    rec = json.load(f)
+with open(slack_rec, "w", encoding="utf-8") as f:
+    json.dump(dict(rec, ts="1761690000.000100", ts_captured=rec["ts"]), f)
+check("a Slack record, whose ts is the message's own, is held to its capture time instead",
+      [d["itemId"] for d in ack_sweep.daily_sweep(r, now=NOW)], ["dm"])
+
+r, demo = review_for([], [])
 capture(r.runtime_dir, item("dark", "c-dark", OLD, _kind="reply"))
 
 

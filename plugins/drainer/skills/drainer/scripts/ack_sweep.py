@@ -351,7 +351,8 @@ def dispatched_items(runtime_dir, sources, now=None):
             it = rec.get("ackItem")
             if (isinstance(it, dict) and it.get("_id") and it.get("_source") in sources
                     and it.get("_kind") in REPLY_KINDS and rec.get("triage") == "needs-you"
-                    and (_parse(rec.get("ts")) or datetime.min.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
+                    and (_parse(rec.get("ts_captured") or rec.get("ts"))  # Slack's `ts` is the message's own
+                         or datetime.min.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
                 out.append(dict(it, _dispatched=True))
     return out
 
@@ -396,7 +397,8 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         p = providers_by_name[target["_source"]]
         info = None
         if target.get("_chaser"):
-            # Only a chaser's clock depends on the thread, so only it reads the thread before the threshold.
+            # A chaser's clock can step back, so it reads the thread before the threshold; any other clock
+            # only moves later, so it reads the thread once past the threshold.
             info = read_thread(providers_by_name, p, target)
             if info is None:
                 continue  # couldn't read the thread: no ack on a guess
@@ -404,8 +406,9 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         hours = business_hours_between(clock, now)
         if hours < ACK_THRESHOLD_HOURS:
             continue
-        if answered.get(key) == _iso(clock):
-            continue  # Russell answered this wait; a newer message would move the clock
+        waited_from = _iso(clock)  # the memo's key: the clock as known before this run's thread read
+        if answered.get(key) == waited_from:
+            continue  # Russell answered this wait; a newer waiting message would move the clock
         entry_at = _parse((ledger.get(key) or {}).get("at"))
         if entry_at and entry_at >= clock:
             continue  # acked or skipped during this wait, so thread_verdict can only rule it out
@@ -420,7 +423,7 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         relay = is_relay(p, target)
         reason = thread_verdict(info, clock, ledger.get(key), relay=relay)
         if reason == "Russell already replied":
-            answered[key] = _iso(clock)
+            answered[key] = waited_from
         if reason:
             continue
         candidates.append({
@@ -451,9 +454,12 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
                   f"business hours ({c['sendPath']})" + (f", held by '{c['inProgress']}'" if c["inProgress"] else ""))
     else:
         _write_json(os.path.join(runtime_dir, DUE_FILE), {"updated": _iso(now), "due": due})
-        if waiting:  # an empty run (a failed session scan) leaves the memo as it was
-            # Only conversations this sweep still covers keep their entry, so the file stays as small as the window.
-            _write_json(answered_path, {k: v for k, v in answered.items() if k in convs})
+        # A conversation this sweep still covers keeps its entry, and so does every conversation of a source
+        # this run saw nothing from (its listing failed, or the session scan did), so the file stays as small
+        # as the window without losing a dark source's memo.
+        covered = {it["_source"] for it in waiting}
+        _write_json(answered_path, {k: v for k, v in answered.items()
+                                    if k in convs or k.split("|", 1)[0] not in covered})
     return due
 
 
@@ -759,7 +765,9 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None, despite_ho
     result = {"key": key, "sent": True, "ref": ref}
     # A forwarded copy and the original it was answered on are one message: each gets the same handling.
     copies = [(p, current)] + ([(sender, via["item"])] if via else [])
-    if handles:
+    if handles and current.get("_dispatched"):
+        result["cleared"] = result["recordedSeen"] = "left to the worker that took it"
+    elif handles:
         # The short reply IS the item's handling: clear it the way a worker completes one, and record it
         # seen so it never dispatches. It never reaches the ledger.
         result["cleared"] = all([bool(src.clear(it)) for src, it in copies])
