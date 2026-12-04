@@ -105,7 +105,7 @@ Under `scripts/` (run with `node`):
   - Save attachments: `node gmail.js --save-attachments=<message-id> [--content-only] [--out-dir=<dir>] [--name=<substring>]`
     (writes each attachment to `<dir>`, default cwd, and prints one `Saved <path>` line per file;
     `--content-only` saves what `--show` names, leaving out signature icons; `--name` keeps only filenames
-    containing the substring; finds the same messages `--show` does, and works with `--account=<name>`)
+    containing the substring; works with `--account=<name>`)
   - Envelope-auth headers: `node gmail.js --auth=<message-id>` (JSON with the message's
     `Authentication-Results` and `Received-SPF` values - the SPF/DKIM/DMARC provenance Gmail stamped on
     arrival, which the `From:` line can't give; read by the drainer's security screen; also any
