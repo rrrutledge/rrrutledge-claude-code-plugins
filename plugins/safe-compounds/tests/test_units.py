@@ -1917,6 +1917,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m py_compile evil.js',
         'python -m py_compile ../elsewhere/x.py',
         'python -m py_compile app/__main__.py "$HOME/Downloads/x.py"',
+        'python -m json.tool a.json b.json', 'python -m json.tool a.json -',
+        'python -m json.tool a.json .tmp/../b.json', 'python -m json.tool *.json',
+        'python -m json.tool a.json .tmp/b.json c.json', 'python -m json.tool --indent x a.json',
+        'python -m json.tool --unknown a.json',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1929,6 +1933,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
+        'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
+        'python -m json.tool --indent=4 a.json .tmp/b.json', 'python -m json.tool a.json --compact .tmp/b.json',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -2016,6 +2022,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
+
+    @pytest.mark.parametrize('planted', ['json/__init__.py', 'argparse.py'])
+    def test_json_tool_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m json.tool a.json', set()) is False
+
+    def test_json_tool_does_not_copy_a_credential_file(self, cwd):
+        source = os.path.expanduser('~/.netrc').replace('\\', '/')
+        assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
