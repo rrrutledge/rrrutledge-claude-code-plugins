@@ -473,23 +473,56 @@ def _git_output_paths(sub, args):
     return paths
 
 
-# Config keys whose value is a folder git writes files into.
-_GIT_OUTPUT_CONFIG_KEYS = {'format.outputdirectory'}
+# A clone source git reads rather than writes: a URL or an scp-style host:path.
+_GIT_REMOTE = re.compile(r'[a-z][\w+.-]*://|[\w.-]+(@[\w.-]+)?:(?![\\/])', re.IGNORECASE)
+# Options that place a new repo's git dir elsewhere or copy hooks into it.
+_GIT_NEW_REPO_REFUSE = ('--separate-git-dir', '--template')
+# Config keys that name hooks a git call runs.
+_GIT_HOOK_CONFIG_KEYS = {'init.templatedir', 'core.hookspath'}
+
+
+def _names_option(arg, names):
+    """True if `arg` is one of the long options `names`, written in full or by
+    a prefix git would accept (four characters or more)."""
+    name = arg.split('=', 1)[0]
+    return len(name) >= 4 and any(n.startswith(name) for n in names)
+
+
+def _new_repo_targets(sub, args):
+    """The folders `git init`, `clone` or `worktree add` makes a repo in, or
+    None for another subcommand. Every positional counts, so an option's value
+    misread as one only adds a check; a clone's source URL is left out, and a
+    clone given only its source makes its folder inside the current one."""
+    if sub == 'worktree':
+        if not args or args[0] != 'add':
+            return None
+        args = args[1:]
+    elif sub not in ('init', 'clone'):
+        return None
+    positionals = [a for a in args if not a.startswith('-')]
+    if sub == 'clone':
+        positionals = [p for p in positionals if not _GIT_REMOTE.match(p)]
+    return positionals or ['.']
 
 
 def _git_outputs_ok(tokens, sub, args):
     """True when every place git writes lands where a command may write
     (_dest_allowed): the files git options name (_git_output_paths), a
-    `-c format.outputDirectory=<dir>` folder, the packs `index-pack` writes
-    beside, and the folder `git init` makes a repo in. Making a repo there
-    turns the folder into a trusted location (paths.git_work_tree_top), so
-    init must stay inside places already trusted for writes; one that places
-    its git dir or work tree elsewhere (--separate-git-dir, --git-dir,
-    --work-tree) prompts, as does one given a --template, and so does
-    `--config-env` on any subcommand, which hides a key's value.
+    `-c format.outputDirectory=<dir>` folder, and the packs `index-pack`
+    writes beside. `--config-env` prompts on any subcommand, since it hides a
+    key's value, and so does `-c` with a key naming hooks to run.
+
+    A new repo (_new_repo_targets) turns its folder into a trusted location
+    (paths.git_work_tree_top), so it must sit in the working directory or a
+    trusted location already; a worktree the same command adds doesn't count
+    here, since that would vouch for itself. One that places its git dir or
+    work tree elsewhere (--separate-git-dir, --git-dir, --work-tree) or copies
+    in a template's hooks prompts.
+
     A relative path is read from the folder `-C` moves git into, since git
     writes it there."""
     paths = _git_output_paths(sub, args)
+    new_repos = _new_repo_targets(sub, args)
     if paths is None:
         return False
     base = None
@@ -501,27 +534,28 @@ def _git_outputs_ok(tokens, sub, args):
             base = os.path.join(base, value) if base else value
         elif token == '-c':
             key, _, setting = value.partition('=')
-            if key.lower() in _GIT_OUTPUT_CONFIG_KEYS:
+            if key.lower() in _GIT_HOOK_CONFIG_KEYS:
+                return False
+            if key.lower() == 'format.outputdirectory':
                 paths.append(setting)
         elif token.startswith('--config-env'):
             return False
-        elif sub == 'init' and token.startswith(('--git-dir', '--work-tree')):
+        elif new_repos and token.startswith(('--git-dir', '--work-tree')):
             return False
         i += 2 if token in GIT_GLOBAL_OPTS_WITH_ARG else 1
-    if sub == 'init':
-        # A template folder's hooks are copied in and run on later git calls.
-        if any(a.startswith(('--separate-git-dir', '--template')) for a in args):
-            return False
-        targets = [a for a in args if not a.startswith('-')]
-        paths.append(targets[-1] if targets else '.')
+    if new_repos and any(_names_option(a, _GIT_NEW_REPO_REFUSE) for a in args):
+        return False
     if sub == 'index-pack':
         paths += [a for a in args if not a.startswith('-')]
-    for path in paths:
+
+    def located(path):
         if base and not (os.path.isabs(path) or path.startswith(('~', '/', '\\'))):
-            path = os.path.join(base, path)
-        if not _dest_allowed(path):
-            return False
-    return True
+            return os.path.join(base, path)
+        return path
+
+    if not all(_dest_allowed(located(p)) for p in paths):
+        return False
+    return all(is_path_within_cwd(located(p)) or is_in_trusted_location(located(p)) for p in new_repos or ())
 
 
 GIT_SPEC = {

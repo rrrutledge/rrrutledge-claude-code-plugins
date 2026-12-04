@@ -33,49 +33,55 @@ def _cwd():
 
 # ------------------------------------------------------------------ rm --------
 _REPO_SCAN_LIMIT = 5000
+# Temp folders hold big throwaway trees (node_modules, build output); past this
+# the scan would risk the hook's timeout, so the delete prompts instead.
+_TEMP_SCAN_LIMIT = 50000
 
 
-class _ScanStop(Exception):
-    pass
+def _is_bare_repo(dirs, files):
+    return 'HEAD' in files and 'objects' in dirs and 'refs' in dirs
 
 
-def _takes_no_repo(path, limit=None):
-    """True if deleting `path` takes no repo with it: it holds no `.git` at any
-    depth, so it is neither a repo's top folder nor a folder holding a nested
-    repo or linked worktree. With a `limit`, it must also hold no more entries
-    than that. A folder the scan can't read counts as holding a repo, since
-    one could be inside it. The path is read through paths.real_path_keep_last."""
+def _takes_no_repo(path, limit):
+    """True if deleting `path` takes no repo with it: it holds no `.git` and no
+    bare repo (HEAD, objects/ and refs/ together) at any depth, so it is
+    neither a repo's top folder nor a folder holding a nested repo or linked
+    worktree, and it holds no more than `limit` entries. A folder the scan
+    can't read counts as holding a repo, since one could be inside it. The
+    path is read through paths.real_path_keep_last."""
     real = real_path_keep_last(path)
     if not real:
         return False
 
-    def stop(_error):
-        raise _ScanStop
+    def stop(error):
+        raise error
 
     seen = 0
     try:
         for _, dirs, files in os.walk(real, onerror=stop):
             seen += len(dirs) + len(files)
-            if (limit and seen > limit) or any(name.lower() == '.git' for name in dirs + files):
+            if (seen > limit or _is_bare_repo(dirs, files)
+                    or any(name.lower() == '.git' for name in dirs + files)):
                 return False
-    except _ScanStop:
+    except OSError:
         return os.path.isfile(real) or not os.path.lexists(real)
     return True
 
 
 def _deletable(path):
     """The working directory, the plugins folder, a temp folder
-    (paths.is_in_temp_location) when the delete takes no repo with it, and the
-    inside of any git work tree when the delete takes no repo with it and is
-    small enough to check (_takes_no_repo). The settings.json allowed-edit
-    paths don't count by themselves, since they can cover folders outside any
-    repo, and neither does a worktree the same command adds, since
-    `git worktree add <dir>; rm -rf <dir>` names any folder."""
+    (paths.is_in_temp_location), and the inside of any git work tree, the last
+    two only when the delete takes no repo with it and is small enough to
+    check (_takes_no_repo). A link is judged as the link, which is what rm
+    removes. The settings.json allowed-edit paths don't count by themselves,
+    since they can cover folders outside any repo, and neither does a worktree
+    the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
+    any folder."""
     if is_path_within_cwd(path) or is_path_within_claude_plugins(path):
         return True
     if is_in_temp_location(path):
-        return _takes_no_repo(path)
-    return is_in_git_work_tree(path) and _takes_no_repo(path, _REPO_SCAN_LIMIT)
+        return _takes_no_repo(path, _TEMP_SCAN_LIMIT)
+    return is_in_git_work_tree(path, keep_last=True) and _takes_no_repo(path, _REPO_SCAN_LIMIT)
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
@@ -101,7 +107,7 @@ def _rm_ok(args):
     if not targets:
         return False
     for target in targets:
-        if not _deletable(target) or _holds_protected_root(target):
+        if _holds_protected_root(target) or not _deletable(target):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         if '.git' in parts or parts[-1] == '.tmp':

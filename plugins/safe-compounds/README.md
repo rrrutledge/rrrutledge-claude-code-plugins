@@ -46,23 +46,24 @@ When no rule covers a command or a script, the command and script judges apply t
 ("allowed" appears only for filesystem dirs your settings.json grants Edit/Write
 on - a separate idea.)
 
-- **trusted location** - a folder, rather than a name: any Git work tree or temp folder, defined in [Trusted locations](#trusted-locations).
+- **trusted location** - a folder where commands run, write, edit, or delete without a prompt; see [Trusted locations](#trusted-locations).
 
 ## Trusted locations
 
 A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
 
-- **A temp folder**: a `.tmp` folder anywhere, the Claude jobs folder, and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
+- **A temp folder**: a `.tmp` folder anywhere, `~/.claude/jobs`, and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
   A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
 
 Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
 
-- **Writes also take the working directory**: `cp`/`mv`/`touch`/`ln`/`chmod`, programs with an output file such as `tee`, `sort -o`, `pandoc`, `git diff --output`, archives, `>` targets, and Write/Edit; the `_dest_allowed` docstring in `commands.py` lists the rest.
-- **`rm` keeps its prompts**: outside the working directory, a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) prompts, and so does a folder in a work tree too large to check, a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
-- **Making a repo is a write**: `git init` makes one only where a command may already write, so a command can't turn another folder into a trusted location, and a `.git` folder git didn't make (no `HEAD` inside) marks no work tree (`git_work_tree_top` in `paths.py`).
-- **Write/Edit keeps its redirect**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to the jobs folder are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
+- **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
+- **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
+- **Only a trusted location makes a new one**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
+- **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
+- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to `~/.claude/jobs` are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
@@ -167,9 +168,9 @@ blanket-approved, etc.).
 }
 ```
 
-A script in a trusted folder runs without the AI check of its contents.
+A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
 Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-So do `python -m pytest` and `node --test` on test files and folders there.
+`python -m pytest` and `node --test` on test files and folders in those places also run without the AI check.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 

@@ -1694,12 +1694,14 @@ class TestGitWorkTreeIsTrusted:
         _link(outside, repo / 'deps')
         assert paths.is_in_trusted_location(str(repo / 'deps' / 'install.js')) is False
 
-    def test_link_itself_counts_as_inside(self, tmp_path):
+    def test_link_out_of_repo_is_judged_where_it_lands(self, tmp_path):
         repo = self._repo(tmp_path / 'other')
         outside = tmp_path / 'downloads'
         outside.mkdir()
         _link(outside, repo / 'deps')
-        assert paths.is_in_trusted_location(str(repo / 'deps')) is True
+        assert paths.is_in_trusted_location(str(repo / 'deps')) is False
+        assert paths.is_in_trusted_location(str(repo / 'deps' / 'x.py')) is False
+        assert paths.is_in_git_work_tree(str(repo / 'deps'), keep_last=True) is True
 
 
 class TestHasUnquotedWindowsDrivePath:
