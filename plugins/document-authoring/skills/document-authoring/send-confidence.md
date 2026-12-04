@@ -14,7 +14,7 @@ This section lists every send that send-confidence releases without Russell, and
 
 ## How the gate scores a draft
 
-The gate logs every stage it lets through and scores any draft whose content has no scored row yet, in a background process, so the stage goes through immediately.
+The gate logs every stage it lets through and writes a scored row, in a background process, for any draft whose content has none yet, so the stage goes through immediately.
 That process builds the whole context itself:
 
 - **From the stage command:** the channel, recipient, thread, and account.
@@ -26,7 +26,7 @@ The scored row's draft id stays in the log, so the session records the outcome b
 A script that sends from inside its own process, where no PreToolUse hook fires, hands its stage to the gate with `verify_gate.py stage <body-file> --meta <meta.json>`.
 The meta file carries the channel, recipient, and thread, plus the script's own ask and inputs in place of a transcript; the command scores before returning, so the script can record the outcome right after.
 The drainer's acknowledgement sweep does this for every ack.
-A message that reaches Russell through no stage command has nothing for the gate to see, so it goes unscored and has no row for `learn-from-send.md`'s outcome step to record against.
+A message that reaches Russell through no stage command has nothing for the gate to see, so it has no row for `learn-from-send.md`'s outcome step to record against.
 
 ## Reactions
 

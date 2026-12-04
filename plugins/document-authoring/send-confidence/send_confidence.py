@@ -4,9 +4,9 @@ before Russell sends it, and decides when a sent draft has something to teach.
 
 For a written draft this is score-and-measure only: nothing here gates or auto-sends it, and no
 score is shown per draft. A proposed reaction is the exception - its proposer acts on the model's
-auto-send verdict (see the reactions section below). The stage gate scores every written draft: it calls
+auto-send verdict (see the reactions section below). The stage gate handles every written draft: it calls
 `record_stage` for every stage it lets through, which logs a `staged` event and, when the hash
-has no `scored` row yet, launches a detached `auto-score` process. That process builds the
+has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
 context itself - channel, recipient, thread, and account from the stage command; the reviewer's
 rule coverage and uncertain spots from the review receipt; the ask, the inputs, and the turn
 count from the session transcript; familiarity from earlier stages in this log - and calls
@@ -1134,8 +1134,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     the model's target reads. A reaction, and an outcome whose call failed, carries no
     `material`, and the target falls back to the edit distance.
 
-    A draft that held a slot for Russell to fill gets disposition "unscored", sent or discarded:
-    and no estimate check. Its send is labelled only when he changed something
+    A draft that held a slot for Russell to fill gets disposition "unscored", sent or discarded,
+    with no estimate check. Its send is labelled only when he changed something
     outside the slots.
 
     A learning session spawns on a voice edit only. Whether the estimate was wrong in either
@@ -1214,7 +1214,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         if edit_distance > 0 and scored.get("message_type") != REACTION and wanted:
             labels, changes, material, label_error = label_edits(draft_text, sent_text, _anthropic_api_key())
             edit_nature = edit_nature or labels
-            if unscored and labels:
+            if unscored and edit_nature:
                 label_error = None
 
     factors = scored.get("factors", {})

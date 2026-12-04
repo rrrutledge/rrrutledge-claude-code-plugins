@@ -24,7 +24,7 @@ After Russell sends such a draft (he edited it in the app and clicked Send, or s
    `--body-file` finds the draft's scored row by rehashing the staged body against the log.
    `--recipient` names who the sent item went to, read from the same sent item as the text; a reply's stage command carries no addressee, so without it the learning session's title reads "to unknown".
    A Slack recipient given as an id appears in the title as the person's or channel's name, looked up by the command itself.
-   The command labels each change itself, as `factual-correction`, `tone-voice`, or `structural-rewrite` (defined in its labelling prompt), logs whether the estimate was over- or under-confident, and decides whether the send has anything to teach.
+   The command labels each change itself, as `factual-correction`, `tone-voice`, or `structural-rewrite` (defined in its labelling prompt), logs, for a scored draft, whether the estimate was over- or under-confident, and decides whether the send has anything to teach.
    If it prints that labelling failed, rerun it with `--edit-nature` naming the labels yourself.
 3. **Run the spawn command it prints**, exactly as printed, and name the new session by its title in your reply so Russell can find it.
    No printed command means nothing to learn from this send.
@@ -48,7 +48,7 @@ python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confi
 
 It reads Russell's sent Gmail, personal Outlook, and Slack history and matches each pending written draft by thread or recipient, send time, and text similarity.
 A match is logged as sent-as-is or edited with its measured edit distance, an earlier revision whose send went to a later one is logged as superseded, and a draft with no match seven days after it was scored is logged as discarded with no reason.
-A draft that held a slot for Russell to fill is logged as `unscored` in either case.
+A draft that held a slot for Russell to fill is logged as `unscored` whether it matched a send or aged out with none.
 The command prints its match rate: the share of settled drafts that matched a send.
 
 ## When a learning session spawns
@@ -59,6 +59,7 @@ Nothing spawns for a draft sent as-is, a factual correction, a discard, or a sen
 ## The learning session
 
 The session runs rooted in the plugins repo clone, from the brief the outcome command wrote: why it spawned, each labelled change, what the estimate thought (every factor, the judge's rationales and claims, and the reviewer's rule coverage with the spots it found the rules didn't settle), the draft and the sent text in full, and the diff.
+An unscored draft's brief carries the reviewer's coverage and spots as its whole estimate.
 
 1. **Read the brief, the draft, and the sent text.**
 2. **Diagnose each change by asking which rule governed that choice.**
@@ -91,10 +92,10 @@ The session runs rooted in the plugins repo clone, from the brief the outcome co
    A session that finds the process itself at fault fixes the process instead.
 5. **Report in one line** what was learned and changed, with the PR link.
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
-   When every change is a slot fill, close with no report and no redline.
    The terminal session is where Russell sees the draft and sent text side by side, so quote them here when the change needs them to make sense.
-   Always include the brief's Redline section in this reply: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
+   Every report includes the brief's Redline section: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
    The redline carries real correspondence, so it stays in the reply and out of the PR.
+   When every change is a slot fill, close through `session-mgr:close` with no report.
 
 ## Convergence
 
