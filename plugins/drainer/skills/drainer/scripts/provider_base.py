@@ -6,6 +6,7 @@ Each source the poller drives ships a `providers/<name>-adapter.py` next to its 
 poller itself. This module is the small shared surface (subprocess + slug helpers + the interface).
 """
 import glob
+import hashlib
 import html
 import importlib.util
 import json
@@ -190,6 +191,32 @@ def node_failure_kind(stderr):
 def slug(s, maxlen=18):
     s = re.sub(r"[^a-z0-9]+", "-", (s or "").lower()).strip("-")
     return s[:maxlen].strip("-")
+
+
+ID_MAX = 72
+ID_TAG_LEN = 8
+
+
+def readable_id(name, when, who, words):
+    """`<source>-<when>-<who>-<first words>`, capped at ID_MAX: the readable part of an item id, and on
+    its own the whole id the mail and Teams adapters minted before `tagged_id`. Items recorded seen
+    under this form still match it as their legacy id (`ProviderBase.legacy_ids`)."""
+    return f"{name}-{when}-{slug(who)}-{slug(words)}".strip("-")[:ID_MAX]
+
+
+def tagged_id(readable, source_key):
+    """The item id: the readable part, then a short hash of the source's own unique key for the object
+    (an email's message id, a Teams conversation id).
+
+    The readable part alone can repeat. GitLab sent an approval and a review comment on one merge
+    request in the same second, from the same sender, under the same subject; both got one id, so the
+    poller triaged one, filed both under its verdict, and the comment that asked for action was lost.
+    The hash keeps two distinct objects apart however alike they read. With no source key it falls back
+    to the readable part."""
+    if not source_key:
+        return readable
+    tag = hashlib.sha1(str(source_key).encode("utf-8")).hexdigest()[:ID_TAG_LEN]
+    return f"{readable[:ID_MAX - ID_TAG_LEN - 1].rstrip('-')}-{tag}"
 
 
 def find_skill_script(start_file, plugin, rel_path, skill=None):
@@ -903,8 +930,16 @@ class ProviderBase:
         return None
 
     def stable_id(self, item):
-        """A deterministic id for an item (stable across cycles), used for seen-state."""
+        """A deterministic id for an item (stable across cycles), used for seen-state. Two distinct
+        objects must never share one: the poller keys triage, capture and dispatch on it, so a shared
+        id merges two messages into one item. Key it on the source's own unique id (see `tagged_id`)."""
         raise NotImplementedError
+
+    def legacy_ids(self, item):
+        """Ids this item may have been recorded seen under by an earlier id scheme. The poller counts the
+        item seen when any of them is, so changing `stable_id` never resurfaces already-handled items.
+        The default, no earlier scheme, is empty."""
+        return ()
 
     def capture(self, item, iid, runtime_dir):
         """Write the item's files under <runtime_dir>/items/ and return the path to <id>.json."""

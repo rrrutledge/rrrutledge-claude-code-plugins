@@ -29,8 +29,8 @@ class Provider(ProviderBase):
         ...                                 # surface auth failures here; poller skips on error
         return items
 
-    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it)
-        return f"{self.name}-..."
+    def stable_id(self, item):              # deterministic, stable across cycles (seen-state dedups on it),
+        return tagged_id(f"{self.name}-...", item["id"])  # and unique per object: tag it with the source's own id
 
     def capture(self, item, iid, runtime_dir):  # write items/<iid>.json (+ body file); return the json path
         ...

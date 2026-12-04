@@ -75,7 +75,7 @@ sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
                            spawn_bg, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
-                           band_rank, slug, self_directed, received_dt,
+                           band_rank, slug, tagged_id, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
                            resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
@@ -2224,14 +2224,26 @@ def judge_items(items, repo, cfg, providers_by_name, cache, breaker):
 
 
 def collect_new(provider, cfg):
-    """Enumerate a provider, stamp ids/source, drop already-seen; return (new_items, total, seen)."""
+    """Enumerate a provider, stamp ids/source, drop already-seen; return (new_items, total, seen).
+
+    An item is seen when its id or any of its legacy ids (an earlier id scheme's) is recorded.
+
+    Two items the provider listed under one id would be judged, captured and dispatched as one, so the
+    second's content is lost (two GitLab mails in one second did exactly that). The adapters key ids on
+    the source's own unique id to prevent it; should one still repeat, every repeat after the first gets
+    a suffix from a hash of its listing, so each message is still judged on its own content."""
     raw = provider.enumerate(ENUMERATE_PAGE_SIZE)
     seen = load_seen(cfg["runtime_dir"], provider.name)
-    new = []
+    new, ids = [], set()
     for it in raw:
         it["_id"] = provider.stable_id(it)
         it["_source"] = provider.name
-        if it["_id"] not in seen:
+        if it["_id"] in ids:
+            base = it["_id"]
+            it["_id"] = tagged_id(base, json.dumps(it, sort_keys=True, default=str))
+            print(f"{provider.name}: two items share id {base}; this one is {it['_id']}.")
+        ids.add(it["_id"])
+        if it["_id"] not in seen and not any(i in seen for i in provider.legacy_ids(it)):
             new.append(it)
     return new, len(raw), seen
 

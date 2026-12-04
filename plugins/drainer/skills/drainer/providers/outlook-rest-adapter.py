@@ -21,7 +21,8 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, run_node, slug, find_skill_script  # noqa: E402
+from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id,  # noqa: E402
+                           find_skill_script)
 
 # Stable per-machine home for the sniffed-token cache. ms-rest caches at <cwd>/.tmp/outlook-token.json,
 # so we run its node calls from here to keep the token stable across cycles (instead of wherever the
@@ -84,12 +85,18 @@ class Provider(ProviderBase):
         items = json.loads(res.stdout or "[]")
         return items[:limit]
 
-    def stable_id(self, item):
+    def _readable_id(self, item):
         digits = "".join(c for c in (item.get("received") or "") if c.isdigit())
         recv = f"{digits[:8]}-{digits[8:12]}"  # YYYYMMDD-HHMM
-        sender = slug(self._from_addr(item.get("from")).split("@")[0])
-        subj3 = slug("-".join((item.get("subject") or "").split()[:3]))
-        return f"{self.name}-{recv}-{sender}-{subj3}".strip("-")[:72]
+        return readable_id(self.name, recv, self._from_addr(item.get("from")).split("@")[0],
+                           "-".join((item.get("subject") or "").split()[:3]))
+
+    def stable_id(self, item):
+        # Tagged with the Outlook REST id: two messages can share sender, minute and subject.
+        return tagged_id(self._readable_id(item), item.get("id"))
+
+    def legacy_ids(self, item):
+        return (self._readable_id(item),)
 
     def capture(self, item, iid, runtime_dir):
         items_dir = os.path.join(runtime_dir, "items")
