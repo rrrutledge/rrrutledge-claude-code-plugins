@@ -764,6 +764,17 @@ CASES = [
     {"id": "mcp_invite_accept_with_comment", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
      "tool_input": {"eventId": "abc", "responseStatus": "accepted", "responseComment": "See you"},
      "expect": "PROMPT"},
+    {"id": "mcp_chrome_screenshot", "tool": "mcp__claude-in-chrome__computer",
+     "tool_input": {"action": "screenshot", "tabId": 1, "save_to_disk": True}, "expect": "ALLOW"},
+    {"id": "mcp_chrome_scroll", "tool": "mcp__claude-in-chrome__computer",
+     "tool_input": {"action": "scroll", "tabId": 1, "coordinate": [10, 10], "scroll_direction": "down"},
+     "expect": "ALLOW"},
+    {"id": "mcp_chrome_click", "tool": "mcp__claude-in-chrome__computer",
+     "tool_input": {"action": "left_click", "tabId": 1, "coordinate": [10, 10]}, "expect": "PROMPT"},
+    {"id": "mcp_chrome_key", "tool": "mcp__claude-in-chrome__computer",
+     "tool_input": {"action": "key", "tabId": 1, "text": "Return"}, "expect": "PROMPT"},
+    {"id": "mcp_chrome_no_action", "tool": "mcp__claude-in-chrome__computer",
+     "tool_input": {"tabId": 1}, "expect": "PROMPT"},
 
     # --- Workflow -------------------------------------------------------------
     {"id": "workflow_named_blanket", "tool": "Workflow", "name": "myworkflow", "expect": "ALLOW"},
