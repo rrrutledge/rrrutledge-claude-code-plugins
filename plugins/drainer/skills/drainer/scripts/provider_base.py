@@ -900,8 +900,8 @@ class ProviderBase:
     holds_by_correspondent = False
 
     def correspondent(self, item):
-        """A stable identity for WHO an item is from. The ack sweep sends one ack per person and skips a
-        person with a worker open; a source with `holds_by_correspondent` also holds dispatch on it. A
+        """A stable identity for WHO an item is from. The ack sweep sends one ack per person and names a
+        person's open worker; a source with `holds_by_correspondent` also holds dispatch on it. A
         direct sender keys on their from-address; a sender whose address shouldn't be used as-is (a relay
         fronting many real people, or a self-note) is resolved by `relay_correspondent` instead - see its
         docstring. None means there is no identity."""

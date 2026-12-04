@@ -2,6 +2,7 @@
 
 A real person who messaged Russell and has waited 48 business hours with no word gets a short acknowledgement, while the real work keeps its place in the queue.
 The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches this session when that list is non-empty.
+The sweep covers a conversation whether its message is still held for a worker or a worker already took it, since a worker can park, stall, or hand its work to another session while the person keeps waiting.
 This session drafts the acks, puts them in front of Russell as one batch, and sends exactly what he approves.
 
 Every deterministic step, the sweep included, lives in the ack script your seed names (`ack_sweep.py`, always run with `--repo <repo>`), whose module docstring lists them.
@@ -11,7 +12,7 @@ This doc holds the judgment and the order of the calls.
 ## 1. Re-check the batch
 
 Run `python <ack script> prepare --repo <repo>`.
-It re-checks every due conversation against the live source and prints one row per conversation: `status` `ready` with what the person said (`message`), the link, how long they've waited, the send path, whether a draft is already staged (`hasDraft`), and any other waiting threads from the same person it `covers`; or `status` `dropped` with the reason it stopped qualifying.
+It re-checks every due conversation against the live source and prints one row per conversation: `status` `ready` with what the person said (`message`), the link, how long they've waited, the send path, whether a draft is already staged (`hasDraft`), the title of a session that already holds the conversation (`inProgress`), and any other waiting threads from the same person it `covers`; or `status` `dropped` with the reason it stopped qualifying.
 Carry the dropped ones as a one-line count; the rest are your batch.
 
 ## 2. Sort and draft
@@ -23,7 +24,7 @@ When part of that search can't run, pass the row over **Already resolved**, sort
 
 - **Yours to write** - a deeply personal message, by worker-core §4's "Deeply personal messages" test.
   Draft nothing for it.
-- **Draft already staged** (`hasDraft` true) - something is already in progress on the thread; list it with its link and draft nothing, so nothing overwrites it.
+- **Draft already staged or in progress elsewhere** (`hasDraft` true, or `inProgress` set) - something is already in progress on the thread; list it with its link, and the `inProgress` session's title when there is one, and draft nothing, so nothing overwrites it.
 - **Already resolved** - the search shows the matter has been settled since the person's waiting message.
   Draft nothing for it.
 - **Asks someone else** - every ask in the message goes to another recipient, and Russell is copied to stay informed.
@@ -51,7 +52,7 @@ One numbered list, each entry pairing what the person said with the text that an
 - **The draft** - the body text, marked **closes the item on send** when it is a reply that handles the item.
 
 After the list, the **already resolved** and **asks someone else** groups, each entry one line saying why, with the link to the resolving message or the thread.
-Then the **yours to write**, **draft already staged**, and **send by hand** groups, each entry with its link (and its drafted text, for a by-hand row that has one).
+Then the **yours to write**, **draft already staged or in progress elsewhere**, and **send by hand** groups, each entry with its link (and its drafted text, for a by-hand row that has one).
 Then stop and wait.
 
 ## 4. Act on Russell's answer

@@ -71,7 +71,7 @@ Each contract has one home:
 - **Poller contract** - where AI is used, enumerate, dispatch, clear timing, reconcile, seen-state → `engine/poller-core.md`.
 - **Worker procedure** - read brain → situational-check → do → draft → advance, plus "Sending" and "Close silently" → `engine/worker-core.md`.
 - **Daily digest** - the once-a-day interactive readout and reconciliation sweep → `engine/digest-core.md`.
-- **Acknowledgement review** - the end-of-day session that drafts and, on the user's approval, sends the 48-hour acks → `engine/ack-review.md`, with every deterministic step in `scripts/ack_sweep.py`.
+- **Acknowledgement review** - the end-of-day session that drafts and, on the user's approval, sends the 48-hour acks to people still waiting on a reply, whether their message is held for a worker or a worker already took it → `engine/ack-review.md`, with every deterministic step in `scripts/ack_sweep.py`.
 - **Provider contract** - the interface a source implements → `engine/provider.md`; to add one, see `docs/writing-a-provider.md`.
 - **Per-machine facts** - who the user is and where things live → each machine's `context.md`, started from `templates/context.example.md`.
 - **Scheduling** - two Scheduled Tasks (the poller and the daily digest), registered version-independently so a routine `claude plugin update` is picked up automatically → `scripts/install-schedule.ps1`, `scripts/install-digest-schedule.ps1`, `scripts/launch-drainer.py`.
