@@ -185,16 +185,14 @@ A `Recurs:` card that has fallen behind - its own records show the last complete
 ## YIELD (your correction ranks the card lower than when it was dispatched)
 A card reaches a worker at the rank its labels gave it (`trello-queue-model.md`'s bands), and that rank decided it was worked ahead of everything below it.
 When your own research shows the rank was wrong in the downward direction, the card was dispatched ahead of work Russell would rather see first, and every turn it holds him is a turn taken from that work.
-The usual case is a job-search card whose posting turns out to be a lower tier than its 🎯 label (P1 relabeled P2, or P2 relabeled P3).
+The usual case is a job-search card whose posting turns out to be a lower tier than its 🎯 label.
 
 **Yield the moment the lower rank is established, even mid-research:**
 1. Apply the correction on the card (the lower label, and the card body's priority line where it carries one).
 2. Post a dated comment with what you learned: the evidence for the new rank with its link, and every finding the next worker would otherwise redo, or the path to a file holding them.
-3. Leave the card exactly where it is: no CLEAR, no Start change, no list move.
-4. Queue no digest entry, close your browser tabs (`chauffeur.py --close-owned`) if you opened any, and close with `python <skill>/scripts/close-session.py`, without presenting anything or asking Russell anything.
+3. Leave the card exactly where it is, so the poller dispatches it again at its new rank.
+4. Close per worker-core's "Close silently" steps 4 and 5 alone, with the card uncleared, no digest entry, and nothing presented to Russell.
 
-The reconcile re-queues the uncleared card once your session is gone (`run-poller.py`'s `reconcile_unhandled`), and the queue dispatches it again at its new, lower rank, when that rank's turn comes.
-A CLEAR, a Start change, or a digest entry would each keep it from coming back that way, which is why step 3 and step 4 skip them.
 The worker that picks it up then reads your comment first, per CAPTURE's "Read its description + structured comments FIRST", and carries on from your findings.
 That worker was dispatched at the corrected rank, so the same finding is no reason for it to yield again.
 
