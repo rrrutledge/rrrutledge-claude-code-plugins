@@ -1,9 +1,7 @@
 # drainer ack-review - the end-of-day acknowledgement batch (interactive, approved per batch)
 
 A real person who messaged Russell and has waited 48 business hours with no word gets a short acknowledgement, while the real work keeps its place in the queue.
-The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches this session when that list is non-empty.
-The sweep covers a conversation whether its message is still held for a worker or a worker already took it, since a worker can park, stall, or hand its work to another session while the person keeps waiting.
-This session drafts the acks, puts them in front of Russell as one batch, and sends exactly what he approves.
+The digest's daily task runs the once-a-day sweep that lists the conversations due an ack, and launches this session when that list is non-empty.This session drafts the acks, puts them in front of Russell as one batch, and sends exactly what he approves.
 
 Every deterministic step, the sweep included, lives in the ack script your seed names (`ack_sweep.py`, always run with `--repo <repo>`), whose module docstring lists them.
 Each sent, skipped, or covered ack is recorded in the ack ledger, under the reserved `_acks` key in `seen.json`, which every per-source reader of `seen.json` refuses.
@@ -68,7 +66,7 @@ Once he gives it, act on each entry as follows:
 - **A row he sent back for an ack** - draft and review its ack per §2, and present it per §3 before anything is sent.
 - **A by-hand row marked done** - `python <ack script> hand-done --repo <repo> --key <key>`; one marked skipped takes `skip`.
 
-`send` re-checks the entry right before it sends and exits 3 with the reason when it stopped qualifying; tell Russell which ones that was.
+`send` re-checks the entry right before it sends and exits 3 with the reason when it stopped qualifying or a session now holds it; tell Russell which ones that was.
 When a `send` or `skip` prints a learning-session spawn command in its `sendConfidence` output, run it exactly as printed and name the new session by its title.
 
 ## 5. Close

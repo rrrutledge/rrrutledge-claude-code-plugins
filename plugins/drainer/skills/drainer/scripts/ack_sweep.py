@@ -316,10 +316,11 @@ def dispatched_items(runtime_dir, sources, now=None):
 
     Once a worker takes an item it is recorded seen, archived, and off the pending list, so neither the
     source's listing nor the pending list holds it any more; the captured record is the one place it
-    lasts. Only a reply-shaped item (REPLY_KINDS) is returned, since a `work` item can be finished with no
-    reply. A record captured before the poller stamped `ackItem` has no verdicts to judge it by and is
-    skipped. The capture time is read off each file's modification time first, so the scan opens only the
-    records from the lookback window, never the whole history."""
+    lasts. Only a reply-shaped item (REPLY_KINDS) whose record still says needs-you is returned, since a
+    `work` item can be finished with no reply, and a worker that found no reply owed re-files its record.
+    A record captured before the poller stamped `ackItem` has no verdicts to judge it by and is skipped.
+    The scan opens only files modified within the lookback, never the whole history, then holds each to
+    its capture time (`ts`)."""
     cutoff = ((now or _now()) - DISPATCH_LOOKBACK).timestamp()
     out = []
     try:
@@ -335,9 +336,12 @@ def dispatched_items(runtime_dir, sources, now=None):
                     continue
             except OSError:
                 continue
-            it = _read_json(e.path, {}).get("ackItem")
+            rec = _read_json(e.path, {})
+            it = rec.get("ackItem")
+            # A worker that found no reply owed rewrites the record's own `triage` when it closes silently.
             if (isinstance(it, dict) and it.get("_id") and it.get("_source") in sources
-                    and it.get("_kind") in REPLY_KINDS):
+                    and it.get("_kind") in REPLY_KINDS and rec.get("triage") == "needs-you"
+                    and (_parse(rec.get("ts")) or datetime.max.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
                 out.append(dict(it, _dispatched=True))
     return out
 
@@ -409,7 +413,7 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
             "from": target.get("from"), "subject": target.get("subject"),
             "correspondent": corr, "clockStart": _iso(clock), "businessHours": round(hours, 1),
             "link": info.get("link") or "", "hasDraft": bool(info.get("hasDraft")),
-            "inProgress": _holder(holders, key, corr), "dispatched": bool(target.get("_dispatched")),
+            "inProgress": _holder(holders, key, corr),
             "sendPath": "by-hand" if relay else "api",
             "received": target.get("received"), "item": _public_item(target), "covers": [],
         })
@@ -432,8 +436,9 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
                   f"business hours ({c['sendPath']})" + (f", held by '{c['inProgress']}'" if c["inProgress"] else ""))
     else:
         _write_json(os.path.join(runtime_dir, DUE_FILE), {"updated": _iso(now), "due": due})
-        # Only conversations this sweep still covers keep their entry, so the file stays as small as the window.
-        _write_json(answered_path, {k: v for k, v in answered.items() if k in convs})
+        if waiting:  # an empty run (a failed session scan) leaves the memo as it was
+            # Only conversations this sweep still covers keep their entry, so the file stays as small as the window.
+            _write_json(answered_path, {k: v for k, v in answered.items() if k in convs})
     return due
 
 
@@ -543,6 +548,9 @@ def ledger_set(runtime_dir, key, entry):
         raise ProviderError(f"ledger write failed for {key}: {res.stderr.strip()[:300]}", kind="config")
 
 
+_SCAN_FAILED = object()  # Review._open after a failed session scan, so one run scans once
+
+
 class Review:
     """The review session's deterministic side: one live listing per source, re-checks against it, and
     the per-source sends."""
@@ -578,7 +586,10 @@ class Review:
         """`{conversation key or correspondent: session title}` for every conversation a live or paused
         worker holds, or a live session it handed its work off to, read off the poller's own session
         signal; None when the session scan fails. The title is the session carrying the work now: the one
-        furthest down the handoffs that is live, else the paused one."""
+        furthest down the handoffs that is live, else the paused one. A named batch is held by its own
+        worker alone, as `open_conversations` in run-poller.py treats it."""
+        if self._open is _SCAN_FAILED:
+            return None
         if self._open is None:
             import importlib.util
             spec = importlib.util.spec_from_file_location("drainer_run_poller", os.path.join(SCRIPT_DIR, "run-poller.py"))
@@ -587,6 +598,7 @@ class Review:
             agents = poller._claude_agents()
             live = poller.live_session_ids(agents)
             if live is None:
+                self._open = _SCAN_FAILED
                 return None
             paused = poller.paused_sessions(agents)
             paused_names = {i: (e or {}).get("name") for g, e in paused.items() for i in (g, g.split("-", 1)[0])}
@@ -596,6 +608,10 @@ class Review:
 
             holders = {}
             for hits, rec in poller._worker_items(self.runtime_dir, live | set(paused_names)):
+                if rec.get("batch"):
+                    hits = [h for h in hits if not h[1]]
+                if not hits:
+                    continue
                 carrier = next((i for i, _ in reversed(hits) if i in live), hits[-1][0])
                 for ident in (rec.get("conversationKey"), rec.get("correspondent")):
                     if ident:
@@ -705,10 +721,16 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
     if not has_receipt(body_file):
         raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
-    if not current:
+    p = review.providers.get(entry["source"])
+    if current:
+        # A session holding the conversation, even one that opened after prepare, writes the real reply.
+        holders = review.open_holders()
+        holder = _holder(holders, key, p.correspondent(current)) if holders is not None else None
+        reason = ("couldn't scan for open sessions" if holders is None
+                  else f"in progress in '{holder}'" if holder else None)
+    if not current or reason:
         print(json.dumps({"key": key, "sent": False, "reason": reason}))
         sys.exit(3)
-    p = review.providers[entry["source"]]
     via = info.get("replyVia")
     sender = review.providers[via["source"]] if via else p
     ref = sender.send_reply(via["item"] if via else current, body_file)

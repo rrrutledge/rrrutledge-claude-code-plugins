@@ -447,7 +447,7 @@ r, demo = review_for([], [])
 capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
 due = ack_sweep.daily_sweep(r, now=NOW)
 check("a dispatched item past 48 business hours with no reply from Russell surfaces",
-      [(d["itemId"], d["dispatched"], d["inProgress"]) for d in due], [("taken", True, None)])
+      [(d["itemId"], d["inProgress"]) for d in due], [("taken", None)])
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("answered", "c-answered", OLD, _kind="reply"))
@@ -470,7 +470,13 @@ capture(r.runtime_dir, item("stale", "c-stale", OLD, _kind="reply"), mtime=datet
 os.makedirs(os.path.join(r.runtime_dir, "items"), exist_ok=True)
 with open(os.path.join(r.runtime_dir, "items", "legacy.json"), "w", encoding="utf-8") as f:
     json.dump({"id": "legacy", "source": "demo", "triage": "needs-you", "kind": "reply"}, f)
-check("a work item, one captured outside the lookback, and one captured before the stamp are not watched",
+refiled = capture(r.runtime_dir, item("refiled", "c-refiled", OLD, _kind="reply"))
+with open(refiled, encoding="utf-8") as f:
+    rec = json.load(f)
+with open(refiled, "w", encoding="utf-8") as f:
+    json.dump(dict(rec, triage="fyi"), f)
+check("a work item, one captured outside the lookback, one captured before the stamp, and one its worker "
+      "re-filed as needing no reply are not watched",
       ack_sweep.daily_sweep(r, now=NOW), [])
 
 held_copy = item("both", "c-both", OLD, _kind="reply")
@@ -492,6 +498,15 @@ with open(BODY, "w", encoding="utf-8") as f:
 with contextlib.redirect_stdout(io.StringIO()):
     ack_sweep.cmd_send(r, "demo|c-taken", BODY)
 check("and sends its ack into the live thread", demo.sent, [("taken", BODY)])
+r, demo = review_for([due_entry(taken)], [], opened={"demo|c-taken": "Capture Rate next wave"})
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        ack_sweep.cmd_send(r, "demo|c-taken", BODY)
+    code = 0
+except SystemExit as e:
+    code = e.code
+check("send refuses a conversation a session now holds", (code, demo.sent), (3, []))
 r, demo = review_for([due_entry(taken)], [])
 capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
 demo.threads["c-taken"] = {"messages": [mine(NOW - timedelta(minutes=5))], "listUnsubscribe": False}
