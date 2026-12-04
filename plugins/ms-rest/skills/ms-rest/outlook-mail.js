@@ -71,7 +71,7 @@ function toRecipient(r) {
 // --- Commands ----------------------------------------------------------------
 // Enumerate the WHOLE inbox, following @odata.nextLink so nothing is left behind.
 async function cmdEnumerate() {
-  const select = 'Id,Subject,From,ReceivedDateTime,BodyPreview,IsRead,WebLink,HasAttachments';
+  const select = 'Id,InternetMessageId,Subject,From,ReceivedDateTime,BodyPreview,IsRead,WebLink,HasAttachments';
   let urlPath = `/me/mailfolders/inbox/messages?$top=${PAGE_SIZE}&$select=${select}&$orderby=ReceivedDateTime%20desc`;
   const out = [];
   while (urlPath) {
@@ -82,6 +82,7 @@ async function cmdEnumerate() {
       const ea = (m.From || {}).EmailAddress || {};
       out.push({
         id: m.Id,
+        internetMessageId: m.InternetMessageId || '',
         from: { name: ea.Name || '', address: ea.Address || '' },
         subject: m.Subject || '',
         received: m.ReceivedDateTime,

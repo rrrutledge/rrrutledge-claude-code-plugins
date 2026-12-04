@@ -390,7 +390,7 @@ def daily_sweep(review, now=None, dry_run=False):
             print(f"ack sweep: could not list {name} - {e}")
             continue
         for it in listing:
-            if it["_id"] not in seen and apply_held_verdict(review.runtime_dir, it):
+            if not p.recorded(it, seen) and apply_held_verdict(review.runtime_dir, it):
                 waiting.append(it)
     return sweep(waiting, review.providers, review.runtime_dir, opened, now=now, dry_run=dry_run)
 
@@ -520,14 +520,14 @@ class Review:
         seen = load_seen(self.runtime_dir, p.name)
         try:
             waiting = [it for it in self.listing(p.name)
-                       if conversation_key(p, it) == entry["key"] and it["_id"] not in seen]
+                       if conversation_key(p, it) == entry["key"] and not p.recorded(it, seen)]
         except ProviderError as e:
             return None, f"could not list {p.name}: {e}", None
         if not waiting:
             return None, "no longer waiting (dispatched, handled, or read)", None
         current = max(waiting, key=lambda it: it.get("received") or "")
         prior = entry.get("item") or {}
-        if current["_id"] == prior.get("_id"):
+        if current["_id"] == p.stable_id(prior):  # recomputed, so an entry stored under an old id still matches
             for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
                 if k in prior:
                     current[k] = prior[k]
