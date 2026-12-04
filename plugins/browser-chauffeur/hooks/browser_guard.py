@@ -7,8 +7,9 @@ Claude in Chrome runs in Russell's real Chrome profile with his real LinkedIn lo
 the MCP browser tools this hook is the enforcement.
 browser-chauffeur's own scripts run through Bash, where this hook does not look.
 
-Two hook events, one file, covering Claude in Chrome (`mcp__claude-in-chrome__*`) and the
-Playwright MCP (`mcp__playwright__*`):
+Two hook events, one file, covering Claude in Chrome and the Playwright MCP, whether the
+server is configured directly (`mcp__claude-in-chrome__*`, `mcp__playwright__*`) or
+provided by a plugin (`mcp__plugin_<plugin>_playwright__*`):
 
   * PreToolUse denies a call before the browser sees it when
       - any `url` field anywhere in the input names a blocked domain (navigate, a new tab
@@ -17,10 +18,12 @@ Playwright MCP (`mcp__playwright__*`):
         `function` / browser_run_code `code`) names one after its string escapes are
         decoded and adjacent string literals joined; a domain the script computes at run
         time (fromCharCode, atob, text read off the page) is left to the PostToolUse check;
-      - the call acts on a page last seen on a blocked domain: the Chrome tab it names, or
-        the Playwright MCP's current page.
-        Closing the tab, or navigating it to an absolute URL on an allowed host, passes;
-        a history move ("back") or a relative URL does not.
+      - the call acts on a page last seen on a blocked domain: the Chrome tab it names
+        (a batched action without its own tabId takes the batch's), or this session's
+        Playwright page.
+        Closing the tab or browser, opening a new Playwright tab, or navigating to an
+        absolute URL on an allowed host passes; a history move ("back"), a relative URL,
+        or switching Playwright tabs does not.
     Chrome's browser_batch is unpacked, so each batched action is judged on its own.
     Matching runs on URL-decoded, lowercased, NFKC-normalized text with ideographic and
     fullwidth dots read as '.', so a redirector carrying the domain in its query string,
@@ -31,14 +34,16 @@ Playwright MCP (`mcp__playwright__*`):
     deny costs one retry and a wrong allow can cost the account.
 
   * PostToolUse reads where the call left the page.
-    For Chrome that is the result's "Navigated to" line and the acted-on tab's entry in its
-    Tab Context block; for Playwright it is the "- Page URL:" line.
+    For Chrome that is the result's "Navigated to" line, recorded against the navigated
+    tab, and the Tab Context block's tab entries; for Playwright it is the "- Page URL:" line.
     Each pattern matches only at the start of a line, so the phrase inside page text passes.
-    Every Chrome tab URL the result lists, and Playwright's current page, is remembered in a
-    small state file (~/.claude/browser-guard-tabs.json, override BROWSER_GUARD_TABS), which
+    Those URLs are remembered in a small state file (~/.claude/browser-guard-tabs.json,
+    override BROWSER_GUARD_TABS), keyed by Chrome tab ID or by session for Playwright, which
     is what lets PreToolUse refuse a later call on a page sitting on LinkedIn.
-    The file is merged on write, so concurrent sessions keep each other's entries, and every
-    entry on a blocked domain survives the trim to the most recent pages.
+    Closing a Chrome tab or the Playwright browser forgets its page.
+    Each write takes a sidecar lock file and merges into the current contents, so concurrent
+    sessions keep each other's entries, and every entry on a blocked domain survives the
+    trim to the most recent pages.
     When the acted-on page is on a blocked domain, the hook blocks with a message telling
     Claude to leave the page; the action that got it there has already run.
 
@@ -46,8 +51,9 @@ Blocked domains: linkedin.com, linkedin.cn, and lnkd.in (and their subdomains), 
 More can be added, without a code change, as a "blocked_domains" list in
 ~/.claude/browser-guard.json (path override: BROWSER_GUARD_CONFIG).
 
-The hook never approves a call, so it composes with safe-compounds and with permission
-allow rules; a deny from any hook wins over an allow.
+The hook is a pure veto - it denies, blocks after the fact, or stays silent - so it
+composes with safe-compounds and with permission allow rules; a deny from any hook wins
+over an allow.
 """
 
 import json
@@ -55,17 +61,20 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unicodedata
 from urllib.parse import unquote
 
 ALWAYS_BLOCKED = ("linkedin.com", "linkedin.cn", "lnkd.in")
-GUARDED_PREFIXES = ("mcp__claude-in-chrome__", "mcp__playwright__")
+# Direct servers are mcp__<server>__<op>; plugin-provided ones are mcp__plugin_<plugin>_<server>__<op>.
+GUARDED_TOOL = re.compile(r"^mcp__(?:plugin_.+_)?(claude-in-chrome|playwright)__(.+)$")
 SCRIPT_KEYS = ("text", "function", "code")
 SCRIPT_OPS = ("javascript_tool", "browser_evaluate", "browser_run_code")
 NAVIGATE_OPS = ("navigate", "browser_navigate")
-CLOSE_OPS = ("tabs_close_mcp", "browser_close", "browser_tabs")
-PLAYWRIGHT_PAGE = "playwright"
+CLOSE_OPS = ("tabs_close_mcp", "browser_close")
 MAX_REMEMBERED = 200
+LOCK_WAIT_SECONDS = 2.0
+STALE_LOCK_SECONDS = 10.0
 
 
 def home_file(env, name):
@@ -103,12 +112,6 @@ def host_of(url):
     return rest.split("/", 1)[0].split(":", 1)[0]
 
 
-def leaves_for_allowed_host(url, domains):
-    """True for an absolute web URL whose host is not blocked: the one way off a blocked page."""
-    return (isinstance(url, str) and bool(re.match(r"^https?://", decoded(url)))
-            and not find_blocked(url, domains))
-
-
 def script_text(source):
     """A script's source with \\uXXXX / \\xXX escapes decoded and adjacent string literals
     ('a' + 'b', ['a', 'b']) joined."""
@@ -144,13 +147,14 @@ def walk(value, key=None):
         yield key, value
 
 
-def calls(tool_name, tool_input):
-    """Yield (operation, input) for the call, unpacking Chrome's browser_batch actions."""
-    op = tool_name.split("__")[-1]
+def calls(op, tool_input, tab_id=None):
+    """Yield (operation, input, tabId) for the call, unpacking Chrome's browser_batch actions;
+    a batched action without its own tabId takes the batch's."""
     tool_input = {} if tool_input is None else tool_input
     if not isinstance(tool_input, dict):
         raise ValueError(f"{op} input is not an object")
-    yield op, tool_input
+    tab_id = tool_input.get("tabId", tab_id)
+    yield op, tool_input, tab_id
     if op == "browser_batch":
         actions = tool_input.get("actions") or []
         if isinstance(actions, str):
@@ -160,7 +164,7 @@ def calls(tool_name, tool_input):
         for action in actions:
             if not isinstance(action, dict):
                 raise ValueError("browser_batch action is not an object")
-            yield from calls(str(action.get("name") or ""), action.get("input"))
+            yield from calls(str(action.get("name") or ""), action.get("input"), tab_id)
 
 
 def tabs_path():
@@ -176,47 +180,66 @@ def load_tabs():
         return {}
 
 
-def save_tabs(updates, domains):
-    """Merge this call's page URLs into the state file, most recent last.
-
-    The file is re-read just before the write so a concurrent hook's entries survive.
-    Trimming to MAX_REMEMBERED drops the oldest allowed pages and keeps every blocked one.
-    """
-    tabs = load_tabs()
-    for key, url in updates.items():
-        tabs.pop(key, None)
-        tabs[key] = url
-    keep = [k for k, u in tabs.items() if find_blocked(host_of(u), domains)]
-    rest = [k for k in tabs if k not in keep][-MAX_REMEMBERED:]
-    tabs = {k: tabs[k] for k in tabs if k in keep or k in rest}
-    path = tabs_path()
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
-    with os.fdopen(fd, "w", encoding="utf-8") as f:
-        json.dump(tabs, f)
-    for attempt in range(5):
+def locked(path):
+    """Take the state file's lock (a sidecar file created exclusively); return its path."""
+    lock = path + ".lock"
+    deadline = time.monotonic() + LOCK_WAIT_SECONDS
+    while True:
         try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if attempt == 4:
-                os.remove(tmp)
-                raise
+            os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))
+            return lock
+        except FileExistsError:
+            try:
+                if time.time() - os.path.getmtime(lock) > STALE_LOCK_SECONDS:
+                    os.remove(lock)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"browser guard state lock held: {lock}")
+            time.sleep(0.02)
 
 
-def page_of(op, op_input, tool_name, tabs):
-    """The remembered URL of the page this operation acts on, or ''."""
-    if tool_name.startswith("mcp__playwright__"):
-        return tabs.get(PLAYWRIGHT_PAGE, "")
-    tab_id = op_input.get("tabId")
-    return tabs.get(str(tab_id), "") if tab_id is not None else ""
+def save_tabs(updates, domains):
+    """Apply this call's page updates (a URL, or None to forget the page) to the state file;
+    the module docstring's PostToolUse section covers locking and trimming."""
+    if not updates:
+        return
+    path = tabs_path()
+    lock = locked(path)
+    try:
+        tabs = load_tabs()
+        for key, url in updates.items():
+            tabs.pop(key, None)
+            if url:
+                tabs[key] = url
+        keep = [k for k, u in tabs.items() if find_blocked(host_of(u), domains)]
+        rest = [k for k in tabs if k not in keep][-MAX_REMEMBERED:]
+        tabs = {k: tabs[k] for k in tabs if k in keep or k in rest}
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(tabs, f)
+        os.replace(tmp, path)
+    finally:
+        os.remove(lock)
+
+
+def page_key(server, tab_id, session_id):
+    """State-file key for the page an operation acts on: the Chrome tab it names, or this
+    session's Playwright page. None when a Chrome operation names no tab."""
+    if server == "playwright":
+        return f"playwright:{session_id}"
+    return str(tab_id) if tab_id is not None else None
 
 
 def leaves_page(op, op_input, domains):
-    """True for an operation that takes Claude off the page: closing a tab, or navigating it
-    to an absolute URL on an allowed host."""
-    if op in CLOSE_OPS:
+    """True for an operation that takes Claude off the page: closing a tab or the browser,
+    opening a new Playwright tab, or navigating to an absolute URL on an allowed host."""
+    if op in CLOSE_OPS or (op == "browser_tabs" and op_input.get("action") in ("close", "new")):
         return True
-    return op in NAVIGATE_OPS and leaves_for_allowed_host(op_input.get("url"), domains)
+    url = op_input.get("url")
+    return (op in NAVIGATE_OPS and isinstance(url, str)
+            and bool(re.match(r"^https?://", decoded(url))) and not find_blocked(url, domains))
 
 
 def deny_reason(tool_name, op, what, hit):
@@ -227,11 +250,12 @@ def deny_reason(tool_name, op, what, hit):
     )
 
 
-def pre_tool_use_verdict(tool_name, tool_input, domains, tabs):
+def pre_tool_use_verdict(tool_name, tool_input, domains, tabs, session_id):
     """Return a deny reason for a call that would load or act on a blocked domain, else None;
     the module docstring lists what counts."""
-    for op, op_input in calls(tool_name, tool_input):
-        page = page_of(op, op_input, tool_name, tabs)
+    server, top_op = GUARDED_TOOL.match(tool_name).groups()
+    for op, op_input, tab_id in calls(top_op, tool_input):
+        page = tabs.get(page_key(server, tab_id, session_id), "")
         hit = find_blocked(host_of(page), domains)
         if hit and not leaves_page(op, op_input, domains):
             return deny_reason(tool_name, op, f"acts on a page at {page}, which is on", hit)
@@ -255,27 +279,34 @@ NAVIGATED_TO = re.compile(r"^(?:\[navigate\] )?Navigated to (\S+)", re.MULTILINE
 PAGE_URL = re.compile(r"^- Page URL: (\S+)", re.MULTILINE)
 
 
-def read_result(tool_name, tool_response):
-    """Return (landed URLs, {page key: url}) from a tool result, as the module docstring's
-    PostToolUse section describes. Each pattern is anchored to the start of a line, so a
-    phrase inside page text does not count."""
+def read_result(tool_name, tool_input, tool_response, session_id):
+    """Return (landed URLs, {page key: url or None}) from a finished call, as the module
+    docstring's PostToolUse section describes."""
+    server, top_op = GUARDED_TOOL.match(tool_name).groups()
     text = "\n".join(t for _, t in walk(tool_response))
-    if tool_name.startswith("mcp__playwright__"):
+    ops = list(calls(top_op, tool_input))
+    if server == "playwright":
+        key = page_key(server, None, session_id)
         landed = PAGE_URL.findall(text)
-        return landed, ({PLAYWRIGHT_PAGE: landed[-1]} if landed else {})
-    pages = {tab_id: quoted or bare for tab_id, quoted, bare in TAB_LINE.findall(text)}
-    landed = NAVIGATED_TO.findall(text)
-    landed += [pages[t] for t in EXECUTED_ON.findall(text) if t in pages]
+        if landed:
+            return landed, {key: landed[-1]}
+        return [], ({key: None} if any(op == "browser_close" for op, _, _ in ops) else {})
+    pages = {}
+    navigated = NAVIGATED_TO.findall(text)
+    navigate_tabs = [t for op, _, t in ops if op in NAVIGATE_OPS and t is not None]
+    if navigated and navigate_tabs:
+        pages[str(navigate_tabs[-1])] = navigated[-1]
+    pages.update({t: quoted or bare for t, quoted, bare in TAB_LINE.findall(text)})
+    for op, _, t in ops:
+        if op == "tabs_close_mcp" and t is not None:
+            pages[str(t)] = None
+    landed = navigated + [pages[t] for t in EXECUTED_ON.findall(text) if pages.get(t)]
     return landed, pages
 
 
-def post_tool_use_verdict(tool_name, tool_response, domains):
-    """Return (block reason or None, page URLs to remember) for a finished call."""
-    landed, pages = read_result(tool_name, tool_response)
-    return landing_reason(landed, domains), pages
-
-
-def landing_reason(landed, domains):
+def post_tool_use_verdict(tool_name, tool_input, tool_response, domains, session_id):
+    """Return (block reason or None, page updates to remember) for a finished call."""
+    landed, pages = read_result(tool_name, tool_input, tool_response, session_id)
     for url in landed:
         hit = find_blocked(host_of(url), domains)
         if hit:
@@ -283,8 +314,8 @@ def landing_reason(landed, domains):
                 f"The page this call acted on is now on {hit} ({url}). No browser tool may act "
                 f"on {hit}. Take no further action on that page: close the tab or navigate it "
                 "away, and tell Russell what led there."
-            )
-    return None
+            ), pages
+    return None, pages
 
 
 def deny(reason):
@@ -299,28 +330,30 @@ def deny(reason):
 
 def main():
     raw = sys.stdin.read()
-    guarded = any(p in raw for p in GUARDED_PREFIXES)
+    guarded = bool(re.search(r"mcp__(?:plugin_[^\"]*_)?(?:claude-in-chrome|playwright)__", raw))
     try:
         payload = json.loads(raw)
         tool = payload.get("tool_name")
         event = payload.get("hook_event_name")
+        session_id = payload.get("session_id")
         if not isinstance(tool, str):
             raise ValueError("payload has no tool_name")
     except (ValueError, AttributeError) as exc:
         if guarded:
             deny(f"Blocked: the browser guard could not read this call's payload ({exc!r}) and fails closed.")
         return
-    if not tool.startswith(GUARDED_PREFIXES):
+    if not GUARDED_TOOL.match(tool):
         return
     try:
         domains = blocked_domains()
         if event == "PostToolUse":
-            reason, pages = post_tool_use_verdict(tool, payload.get("tool_response"), domains)
+            reason, pages = post_tool_use_verdict(
+                tool, payload.get("tool_input"), payload.get("tool_response"), domains, session_id)
             if reason:
                 print(json.dumps({"decision": "block", "reason": reason}))
             save_tabs(pages, domains)
             return
-        reason = pre_tool_use_verdict(tool, payload.get("tool_input"), domains, load_tabs())
+        reason = pre_tool_use_verdict(tool, payload.get("tool_input"), domains, load_tabs(), session_id)
     except Exception as exc:  # fail closed: a wrong allow can cost the account
         if event == "PostToolUse":
             return

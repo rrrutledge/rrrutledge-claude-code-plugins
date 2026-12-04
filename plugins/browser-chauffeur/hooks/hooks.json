@@ -3,7 +3,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "mcp__claude-in-chrome__.*|mcp__playwright__.*",
+        "matcher": "mcp__(plugin_.+_)?(claude-in-chrome|playwright)__.*",
         "hooks": [
           {
             "type": "command",
@@ -14,7 +14,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp__claude-in-chrome__.*|mcp__playwright__.*",
+        "matcher": "mcp__(plugin_.+_)?(claude-in-chrome|playwright)__.*",
         "hooks": [
           {
             "type": "command",

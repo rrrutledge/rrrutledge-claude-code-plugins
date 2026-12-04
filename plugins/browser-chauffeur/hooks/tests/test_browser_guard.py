@@ -272,11 +272,51 @@ def test_playwright_page_on_linkedin_blocks_further_actions():
     assert pre("mcp__playwright__browser_type", {"ref": "e1", "text": "hello"}) is None
 
 
-def test_linkedin_tab_survives_trim(tmp_path):
+def test_linkedin_tab_survives_trim():
     post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(1, "https://www.linkedin.com/feed/")])])
     many = [(i, "https://example.com/") for i in range(2, 260)]
     post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, many)])
     assert denied(pre(CHROME + "get_page_text", {"tabId": 1}))
+
+
+def test_plugin_provided_servers_guarded():
+    assert denied(pre("mcp__plugin_playwright_playwright__browser_navigate",
+                      {"url": "https://www.linkedin.com/"}))
+    assert denied(pre("mcp__plugin_x_claude-in-chrome__navigate", {"url": "https://linkedin.com", "tabId": 1}))
+    assert pre("mcp__plugin_playwright_playwright__browser_navigate", {"url": "https://example.com/"}) is None
+
+
+def test_closing_a_linkedin_tab_forgets_it():
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(5, "https://www.linkedin.com/feed/")])])
+    run({"hook_event_name": "PostToolUse", "tool_name": CHROME + "tabs_close_mcp",
+         "tool_input": {"tabId": 5}, "tool_response": ["Closed tab 5"]})
+    assert pre(CHROME + "get_page_text", {"tabId": 5}) is None
+
+
+def test_batch_level_tab_id_applies_to_actions():
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(5, "https://www.linkedin.com/messaging/")])])
+    batch = {"tabId": 5, "actions": [{"name": "form_input", "input": {"ref": "r", "value": "hi"}}]}
+    assert denied(pre(CHROME + "browser_batch", batch))
+
+
+def test_navigated_line_alone_records_the_tab():
+    run({"hook_event_name": "PostToolUse", "tool_name": CHROME + "navigate",
+         "tool_input": {"url": "https://bit.ly/x", "tabId": 8},
+         "tool_response": ["Navigated to https://www.linkedin.com/in/x"]})
+    assert denied(pre(CHROME + "computer", {"action": "left_click", "coordinate": [1, 2], "tabId": 8}))
+
+
+def test_playwright_page_is_per_session():
+    run({"hook_event_name": "PostToolUse", "tool_name": "mcp__playwright__browser_click", "session_id": "A",
+         "tool_input": {}, "tool_response": [{"type": "text", "text": "- Page URL: https://www.linkedin.com/in/x"}]})
+    a = {"hook_event_name": "PreToolUse", "tool_name": "mcp__playwright__browser_snapshot", "tool_input": {}}
+    assert denied(run({**a, "session_id": "A"}))
+    assert run({**a, "session_id": "B"}) is None
+    assert denied(run({**a, "session_id": "A", "tool_name": "mcp__playwright__browser_tabs",
+                       "tool_input": {"action": "select", "index": 1}}))
+    run({"hook_event_name": "PostToolUse", "tool_name": "mcp__playwright__browser_close", "session_id": "A",
+         "tool_input": {}, "tool_response": [{"type": "text", "text": "Browser closed"}]})
+    assert run({**a, "session_id": "A"}) is None
 
 
 def test_malformed_guarded_payload_denied():

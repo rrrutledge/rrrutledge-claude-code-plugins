@@ -4,7 +4,7 @@
 
 ### Added
 - **The browser guard keeps the browser MCP tools off LinkedIn.**
-  A hook denies any Claude in Chrome or Playwright MCP call that would load LinkedIn, whether by a URL, a batched navigate, or a page script, and any Chrome call that acts on a tab already on LinkedIn.
+  A hook denies any Claude in Chrome or Playwright MCP call that would load LinkedIn, whether by a URL, a batched navigate, or a page script, and any Chrome or Playwright call that acts on a page already on LinkedIn.
   When a click lands on LinkedIn anyway, the hook tells Claude to leave the page.
   More domains can be blocked in `~/.claude/browser-guard.json`.
 
