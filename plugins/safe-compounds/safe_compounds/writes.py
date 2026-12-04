@@ -21,7 +21,7 @@ import re
 from . import ai
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_stray_root_file, is_within_claude_jobs_dir, resolve_against_cwd,
 )
@@ -122,8 +122,7 @@ def _loose_project_file_reason(file_path):
     base = os.path.basename(file_path.replace('\\', '/'))
     return (
         f'BLOCKED: "{base}" would be a new file directly in a Claude project folder (~/.claude/projects/<project>/), '
-        'where Claude Code keeps its transcripts. Write it to .tmp/ in your own working repo instead. '
-        'If it truly has to be there, create it from a Python script in .tmp/.'
+        + LOOSE_PROJECT_FILE_REMEDY
     )
 
 

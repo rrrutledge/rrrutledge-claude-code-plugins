@@ -35,7 +35,7 @@ from .paths import (
     convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
     is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
+from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, split_options, variables_may_change
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
 
@@ -217,16 +217,24 @@ def _runs_unread(target):
 
 def is_env_chdir_script_safe(seg):
     """True for `env -C DIR <python or node> script args` (or `--chdir`) when
-    the script, looked up from DIR, sits in a trusted script folder.
+    the script, looked up from DIR (env_chdir_script), sits in a trusted script
+    folder.
 
     Such a script runs without a read of its contents from any folder, so DIR
     only decides which file runs. Any other command under `env -C` doesn't
     pass, since every other check reads relative paths from the working
     directory. So do a second env option, and a `..` in DIR or the script,
     which a link could make land elsewhere than the text says."""
+    found = env_chdir_script(seg)
+    return bool(found) and _runs_unread(found[1])
+
+
+def env_chdir_script(seg):
+    """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
+    the form is_env_chdir_script_safe describes, else None."""
     words = command_words(seg)
-    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
-        return False
+    if not words:
+        return None
     option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
     rest = words[2:]
     if option == '--chdir' and has_value:
@@ -234,23 +242,23 @@ def is_env_chdir_script_safe(seg):
     elif option in ('-C', '--chdir') and not has_value and rest:
         folder, rest = rest[0], rest[1:]
     else:
-        return False
+        return None
     if not rest or rest[0] not in ('node', 'python', 'python3', 'py'):
-        return False
+        return None
     script = extract_script_filename(shlex.join(rest), rest[0])
     if not folder or not script or any('..' in re.split(r'[/\\]', part) for part in (folder, script)):
-        return False
+        return None
     base = local_script_path(folder)
     if base is None:
-        return False
+        return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
         # A rooted path with no drive (/tmp/x.py), or one relative to a drive
         # (C:x.py), names no folder this process can work out.
         drive, tail = os.path.splitdrive(script)
         if bool(drive) != tail.startswith(('/', '\\')):
-            return False
-    return _runs_unread(os.path.join(base, script))
+            return None
+    return rest[0], os.path.join(base, script)
 
 
 def _node_tests_stay_in_repo(files):
@@ -280,16 +288,10 @@ def _json_tool_writes_only_scratch(args):
     other output file prompts, since json.tool overwrites it (the input file
     itself included). An input that could be a credential file may be printed,
     and prompts when there is an output file to copy it into."""
-    files = []
-    words = iter(args)
-    for word in words:
-        if word == '--indent':
-            word = f'--indent={next(words, "")}'
-        if word in _JSON_TOOL_FLAGS or re.fullmatch(r'--indent=\d+', word):
-            continue
-        if word.startswith('-') and word != '-':
-            return False
-        files.append(word)
+    opts, files = split_options(args, {'--indent'})
+    if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
+           for name, value in opts):
+        return False
     if len(files) > 2 or _cwd_shadows_stdlib():
         return False
     if len(files) < 2:

@@ -145,15 +145,23 @@ WRITER_SPECS = {
 }
 
 
-def _writer_ok(command, args):
+def writer_outputs(command, args, valued=()):
+    """(options, output files) of a WRITER_SPECS program's args. `valued` adds
+    options to read as taking a value."""
     spec = WRITER_SPECS[command]
-    opts, positionals = split_options(args, spec.get('valued', set()))
-    if any(name in spec.get('refuse', ()) for name, _ in opts):
-        return False
-    if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
-        return False
+    opts, positionals = split_options(args, spec.get('valued', set()) | set(valued))
+    outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
-    return first is None or all(_writable(p) for p in positionals[first:])
+    if first is not None:
+        outputs += positionals[first:]
+    return opts, outputs
+
+
+def _writer_ok(command, args):
+    opts, outputs = writer_outputs(command, args)
+    if any(name in WRITER_SPECS[command].get('refuse', ()) for name, _ in opts):
+        return False
+    return all(_writable(path) for path in outputs)
 
 
 # --------------------------------------------------------------- pandoc -------
