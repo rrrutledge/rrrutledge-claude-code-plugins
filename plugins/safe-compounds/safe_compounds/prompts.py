@@ -1,7 +1,7 @@
 """The calls the hook handed to the user, recorded so each one gets investigated.
 
 When the hook defers a call to the normal permission prompt, it records the call
-in a file of its own: the tool, its input, the session, the working directory,
+in a file of its own: the tool, its input, the session and its transcript, the working directory,
 why the hook deferred it, and the AI judge's verdict when the judge ruled on the
 segment that was refused. It then starts `tools/explain.py launch` on that file
 as a background process and exits, so the prompt appears without waiting on the
@@ -69,7 +69,6 @@ def record_defer(reason, segment=None):
             return
         if not config.get_config().get('auto_explain_repo'):
             return
-        session_id = _call.get('session_id', '')
         tool_input = _call.get('tool_input', {})
         if len(json.dumps(tool_input)) > _MAX_INPUT_CHARS:
             tool_input = dict({k: v[:_MAX_INPUT_CHARS] if isinstance(v, str) else v
@@ -79,7 +78,8 @@ def record_defer(reason, segment=None):
             judge = None
         entry = {
             'time': int(time.time()),
-            'session_id': session_id,
+            'session_id': _call.get('session_id', ''),
+            'transcript_path': _call.get('transcript_path', ''),
             'cwd': _call.get('cwd') or os.environ.get('CLAUDE_CWD', os.getcwd()),
             'tool': _call.get('tool_name', ''),
             'input': tool_input,

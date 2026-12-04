@@ -149,7 +149,8 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
     foo_branches = [e['branch'] for e in ledger if e.get('shape') == 'foo bar']
     assert len(set(foo_branches)) == 2
     assert all(b.startswith('safe-compounds-lesson/' + explain.branch_id('foo bar')) for b in foo_branches)
-    assert ledger[-1]['session_id'] == 'sid' and ledger[-1]['depth'] == 1
+    assert ledger[-1]['session_id'] == 'sid'
+    assert all(brief.endswith('.d1.md') for _, brief in launched)
     with open(launched[0][1], encoding='utf-8') as f:
         first = f.read()
     assert '## Call: ' in first and 'This is the first prompt of this shape.' in first
@@ -168,11 +169,27 @@ def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, mo
     for branch in ('open', 'gone'):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'block-rule',
                                                'reason': 'r', 'branch': f'safe-compounds-lesson/{branch}'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                           'branch': 'safe-compounds-lesson/unpushed'})
     explain.launch(write_call(bash_entry('foo')))
     with open(launched[0], encoding='utf-8') as f:
         text = f.read()
     assert '`safe-compounds-lesson/open` (still on origin, not yet gathered by the daily job)' in text
     assert '`safe-compounds-lesson/gone` (gone from origin' in text
+    assert 'unpushed' not in text
+
+
+def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    for n in range(explain.HISTORY_LINES + 3):
+        explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
+                                               'reason': f'reason {n}'})
+    explain.launch(write_call(bash_entry('foo')))
+    with open(launched[0], encoding='utf-8') as f:
+        text = f.read()
+    assert '3 older entries left out' in text and 'reason 2\n' not in text and 'reason 3\n' in text
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
@@ -193,30 +210,40 @@ def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypa
     assert not os.path.exists(orphan)
 
 
+def transcript(tmp_path, name, brief):
+    """A session transcript whose seed names `brief`, as spawn-session writes it."""
+    path = tmp_path / f'{name}.jsonl'
+    seed = {'type': 'user', 'message': {'role': 'user',
+                                        'content': f"Your task instructions are in '{brief}' - open it"}}
+    path.write_text(json.dumps({'type': 'summary'}) + '\n' + json.dumps(seed) + '\n', encoding='utf-8')
+    return str(path)
+
+
 def test_an_investigations_prompt_starts_one_more_and_that_ones_prompts_start_none(env, monkeypatch, tmp_path):
     log = tmp_path / 'hook.log'
     monkeypatch.setenv('SAFE_COMPOUNDS_LOG', str(log))
-    sessions = iter(['inv-1', 'inv-2', 'inv-3'])
-    launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or next(sessions))
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or '')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.launch(write_call(dict(bash_entry('foo'), session_id='user')))
-    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-1')))
-    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-2')))
-    assert launched == ['foo', 'git push']
-    assert [e['depth'] for e in prompts.read_lines(prompts.ledger_path())] == [1, 2]
+    first = transcript(tmp_path, 'inv-1', briefs[0])
+    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-1', transcript_path=first)))
+    second = transcript(tmp_path, 'inv-2', briefs[1])
+    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-2', transcript_path=second)))
+    assert [os.path.basename(b).rsplit('.', 2)[1] for b in briefs] == ['d1', 'd2']
     assert "skipped `git push`, a call from session inv-2" in log.read_text(encoding='utf-8')
 
 
-@pytest.mark.parametrize('ledger, depth', [
-    ([], 0),
-    ([{'status': 'launched', 'session_id': 's'}], 1),
-    ([{'status': 'launched', 'session_id': 's', 'depth': 2}], 2),
-    ([{'status': 'daily', 'session_id': 's'}], 1),
-    ([{'status': 'launched', 'session_id': 'other', 'depth': 2}], 0),
+@pytest.mark.parametrize('brief, depth', [
+    (None, 0),
+    ('C:\\\\r\\\\.tmp\\\\notes.md', 0),
+    ('C:\\r\\.tmp\\safe-compounds-investigations\\git-push-1a2b3c-04ab12.d2.md', 2),
+    ('C:/r/.tmp/safe-compounds-investigations/python-yt-dlp-704a09.md', 1),
+    ('C:\\r\\.tmp\\safe-compounds-daily\\2026-12-04.md', 1),
 ])
-def test_session_depth(ledger, depth):
-    assert explain.session_depth('s', ledger) == depth
+def test_session_depth(tmp_path, brief, depth):
+    path = transcript(tmp_path, 's', brief) if brief else str(tmp_path / 'missing.jsonl')
+    assert explain.session_depth(path) == depth
 
 
 # ------------------------------------------------------------------- daily ---
@@ -288,13 +315,11 @@ def test_daily_lists_a_conflict_and_keeps_its_branch(daily_env):
     assert 'Lessons merged (1)' in text
 
 
-def test_daily_writes_a_marker_with_the_sessions_id_that_gives_its_calls_depth_one(daily_env):
+def test_daily_writes_a_marker_with_the_sessions_id(daily_env):
     daily_env.git = FakeGit(lessons=('aaa',))
     explain.daily()
-    ledger = prompts.read_lines(prompts.ledger_path())
-    marker = ledger[-1]
+    marker = prompts.read_lines(prompts.ledger_path())[-1]
     assert marker['status'] == 'daily' and marker['session_id'] == 'daily-sid'
-    assert explain.session_depth('daily-sid', ledger) == 1
     assert daily_env.sessions[0][0].startswith('safe-compounds: lessons from ')
 
 
