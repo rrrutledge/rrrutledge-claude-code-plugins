@@ -265,6 +265,17 @@ n, requeued = run(rt, [make_provider(FakeUtils(LISTS, CARDS_NOW))],
                   live=["11111111-2222-3333-4444-555555555555"])
 check("a live worker holds the card", requeued, [])
 
+print("\nreconcile: an undated card whose worker yielded (relabeled it lower, closed, no CLEAR) comes back")
+ID_YIELDED_CARD = "cccccccc0000000000000009"
+ID_YIELDED = sid(ID_YIELDED_CARD, "Google TPM III Software Tools", None)
+rt = workspace(seen={"trello": {ID_YIELDED: {"triage": "needs-you"}}},
+               items={ID_YIELDED: {"messageId": ID_YIELDED, "ts": _iso_ago(3 * GRACE_S)}})
+write_session(rt, ID_YIELDED, "99999999-2222-3333-4444-555555555555")
+yielded_now = {"B1": [card(ID_YIELDED_CARD, "Google TPM III Software Tools", "L1",
+                           labels=[{"name": "\U0001F3AF P2", "color": "orange"}])]}
+n, requeued = run(rt, [make_provider(FakeUtils(LISTS, yielded_now))])
+check("the yielded nodue card is re-queued under its same id", requeued, [(trello.Provider.name, ID_YIELDED)])
+
 print("\nreconcile: a board-fetch failure skips trello - nothing is re-queued")
 rt = trello_workspace()
 n, requeued = run(rt, [make_provider(FakeUtils(LISTS, CARDS_NOW, fail=True))])

@@ -261,6 +261,8 @@ A silently-resolved session left open is just noise, so close it at once:
 5. **Close the session** with `python <skill>/scripts/close-session.py`.
    Never raw-`taskkill` your own session instead: a force-killed session dies before its SessionEnd event can fire, and a background session's service just respawns it under a new PID.
 
+A worker whose own correction ranks its card lower than it was dispatched at closes by the trello provider's YIELD instead, which skips the CLEAR and the digest entry so the card returns at its new rank.
+
 ## 2e. A browser gate only Russell can clear
 If any browser-chauffeur work this session drives - resolving a pointer (§2b), doing the item's work (step 3), staging a draft (step 4), or a provider's browser-driven CLEAR - hits a gate only Russell can clear (login, CAPTCHA, MFA-to-phone, an in-page action needing a human), do NOT follow browser-chauffeur's live `AskUserQuestion` step or wait on a subagent's `HELP_NEEDED`: a drainer worker runs unattended, so nobody would answer and the item would stall.
 Instead follow **`engine/browser-gate.md`**, which says where the gate waits, phone mode included.
