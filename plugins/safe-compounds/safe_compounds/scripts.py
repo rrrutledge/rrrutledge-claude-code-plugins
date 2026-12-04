@@ -164,6 +164,8 @@ _PYTEST_VALUED = {
     '-k': None, '-m': None, '--tb': None, '--maxfail': None, '--durations': None, '--color': None,
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
+    # These only drop tests from collection, so any value is safe: pytest never runs or writes what they name.
+    '--ignore': None, '--ignore-glob': None, '--deselect': None,
 }
 
 

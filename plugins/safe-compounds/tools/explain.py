@@ -6,9 +6,9 @@ other subcommands are what an investigation session runs
 (plugins/safe-compounds/investigate-prompt.md says when).
 
 launch CALL_FILE
-    Skips a call whose command shape (`shape_key`) the ledger already holds, unless its
-    last entry is a launch older than STALE_LAUNCH_SECONDS or a failed launch,
-    and a call from an investigation session. Otherwise writes a brief, and
+    Skips a call whose command shape (`shape_key`) is settled (`settled_by`)
+    and a call from an investigation session, logging each skip to the hook's
+    debug log with the reason behind it. Otherwise writes a brief, and
     the call as a JSON file, under `<repo>/.tmp/safe-compounds-investigations/`,
     starts a Sonnet session on the brief through session-mgr's spawn-session.py,
     and records the launch and the new session's id in the ledger. Removes
@@ -88,15 +88,17 @@ def _words(text):
         return text.split()
 
 
+HTTP_CLIENTS = {'curl', 'wget', 'http', 'https', 'xh', 'httpie', 'glab', 'gh'}
 HTTP_METHODS = {'GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'}
 DATA_FLAGS = ('-d', '--data', '-F', '--form', '--json')
-# Short options that take a separate value, for the wrappers and the global options shape_key skips.
+# Options that take a separate value, for the wrappers and the global options shape_key skips.
 VALUE_OPTIONS = {'-C', '-c', '-u', '-g', '-s', '-k', '-R', '-X', '--request', '--method', '-d', '-H', '-F'}
 
 
 def _method(words):
     """The HTTP method a command names: -X / --method / --request, a bare method
-    word (httpie), or POST implied by a data flag."""
+    word (httpie), or POST implied by a data flag, up to a `--`."""
+    words = _before_separator(words)
     for i, word in enumerate(words):
         m = re.match(r'^(?:-X|--method=?|--request=?)(.*)$', word)
         if m:
@@ -107,20 +109,74 @@ def _method(words):
     return 'POST' if any(w.startswith(DATA_FLAGS) for w in words) else None
 
 
-def _skip_options(words, i):
+def _skip_options(words, i, value_options=VALUE_OPTIONS):
     """The index of the first word from `i` that is not an option, nor the value
-    of an option in VALUE_OPTIONS written apart from it (`-C repo`, `-u root`)."""
+    of an option in `value_options` written apart from it (`-C repo`, `-u root`)."""
     while i < len(words) and words[i].startswith('-'):
-        i += 2 if words[i] in VALUE_OPTIONS else 1
+        i += 2 if words[i] in value_options else 1
     return i
 
 
+INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'node', 'deno', 'bun', 'tsx', 'ts-node',
+                'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'perl'}
+# An interpreter's own options that take a separate value, skipped to reach the script.
+INTERPRETER_VALUE_OPTIONS = {'-X', '-W', '-r', '--require', '--import', '--loader'}
+SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)
+# Letters whose short option `_option_names` treats as taking a value (`-m msg`, `-pSECRET`, `-XPOST`),
+# for any program. VALUE_OPTIONS finds the subcommand, so it lists only the options safe to step
+# over there; this list is wider, since dropping a word wrongly here costs only a coarser shape.
+VALUE_LETTERS = set('CcugXdDHFmpeoWtPk')
+
+
+def _before_separator(words):
+    return words[:words.index('--')] if '--' in words else words
+
+
+def _option_names(words):
+    """The sorted option names in `words`, up to a `--`, with no values. A long
+    option keeps its name alone (`--name` for `--name=value`). A single-dash word
+    gives one name per letter, so `-la`, `-al` and `-l -a` match and `-dfx`
+    shows its `-f` and `-x`. The exception is an attached value, read as one when
+    the first letter is in VALUE_LETTERS and anything after it is not a
+    lowercase letter (`-pHunter2`, `-XPOST`, `-C/path`, `-Dkey=v`): that word
+    keeps its first letter alone, so no private value reaches a shape. A bare
+    VALUE_LETTERS option skips the next word, its value, unless that word is an
+    option itself (`git push -u --force` keeps `--force`).
+    A lowercase value attached to a letter (`-uroot`) still gives its letters,
+    which shows the value's letter set and nothing else."""
+    names = set()
+    i = 0
+    while i < len(words) and words[i] != '--':
+        word = words[i]
+        i += 1
+        long_name = re.match(r'^--[A-Za-z][\w-]*', word)
+        short = re.match(r'^-([A-Za-z])(.*)$', word)
+        if long_name:
+            names.add(long_name.group(0))
+        elif short and short.group(1) in VALUE_LETTERS and re.search(r'[^a-z]', short.group(2)):
+            names.add(word[:2])
+        elif short:
+            names.update(f'-{letter}' for letter in re.match(r'^-([A-Za-z]+)', word).group(1))
+            if (word[1:] in VALUE_LETTERS and i < len(words)
+                    and not words[i].startswith('-')):
+                i += 1
+    return sorted(names)
+
+
 def shape_key(entry):
-    """The command shape a call belongs to: program, subcommand, and HTTP method
-    for a Bash segment (`glab api POST`, `git log` for `git -C repo log`), past
-    any leading NAME=value words and wrappers such as `sudo -u root` or
-    `timeout 5`; the tool and folder for Write/Edit; the tool name, with a
-    Workflow's name or an ExitWorktree action, for any other tool."""
+    """The command shape a call belongs to. For a Bash segment: the program, its
+    subcommand, or for an interpreter the file name of the script it runs
+    (`python x.py` for `python .tmp/x.py`), the HTTP method for an HTTP client (HTTP_CLIENTS), then every option
+    name (`_option_names`), without values
+    (`git log --oneline` for `git -C repo log --oneline`), past any leading
+    NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A verdict
+    settles one shape for good, so a new option makes a new shape, and an
+    investigation sees a form nobody judged.
+    The shape reaches the public lessons PR (through the daily brief) and the
+    lesson branch's hash, so it carries option names and a script's file name,
+    and leaves out folders and option values.
+    For Write/Edit: the tool and folder. Any other tool: its name, with a
+    Workflow's name or an ExitWorktree action."""
     tool = entry.get('tool', '')
     tool_input = entry.get('input') or {}
     if tool == 'Bash':
@@ -133,13 +189,18 @@ def shape_key(entry):
             return 'Bash'
         program = re.sub(r'\.(exe|cmd|bat)$', '', os.path.basename(words[i].replace('\\', '/')).lower())
         parts = [program]
-        sub = _skip_options(words, i + 1)
-        if sub < len(words) and re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
-            parts.append(words[sub])
-        method = _method(words[i + 1:])
+        interpreter = program in INTERPRETERS
+        sub = _skip_options(words, i + 1, INTERPRETER_VALUE_OPTIONS if interpreter else VALUE_OPTIONS)
+        if sub < len(words):
+            script = os.path.basename(words[sub].replace('\\', '/'))
+            if re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
+                parts.append(words[sub])
+            elif interpreter and SCRIPT_NAME.match(script):
+                parts.append(script)
+        method = _method(words[i + 1:]) if program in HTTP_CLIENTS else None
         if method:
             parts.append(method)
-        return ' '.join(parts)
+        return ' '.join(parts + _option_names(words[i + 1:]))
     if tool in ('Write', 'Edit'):
         folder = os.path.dirname(tool_input.get('file_path', '').replace('\\', '/')).lower()
         return f'{tool} {folder}'
@@ -160,16 +221,17 @@ def branch_id(shape):
     return hashlib.sha1(shape.encode('utf-8')).hexdigest()[:10]
 
 
-def is_settled(shape, ledger, now):
-    """True when the ledger has a verdict for the shape, or a launch still in flight.
-    A `timing` verdict describes one call, so it settles nothing."""
+def settled_by(shape, ledger, now):
+    """The ledger entry that settles the shape: its last verdict, or a launch
+    still in flight. None when nothing does. A `timing` verdict describes one
+    call, so it settles nothing."""
     entries = [e for e in ledger if e.get('shape') == shape]
     if not entries:
-        return False
+        return None
     last = entries[-1]
     if last.get('status') == 'launched':
-        return now - last.get('time', 0) < STALE_LAUNCH_SECONDS
-    return last.get('status') not in ('launch-failed', 'timing')
+        return last if now - last.get('time', 0) < STALE_LAUNCH_SECONDS else None
+    return None if last.get('status') in ('launch-failed', 'timing') else last
 
 
 # ------------------------------------------------------------------ launch ---
@@ -268,9 +330,16 @@ def launch(call_file):
             return
         ledger = read_lines(ledger_path())
         shape = shape_key(entry)
-        if (entry.get('session_id') not in {e.get('session_id') for e in ledger if e.get('session_id')}
-                and not is_settled(shape, ledger, time.time())):
-            launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
+        if entry.get('session_id') in {e.get('session_id') for e in ledger if e.get('session_id')}:
+            log_debug(f'explain: skipped `{shape}`, a call from investigation session {entry["session_id"]}')
+            return
+        settled = settled_by(shape, ledger, time.time())
+        if settled:
+            when = _local_time(settled['time']) if settled.get('time') else 'an unrecorded time'
+            log_debug(f'explain: skipped `{shape}`, settled by {settled.get("status")} at {when}: '
+                      f'{settled.get("reason") or "no reason recorded"}')
+            return
+        launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:
