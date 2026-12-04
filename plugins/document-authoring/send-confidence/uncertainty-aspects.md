@@ -2,7 +2,7 @@
 
 Send-confidence estimates how likely a drafted message is to need a change before Russell sends it.
 This file describes every aspect that makes a message uncertain, each with a rating scale a model rates, and closes with Kind, the reply-type label the judge assigns alongside them.
-The scoring judge reads the whole file for every draft, and the writing reviewer reads its Rule coverage section.
+The scoring judge reads the whole file for every draft it rates, and the writing reviewer reads its Rule coverage section.
 
 Every aspect here describes the situation a draft is in, never whether the draft follows a writing rule.
 Catching a broken rule is the reviewer's job, so a draft that breaks a clear rule is a review finding, not a sign of uncertainty.
@@ -82,12 +82,6 @@ A high count assumes an established register, so it misses warmth risk: one espe
 
 Whose voice the message speaks in, personal or the organization's.
 Code reads it from the mailbox or workspace the draft is staged in (`voice` in `send_confidence.py`).
-
-## Unfilled placeholder
-
-Whether the draft still holds a bracketed slot left for Russell to fill.
-Code finds it in the draft text (`PLACEHOLDER_RE` in `send_confidence.py`).
-Such a draft can't go out as written, so it is left unscored: no judge runs, and it stays out of the fit.
 
 ## Kind
 

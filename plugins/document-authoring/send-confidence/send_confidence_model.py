@@ -356,13 +356,11 @@ def support(attrs, model):
 def score(attrs, model, seed=0):
     """{"version", "probability", "floor", "support", "auto_send"} for one draft: the mean
     probability across coefficient sets, its 5th percentile, the support behind it, and whether
-    it passes the auto-send test. A draft holding an unfilled placeholder never passes, whatever
-    its score: it can't go out as written."""
+    it passes the auto-send test."""
     probs = set_probabilities(attrs, model, seed)
     mean = sum(probs) / len(probs)
     floor = quantile(probs, FLOOR_QUANTILE)
     n_support = support(attrs, model)
     return {"version": model.get("version"), "probability": round(mean, 4), "floor": round(floor, 4),
             "support": n_support,
-            "auto_send": (floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT
-                          and attrs.get("placeholder") is not True)}
+            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}

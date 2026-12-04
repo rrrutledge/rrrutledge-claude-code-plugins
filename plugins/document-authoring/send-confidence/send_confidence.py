@@ -379,17 +379,17 @@ _STRAIGHT_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "
 
 
 def only_slots_filled(draft_text, sent_text):
-    """True when the sent text differs from the draft only where the draft left a slot, each fill
-    staying on its slot's line. Spacing, blank lines, and curly quotes are ignored."""
-    def lines(text):
-        text = (text or "").translate(_STRAIGHT_QUOTES)
-        return "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
+    """True when the sent text differs from the draft only where the draft left a slot: whatever
+    stands there, however long or nothing at all, is the fill. Spacing, line breaks, and curly
+    quotes are ignored."""
+    def flat(text):
+        return " ".join((text or "").translate(_STRAIGHT_QUOTES).split())
 
-    pattern = r"[^\n]*?".join(re.escape(part) for part in PLACEHOLDER_RE.split(lines(draft_text)))
-    return re.fullmatch(pattern, lines(sent_text)) is not None
+    literals = [re.escape(part.strip()) for part in PLACEHOLDER_RE.split(flat(draft_text))]
+    return re.fullmatch(".*?".join(literals), flat(sent_text)) is not None
 
 
-def _left_a_slot(scored):
+def left_a_slot(scored):
     """True when the scored draft held a slot for Russell to fill, which keeps it out of send
     confidence. A row logged without the reading takes it from its draft snapshot."""
     attributes = scored.get("attributes") or {}
@@ -398,7 +398,8 @@ def _left_a_slot(scored):
     if scored.get("message_type") == REACTION:
         return False
     try:
-        return has_placeholder(_read_draft_text(scored["draft_id"]))
+        with open(os.path.join(drafts_dir(), f"{scored['draft_id']}.txt"), "r", encoding="utf-8") as fh:
+            return has_placeholder(fh.read())
     except OSError:
         return False
 
@@ -1134,7 +1135,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     `material`, and the target falls back to the edit distance.
 
     A draft that held a slot for Russell to fill gets disposition "unscored", sent or discarded:
-    no estimate check and no `material`. Its send is labelled only when he changed something
+    and no estimate check. Its send is labelled only when he changed something
     outside the slots.
 
     A learning session spawns on a voice edit only. Whether the estimate was wrong in either
@@ -1171,7 +1172,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     material = None
     label_error = None
     draft_text = None
-    unscored = _left_a_slot(scored)
+    unscored = left_a_slot(scored)
+    lesson_possible = False
     if discarded:
         disposition = "unscored" if unscored else "discarded"
         edit_distance = None
@@ -1207,12 +1209,13 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             fh.write(sent_text or "")
         # An unscored draft is labelled only to find a voice lesson, which a sweep never spawns
         # and a slot fill never holds.
-        wanted = not unscored or (sweep is None and not only_slots_filled(draft_text, sent_text))
+        lesson_possible = unscored and sweep is None and not only_slots_filled(draft_text, sent_text)
+        wanted = not unscored or lesson_possible
         if edit_distance > 0 and scored.get("message_type") != REACTION and wanted:
             labels, changes, material, label_error = label_edits(draft_text, sent_text, _anthropic_api_key())
             edit_nature = edit_nature or labels
-            if unscored:
-                material = None
+            if unscored and labels:
+                label_error = None
 
     factors = scored.get("factors", {})
     score = scored.get("score")
@@ -1222,8 +1225,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     learn_reasons = []
 
     if unscored:
-        voice_edit = not discarded and sweep is None and VOICE_LABELS & set(edit_nature)
-        if voice_edit and not only_slots_filled(draft_text, sent_text):
+        if lesson_possible and VOICE_LABELS & set(edit_nature):
             learn_reasons.append("voice")
     elif discarded and moot:
         pass
@@ -1670,7 +1672,7 @@ def suggest_weights(min_n=20):
         scored, outcome = d["scored"], d["outcome"]
         if not scored or not outcome or outcome["disposition"] not in RESOLVED_DISPOSITIONS:
             continue
-        if _left_a_slot(scored):
+        if left_a_slot(scored):
             continue
         resolved.append((scored.get("factors", {}), outcome["disposition"] == "sent-as-is"))
 

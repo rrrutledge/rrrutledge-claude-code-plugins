@@ -1652,7 +1652,9 @@ SLOT_DRAFT = "Hi Sam - [Russell fills this in himself]\n\nDo you know anyone on 
     ("Hi Sam - hope you're well.  Still looking.\n\nDo you know anyone on that team?\n\nRuss", True),
     ("Hi Sam - hope you\u2019re well.\nDo you know anyone on that team?\nRuss", True),
     ("Hi Sam - hope you're well.\n\nDo you happen to know anyone there?\n\nRuss", False),
-    ("Hi Sam - hope you're well.\n\nOne more thing.\n\nDo you know anyone on that team?\n\nRuss", False),
+    ("Hi Sam - hope you're well.\n\nStill looking.\n\nDo you know anyone on that team?\n\nRuss", True),
+    ("Hi Sam -\n\nDo you know anyone on that team?\n\nRuss", True),
+    ("Hi Sam - hope you're well.\n\nDo you know anyone on that team?\n\nThanks!\n\nRuss", False),
 ])
 def test_only_slots_filled(sent, expected):
     assert sc.only_slots_filled(SLOT_DRAFT, sent) is expected

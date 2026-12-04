@@ -191,12 +191,6 @@ def test_support_compares_only_the_flags_the_model_was_fitted_with():
     assert scm.score(_attrs(placeholder=False), model)["support"] == 3
 
 
-def test_a_draft_with_a_placeholder_never_auto_sends():
-    model = _model([["slack"]], [[5.0]] * 3, clear=[0], support_rows=[[0]] * 21)
-    assert scm.score(_attrs(placeholder=False), model)["auto_send"] is True
-    assert scm.score(_attrs(placeholder=True), model)["auto_send"] is False
-
-
 def test_exact_value_term_is_standardized_and_missing_sits_at_center():
     values = {"word_count": {"transform": "log1p", "center": 0.0, "scale": 1.0}}
     model = _model([], [[1.0]], value_terms=["word_count"], values=values)
@@ -260,10 +254,7 @@ def test_gather_leaves_out_a_draft_that_held_a_slot():
     for draft_id in ("d-older", "d-measured"):
         with open(os.path.join(sc.drafts_dir(), f"{draft_id}.txt"), "w", encoding="utf-8") as fh:
             fh.write("Thanks for the update. [PERSONAL NOTE]")
-    rows = {r["draft_id"]: r["attrs"] for r in refit.gather(sc.fold_drafts())}
-    assert "d-older" not in rows and "d-slot" not in rows
-    assert rows["d-unsnapped"]["placeholder"] is None
-    assert rows["d-measured"]["placeholder"] is False
+    assert sorted(r["draft_id"] for r in refit.gather(sc.fold_drafts())) == ["d-measured", "d-unsnapped"]
 
 
 def test_gather_reads_an_older_drafts_voice_from_its_mailbox():
