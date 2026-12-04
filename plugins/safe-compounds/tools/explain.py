@@ -227,9 +227,10 @@ def branch_id(shape):
     return hashlib.sha1(shape.encode('utf-8')).hexdigest()[:10]
 
 
-INVESTIGATION_BRIEF = re.compile(r'safe-compounds-investigations\W+[\w-]+(?:\.d(\d+))?\.md')
-DAILY_BRIEF = re.compile(r'safe-compounds-daily\W+[\d-]+\.md')
-SEED_LINES = 50
+SEED = r"task instructions are in '[^']*"
+INVESTIGATION_BRIEF = re.compile(SEED + r"safe-compounds-investigations\W+[\w-]+(?:\.d(\d+))?\.md'")
+DAILY_BRIEF = re.compile(SEED + r"safe-compounds-daily\W+[\d-]+\.md'")
+SEED_LINES = 200
 
 
 def session_depth(transcript_path, session_id, ledger):
@@ -238,7 +239,8 @@ def session_depth(transcript_path, session_id, ledger):
     session's prompt or for the daily lessons session, 2 for an investigation
     started by an investigation's prompt.
     The higher of two readings. The first is the brief path in the session's
-    seed: spawn-session seeds a session with its brief's path, an
+    seed: spawn-session seeds a session with "Your task instructions are in
+    '<brief>'", an
     investigation's brief name ends in `.d<depth>.md` (one with no depth counts
     as 1), and the first SEED_LINES lines of the transcript are searched in
     every user message that is not a tool result. The seed exists before the
@@ -249,11 +251,13 @@ def session_depth(transcript_path, session_id, ledger):
     depth = max((e.get('depth', 1) for e in ledger if session_id and e.get('session_id') == session_id
                  and e.get('status') in ('launched', 'daily')), default=0)
     try:
-        with open(transcript_path, encoding='utf-8') as f:
+        with open(transcript_path, encoding='utf-8', errors='replace') as f:
             for line in itertools.islice(f, SEED_LINES):
                 try:
                     entry = json.loads(line)
                 except ValueError:
+                    continue
+                if not isinstance(entry, dict) or not isinstance(entry.get('message'), (dict, type(None))):
                     continue
                 content = (entry.get('message') or {}).get('content') if entry.get('type') == 'user' else None
                 if not content or (isinstance(content, list)

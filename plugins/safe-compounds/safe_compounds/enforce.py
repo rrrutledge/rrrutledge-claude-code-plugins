@@ -778,7 +778,7 @@ def detect_claude_launch(command):
 
 def detect_claude_agents_view(command):
     """True if a segment runs `claude agents` with neither `--json` nor a help
-    flag. Without `--json` the command opens the interactive agent view, which
+    or version flag. Without `--json` the command opens the interactive agent view, which
     waits for keys and can dispatch sessions, so no rule can approve it; the
     `--json` listing prints and exits, so the block names that form.
     The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
@@ -786,7 +786,7 @@ def detect_claude_agents_view(command):
         args = words[1:words.index('--')] if '--' in words else words[1:]
         positionals = [w for w in args if not w.startswith('-')]
         flags = {w.partition('=')[0] for w in args if w.startswith('-')}
-        if positionals[:1] == ['agents'] and not flags & {'--json', '--help', '-h'}:
+        if positionals[:1] == ['agents'] and not flags & {'--json', '--help', '-h', '--version', '-V'}:
             return True
     return False
 

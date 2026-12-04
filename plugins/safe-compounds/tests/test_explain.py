@@ -258,7 +258,8 @@ def test_session_depth_falls_back_to_the_ledger(tmp_path, ledger, depth):
 
 def test_a_brief_an_ordinary_session_reads_leaves_it_at_depth_zero(tmp_path):
     path = tmp_path / 's.jsonl'
-    lines = [{'type': 'user', 'message': {'role': 'user', 'content': 'why did that prompt?'}},
+    lines = [{'type': 'user', 'message': {'role': 'user', 'content':
+              'why did .tmp/safe-compounds-investigations/git-push-1a2b3c-04ab12.d1.md stall?'}},
              {'type': 'user', 'message': {'role': 'user', 'content': [
                  {'type': 'tool_result', 'content': '.tmp/safe-compounds-investigations/foo-1a2b3c-04ab12.d1.md'}]}}]
     path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')

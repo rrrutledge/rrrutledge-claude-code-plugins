@@ -681,6 +681,7 @@ CASES = [
     {"id": "claude_agents_view_piped_blocked", "tool": "Bash",
      "command": "grep -n x notes.md | head -20; claude agents 2>&1 | grep -i -E \"IVM|CRI\" | head",
      "expect": "BLOCK"},
+    {"id": "claude_agents_version_not_blocked", "tool": "Bash", "command": "claude agents --version", "expect": "PROMPT"},
     {"id": "claude_agents_json_cwd_ok", "tool": "Bash", "command": "claude agents --json --cwd .tmp", "expect": "ALLOW"},
     {"id": "claude_rm_help_ok", "tool": "Bash", "command": "claude rm --help", "expect": "ALLOW"},
     {"id": "claude_rm_session_prompts", "tool": "Bash", "command": "claude rm 6d173417", "expect": "PROMPT"},
