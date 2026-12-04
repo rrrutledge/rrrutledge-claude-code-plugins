@@ -361,15 +361,15 @@ def review_for(due_entries, listing, opened=None):
     return r, demo
 
 
-def capture(rt, it, mtime=None):
-    """Write a dispatched item's captured record the way the poller does: the adapter's fixed fields plus the
-    `ackItem` the poller stamps at dispatch."""
+def capture(rt, it, ts=None):
+    """Write a dispatched item's captured record the way the poller does: the adapter's fixed fields (`ts`, the
+    capture time, defaults to just after the item arrived) plus the `ackItem` the poller stamps at dispatch."""
     os.makedirs(os.path.join(rt, "items"), exist_ok=True)
     path = os.path.join(rt, "items", f"{it['_id']}.json")
+    ts = ts or received_dt(it) + timedelta(hours=1)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"id": it["_id"], "source": it["_source"], "triage": "needs-you", "ackItem": it}, f)
-    if mtime:
-        os.utime(path, (mtime.timestamp(), mtime.timestamp()))
+        json.dump({"id": it["_id"], "source": it["_source"], "triage": "needs-you", "ts": ts.isoformat(),
+                   "ackItem": it}, f)
     return path
 
 
@@ -444,7 +444,7 @@ check("a failed open-worker scan finds nothing due", ack_sweep.daily_sweep(r, no
 # session that sat on a draft for days. Nothing is in the listing or on the pending list any more.
 print("\ndispatched items")
 r, demo = review_for([], [])
-capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 due = ack_sweep.daily_sweep(r, now=NOW)
 check("a dispatched item past 48 business hours with no reply from Russell surfaces",
       [(d["itemId"], d["inProgress"]) for d in due], [("taken", None)])
@@ -466,7 +466,7 @@ check("a dispatched item past the threshold whose session is still open surfaces
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("chore", "c-chore", OLD, _kind="work"))
-capture(r.runtime_dir, item("stale", "c-stale", OLD, _kind="reply"), mtime=datetime.now(timezone.utc) - timedelta(days=30))
+capture(r.runtime_dir, item("stale", "c-stale", OLD - timedelta(days=30), _kind="reply"))
 os.makedirs(os.path.join(r.runtime_dir, "items"), exist_ok=True)
 with open(os.path.join(r.runtime_dir, "items", "legacy.json"), "w", encoding="utf-8") as f:
     json.dump({"id": "legacy", "source": "demo", "triage": "needs-you", "kind": "reply"}, f)
@@ -488,7 +488,7 @@ check("an item both captured and still pending counts once", [d["itemId"] for d 
 
 taken = item("taken", "c-taken", OLD, _kind="reply", _dispatched=True)
 r, demo = review_for([due_entry(taken)], [])
-capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 current, reason, _ = r.recheck(r.entry("demo|c-taken"))
 check("the review re-checks a dispatched item from its captured record", (current and current["_id"], reason),
       ("taken", None))
@@ -499,7 +499,7 @@ with contextlib.redirect_stdout(io.StringIO()):
     ack_sweep.cmd_send(r, "demo|c-taken", BODY)
 check("and sends its ack into the live thread", demo.sent, [("taken", BODY)])
 r, demo = review_for([due_entry(taken)], [], opened={"demo|c-taken": "Capture Rate next wave"})
-capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
         ack_sweep.cmd_send(r, "demo|c-taken", BODY)
@@ -507,8 +507,29 @@ try:
 except SystemExit as e:
     code = e.code
 check("send refuses a conversation a session now holds", (code, demo.sent), (3, []))
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-taken", BODY, despite_holder=True)
+check("unless Russell sent that row back for an ack", demo.sent, [("taken", BODY)])
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("moved", "c-moved", OLD, _kind="reply"))
+demo.threads["c-moved"] = {"messages": [theirs(OLD), theirs(NEW)], "hasDraft": False, "listUnsubscribe": False,
+                           "link": ""}
+check("a newer message from someone else in the thread restarts a dispatched item's wait",
+      ack_sweep.daily_sweep(r, now=NOW), [])
+
+r, demo = review_for([], [])
+capture(r.runtime_dir, item("dark", "c-dark", OLD, _kind="reply"))
+
+
+def dark(limit):
+    raise ack_sweep.ProviderError("listing down")
+
+
+demo.enumerate = dark
+check("a source whose listing failed contributes no dispatched items", ack_sweep.daily_sweep(r, now=NOW), [])
 r, demo = review_for([due_entry(taken)], [])
-capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"))
+capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 demo.threads["c-taken"] = {"messages": [mine(NOW - timedelta(minutes=5))], "listUnsubscribe": False}
 check("a dispatched item Russell answered after the sweep drops at re-check", r.recheck(r.entry("demo|c-taken"))[1],
       "Russell already replied")

@@ -23,7 +23,7 @@ presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
-    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
+    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>] [--despite-holder]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
     python ack_sweep.py hand-done --repo <repo> --key <k>
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
@@ -170,13 +170,22 @@ def wait_clock(item, info):
     thread verdict rules the conversation out as already answered. A chaser with nothing before it in the
     thread keeps its own time. The step back is one message, since triage judges only the newest: after
     two chasers in a row the clock lands on the earlier chaser, so that ack comes later than it could,
-    never earlier."""
+    never earlier.
+
+    A message from anyone else in the thread newer than `item` moves the clock to it, chaser or not: it is
+    one no waiting item carries (triage filed it fyi, or a worker already took the conversation), and a
+    newer message may have moved the conversation on. That too errs toward a later ack."""
     start = wait_started(item)
-    if not start or not item.get("_chaser"):
+    if not start:
         return start
-    before = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
-                          if not m.get("fromMe") and not m.get("isDraft")) if t and t < start - CHASER_GRACE]
-    return max(before, default=start)
+    theirs = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
+                          if not m.get("fromMe") and not m.get("isDraft")) if t]
+    later = [t for t in theirs if t > start + CHASER_GRACE]
+    if later:
+        return max(later)
+    if not item.get("_chaser"):
+        return start
+    return max((t for t in theirs if t < start - CHASER_GRACE), default=start)
 
 
 def is_relay(provider, item):
@@ -317,7 +326,9 @@ def dispatched_items(runtime_dir, sources, now=None):
     Once a worker takes an item it is recorded seen, archived, and off the pending list, so neither the
     source's listing nor the pending list holds it any more; the captured record is the one place it
     lasts. Only a reply-shaped item (REPLY_KINDS) whose record still says needs-you is returned, since a
-    `work` item can be finished with no reply, and a worker that found no reply owed re-files its record.
+    `work` item can be finished with no reply, and a worker that re-triaged it re-files its record. A
+    worker that closed for any other reason with no reply leaves the record as it was; the review's
+    "Already resolved" search (engine/ack-review.md) is what catches that one.
     A record captured before the poller stamped `ackItem` has no verdicts to judge it by and is skipped.
     The scan opens only files modified within the lookback, never the whole history, then holds each to
     its capture time (`ts`)."""
@@ -338,10 +349,9 @@ def dispatched_items(runtime_dir, sources, now=None):
                 continue
             rec = _read_json(e.path, {})
             it = rec.get("ackItem")
-            # A worker that found no reply owed rewrites the record's own `triage` when it closes silently.
             if (isinstance(it, dict) and it.get("_id") and it.get("_source") in sources
                     and it.get("_kind") in REPLY_KINDS and rec.get("triage") == "needs-you"
-                    and (_parse(rec.get("ts")) or datetime.max.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
+                    and (_parse(rec.get("ts")) or datetime.min.replace(tzinfo=timezone.utc)).timestamp() >= cutoff):
                 out.append(dict(it, _dispatched=True))
     return out
 
@@ -399,9 +409,14 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         entry_at = _parse((ledger.get(key) or {}).get("at"))
         if entry_at and entry_at >= clock:
             continue  # acked or skipped during this wait, so thread_verdict can only rule it out
-        info = info or read_thread(providers_by_name, p, target)
         if info is None:
-            continue  # couldn't read the thread: no ack on a guess
+            info = read_thread(providers_by_name, p, target)
+            if info is None:
+                continue  # couldn't read the thread: no ack on a guess
+            clock = wait_clock(target, info)
+            hours = business_hours_between(clock, now)
+            if hours < ACK_THRESHOLD_HOURS:
+                continue  # a newer message in the thread restarted the wait
         relay = is_relay(p, target)
         reason = thread_verdict(info, clock, ledger.get(key), relay=relay)
         if reason == "Russell already replied":
@@ -451,7 +466,7 @@ def daily_sweep(review, now=None, dry_run=False):
     holders = review.open_holders()
     if holders is None:
         return sweep([], review.providers, review.runtime_dir, {}, now=now, dry_run=dry_run)
-    waiting = []
+    waiting, listed = [], set()
     for name, p in review.providers.items():
         if name not in SOURCES:
             continue  # out of the sweep's scope; skip its listing entirely
@@ -461,11 +476,15 @@ def daily_sweep(review, now=None, dry_run=False):
         except Exception as e:  # one dark source never stops the others' acks
             print(f"ack sweep: could not list {name} - {e}")
             continue
+        listed.add(name)
         for it in listing:
             if not p.recorded(it, seen) and apply_held_verdict(review.runtime_dir, it):
                 waiting.append(it)
     held = {(it["_source"], it["_id"]) for it in waiting}
-    waiting += [it for it in review.dispatched() if (it["_source"], it["_id"]) not in held]
+    # A source whose listing failed contributes nothing: its newer held messages would be missing, and an
+    # older dispatched one alone would start the clock too early.
+    waiting += [it for it in review.dispatched(now) if it["_source"] in listed
+                and (it["_source"], it["_id"]) not in held]
     return sweep(waiting, review.providers, review.runtime_dir, holders, now=now, dry_run=dry_run)
 
 
@@ -576,10 +595,10 @@ class Review:
             self._listings[source] = items
         return self._listings[source]
 
-    def dispatched(self):
+    def dispatched(self, now=None):
         """`dispatched_items` for the loaded in-scope sources, read once per run."""
         if self._dispatched is None:
-            self._dispatched = dispatched_items(self.runtime_dir, SOURCES & set(self.providers))
+            self._dispatched = dispatched_items(self.runtime_dir, SOURCES & set(self.providers), now=now)
         return self._dispatched
 
     def open_holders(self):
@@ -714,7 +733,7 @@ def _cover_entries(review, entry, at):
                                                   "coveredBy": entry["key"]})
 
 
-def cmd_send(review, key, body_file, handles=False, scored_body=None):
+def cmd_send(review, key, body_file, handles=False, scored_body=None, despite_holder=False):
     entry = review.entry(key)
     if entry["sendPath"] != "api":
         raise SystemExit(f"{key} has no programmatic send path; Russell sends it by hand (hand-done)")
@@ -722,12 +741,12 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
         raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
     p = review.providers.get(entry["source"])
-    if current:
-        # A session holding the conversation, even one that opened after prepare, writes the real reply.
+    if current and not despite_holder:
+        # A session holding the conversation, even one that opened after prepare, writes the real reply,
+        # unless Russell sent the row back for an ack knowing which session holds it.
         holders = review.open_holders()
-        holder = _holder(holders, key, p.correspondent(current)) if holders is not None else None
-        reason = ("couldn't scan for open sessions" if holders is None
-                  else f"in progress in '{holder}'" if holder else None)
+        holder = _holder(holders, key, p.correspondent(current))
+        reason = "couldn't scan for open sessions" if holders is None else holder and f"in progress in '{holder}'"
     if not current or reason:
         print(json.dumps({"key": key, "sent": False, "reason": reason}))
         sys.exit(3)
@@ -810,6 +829,7 @@ def main():
     ap.add_argument("--body-file")
     ap.add_argument("--scored-body")
     ap.add_argument("--handles", action="store_true")
+    ap.add_argument("--despite-holder", action="store_true")
     ap.add_argument("--item")
     args = ap.parse_args()
     if args.command == "lookup":
@@ -822,7 +842,7 @@ def main():
     if args.command == "send":
         if not args.body_file:
             raise SystemExit("send needs --body-file")
-        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
+        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body, args.despite_holder)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
     return cmd_hand_done(review, args.key)
