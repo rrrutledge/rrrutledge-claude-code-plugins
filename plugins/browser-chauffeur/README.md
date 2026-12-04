@@ -38,5 +38,5 @@ Auto-invokes when you ask Claude to perform a task on a website - filling a form
 
 ## Browser guard
 
-The plugin ships a hook, `hooks/browser_guard.py`, that keeps the Claude in Chrome and Playwright MCP tools off linkedin.com and lnkd.in; its docstring describes what it checks and what it leaves alone.
+The plugin ships a hook, `hooks/browser_guard.py`, that keeps the Claude in Chrome and Playwright MCP tools off LinkedIn; its docstring describes what it checks and what it leaves alone.
 Add more blocked domains as a `"blocked_domains"` list in `~/.claude/browser-guard.json`.

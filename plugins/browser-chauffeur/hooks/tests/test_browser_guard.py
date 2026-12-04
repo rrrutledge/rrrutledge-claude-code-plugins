@@ -181,7 +181,7 @@ def test_other_tab_on_linkedin_passes():
 
 
 def test_tab_context_split_across_blocks_and_unquoted_url_blocks():
-    response = [{"type": "text", "text": "Executed on tabId: 7"},
+    response = [{"type": "text", "text": "- Executed on tabId: 7"},
                 {"type": "text", "text": "  • tabId 7: \"Feed\" (https://www.linkedin.com/feed/)"}]
     result = post(CHROME + "computer", response)
     assert result and result["decision"] == "block"
@@ -225,6 +225,58 @@ def test_string_config_is_one_domain(_config):
     _config.write_text(json.dumps({"blocked_domains": "https://examplebank.com/"}))
     assert denied(pre(CHROME + "navigate", {"url": "https://www.examplebank.com/"}))
     assert pre(CHROME + "navigate", {"url": "https://example.com/o"}) is None
+
+
+def test_history_move_on_linkedin_tab_denied():
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(5, "https://www.linkedin.com/feed/")])])
+    assert denied(pre(CHROME + "navigate", {"url": "back", "tabId": 5}))
+    assert denied(pre(CHROME + "navigate", {"url": "/in/someone", "tabId": 5}))
+    assert pre(CHROME + "tabs_close_mcp", {"tabId": 5}) is None
+
+
+def test_lookalike_dot_and_view_source_caught():
+    assert denied(pre(CHROME + "navigate", {"url": "https://www.linkedin。com/", "tabId": 1}))
+    assert denied(pre(CHROME + "navigate", {"url": "https://www.linkedin．com/", "tabId": 1}))
+    result = post(CHROME + "computer", ["ok", tab_context(7, [(7, "view-source:https://www.linkedin.com/")])])
+    assert result and result["decision"] == "block"
+
+
+def test_string_batch_actions_checked():
+    actions = json.dumps([{"name": "navigate", "input": {"url": "https://linkedin.com"}}])
+    assert denied(pre(CHROME + "browser_batch", {"actions": actions}))
+    assert denied(pre(CHROME + "browser_batch", {"actions": 42}))
+
+
+def test_joined_array_script_denied():
+    assert denied(pre(CHROME + "javascript_tool",
+                      {"tabId": 1, "text": "location.href=['https://linked','in.com'].join('')"}))
+
+
+def test_url_with_parentheses_recorded():
+    post(CHROME + "tabs_context_mcp",
+         ["ok", tab_context(0, [(5, "https://www.linkedin.com/search?q=(x)")])])
+    assert denied(pre(CHROME + "get_page_text", {"tabId": 5}))
+
+
+def test_phrases_inside_page_text_pass():
+    response = ["Page text: see Page URL: https://linkedin.com/x and Navigated to https://lnkd.in/y",
+                tab_context(7, [(7, "https://example.com/")])]
+    assert post(CHROME + "get_page_text", response) is None
+
+
+def test_playwright_page_on_linkedin_blocks_further_actions():
+    post("mcp__playwright__browser_click", [{"type": "text", "text": "- Page URL: https://www.linkedin.com/in/x"}])
+    assert denied(pre("mcp__playwright__browser_type", {"ref": "e1", "text": "hello"}))
+    assert pre("mcp__playwright__browser_navigate", {"url": "https://example.com/"}) is None
+    post("mcp__playwright__browser_navigate", [{"type": "text", "text": "- Page URL: https://example.com/"}])
+    assert pre("mcp__playwright__browser_type", {"ref": "e1", "text": "hello"}) is None
+
+
+def test_linkedin_tab_survives_trim(tmp_path):
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, [(1, "https://www.linkedin.com/feed/")])])
+    many = [(i, "https://example.com/") for i in range(2, 260)]
+    post(CHROME + "tabs_context_mcp", ["ok", tab_context(0, many)])
+    assert denied(pre(CHROME + "get_page_text", {"tabId": 1}))
 
 
 def test_malformed_guarded_payload_denied():
