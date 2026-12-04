@@ -17,8 +17,7 @@ A draft's terms come from its scored event's `attributes` block:
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
-The `placeholder` flag is set when the draft still holds a slot left for Russell to fill, and the
-`personal` flag when it speaks in Russell's personal voice (`send_confidence.voice`).
+The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
 A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
@@ -59,7 +58,7 @@ JUDGED = ("claims_unsupported", "content_latitude", "stakes")
 # Retired inputs: a new fit leaves them out, and the scorer reads them only for a model fitted with
 # them, so that model scores the way it was fitted. The scored event logs them for that model.
 RETIRED_JUDGED = ("claims_total",)
-RETIRED_FLAGS = ("few_claims", "slack")
+RETIRED_FLAGS = ("few_claims", "slack", "placeholder")
 EXACT = ("turn_count", "familiarity", "rule_coverage", "word_count")
 TRANSFORMS = {"claims_total": "raw", "claims_unsupported": "raw", "content_latitude": "raw",
               "stakes": "raw", "turn_count": "log1p", "familiarity": "log1p",
@@ -77,7 +76,7 @@ NUMERIC_FLAGS = (
     ("short", "word_count", "<=", 60),
 )
 FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
-    "personal", "familiarity_missing", "rule_coverage_missing", "placeholder"]
+    "personal", "familiarity_missing", "rule_coverage_missing"]
 # The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
 # emoji has no text to read.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")

@@ -1641,3 +1641,54 @@ def test_a_reaction_and_a_written_draft_never_supersede_each_other(tmp_path):
 def test_the_sweep_leaves_a_reaction_to_its_proposer():
     scored = _propose()
     assert sc._source_key(scored) is None
+
+
+# --- drafts that leave a slot for Russell ---
+
+SLOT_DRAFT = "Hi Sam - [Russell fills this in himself]\n\nDo you know anyone on that team?\n\nRuss"
+
+
+@pytest.mark.parametrize("sent,expected", [
+    ("Hi Sam - hope you're well.  Still looking.\n\nDo you know anyone on that team?\n\nRuss", True),
+    ("Hi Sam - hope you\u2019re well.\nDo you know anyone on that team?\nRuss", True),
+    ("Hi Sam - hope you're well.\n\nDo you happen to know anyone there?\n\nRuss", False),
+    ("Hi Sam - hope you're well.\n\nOne more thing.\n\nDo you know anyone on that team?\n\nRuss", False),
+])
+def test_only_slots_filled(sent, expected):
+    assert sc.only_slots_filled(SLOT_DRAFT, sent) is expected
+
+
+def test_a_draft_with_a_slot_is_logged_without_a_score(monkeypatch):
+    monkeypatch.setattr(sc, "run_judges", lambda *a: pytest.fail("no judge runs on a draft with a slot"))
+    sha = hashlib.sha256(SLOT_DRAFT.encode("utf-8")).hexdigest()
+    draft_id = sc.score_and_log(SLOT_DRAFT, sha, _ctx(rule_coverage=4))
+    scored = sc.fold_drafts()[draft_id]["scored"]
+    assert (scored["score"], scored["factors"], scored["model"]) == (None, {}, None)
+    assert scored["attributes"]["placeholder"] is True
+    assert scored["features"] == {"rule_coverage_rating": 4}
+
+
+def test_filling_only_the_slot_records_unscored_and_spawns_nothing(monkeypatch):
+    monkeypatch.setattr(sc, "label_edits", lambda *a: pytest.fail("a slot fill is never labelled"))
+    draft_id = _seed_scored("d-slot-fill", SLOT_DRAFT, NEUTRAL, score=90)
+    result = sc.record_outcome(draft_id, SLOT_DRAFT.replace("[Russell fills this in himself]", "hope you're well."),
+                               discarded=False, edit_nature=[], reason=None)
+    assert (result["disposition"], result["dispatch"], result["miscalibrated"]) == ("unscored", None, False)
+    assert "material" not in result
+
+
+def test_a_voice_edit_outside_the_slot_still_spawns(monkeypatch):
+    changes = [{"label": "tone-voice", "material": False, "summary": "reworded the ask"}]
+    monkeypatch.setattr(sc, "label_edits", lambda *a: (["tone-voice"], changes, False, None))
+    draft_id = _seed_scored("d-slot-edit", SLOT_DRAFT, NEUTRAL, score=90)
+    sent = SLOT_DRAFT.replace("[Russell fills this in himself]", "hope you're well.") \
+        .replace("Do you know anyone", "Might you know someone")
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert (result["disposition"], result["learn_reasons"], result["miscalibrated"]) == ("unscored", ["voice"], False)
+    assert result["dispatch"] is not None
+
+
+def test_discarding_a_draft_with_a_slot_records_unscored():
+    draft_id = _seed_scored("d-slot-discard", SLOT_DRAFT, NEUTRAL, score=90)
+    result = sc.record_outcome(draft_id, None, discarded=True, edit_nature=[], reason="too stiff")
+    assert (result["disposition"], result["miscalibrated"], result["dispatch"]) == ("unscored", False, None)

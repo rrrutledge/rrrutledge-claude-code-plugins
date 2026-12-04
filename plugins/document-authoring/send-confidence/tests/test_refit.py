@@ -125,7 +125,7 @@ def test_binary_row_evaluates_conjunctions_negations_and_kind():
 
 def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
-    assert len(terms) == 11 + 55 + 6 + 1
+    assert len(terms) == 10 + 45 + 6 + 1
     assert ["kind:reaction"] in terms
     assert not any("few_claims" in t or "slack" in t for t in terms)
     assert ["personal"] in terms
@@ -186,7 +186,7 @@ def test_support_without_clear_terms_counts_drafts_with_identical_flags():
 
 def test_support_compares_only_the_flags_the_model_was_fitted_with():
     model = _model([["slack"]], [[0.0]], support_rows=[[0]] * 40)
-    older = {k: v for k, v in scm.flags(_attrs()).items() if k != "placeholder"}
+    older = {k: v for k, v in scm.flags(_attrs()).items() if k != "personal"}
     model["support_flags"] = [older] * 3
     assert scm.score(_attrs(placeholder=False), model)["support"] == 3
 
@@ -250,17 +250,18 @@ def test_gather_keeps_only_the_current_judges_drafts():
     assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == expected
 
 
-def test_gather_reads_an_older_drafts_placeholder_from_its_snapshot():
+def test_gather_leaves_out_a_draft_that_held_a_slot():
     ts = NOW - datetime.timedelta(days=40)
     _seed("d-older", ts, _attrs(), SENT)
     _seed("d-unsnapped", ts, _attrs(), SENT)
     _seed("d-measured", ts, _attrs(placeholder=False), SENT)
+    _seed("d-slot", ts, _attrs(placeholder=True), SENT)
     os.makedirs(sc.drafts_dir(), exist_ok=True)
     for draft_id in ("d-older", "d-measured"):
         with open(os.path.join(sc.drafts_dir(), f"{draft_id}.txt"), "w", encoding="utf-8") as fh:
             fh.write("Thanks for the update. [PERSONAL NOTE]")
     rows = {r["draft_id"]: r["attrs"] for r in refit.gather(sc.fold_drafts())}
-    assert rows["d-older"]["placeholder"] is True
+    assert "d-older" not in rows and "d-slot" not in rows
     assert rows["d-unsnapped"]["placeholder"] is None
     assert rows["d-measured"]["placeholder"] is False
 

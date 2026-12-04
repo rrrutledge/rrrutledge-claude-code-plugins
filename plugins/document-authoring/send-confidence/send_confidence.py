@@ -375,6 +375,34 @@ def has_placeholder(body):
     return bool(PLACEHOLDER_RE.search(body or ""))
 
 
+_STRAIGHT_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
+
+
+def only_slots_filled(draft_text, sent_text):
+    """True when the sent text differs from the draft only where the draft left a slot, each fill
+    staying on its slot's line. Spacing, blank lines, and curly quotes are ignored."""
+    def lines(text):
+        text = (text or "").translate(_STRAIGHT_QUOTES)
+        return "\n".join(" ".join(line.split()) for line in text.splitlines() if line.strip())
+
+    pattern = r"[^\n]*?".join(re.escape(part) for part in PLACEHOLDER_RE.split(lines(draft_text)))
+    return re.fullmatch(pattern, lines(sent_text)) is not None
+
+
+def _left_a_slot(scored):
+    """True when the scored draft held a slot for Russell to fill, which keeps it out of send
+    confidence. A row logged without the reading takes it from its draft snapshot."""
+    attributes = scored.get("attributes") or {}
+    if "placeholder" in attributes:
+        return attributes["placeholder"] is True
+    if scored.get("message_type") == REACTION:
+        return False
+    try:
+        return has_placeholder(_read_draft_text(scored["draft_id"]))
+    except OSError:
+        return False
+
+
 def measure_attributes(body, ctx, readings):
     """Every attribute's raw value at scoring time, the raw inputs a model fit reads.
     Judged attributes keep one value per judge reading so their noise can be measured; they
@@ -416,7 +444,16 @@ def score_draft(body, ctx, *, weights, aspects, api_key):
 
     `attributes` holds the raw values (see measure_attributes). `score`, `factors`, and
     `features` are the weighted composite under weights.json, each judged value the low median
-    of its readings, so it is always one of the readings the judge gave."""
+    of its readings, so it is always one of the readings the judge gave.
+
+    A draft holding a slot for Russell to fill can't go out as written, so no judge runs on it:
+    `score` is None and `factors` is empty."""
+    if ctx.get("message_type") != REACTION and has_placeholder(body):
+        coverage = ctx.get("rule_coverage")
+        return {"score": None, "factors": {},
+                "features": {"rule_coverage_rating": coverage} if coverage is not None else {},
+                "attributes": measure_attributes(body, ctx, []), "judge": None, "errors": []}
+
     errors = []
     features = {}
     factors = {}
@@ -646,7 +683,7 @@ def score_and_log(body, sha256, ctx):
     api_key = _anthropic_api_key()
 
     result = score_draft(body, ctx, weights=weights, aspects=aspects, api_key=api_key)
-    model = model_score(result["attributes"], seed=sha256)
+    model = None if result["attributes"]["placeholder"] else model_score(result["attributes"], seed=sha256)
 
     ts = datetime.datetime.now().astimezone()
     draft_id = f"d-{sha256[:12]}-{ts.strftime('%Y%m%d%H%M%S')}"
@@ -1096,6 +1133,10 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     the model's target reads. A reaction, and an outcome whose call failed, carries no
     `material`, and the target falls back to the edit distance.
 
+    A draft that held a slot for Russell to fill gets disposition "unscored", sent or discarded:
+    no estimate check and no `material`. Its send is labelled only when he changed something
+    outside the slots.
+
     A learning session spawns on a voice edit only. Whether the estimate was wrong in either
     direction is still logged (`direction`, `miscalibrated`), and nothing here changes the
     score's numbers.
@@ -1130,8 +1171,9 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     material = None
     label_error = None
     draft_text = None
+    unscored = _left_a_slot(scored)
     if discarded:
-        disposition = "discarded"
+        disposition = "unscored" if unscored else "discarded"
         edit_distance = None
     else:
         draft_text = _read_draft_text(draft_id)
@@ -1156,13 +1198,21 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         else:
             draft_text, sent_text = _unsigned(scored, draft_text), _unsigned(scored, sent_text)
             edit_distance = _edit_distance(draft_text, sent_text)
-        disposition = "sent-as-is" if edit_distance <= sent_as_is_max else "edited"
+        if unscored:
+            disposition = "unscored"
+        else:
+            disposition = "sent-as-is" if edit_distance <= sent_as_is_max else "edited"
         os.makedirs(drafts_dir(), exist_ok=True)
         with open(os.path.join(drafts_dir(), f"{draft_id}.sent.txt"), "w", encoding="utf-8") as fh:
             fh.write(sent_text or "")
-        if edit_distance > 0 and scored.get("message_type") != REACTION:
+        # An unscored draft is labelled only to find a voice lesson, which a sweep never spawns
+        # and a slot fill never holds.
+        wanted = not unscored or (sweep is None and not only_slots_filled(draft_text, sent_text))
+        if edit_distance > 0 and scored.get("message_type") != REACTION and wanted:
             labels, changes, material, label_error = label_edits(draft_text, sent_text, _anthropic_api_key())
             edit_nature = edit_nature or labels
+            if unscored:
+                material = None
 
     factors = scored.get("factors", {})
     score = scored.get("score")
@@ -1171,7 +1221,11 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     under_factors = []
     learn_reasons = []
 
-    if discarded and moot:
+    if unscored:
+        voice_edit = not discarded and sweep is None and VOICE_LABELS & set(edit_nature)
+        if voice_edit and not only_slots_filled(draft_text, sent_text):
+            learn_reasons.append("voice")
+    elif discarded and moot:
         pass
     elif disposition in ("edited", "discarded"):
         for nature in edit_nature:
@@ -1615,6 +1669,8 @@ def suggest_weights(min_n=20):
     for d in fold_drafts().values():
         scored, outcome = d["scored"], d["outcome"]
         if not scored or not outcome or outcome["disposition"] not in RESOLVED_DISPOSITIONS:
+            continue
+        if _left_a_slot(scored):
             continue
         resolved.append((scored.get("factors", {}), outcome["disposition"] == "sent-as-is"))
 

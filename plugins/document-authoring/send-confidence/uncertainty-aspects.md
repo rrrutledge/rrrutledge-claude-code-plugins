@@ -87,6 +87,7 @@ Code reads it from the mailbox or workspace the draft is staged in (`voice` in `
 
 Whether the draft still holds a bracketed slot left for Russell to fill.
 Code finds it in the draft text (`PLACEHOLDER_RE` in `send_confidence.py`).
+Such a draft can't go out as written, so it is left unscored: no judge runs, and it stays out of the fit.
 
 ## Kind
 
