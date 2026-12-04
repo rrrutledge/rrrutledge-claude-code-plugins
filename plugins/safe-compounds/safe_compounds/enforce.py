@@ -166,6 +166,33 @@ def detect_powershell_herestring(command):
     return False
 
 
+_HTML_ESCAPE = re.compile(r'&(?:amp|lt|gt);')
+
+
+def detect_html_escape(command):
+    """Return the first `&amp;`, `&lt;` or `&gt;` outside quotes and comments,
+    else None. Bash reads its `&` and `;` as operators, which leaves `amp`, `lt`
+    or `gt` as a word of its own, so the command was written HTML-escaped by
+    mistake. Quoted text is data (`grep '&amp;' page.html`) and passes."""
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_quotes():
+            if tok.peek() == '#' and (tok.pos == 0 or command[tok.pos - 1] in ' \t\n;&|()<>'):
+                while not tok.at_end() and tok.peek() != '\n':
+                    tok.advance()
+                continue
+            match = _HTML_ESCAPE.match(command, tok.pos)
+            if match:
+                return match.group(0)
+        tok.advance()
+    return None
+
+
 def detect_powershell_cmdlet(command):
     for seg in command_segments(command):
         word = first_word(seg.strip())
@@ -806,9 +833,12 @@ def detect_claude_agents_view(command):
     return False
 
 
-def enforce_bash(command):
+def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
-    proceed to approval. Mirrors the legacy block ordering exactly."""
+    proceed to approval. Mirrors the legacy block ordering exactly.
+
+    `written` is the command before `rewrite_for_judging`, for the HTML escape
+    check: the rewrite turns the `&` of a `&lt;` into `;`."""
     _, heredocs_found = strip_heredocs(command)
     if heredocs_found is not None:
         return ('BLOCKED: Heredoc syntax (<< EOF) detected. Per CLAUDE.md rules, never use heredocs. '
@@ -829,6 +859,12 @@ def enforce_bash(command):
                 'drive-relative path that lands files in the wrong directory and prompts on later '
                 'cleanup. Rewrite the path either in double quotes ("C:\\Users\\...") or with forward '
                 'slashes (C:/Users/...), then re-run.')
+
+    html_escape = detect_html_escape(command if written is None else written)
+    if html_escape:
+        return (f'BLOCKED: The command you wrote contains the HTML escape "{html_escape}" outside '
+                'quotes. Bash does not decode it. Re-send the command with the plain characters: '
+                '& for &amp;, < for &lt;, > for &gt;. If you meant the literal text, put it in quotes.')
 
     if detect_gh_api_contents_write(command):
         return ('BLOCKED: "gh api" is writing directly to the GitHub Contents API '

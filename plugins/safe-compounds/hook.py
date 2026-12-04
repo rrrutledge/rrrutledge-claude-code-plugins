@@ -93,7 +93,7 @@ def handle_bash(command):
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
     judged, unsure = rewrite_for_judging(command)
-    reason = enforce_bash(judged)
+    reason = enforce_bash(judged, written=command)
     if reason:
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
         deny(reason)
