@@ -1085,7 +1085,7 @@ class TestMcp:
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
 
-    def test_known_readonly_tool_allowed(self):
+    def test_known_safe_tool_allowed(self):
         set_config()
         assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
 

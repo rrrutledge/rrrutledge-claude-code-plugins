@@ -30,8 +30,12 @@ MCP_IRREVERSIBLE_VERBS = (
     'send', 'publish', 'submit', 'pay', 'book', 'transfer', 'execute', 'run',
     'trigger', 'deploy', 'merge',
 )
-# Read-only tools whose names carry no listed verb.
-MCP_READONLY_TOOLS = ('mcp__claude_ai_Google_Calendar__suggest_time',)
+# Read-only or surely reversible tools whose names carry no listed verb.
+MCP_SAFE_TOOLS = (
+    'mcp__claude_ai_Google_Calendar__suggest_time',
+    # Lists Claude's own tab group; createIfEmpty can open a window to close.
+    'mcp__claude-in-chrome__tabs_context_mcp',
+)
 
 
 def _is_plain_accept(tool_input):
@@ -79,8 +83,8 @@ def classify_mcp_tool(tool_name, tool_input=None):
         log_debug(f"MCP {tool_name}: server blanket-approved (configured)")
         return True
 
-    if tool_name in MCP_READONLY_TOOLS:
-        log_debug(f"MCP {tool_name}: known read-only tool, approving")
+    if tool_name in MCP_SAFE_TOOLS:
+        log_debug(f"MCP {tool_name}: known safe tool, approving")
         return True
 
     if tool_name in MCP_INPUT_RULES:

@@ -141,8 +141,8 @@ For each tool call the hook produces one of:
   A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
-  Known read-only tools whose names carry no verb from the lists in `mcp.py` are
-  built in and approved by full name.
+  Known read-only or surely reversible tools whose names carry no verb from the
+  lists in `mcp.py` are built in and approved by full name.
   A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input: accepting a
   calendar invite with no comment is approved, and every other reply prompts.
   The Claude in Chrome `computer` tool is approved for the actions that only look (the `_is_chrome_look` docstring in `mcp.py`).
