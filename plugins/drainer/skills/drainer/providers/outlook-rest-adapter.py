@@ -94,7 +94,7 @@ class Provider(ProviderBase):
     def stable_id(self, item):
         # Tagged with the Internet Message-ID: two messages can share sender, minute and subject, and the
         # REST id changes when a message moves between folders.
-        return tagged_id(self._readable_id(item), item.get("internetMessageId") or item.get("id"))
+        return tagged_id(self._readable_id(item), item.get("internetMessageId"))
 
     def legacy_ids(self, item):
         return (self._readable_id(item),)

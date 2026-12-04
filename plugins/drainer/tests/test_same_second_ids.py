@@ -93,7 +93,8 @@ check("ids stay within 72 characters",
 print("\nevery adapter that built ids from sender, time and subject")
 for file, base, key in (("gmail-adapter.py", envelope, "id"),
                         ("outlook-graph-junk-adapter.py", envelope, "id"),
-                        ("outlook-rest-adapter.py", {**envelope, "from": {"address": "gitlab@mg.gitlab.com"}}, "id"),
+                        ("outlook-rest-adapter.py", {**envelope, "from": {"address": "gitlab@mg.gitlab.com"}},
+                         "internetMessageId"),
                         ("teams-adapter.py", {"label": "Raimund", "lastMessage": {"time": "2026-12-04T13:57:19Z",
                                                                                   "preview": "can you merge"}}, "id")):
     p = adapter(file, file.replace("-", "_")[:-3])
@@ -105,6 +106,10 @@ rest = adapter("outlook-rest-adapter.py", "outlook_rest_move")
 moved = {**envelope, "internetMessageId": "<abc@gitlab>"}
 check("outlook-rest: a folder move that changes the REST id keeps the item id",
       rest.stable_id({**moved, "id": "before-move"}), rest.stable_id({**moved, "id": "after-move"}))
+
+gm = adapter("gmail-adapter.py", "gmail_seq")
+check("gmail: a message without a Message-ID keeps its id when its inbox position shifts",
+      gm.stable_id({**envelope, "id": "seq-37", "uid": 9001}), gm.stable_id({**envelope, "id": "seq-36", "uid": 9001}))
 
 print("\ncollect_new: both messages come through, and handled mail stays seen")
 new = collect(outlook, [approval, comment])

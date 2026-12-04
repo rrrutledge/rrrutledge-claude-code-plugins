@@ -527,7 +527,7 @@ class Review:
             return None, "no longer waiting (dispatched, handled, or read)", None
         current = max(waiting, key=lambda it: it.get("received") or "")
         prior = entry.get("item") or {}
-        if p.recorded(current, {prior.get("_id")}):
+        if current["_id"] == p.stable_id(prior):  # recomputed, so an entry stored under an old id still matches
             for k in ("_bucket", "_kind", "_sender", "_chaser", "_screen", "_complexity"):
                 if k in prior:
                     current[k] = prior[k]

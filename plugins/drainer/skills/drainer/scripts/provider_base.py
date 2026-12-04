@@ -841,7 +841,8 @@ class ProviderBase:
 
         The default reads it straight off `enumerate(limit)` - the same envelope-only candidate listing
         the poller starts a cycle from, which captures no bodies, so this adds no body-fetch cost. Each
-        listed item not `recorded` in `exclude_ids` (under its `stable_id` or a legacy id) counts as pending; `exclude_ids` is the set
+        listed item not `recorded` in `exclude_ids` (under its `stable_id` or a legacy id) counts as
+        pending; `exclude_ids` is the set
         of this provider's ids already parked in the digest queue (fyi/junk/auto-handle items
         intentionally awaiting the digest), so those never inflate the needs-you barometer. `oldest_received`
         is the earliest real arrival time among the pending items (via `received_dt`, which skips items with
@@ -935,8 +936,8 @@ class ProviderBase:
     def legacy_ids(self, item):
         """Ids this item may have been recorded under by an earlier id scheme, so changing `stable_id`
         keeps already-handled items recorded (see `recorded`). The default, no earlier scheme, is empty.
-        An old id shared by two objects stays recorded for both, so a message the old scheme merged
-        into another before the change stays merged; one arriving after it gets its own id."""
+        Any item whose old id matches a key recorded before the change counts as recorded, so a message
+        the old scheme merged into another stays merged."""
         return ()
 
     def recorded(self, item, ids):

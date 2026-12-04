@@ -227,8 +227,10 @@ class Provider(ProviderBase):
                            "-".join((item.get("subject") or "").split()[:3]))
 
     def stable_id(self, item):
-        # Tagged with the Gmail message id, as outlook-graph is: two messages can share sender, second and subject.
-        return tagged_id(self._readable_id(item), item.get("id"))
+        # Tagged with the Message-ID, as outlook-graph is: two messages can share sender, second and subject.
+        # A message without one is listed as `seq-<n>`, a position that shifts, so it tags with its IMAP uid.
+        key = item.get("id") or ""
+        return tagged_id(self._readable_id(item), item.get("uid") if key.startswith("seq-") else key)
 
     def legacy_ids(self, item):
         return (self._readable_id(item),)
