@@ -73,7 +73,7 @@ PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
-                           spawn_bg, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
+                           spawn_bg, launch, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
@@ -1170,11 +1170,9 @@ def _spawn_diagnostic(slug_prefix, title, summary_text, body, repo, runtime_dir,
     summary_file = os.path.join(seeds, f"{slug_prefix}-{ts}.summary.txt")
     with open(summary_file, "w", encoding="utf-8") as f:
         f.write(summary_text)
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary_text), worker_model, repo,
-                     _session_title(title, slug_prefix))
-    if bg_id:
-        write_receipt(prompt_file, bg_id)
-    else:
+    bg_id, _ = launch(cwd=repo, model=worker_model, name=_session_title(title, slug_prefix),
+                      prompt_file=prompt_file, lead=summary_text)
+    if not bg_id:
         print(f"diagnostic {slug_prefix}: headless `claude --bg` launch returned no id.")
 
 
@@ -1476,11 +1474,12 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
                 "to it, so ask that session first, per worker-core §2 \"When your seed names a live session "
                 "already on this item's conversation\".\n"
             )
-        # The launch-time duplicate check every launched session gets (session-mgr's builder, shared with
-        # the handoff launcher). A worker that dives straight into the work never runs ListAgents, so the
-        # live sessions go in front of it. A conversation's own follow-ups are routed to its worker in
-        # code; this list is for the same work arriving by another source, which only judgment can match.
-        f.write(duplicate_check_section(peers))
+        # The before-you-start section every fresh launch gets, written here rather than left to launch so
+        # it lists the workers launched earlier this pass (`peers`) and sits ahead of any resume
+        # instruction. A worker that dives straight into the work never runs ListAgents, so the live
+        # sessions go in front of it. A conversation's own follow-ups are routed to its worker in code;
+        # this list is for the same work arriving by another source, which only judgment can match.
+        f.write(duplicate_check_section(peers, always=True))
     # A one-line summary leads the seed so the first thing the worker reads says what the item is.
     # Written to a sibling file too so anything reading the item's summary off disk still finds it.
     summary_file = os.path.join(seeds, f"{iid}.summary.txt")
@@ -1499,9 +1498,9 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     # A worker writes only scratch under the repo's `.tmp/` (draft bodies, scripts, its own items/<id>.json)
     # and hands any source change to a fresh session, so it launches scratch_only: no worktree just to
     # write a draft body.
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary_text), worker_model, repo, title, scratch_only=True)
+    bg_id, ident = launch(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
+                          lead=summary_text, scratch_only=True)
     if bg_id:
-        ident = write_receipt(prompt_file, bg_id)
         for other_iid, _, _ in batch:
             with open(os.path.join(seeds, f"{other_iid}.prompt.txt.session"), "w", encoding="utf-8") as f:
                 f.write(ident)

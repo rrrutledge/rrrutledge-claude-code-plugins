@@ -157,7 +157,7 @@ def test_handoff_launch_records_link():
     D, E, F = "dddddddd-0000-0000-0000-000000000004", "eeeeeeee", "ffffffff-0000-0000-0000-000000000006"
     launched = iter([B, D, F])
     spawn_session.launch = lambda **kw: ("short", next(launched))
-    spawn_session.claude_agents = lambda: None
+    spawn_session.bg_session.claude_agents = lambda: None
     spawn_session.launch_marker.write = lambda *a, **kw: True
     spawn_session._append_resume_me = lambda brief, sid, cwd, title: "resume command"
     brief = os.path.join(TMP, "handoff.md")

@@ -150,7 +150,6 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
     assert len(set(foo_branches)) == 2
     assert all(b.startswith('safe-compounds-lesson/' + explain.branch_id('foo bar')) for b in foo_branches)
     assert ledger[-1]['session_id'] == 'sid'
-    assert all(brief.endswith('.d1.md') for _, brief in launched)
     with open(launched[0][1], encoding='utf-8') as f:
         first = f.read()
     assert '## Call: ' in first and 'This is the first prompt of this shape.' in first
@@ -210,69 +209,33 @@ def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypa
     assert not os.path.exists(orphan)
 
 
-def transcript(tmp_path, name, brief):
-    """A session transcript whose seed names `brief`, as spawn-session writes it."""
-    path = tmp_path / f'{name}.jsonl'
-    seed = {'type': 'user', 'message': {'role': 'user',
-                                        'content': f"Your task instructions are in '{brief}' - open it"}}
-    path.write_text(json.dumps({'type': 'summary'}) + '\n' + json.dumps(seed) + '\n', encoding='utf-8')
-    return str(path)
-
-
-def test_an_investigations_prompt_starts_one_more_and_that_ones_prompts_start_none(env, monkeypatch, tmp_path):
-    log = tmp_path / 'hook.log'
-    monkeypatch.setenv('SAFE_COMPOUNDS_LOG', str(log))
+def test_an_investigations_own_prompts_each_start_an_investigation(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or '')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
-    explain.launch(write_call(dict(bash_entry('foo'), session_id='user')))
-    first = transcript(tmp_path, 'inv-1', briefs[0])
-    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-1', transcript_path=first)))
-    second = transcript(tmp_path, 'inv-2', briefs[1])
-    explain.launch(write_call(dict(bash_entry('git push'), session_id='inv-2', transcript_path=second)))
-    assert [os.path.basename(b).rsplit('.', 2)[1] for b in briefs] == ['d1', 'd2']
-    assert "skipped `git push`, a call from session inv-2" in log.read_text(encoding='utf-8')
+    explain.append(prompts.ledger_path(), {'shape': 'git push', 'status': 'launched', 'session_id': 'inv-1'})
+    for session in ('user', 'inv-1', 'inv-2'):
+        explain.launch(write_call(dict(bash_entry('git push'), session_id=session)))
+    assert len(briefs) == 3 and len(set(briefs)) == 3
 
 
-@pytest.mark.parametrize('brief, depth', [
-    (None, 0),
-    ('C:\\\\r\\\\.tmp\\\\notes.md', 0),
-    ('C:\\r\\.tmp\\safe-compounds-investigations\\git-push-1a2b3c-04ab12.d2.md', 2),
-    ('C:/r/.tmp/safe-compounds-investigations/python-yt-dlp-704a09.md', 1),
-    ('C:\\r\\.tmp\\safe-compounds-daily\\2026-12-04.md', 1),
-])
-def test_session_depth(tmp_path, brief, depth):
-    path = transcript(tmp_path, 's', brief) if brief else str(tmp_path / 'missing.jsonl')
-    assert explain.session_depth(path, 's', []) == depth
+def test_start_session_leaves_the_prompting_session_out_as_parent(env, monkeypatch, tmp_path):
+    """spawn-session names $CLAUDE_CODE_SESSION_ID as the parent its duplicate check skips; an
+    investigation must list the prompting session as a peer instead, so a repeat can hand back to it."""
+    seen = {}
+    brief = tmp_path / 'b.md'
+    brief.write_text('# b\n', encoding='utf-8')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'prompting-session')
 
+    def run(args, env=None, **kw):
+        seen['env'] = env
+        (tmp_path / 'b.md.session').write_text('new-guid', encoding='utf-8')
+        return type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})
 
-@pytest.mark.parametrize('ledger, depth', [
-    ([{'status': 'launched', 'session_id': 's'}], 1),
-    ([{'status': 'launched', 'session_id': 's', 'depth': 2}], 2),
-    ([{'status': 'daily', 'session_id': 's'}], 1),
-    ([{'status': 'launched', 'session_id': 'other', 'depth': 2}], 0),
-])
-def test_session_depth_falls_back_to_the_ledger(tmp_path, ledger, depth):
-    assert explain.session_depth(str(tmp_path / 'missing.jsonl'), 's', ledger) == depth
-
-
-def test_a_brief_an_ordinary_session_reads_leaves_it_at_depth_zero(tmp_path):
-    path = tmp_path / 's.jsonl'
-    lines = [{'type': 'user', 'message': {'role': 'user', 'content':
-              'why did .tmp/safe-compounds-investigations/git-push-1a2b3c-04ab12.d1.md stall?'}},
-             {'type': 'user', 'message': {'role': 'user', 'content': [
-                 {'type': 'tool_result', 'content': '.tmp/safe-compounds-investigations/foo-1a2b3c-04ab12.d1.md'}]}}]
-    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
-    assert explain.session_depth(str(path), 's', []) == 0
-
-
-def test_a_seed_after_an_earlier_user_message_still_counts(tmp_path):
-    path = tmp_path / 's.jsonl'
-    seed = "Your task instructions are in 'C:\\r\\.tmp\\safe-compounds-investigations\\foo-1a2b3c-04ab12.d2.md'"
-    lines = [{'type': 'user', 'isMeta': True, 'message': {'role': 'user', 'content': '<local-command-caveat>'}},
-             {'type': 'user', 'message': {'role': 'user', 'content': seed}}]
-    path.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
-    assert explain.session_depth(str(path), 's', []) == 2
+    monkeypatch.setattr(explain.subprocess, 'run', run)
+    assert explain.start_session(str(tmp_path), 't', str(brief)) == 'new-guid'
+    assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
 
 
 # ------------------------------------------------------------------- daily ---

@@ -1,7 +1,7 @@
 # Duplicate sessions - settle which one keeps the work
 
 Use this when a session may be doing work another live session already has.
-It is the one home of the settle rule: every handoff session and drainer worker reaches it from the before-you-start section its launcher writes into its launch prompt, and a session the drainer wakes after it ended without closing reaches it from the same section in its orphan wake note.
+It is the one home of the settle rule: every freshly launched session reaches it from the before-you-start section at the end of its brief or prompt file, and a session the drainer wakes after it ended without closing reaches it from the same section in its orphan wake note.
 
 ## Compare before starting
 

@@ -390,7 +390,7 @@ session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
 # installed session-mgr older than this builder adds no section rather than breaking every launch.
-duplicate_check_section = getattr(bg_session, "duplicate_check_section", lambda agents, parent_id=None: "")
+duplicate_check_section = getattr(bg_session, "duplicate_check_section", lambda agents, parent_id=None, **kw: "")
 # The sessions that closed paused, waiting to be resumed, and every session that may now carry a
 # worker's item: the guid its history continues under, then each session it handed its work to. An
 # older session-mgr records no handoffs, or neither.
