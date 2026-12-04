@@ -151,14 +151,15 @@ Under `scripts/` (run with `node`):
 
 ## Answer before a new message
 
-Before a new message goes to a person, Russell answers what that person is already waiting on there.
+Before a new top-level message goes to a person, Russell answers what that person is already waiting on at the top level of that channel or DM.
 This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
 
 The top level of a channel or DM and each thread in it are separate conversations.
 A new top-level post would look odd dropped into an exchange still going at the top level, so the top level's own state decides it.
-A message waiting in a thread, an old one especially, leaves a new top-level post free to go.
+A message waiting in a thread leaves a new top-level post free to go.
+A new message posted inside a thread answers to that thread's own waiting messages the same way.
 
-The test is whether an addressee has a top-level message in that conversation that Russell has yet to answer, read or unread.
+The test is whether an addressee has a top-level message in that channel or DM that Russell has yet to answer, read or unread.
 Run the check below before authoring the new message.
 
 **A DM or group DM** starts by draining the conversation now:
@@ -179,11 +180,12 @@ Act on its `on-demand:` line:
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
 **The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
-Run `--history --with-threads --limit=100` on the conversation and read its top-level messages; the threads show only where Russell answered a top-level message under it.
+Run `--history --with-threads --limit=100` on the conversation and read its top-level messages, and each one's thread for Russell's reply to it.
+Also `--search --json` for an addressee's recent messages there and keep the hits with an empty `threadTs`, to catch a top-level message older than the 100 timeline messages `--history` returned.
 An addressee's top-level message is answered by a later top-level message from Russell, his reply in its thread, or his reaction where that is all it calls for.
 When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
-When every addressee's message is answered, author the new message now.
+When every addressee's top-level message is answered, author the new message now.
 
 ## Sending
 

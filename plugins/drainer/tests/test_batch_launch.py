@@ -204,6 +204,7 @@ check("forwarded", forwarded, ["thread-reply"])
 
 class SlackProvider(Provider):
     name = "slack"
+    holds_by_correspondent = False
 
     def conversation_key(self, it):
         thread = it.get("threadTs")
