@@ -127,6 +127,7 @@ For each tool call the hook produces one of:
   built in and approved by full name.
   A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input: accepting a
   calendar invite with no comment is approved, and every other reply prompts.
+  The Claude in Chrome `computer` tool is approved for the actions that only look (the `_is_chrome_look` docstring in `mcp.py`).
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
