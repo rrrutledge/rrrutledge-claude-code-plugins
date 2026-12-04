@@ -97,7 +97,8 @@ VALUE_OPTIONS = {'-C', '-c', '-u', '-g', '-s', '-k', '-R', '-X', '--request', '-
 
 def _method(words):
     """The HTTP method a command names: -X / --method / --request, a bare method
-    word (httpie), or POST implied by a data flag."""
+    word (httpie), or POST implied by a data flag, up to a `--`."""
+    words = _before_separator(words)
     for i, word in enumerate(words):
         m = re.match(r'^(?:-X|--method=?|--request=?)(.*)$', word)
         if m:
@@ -116,28 +117,37 @@ def _skip_options(words, i):
     return i
 
 
+INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'node', 'deno', 'bun', 'tsx', 'ts-node',
+                'bash', 'sh', 'pwsh', 'powershell', 'ruby', 'perl'}
 SCRIPT_NAME = re.compile(r'^[\w.-]+\.(py|pyw|js|mjs|cjs|ts|sh|ps1|rb|pl)$', re.IGNORECASE)
 
 
+def _before_separator(words):
+    return words[:words.index('--')] if '--' in words else words
+
+
 def _option_names(words):
-    """The sorted option names in `words`, up to a `--`, with no values: `--name`
-    for `--name=value`, and `-x` for a short option whose value is attached
-    (`-XPOST`, `-uroot`), so no private value reaches a shape."""
+    """The sorted option names in `words`, up to a `--`, with no values. A long
+    option keeps its name alone (`--name` for `--name=value`). A single-dash word
+    becomes one name per leading letter, so `-la`, `-al` and `-l -a` match, while
+    `-delete` and `-depth` differ; a value attached after a non-letter
+    (`-C/path`) is dropped, so no private value reaches a shape."""
     names = set()
-    for word in words:
-        if word == '--':
-            break
-        if re.match(r'^--[A-Za-z][\w-]*', word):
-            names.add(word.split('=', 1)[0])
-        elif re.match(r'^-[A-Za-z]', word):
-            names.add(word if re.fullmatch(r'-[A-Za-z]{1,2}', word) else word[:2])
+    for word in _before_separator(words):
+        long_name = re.match(r'^--[A-Za-z][\w-]*', word)
+        short = re.match(r'^-([A-Za-z]+)', word)
+        if long_name:
+            names.add(long_name.group(0))
+        elif short:
+            names.update(f'-{letter}' for letter in short.group(1))
     return sorted(names)
 
 
 def shape_key(entry):
     """The command shape a call belongs to. For a Bash segment: the program, its
-    subcommand or the name of the script it runs (`python x.py` for
-    `python .tmp/x.py`), the HTTP method, then every option name, without values
+    subcommand, or for an interpreter the file name of the script it runs
+    (`python x.py` for `python .tmp/x.py`), the HTTP method, then every option
+    name (`_option_names`), without values
     (`git log --oneline` for `git -C repo log --oneline`), past any leading
     NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A verdict
     settles one shape for good, so a new option makes a new shape, and an
@@ -164,7 +174,7 @@ def shape_key(entry):
             script = os.path.basename(words[sub].replace('\\', '/'))
             if re.match(r'^[A-Za-z][\w:.-]*$', words[sub]):
                 parts.append(words[sub])
-            elif SCRIPT_NAME.match(script):
+            elif program in INTERPRETERS and SCRIPT_NAME.match(script):
                 parts.append(script)
         method = _method(words[i + 1:])
         if method:

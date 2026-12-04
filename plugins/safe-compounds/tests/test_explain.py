@@ -44,7 +44,7 @@ def bash_entry(command, segment=None):
 
 @pytest.mark.parametrize('entry, shape', [
     (bash_entry('glab api -X POST projects/1/merge_requests -f a=b'), 'glab api POST -X -f'),
-    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST -X'),
+    (bash_entry('glab api -XPOST projects/1/merge_requests'), 'glab api POST -O -P -S -T -X'),
     (bash_entry('http --method=put example.com'), 'http example.com PUT --method'),
     (bash_entry('DEBUG=1 sudo timeout 5 foo run --x'), 'foo run --x'),
     (bash_entry('sudo -u root foo run'), 'foo run'),
@@ -61,8 +61,14 @@ def bash_entry(command, segment=None):
     (bash_entry('python -m pytest C:/me/repo/tests -q'), 'python pytest -m -q'),
     (bash_entry('python C:/Users/me/.tmp/send-report.py --to x -- --not-an-option'), 'python send-report.py --to'),
     (bash_entry('node ../other/.tmp/run.js'), 'node run.js'),
-    (bash_entry('foo -uroot -la --token=s3cret run'), 'foo run --token -la -u'),
+    (bash_entry('foo -C/c/me/repo --token=s3cret run'), 'foo run --token -C'),
+    (bash_entry('ls -la'), 'ls -a -l'),
+    (bash_entry('ls -l -a'), 'ls -a -l'),
+    (bash_entry('rm -rfv /tmp/x'), 'rm -f -r -v'),
+    (bash_entry('git commit -m "--force push to a client repo"'), 'git commit --force -m'),
+    (bash_entry('python send.py --to x -- -dfoo'), 'python send.py --to'),
     (bash_entry('cat /c/Users/me/secret-folder/notes.txt'), 'cat'),
+    (bash_entry('cat /c/Users/me/clients/payroll.sh'), 'cat'),
     ({'tool': 'Edit', 'input': {'file_path': 'C:\\Users\\x\\Notes\\a.md'}}, 'Edit c:/users/x/notes'),
     ({'tool': 'mcp__srv__delete_thing', 'input': {}}, 'mcp__srv__delete_thing'),
 ])
