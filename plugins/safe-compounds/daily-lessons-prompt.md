@@ -22,14 +22,17 @@ The investigation sessions wrote this code unreviewed, so read each lesson again
 When the branch holds no change from main (the brief lists only verdicts), open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
 
 Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
-When one is open, today's lessons are already pushed to it: add a comment with the sections below for today's lessons and skip the rest of this step.
+When one is open, today's lessons are already pushed to it: add a comment with the body parts below, covering today's lessons, and skip the rest of this step.
 When none is open, open one draft PR from the branch to main, titled `safe-compounds: lessons from <date>`.
-Its body has:
+Russell approved each investigation's `allow-rule` or `block-rule` lesson in that investigation's chat.
+The body has these parts, in order, leaving out an empty one, with generic example commands since the repo is public:
 
-- **One section per lesson**: the rule, why it is safe, and a generic example command.
-  Commands from the brief stay out of it, since the repo is public.
+- **For you to decide now**:
+  - **Open questions for a decision**: each question the brief carries, and each one your review raises, put as one direct question.
+  - **Approved lessons that have since changed**: a section for each one whose hook decisions (allow, block, prompt) changed in step 1 or 2, or that was dropped, saying what he approved, what the branch does now, and why.
+  - **Rules you have not yet seen**: a section for each rule on the branch that Russell has not approved in an investigation chat, with the rule, why it is safe, and an example command.
+- **Rules you have already approved**: one line for each approved lesson that steps 1 and 2 left unchanged, naming what it approves or blocks.
 - **Stays a prompt**: each shape the investigations recorded as `stays-prompt`, with the one-line reason.
-- **Questions for Russell**: each question the brief carries, put as one direct question.
 
 When the brief says the rolling `safe-compounds-learned` PR was carried onto the branch, close that PR with `gh pr close <n> --delete-branch` and link the new one in its closing comment.
 
