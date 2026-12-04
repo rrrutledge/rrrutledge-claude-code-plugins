@@ -209,33 +209,92 @@ def _decktape_ok(args):
 
 
 # --------------------------------------------------------------- yt-dlp -------
-# Each runs another program, loads code or options from elsewhere, reads the
-# browser's cookies, writes to a path given apart from its option
-# (--print-to-file TEMPLATE FILE), or replaces yt-dlp itself.
+# Every option on `yt-dlp --help` was judged once. These prompt:
+#   --exec*, --netrc-cmd, --downloader*, --external-downloader*, --postprocessor-args, --ppa,
+#     --ffmpeg-location, --js-runtimes               run a program or hand it arguments
+#   --config-location(s), --plugin-dirs, --use-postprocessor, --alias
+#                                                    load options or code from elsewhere
+#   --remote-components                              downloads code and runs it
+#   --cookies-from-browser                           reads the browser's cookies
+#   --enable-file-urls                               copies any local file, credentials included
+#   --rm-cache-dir                                   deletes a folder tree
+#   --mark-watched                                   changes the account's watch history
+#   -U, --update, --update-to                        replace yt-dlp itself
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
-                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file', '--alias',
-                 '--downloader-args', '--external-downloader-args',
+                 '--use-postprocessor', '--ffmpeg-location', '--alias',
+                 '--downloader-args', '--external-downloader-args', '--js-runtimes',
+                 '--remote-components', '--enable-file-urls', '--rm-cache-dir', '--mark-watched',
                  '-U', '--update', '--update-to'}
-_YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
+# yt-dlp places these under the `-P` folders; the other written paths are relative to the working directory.
+_YTDLP_TEMPLATES = {'-o', '--output'}
+_YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-dir'} | _YTDLP_TEMPLATES
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
 # refused names sit in the valued set too: split_options maps a prefix only onto
-# a valued name.
-_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
+# a valued name. `--print` sits there so it isn't read as short for `--print-to-file`.
+_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file', '--print', '--print-to-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
+# The `TYPES:` prefix of -o and -P. Two characters at least, so a drive letter stays in the path.
+_YTDLP_TYPES = re.compile(r'^([a-z_+,]{2,}):')
+
+
+def _ytdlp_print_files(args):
+    """The FILE of each `--print-to-file TEMPLATE FILE`, None for one that is
+    missing. The words stay in `args`, so split_options still judges each."""
+    files = []
+    for i, arg in enumerate(args):
+        name, joined, _ = arg.partition('=')
+        if len(name) > len('--print') and '--print-to-file'.startswith(name):
+            at = i + (1 if joined else 2)
+            files.append(args[at] if at < len(args) else None)
+    return files
+
+
+def _ytdlp_under(folder, path):
+    """Where yt-dlp puts `path` when `folder` is a `-P` folder."""
+    path = os.path.expanduser(path)
+    if not folder or path.startswith(('/', '\\')) or os.path.isabs(path):
+        return path
+    return os.path.join(os.path.expanduser(folder), path)
+
+
+def _ytdlp_literal(path):
+    """True when yt-dlp uses `path` as written: it expands `$NAME` and `%NAME%`
+    itself, even from a quoted word. A template field, `%(title)s`, passes."""
+    return '$' not in path and not re.search(r'%[A-Za-z_][^%]*%', path)
 
 
 def _ytdlp_ok(args):
-    """Download into the write areas. The options in _YTDLP_REFUSE prompt."""
+    """Download into the write areas. An output template and a
+    `--print-to-file` FILE are judged under each `-P` folder, where yt-dlp puts
+    them. The options in _YTDLP_REFUSE prompt."""
     opts, _ = split_options(args, _YTDLP_VALUED)
+    home, typed, templates, written = '', [], [], []
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
-        if name in _YTDLP_WRITES:
-            path = value.split(':', 1)[1] if re.match(r'^[a-z+]+:', value) else value
-            if path != '-' and not _writable(path):
-                return False
-    return True
+        if name not in _YTDLP_WRITES:
+            continue
+        kind = None
+        if name in _YTDLP_TEMPLATES or name in ('-P', '--paths'):
+            match = _YTDLP_TYPES.match(value)
+            if match:
+                kind, value = match[1], value[match.end():]
+        if name in _YTDLP_TEMPLATES:
+            templates.append(value)
+        elif name not in ('-P', '--paths'):
+            written.append(value)
+        elif kind in (None, 'home'):
+            home = value
+        else:
+            typed.append(value)
+    files = _ytdlp_print_files(args)
+    if None in files or not all(map(_ytdlp_literal, [home, *typed, *templates, *written, *files])):
+        return False
+    folders = [home] + [_ytdlp_under(home, folder) for folder in typed]
+    written += [folder for folder in folders if folder]
+    written += [_ytdlp_under(folder, path) for folder in folders for path in templates + files if path != '-']
+    return all(path == '-' or _writable(path) for path in written)
 
 
 # --------------------------------------------------------------- awk ----------

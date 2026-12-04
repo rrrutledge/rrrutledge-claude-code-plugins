@@ -716,6 +716,12 @@ CASES = [
      "command": "python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_slow.py --ignore-glob '*_e2e.py'"
                 " --deselect tests/test_a.py::test_b",
      "files": {"tests/test_a.py": "def test_b():\n    pass\n", "tests/test_slow.py": ""}, "expect": "ALLOW"},
+    {"id": "yt_dlp_module_subtitles", "tool": "Bash",
+     "command": "python -P -m yt_dlp --skip-download --write-subs -P .tmp/run -o clip"
+                " --print-to-file \"%(duration)s\" meta.txt \"https://example.com/watch?v=abc\"",
+     "expect": "ALLOW"},
+    {"id": "yt_dlp_module_exec_prompts", "tool": "Bash",
+     "command": "python -m yt_dlp --exec \"rm x\" https://example.com/v", "expect": "PROMPT"},
     {"id": "py_compile_stdin_prompts", "tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
     {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},

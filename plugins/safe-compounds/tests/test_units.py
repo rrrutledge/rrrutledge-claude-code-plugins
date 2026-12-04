@@ -1993,6 +1993,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
 
+    @pytest.mark.parametrize('planted', ['yt_dlp.py', 'json.py'])
+    def test_yt_dlp_module_prompts_when_cwd_would_shadow_it(self, cwd, planted):
+        call = '-m yt_dlp --skip-download https://example.com/v'
+        assert is_segment_trusted(f'python {call}', set()) is True
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -P {call}', set()) is True
+        assert is_segment_trusted(f'python -I {call}', set()) is True
+
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
         claude_cwd.mkdir(parents=True)
