@@ -33,7 +33,7 @@ import itertools
 import os
 import re
 
-from .paths import is_path_within_cwd, is_within_any_tmp_dir
+from .paths import is_in_trusted_location, is_path_within_cwd
 from .shell import shell_tokenize
 
 _EXECUTABLE_SUFFIX = re.compile(r'\.(exe|cmd|bat)$')
@@ -172,7 +172,7 @@ def _writable_target(target, chdir):
     if not target or re.search(r'[$`%{}*?\[]', chdir + target):
         return False
     path = os.path.normpath(os.path.join(chdir, target))
-    return is_path_within_cwd(path) or is_within_any_tmp_dir(path)
+    return is_path_within_cwd(path) or is_in_trusted_location(path)
 
 
 def _terraform_guard(words, args):

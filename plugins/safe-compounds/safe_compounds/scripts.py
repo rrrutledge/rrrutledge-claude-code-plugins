@@ -32,9 +32,8 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, is_tracked_in_git_repo, is_untracked_in_git_repo,
-    is_within_any_tmp_dir,
-    local_script_path, path_under, read_script_file,
+    is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, local_script_path,
+    read_script_file,
 )
 from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
 from .trust import get_trusted
@@ -72,23 +71,6 @@ def _record_unsafe(filename, language, reason):
         'files, writes within the project directory or .tmp/, and shells out only to trusted '
         'commands.'
     )
-
-
-def _record_untracked_script_block(filename):
-    global _last_block_reason
-    _last_block_reason = (
-        f'BLOCKED: "{filename}" is inside a git repo but not tracked by git, and it is not in a '
-        'trusted script directory, so it reads as a throwaway helper. Move it to .tmp/ '
-        '(e.g. .tmp/<name>.py) and run it from there. If it is real project code, commit it '
-        'first and rerun.'
-    )
-
-
-def _is_misplaced_helper(filename):
-    """An untracked script in a repo, outside any .tmp/ folder. A script in
-    another repo's .tmp/ is already where helpers belong, so it is read by the
-    AI check instead of being told to move to .tmp/."""
-    return is_untracked_in_git_repo(filename) and not is_within_any_tmp_dir(os.path.normpath(filename))
 
 
 def _record_missing_script(filename, language):
@@ -197,12 +179,9 @@ def command_words(segment):
 
 def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
-    only test paths in a trusted script folder (`.tmp/` under CWD and the other
-    built-in ones, which run without a read of their contents), or under CWD or
-    `~/Dev` (any of the user's repos, their worktrees included) outside `.tmp/`
-    and tracked by git.
-    Any other test path, an untracked one or one in a repo outside `~/Dev`
-    included, doesn't pass."""
+    only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
+    any git work tree or temp folder among them), whose code runs without a
+    read of its contents. Any other test path doesn't pass."""
     i = 0
     while i < len(args):
         arg = args[i]
@@ -221,45 +200,28 @@ def _pytest_stays_in_repo(args):
                 return False
             continue
         target = arg.split('::', 1)[0]
-        path = local_script_path(target)
-        if path is None:
-            return False
-        if not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target):
-            continue
-        in_dev = path_under(path, os.path.expanduser('~/Dev'))
-        if ((not is_path_within_cwd(path) and not in_dev) or is_within_any_tmp_dir(path)
-                or is_untracked_in_git_repo(target)):
+        if local_script_path(target) is None or not _runs_unread(target):
             return False
     return True
 
 
-def _tracked_in_own_repo(target):
-    """True when `target` is a file git tracks, in a repo under CWD or `~/Dev`
-    (any of the user's repos, their linked worktrees included). Committed code
-    is already in a branch history, so it runs without the AI check; scratch, an
-    untracked file, and a file outside both folders do not."""
-    path = local_script_path(target)
-    if path is None or not (is_path_within_cwd(path) or path_under(path, os.path.expanduser('~/Dev'))):
-        return False
-    return is_tracked_in_git_repo(target)
+def _runs_unread(target):
+    """True when a script path, as bash passes it, sits in a trusted script
+    folder. bash has already expanded the path, so a `$`, `%` or leading `~`
+    left in it is literal; is_in_trusted_script_dir would expand it again and
+    judge a different path, so such a name gets no trust from its folder."""
+    return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
 
 
 def _node_tests_stay_in_repo(files):
-    """True when every file `node --test` is told to run is tracked in a repo
-    under CWD or `~/Dev` (`_tracked_in_own_repo`), or sits in a trusted script
-    folder. Like the pytest rule, the tests are the repo's own committed code, so
-    an untracked file, a directory, and a glob all prompt."""
-    for target in files:
-        if not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target):
-            continue
-        if not _tracked_in_own_repo(target):
-            return False
-    return True
+    """True when every file, folder, or glob `node --test` is told to run sits
+    in a trusted script folder (_runs_unread)."""
+    return all(_runs_unread(target) for target in files)
 
 
 def _py_compile_stays_in_repo(args):
-    """True when `python -m py_compile args` names only .py files under CWD,
-    with -q or --quiet the only options, and no module or package in CWD has a
+    """True when `python -m py_compile args` names only .py files under CWD or
+    in a trusted location, with -q or --quiet the only options, and no module or package in CWD has a
     standard library module's name: `python -m` searches CWD first, so a module
     with such a name would run in place of the standard library's. py_compile
     compiles each file without running it and writes the file's __pycache__
@@ -269,7 +231,7 @@ def _py_compile_stays_in_repo(args):
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
-        p is not None and p.endswith('.py') and is_path_within_cwd(p) for p in paths)
+        p is not None and p.endswith('.py') and (is_path_within_cwd(p) or is_in_trusted_location(p)) for p in paths)
 
 
 def classify_interpreter_call(segment, command):
@@ -558,20 +520,14 @@ def _check_script_file(filename, seg, language):
     # bash has already expanded `filename`, so a `$`, `%` or leading `~` left in
     # it is literal; is_in_trusted_script_dir would expand it again and judge a
     # different path, so such a name gets no trust from its folder.
-    if not re.search(r'[$%]|^~', filename) and is_in_trusted_script_dir(filename):
+    if _runs_unread(filename):
         log_debug(f"Script in trusted directory, allowing: {filename}")
-        return True
-    if not re.search(r'[$%]|^~', filename) and _tracked_in_own_repo(filename):
-        log_debug(f"Script tracked in a repo under ~/Dev, allowing: {filename}")
         return True
     if content is None:
         # node also tries name.js, name/index.js and more for a name with no extension.
         node_fills_in = language == 'javascript' and not os.path.splitext(filename)[1]
         if is_script_missing(filename) and not node_fills_in:
             _record_missing_script(filename, language)
-        return False
-    if _is_misplaced_helper(filename):
-        _record_untracked_script_block(filename)
         return False
     verdict, reason = ask_ai_about_script(content, language, command_line=seg)
     if verdict is False:

@@ -24,9 +24,7 @@ What is *not* safe - irreversible or unknowable - is never auto-approved. It
 isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
 known-safe forms rather than trying to enumerate everything dangerous.
-Scripts in a trusted folder ([Configuration](#configuration)) and programs in
-`.tmp/` ([What it does](#what-it-does)) are the exceptions, approved by where
-they sit.
+What happens in a [trusted location](#trusted-locations) is the exception, approved by where it sits: a script or program there runs, and a file there may be written, edited, or deleted.
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
 
@@ -47,6 +45,25 @@ When no rule covers a command or a script, the command and script judges apply t
 
 ("allowed" appears only for filesystem dirs your settings.json grants Edit/Write
 on - a separate idea.)
+
+- **trusted location** - a folder, rather than a name: any Git work tree or temp folder, defined in [Trusted locations](#trusted-locations).
+
+## Trusted locations
+
+A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
+
+- **A temp folder**: a `.tmp` folder anywhere, the Claude jobs folder, and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
+  What lands there is throwaway.
+- **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
+  A work tree whose top is the home folder or a drive root doesn't count, since it would cover everything.
+
+Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
+
+- Writes (`cp`/`mv`/`touch`/`ln`/`chmod`, programs with an output file such as `tee`, `sort -o`, `pandoc`, `git diff --output`, archives, `>` targets, and Write/Edit) also take the working directory; the `_dest_allowed` docstring in `commands.py` lists the rest.
+- `rm` in a Git work tree outside the working directory still prompts for a delete that takes a repo with it (a repo's top folder, a folder holding a nested repo or linked worktree) or a folder too large to check, and for a temp root, `.git`, or a whole `.tmp` folder anywhere (`_rm_ok` in `program_forms.py`).
+- Write/Edit still redirects a temp-named file in a work tree into `.tmp/`, and the jobs folder stays BLOCKed for writes, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
+
+Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
 ## Three decisions
 
@@ -69,7 +86,7 @@ For each tool call the hook produces one of:
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
-  CWD-scoped `cp`/`mv`/`touch`/`ln` (`cp`/`mv`/`ln` also trust `~/Downloads` as a
+  `cp`/`mv`/`touch`/`ln` writing in the working directory or a [trusted location](#trusted-locations) (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   `start`/`explorer` opening a viewable file, a folder, or a web URL,
@@ -78,7 +95,7 @@ For each tool call the hook produces one of:
   A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
-  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run from outside `.tmp/`, is approved.
+  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run by its name rather than a path into a trusted location, is approved.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command in that set takes it.
   A command given a variable through `env` prompts, under any wrapper.
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
@@ -89,7 +106,7 @@ For each tool call the hook produces one of:
   A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
   This holds in a `trusted_script_dirs` folder too.
   A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A program with no extension, or `.exe`, in `.tmp/` (a linked worktree's included) is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_tmp_program` docstring in `paths.py` says which paths count).
+  A program in a trusted location with no extension, or `.exe`, is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_trusted_location_program` docstring in `paths.py` says which paths count).
   Any other program path prompts, because a file there could be named anything.
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
@@ -115,10 +132,7 @@ For each tool call the hook produces one of:
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.
-- **Write/Edit** - approves `.tmp/` files, `.claude/{skills,commands,screenshots}`,
-  and files inside a git repo's working tree; redirects stray temp-named files,
-  and new files in system temp that no approval above covers (outside Claude Code's own folder there),
-  into `.tmp/`.
+- **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`; redirects stray temp-named files outside a temp folder into `.tmp/`.
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
   A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
@@ -147,19 +161,18 @@ blanket-approved, etc.).
   "curl_domains": ["atlassian.net", "mycorp.sharepoint.com"],
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
-  "trusted_script_dirs": ["~/Dev/my-tools", "my-plugins/"],
+  "trusted_script_dirs": ["~/tools"],
   "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
 }
 ```
 
 A script in a trusted folder runs without the AI check of its contents.
-Built in, those folders are `.tmp/`, `.claude/` (its worktrees aside), `plugins/` and `scripts/` inside the session's repo and a worktree's main checkout, `.tmp/` in the working directory, untracked files in the `.tmp/` at the root of any worktree of the session's repo, `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins and job scratch), and Claude Code's session scratchpad.
-A Python or JavaScript script that git tracks in any repo under `~/Dev` (a linked worktree included) also runs without the AI check, from any working directory; so do `python -m pytest` and `node --test` on named tracked test files there or under the working directory, and on files in a trusted folder.
-An untracked file in such a repo, a directory or glob given to `node --test`, and any file outside `~/Dev` and the working directory, still gets the check.
+Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
+So do `python -m pytest` and `node --test` on test files and folders there.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
-A script path that still holds a shell variable the hook can't resolve goes to the AI check.
+Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 
-A `trusted_script_dirs` entry adds one folder: an absolute path names that exact folder, and a relative one names that folder inside the session's repo.
+A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
 | Key | Purpose |
 |-----|---------|
@@ -192,7 +205,7 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 
 ## Proposed rules
 
-When no rule covers a command - a program the hook doesn't recognize, run from outside the `.tmp/` folders that [What it does](#what-it-does) approves, or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
+When no rule covers a command - a program the hook doesn't recognize, run from outside a [trusted location](#trusted-locations), or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
 Once the [daily task](#daily-lessons-pr) is installed, `tools/sync_learned.py` runs each day and turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).

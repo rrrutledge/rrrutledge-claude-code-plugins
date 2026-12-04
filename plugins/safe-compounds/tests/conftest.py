@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import tempfile
 
 import pytest
 
@@ -17,7 +18,15 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     """Every test runs with the AI off, the learned store and debug log in temp
     files, and no investigation launched for a deferred call, so no test reads or
     writes this machine's ~/.claude files. A test that exercises the AI or the
-    launch turns it back on itself."""
+    launch turns it back on itself.
+
+    System temp is a trusted location, and pytest's tmp_path sits inside it, so
+    system temp is moved to a folder of its own beside the test's files, as
+    test_characterization.run_hook does for the hook it runs."""
+    systmp = tmp_path / "systmp"
+    systmp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(systmp))
+    monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
     monkeypatch.setenv("SAFE_COMPOUNDS_DISABLE_AI", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
     monkeypatch.setenv("SAFE_COMPOUNDS_LOG", str(tmp_path / "hook-debug.log"))

@@ -52,7 +52,7 @@ def cwd(tmp_path, monkeypatch):
     'timeout 5 env PATH=.tmp git status',
     'nice env PATH=.tmp git status',
     'env -u {X,./evil.cmd} ls',
-    'env -u -u ./evil.exe git status',
+    'env -u -u /c/Users/someone/Downloads/evil.exe git status',
     'ENV.EXE git reset --hard',
 ])
 def test_wrapper_judges_what_it_runs(command):

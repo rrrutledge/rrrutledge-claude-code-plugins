@@ -1,13 +1,14 @@
-"""Write/Edit tool handling: approve project & temp files, redirect stray temp
-files into .tmp/, and otherwise fall through to a prompt.
+"""Write/Edit tool handling: approve files in a trusted location
+(paths.is_in_trusted_location), redirect stray temp files into .tmp/, and
+otherwise fall through to a prompt.
 
 Precedence matters: the dirs in BLOCKED_CLAUDE_DIRS are checked *before* the
-.tmp/-anywhere check, since a path can match both (e.g.
+temp-folder check, since a path can match both (e.g.
 main-worktree/.tmp/scan.py) and no allow decision there can actually
-suppress Claude Code's own prompt anyway. Below that, a file inside .tmp/ or
-a .claude config dir is approved *before* the temp-name check, so e.g.
-".tmp/commit_tmp.txt" is allowed rather than redirected. A new file in system
-temp is redirected only when no allow rule approves it.
+suppress Claude Code's own prompt anyway. Below that, a file in a temp folder
+or a .claude config dir is approved *before* the temp-name check, so e.g.
+".tmp/commit_tmp.txt" is allowed rather than redirected, and a temp-named file
+in a git work tree outside its temp folders is redirected.
 
 Creating a non-dotfile directly in the home folder or a drive root is BLOCKed
 with a redirect to .tmp/ or a git repo (paths.is_stray_root_file gives the
@@ -16,14 +17,13 @@ beside that check in decide_write_edit.
 """
 import os
 import re
-import tempfile
 
 from . import ai
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, claude_temp_dirs, convert_msys_path_to_windows, is_in_git_repo, is_path_within_allowed_edits,
-    is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
-    is_within_any_tmp_dir, is_within_claude_jobs_dir, path_under, resolve_against_cwd,
+    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
+    is_within_claude_jobs_dir, resolve_against_cwd,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -75,17 +75,6 @@ def _file_exists(file_path):
     if os.name == 'nt':
         path = convert_msys_path_to_windows(path)
     return os.path.exists(path)
-
-
-def _is_system_temp(file_path):
-    """Whether the path is under system temp, outside Claude Code's own area
-    there (claude_temp_dirs). /tmp is compared unresolved, because Windows
-    Python would otherwise read it as a folder on the current drive.
-    """
-    if any(path_under(file_path, base, resolve_cwd=resolve_cwd) for base, resolve_cwd in claude_temp_dirs()):
-        return False
-    temp_roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
-    return any(path_under(file_path, root, resolve_cwd=resolve_cwd) for root, resolve_cwd in temp_roots)
 
 
 def _stray_root_reason(file_path):
@@ -160,8 +149,10 @@ def decide_write_edit(file_path):
 
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
-    # Both checks resolve `..` first, so `.tmp/../x` is read as the x it lands on.
-    if is_within_any_tmp_dir(file_path):
+    # A temp folder (paths.is_in_temp_location) is the place a temp-named file belongs, so it is
+    # approved ahead of the temp-name check. Both checks resolve `..` first, so `.tmp/../x` is read
+    # as the x it lands on.
+    if is_in_temp_location(file_path):
         return 'allow', None
 
     resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
@@ -171,7 +162,8 @@ def decide_write_edit(file_path):
     if looks_like_temp_file_by_name(file_path):
         return 'block', _temp_redirect_reason(file_path)
 
-    if is_in_git_repo(cwd) and is_path_within_cwd(file_path):
+    # Any git work tree, the rest of the trusted locations, wherever it sits.
+    if (is_in_git_repo(cwd) and is_path_within_cwd(file_path)) or is_in_git_work_tree(file_path):
         return 'allow', None
 
     # The same places cp/mv/ln may write outside the repo. A dir the user already covered with an
@@ -188,9 +180,6 @@ def decide_write_edit(file_path):
     # was put there deliberately (or earlier), so editing it prompts as usual.
     if is_stray_root_file(file_path) and not exists:
         return 'block', _stray_root_reason(file_path)
-
-    if _is_system_temp(file_path) and not exists:
-        return 'block', _temp_redirect_reason(file_path)
 
     if ask_ai_if_temp_file(file_path):
         return 'block', _temp_redirect_reason(file_path)

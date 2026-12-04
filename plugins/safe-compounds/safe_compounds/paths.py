@@ -9,7 +9,6 @@ import itertools
 import json
 import os
 import re
-import subprocess
 import tempfile
 
 from .log import log_debug
@@ -331,45 +330,6 @@ def is_path_within_allowed_edits(path):
     return False
 
 
-def is_untracked_in_git_repo(filename):
-    """True if `filename` sits inside a git work tree but git does not track it.
-
-    Asks git itself rather than looking for a .git directory, because a linked
-    worktree's .git is a file. A script outside any repo, or one git tracks,
-    is False: only an uncommitted file inside a repo reads as scratch.
-    """
-    try:
-        path = local_script_path(filename)
-        if not os.path.isfile(path):
-            return False
-        result = subprocess.run(
-            ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],
-            capture_output=True, text=True, timeout=10,
-        )
-        return result.returncode == 1
-    except Exception as e:
-        log_debug(f"is_untracked_in_git_repo failed for {filename!r}: {type(e).__name__}: {e}")
-        return False
-
-
-def is_tracked_in_git_repo(filename):
-    """True if `filename` is an existing file that git tracks, asked of git itself
-    so a linked worktree counts. A missing file, a file outside any repo, and an
-    untracked file are all False."""
-    try:
-        path = local_script_path(filename)
-        if not os.path.isfile(path):
-            return False
-        result = subprocess.run(
-            ['git', '-C', os.path.dirname(path), 'ls-files', '--error-unmatch', '--', os.path.basename(path)],
-            capture_output=True, text=True, timeout=10,
-        )
-        return result.returncode == 0
-    except Exception as e:
-        log_debug(f"is_tracked_in_git_repo failed for {filename!r}: {type(e).__name__}: {e}")
-        return False
-
-
 def local_script_path(filename):
     """Map a script path, as bash passes it to the program, to a normalized local
     path, resolving a relative one against CWD.
@@ -417,115 +377,96 @@ def read_script_file(filename):
         return None
 
 
+def system_temp_roots():
+    """System temp: the OS temp dir, /tmp, and CLAUDE_CODE_TMPDIR when set.
+    Each entry pairs the dir with whether to resolve it against the cwd: /tmp
+    is compared unresolved, because Windows Python would otherwise read it as
+    a folder on the current drive."""
+    roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
+    if os.environ.get('CLAUDE_CODE_TMPDIR'):
+        roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
+    return roots
+
+
 def claude_temp_dirs():
     """Claude Code's own area under system temp, which holds the session scratchpad.
 
     It is claude/ on every platform, and also claude-<uid>/ on macOS and Linux,
-    under the OS temp dir, /tmp, or CLAUDE_CODE_TMPDIR. Each entry pairs the dir
-    with whether to resolve it against the cwd: /tmp is compared unresolved,
-    because Windows Python would otherwise read it as a folder on the current drive.
-    """
-    roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
-    if os.environ.get('CLAUDE_CODE_TMPDIR'):
-        roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
+    under each of system_temp_roots, paired the same way with whether to
+    resolve it against the cwd."""
     names = ['claude']
     if hasattr(os, 'getuid'):
         names.append(f'claude-{os.getuid()}')
-    return [(f'{root}/{name}', resolve_cwd) for root, resolve_cwd in roots for name in names]
+    return [(f'{root}/{name}', resolve_cwd) for root, resolve_cwd in system_temp_roots() for name in names]
 
 
-def _session_repo_roots():
-    """The repo the session works in: the git root above CLAUDE_CWD and, for a
-    linked worktree, its main checkout too. Empty when CLAUDE_CWD is outside
-    any repo."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    if os.name == 'nt':
-        cwd = convert_msys_path_to_windows(cwd)
-    cwd = os.path.abspath(cwd)
-    path = cwd
-    while True:
-        dot_git = os.path.join(path, '.git')
-        if os.path.isdir(dot_git):
-            return [path]
-        if os.path.isfile(dot_git):
-            roots = [path]
-            try:
-                with open(dot_git, encoding='utf-8') as f:
-                    gitdir = f.read().strip().removeprefix('gitdir:').strip()
-                gitdir = os.path.normpath(os.path.join(path, convert_msys_path_to_windows(gitdir)))
-                main, sep, _ = gitdir.replace('\\', '/').partition('/.git/worktrees/')
-                if sep:
-                    roots.append(main)
-            except OSError:
-                pass
-            return roots
-        parent = os.path.dirname(path)
-        if parent == path:
-            return []
-        path = parent
+def is_in_system_temp(path):
+    """True if `path` is under system temp (system_temp_roots), Claude Code's
+    own scratchpad there included."""
+    return any(path_under(path, root, resolve_cwd=resolve_cwd) for root, resolve_cwd in system_temp_roots())
 
 
-def _is_in_any_worktree_tmp(path):
-    """True if `path` is an untracked file in the .tmp/ at the root of any
-    linked worktree of the session's repo, wherever that worktree lives. Every
-    worktree's .tmp/ is the same Claude scratch, so a session in the main
-    checkout trusts a worktree's .tmp/ as it trusts its own.
+# ---------------------------------------------------- trusted locations -------
+# A trusted location is a folder whose contents are scratch or already kept
+# safe elsewhere, so a command may run, write, edit, or delete there:
+# - a temp folder: any `.tmp` folder, the Claude jobs dir, and system temp
+#   with Claude Code's scratchpad inside it, whose contents are throwaway;
+# - any git work tree, outside its `.git` folder: whatever is worth keeping
+#   there goes into git, so the rest of the tree is disposable.
+# Every check that decides by where a path sits asks is_in_trusted_location,
+# then adds or removes places by its own rules (the working directory for
+# writes, the repo-wide guards for rm), each stated where that check lives.
 
-    Only scratch Claude wrote counts, so a worktree of someone else's branch
-    can't bring trusted code with it:
-    - the worktree is one git records in the main checkout's .git/worktrees/,
-      and its own .git file points back to that record, so neither a .git
-      file planted elsewhere nor a deleted worktree's leftover record counts;
-    - the file, once every link is resolved, is still inside that worktree's
-      own .tmp/, so a link a branch commits as .tmp or inside it leads
-      nowhere trusted;
-    - git doesn't track the file."""
-    if '.tmp' not in re.split(r'[/\\]', path):
-        return False
-    session = _session_repo_roots()
-    local = local_script_path(path)
-    if not session or local is None:
-        return False
-    real = os.path.realpath(local)
-    admin_root = os.path.join(session[-1], '.git', 'worktrees')
-    try:
-        names = os.listdir(admin_root)
-    except OSError:
-        return False
-    for name in names:
-        admin = os.path.join(admin_root, name)
-        try:
-            with open(os.path.join(admin, 'gitdir'), encoding='utf-8') as f:
-                dot_git = os.path.join(admin, _git_recorded_path(f.read()))
-            with open(dot_git, encoding='utf-8') as f:
-                back = _git_recorded_path(f.read().strip().removeprefix('gitdir:'))
-        except OSError:
-            continue
-        worktree = os.path.dirname(dot_git)
-        back = os.path.join(worktree, back)
-        tmp = os.path.realpath(os.path.join(worktree, '.tmp'))
-        if (_canonical(os.path.realpath(back)) == _canonical(os.path.realpath(admin))
-                and _canonical(tmp) == _canonical(os.path.join(os.path.realpath(worktree), '.tmp'))
-                and path_under(real, tmp, resolve_cwd=False)):
-            return is_untracked_in_git_repo(real)
-    return False
+def is_in_temp_location(path):
+    """True if `path` is in a temp folder: a `.tmp` folder anywhere, the
+    Claude jobs dir, or system temp."""
+    return is_within_any_tmp_dir(path) or is_within_claude_jobs_dir(path) or is_in_system_temp(path)
 
 
-def _git_recorded_path(text):
-    """A path as git wrote it in a worktree record, for this OS: on Windows an
-    MSYS-built git may write /c/... for C:/..."""
-    text = text.strip()
-    return convert_msys_path_to_windows(text) if os.name == 'nt' else text
+def git_work_tree_top(path):
+    """The top folder of the git work tree `path` sits in, or None.
+
+    Links in the path are followed, so a link out of the repo is judged where
+    it lands; the last name is kept unresolved, so a link itself counts as
+    inside. A folder holding a `.git` file or folder is a work tree top, a
+    linked worktree included.
+    None when the path is in `.git`, or in a work tree whose top is the home
+    folder or a drive root, since that would cover every file the user has.
+    None too for a path bash would expand (a variable or glob), a POSIX root
+    this process can't map, and a name Windows could open as another one (an
+    8.3 short name such as GIT~1, or a trailing dot or space)."""
+    if re.search(r'[$%*?\[{`]', path):
+        return None
+    local = local_script_path(os.path.expanduser(path))
+    if not local:
+        return None
+    if local.endswith(('/', '\\')):
+        real = os.path.realpath(local)
+    else:
+        real = os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
+    parts = [p.lower() for p in re.split(r'[\\/]+', real) if p]
+    if any(p == '.git' or '~' in p or p.endswith(('.', ' ')) for p in parts[1:]):
+        return None
+    folder = real
+    while not os.path.exists(os.path.join(folder, '.git')):
+        if folder == os.path.dirname(folder):
+            return None
+        folder = os.path.dirname(folder)
+    home = _canonical(os.path.realpath(os.path.expanduser('~')))
+    top = _canonical(folder)
+    if top == home or re.fullmatch(r'([a-z]:)?/?', top):
+        return None
+    return folder
 
 
-# Folders whose scripts run without being read, each tied to a fixed place, so
-# a folder that merely shares one of these names (say a scripts/ folder in an
-# unzipped download) gets no trust from its name.
-# Inside the session's repo: Claude's .tmp/ scratch, the repo's own .claude/
-# config, and its plugins/ and scripts/ code. The worktrees under .claude/ are
-# left out, since each holds a whole checkout plus whatever lands in it; only
-# each worktree's root .tmp/ is trusted, by _is_in_any_worktree_tmp.
-REPO_TRUSTED_SCRIPT_DIRS = ['.tmp', '.claude', 'plugins', 'scripts']
+def is_in_git_work_tree(path):
+    """True if `path` sits in a git work tree, per git_work_tree_top."""
+    return git_work_tree_top(path) is not None
+
+
+def is_in_trusted_location(path):
+    """True if `path` is in a temp folder or a git work tree."""
+    return is_in_temp_location(path) or is_in_git_work_tree(path)
 
 
 # Variables whose value in the hook's own process differs from the session
@@ -557,15 +498,12 @@ def _expand_vars(path):
 
 
 def is_in_trusted_script_dir(filename):
-    """True if the script lives in a trusted folder: one of
-    REPO_TRUSTED_SCRIPT_DIRS in the session's repo, .tmp/ under the cwd,
-    untracked scratch in the .tmp/ at the root of any worktree of the
-    session's repo (_is_in_any_worktree_tmp says which),
-    ~/.claude or CLAUDE_CONFIG_DIR (installed plugins and background-job
-    scratch), the harness session scratchpad, or a "trusted_script_dirs"
-    config entry. An absolute config entry is that folder; a relative one is
-    that folder inside the session's repo, and one that names the repo itself
-    or a folder outside it is ignored.
+    """True if the script lives where it runs without a read of its contents:
+    a trusted location (is_in_trusted_location: any temp folder or git work
+    tree, tracked or not, downloads that land there included), ~/.claude or
+    CLAUDE_CONFIG_DIR (installed plugins), or an absolute "trusted_script_dirs"
+    config entry. A relative config entry adds nothing, since it would name a
+    folder inside a repo, which is already trusted.
 
     A path still holding a variable after expansion is never trusted: the
     session's shell may hold a value the hook can't see, so the hook can't
@@ -578,37 +516,20 @@ def is_in_trusted_script_dir(filename):
     config_dirs = [os.path.expanduser('~/.claude'), os.environ.get('CLAUDE_CONFIG_DIR')]
     if any(base and path_under(path, base, resolve_cwd=False) for base in config_dirs):
         return True
-    if path_under(path, os.path.join(os.environ.get('CLAUDE_CWD', os.getcwd()), '.tmp')):
+    if is_in_trusted_location(expanded):
         return True
-    if _is_in_any_worktree_tmp(path):
-        return True
-    if 'scratchpad' in normalize_path_cross_platform(path).split('/') and any(
-        path_under(path if resolve_cwd else expanded, base, resolve_cwd=False)
-        for base, resolve_cwd in claude_temp_dirs()
-    ):
-        return True
-    repo_dirs = list(REPO_TRUSTED_SCRIPT_DIRS)
     for entry in config.get_config().get('trusted_script_dirs', []):
         entry = _expand_vars(os.path.expanduser(entry))
-        if os.path.isabs(entry) or entry.startswith(('/', '\\')):
-            if path_under(path, entry, resolve_cwd=False):
-                return True
-        else:
-            entry = os.path.normpath(entry)
-            if entry != '.' and entry.split(os.sep)[0] != '..':
-                repo_dirs.append(entry)
-    return any(
-        path_under(path, os.path.join(root, d), resolve_cwd=False)
-        and not (d == '.claude' and path_under(path, os.path.join(root, '.claude', 'worktrees'), resolve_cwd=False))
-        for root in _session_repo_roots() for d in repo_dirs
-    )
+        if (os.path.isabs(entry) or entry.startswith(('/', '\\'))) and path_under(path, entry, resolve_cwd=False):
+            return True
+    return False
 
 
 # Folders where only an administrator can add or replace a program, so a file
 # found there by its full path is the tool its name says it is. Every other
 # folder - home, Downloads, .tmp/, a repo, a relative path - can be written by
 # anything running as the user, so a file there could be named anything
-# (is_tmp_program states the trust .tmp/ gets all the same).
+# (is_trusted_location_program states the trust a trusted location gets all the same).
 # Program Files is admin-only all the way down, apart from the rare installer
 # that opens its own folder to users, which is an accepted gap. A folder at
 # the drive root is left off even when its installer locked it, because any
@@ -632,25 +553,18 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
 
 
-def is_tmp_program(seg):
-    """True if a segment starts with a TMP_PROGRAM path into .tmp/ under the
-    cwd or at the root of a session repo, or to untracked scratch in a linked
-    worktree's .tmp/ (_is_in_any_worktree_tmp says which). The match reads the
-    segment's own text, so the path the hook judges is the one the shell runs.
-    .tmp/ is
-    Claude's scratch, so a program there is trusted, a downloaded one included;
-    is_segment_trusted still judges a name with a checker or rule of its own by
-    that. A `..` never qualifies, for the reason the is_admin_only_program
-    docstring gives."""
+def is_trusted_location_program(seg):
+    """True if a segment starts with a TMP_PROGRAM path into a trusted location
+    (is_in_trusted_location). The match reads the segment's own text, so the
+    path the hook judges is the one the shell runs. A program there is
+    trusted, a downloaded one included; is_segment_trusted still judges a name
+    with a checker or rule of its own by that. A `..` never qualifies, for the
+    reason the is_admin_only_program docstring gives."""
     match = TMP_PROGRAM.match(seg)
     if not match or '..' in match[1].split('/'):
         return False
     local = local_script_path(match[1])
-    if local is None:
-        return False
-    roots = [os.environ.get('CLAUDE_CWD', os.getcwd()), *_session_repo_roots()]
-    return (any(path_under(local, os.path.join(root, '.tmp'), resolve_cwd=False) for root in roots)
-            or _is_in_any_worktree_tmp(local))
+    return local is not None and is_in_trusted_location(local)
 
 
 def is_admin_only_program(path):

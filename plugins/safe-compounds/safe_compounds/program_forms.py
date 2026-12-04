@@ -7,9 +7,9 @@ every other form prompts. approve.py runs these rules before the trusted-name
 check, so a name trusted in config or settings.json is still judged here.
 
 Where a rule lets a program write a file, the file must sit where cp and mv may
-write (commands._dest_allowed): the working directory, a worktree, a `.tmp`
-folder, the Claude jobs dir, ~/.claude/plugins, or a settings.json allowed-edit
-path. rm has its own set, in _deletable.
+write (commands._dest_allowed): the working directory, a trusted location, a
+worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
+own set, in _deletable.
 """
 import os
 import re
@@ -17,8 +17,8 @@ import re
 from . import procs
 from .commands import _dest_allowed
 from .paths import (
-    is_path_within_claude_plugins, is_path_within_cwd, is_within_any_tmp_dir, is_within_claude_jobs_dir,
-    local_script_path, path_under, resolve_against_cwd,
+    claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
+    local_script_path, path_under, resolve_against_cwd, system_temp_roots,
 )
 from .shell import bash_words, split_leading_assignments, split_options
 
@@ -35,13 +35,11 @@ def _cwd():
 _REPO_SCAN_LIMIT = 5000
 
 
-def _in_work_tree(path):
-    """True if `path` sits below the top folder of a git work tree and takes no
-    repo with it: git is where anything worth keeping goes, so the rest of a
-    work tree is disposable. Links in the path are followed, so a link out of
-    the repo is judged where it lands. A repo's own top folder, and a folder
-    holding a `.git` at any depth (a nested repo or linked worktree), are not
-    approved; neither is a folder too large to check."""
+def _takes_no_repo(path):
+    """True if deleting `path` takes no repo with it: it holds no `.git` at any
+    depth (so it is neither a repo's top folder nor a folder holding a nested
+    repo or linked worktree), and it is small enough to check. Links in the
+    path are followed, as git_work_tree_top follows them."""
     local = local_script_path(os.path.expanduser(path))
     if not local:
         return False
@@ -49,11 +47,6 @@ def _in_work_tree(path):
         real = os.path.realpath(local)
     else:
         real = os.path.join(os.path.realpath(os.path.dirname(local)), os.path.basename(local))
-    folder = os.path.dirname(real)
-    while not os.path.exists(os.path.join(folder, '.git')):
-        if folder == os.path.dirname(folder):
-            return False
-        folder = os.path.dirname(folder)
     seen = 0
     for _, dirs, files in os.walk(real):
         seen += len(dirs) + len(files)
@@ -63,36 +56,42 @@ def _in_work_tree(path):
 
 
 def _deletable(path):
-    """The working directory, the plugins, jobs and `.tmp` folders, and the
-    inside of any git work tree (_in_work_tree). The settings.json allowed-edit
-    paths don't count by themselves, since they can cover folders outside any
-    repo, and neither does a worktree the same command adds, since
+    """The working directory, the plugins folder, a temp folder
+    (paths.is_in_temp_location), and the inside of any git work tree when the
+    delete takes no repo with it (_takes_no_repo). The settings.json
+    allowed-edit paths don't count by themselves, since they can cover folders
+    outside any repo, and neither does a worktree the same command adds, since
     `git worktree add <dir>; rm -rf <dir>` names any folder."""
-    return (is_path_within_cwd(path) or is_path_within_claude_plugins(path)
-            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path)
-            or _in_work_tree(path))
+    return (is_path_within_cwd(path) or is_path_within_claude_plugins(path) or is_in_temp_location(path)
+            or (is_in_git_work_tree(path) and _takes_no_repo(path)))
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
 
 
+def _holds_protected_root(target):
+    """True if `target` is, or is a folder above, the working directory, the
+    plugins or jobs root, a system temp root, or Claude Code's own folder in
+    system temp."""
+    resolved = resolve_against_cwd(target)
+    roots = [(_cwd(), True)] + [(os.path.expanduser(r), True) for r in _RM_PROTECTED_ROOTS]
+    roots += system_temp_roots() + claude_temp_dirs()
+    return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
+
+
 def _rm_ok(args):
-    """Delete only inside _deletable. The working directory, the plugins and
-    jobs roots, any folder above one of them, a `.git` folder, and a `.tmp`
-    folder as a whole always prompt: each removes far more than one task's
-    own files. Folder names are matched without case, as Windows matches
-    them. A glob or brace never reaches here (is_program_form_safe)."""
+    """Delete only inside _deletable. A protected root (_holds_protected_root)
+    or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
+    always prompt: each removes far more than one task's own files. Folder
+    names are matched without case, as Windows matches them. A glob or brace
+    never reaches here (is_program_form_safe)."""
     _, targets = split_options(args, set())
     if not targets:
         return False
     for target in targets:
-        if not _deletable(target):
+        if not _deletable(target) or _holds_protected_root(target):
             return False
-        resolved = resolve_against_cwd(target)
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        roots = [_cwd()] + [os.path.expanduser(r) for r in _RM_PROTECTED_ROOTS]
-        if any(path_under(root, resolved, resolve_cwd=False) for root in roots):
-            return False
         if '.git' in parts or parts[-1] == '.tmp':
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a

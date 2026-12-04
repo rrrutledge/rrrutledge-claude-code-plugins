@@ -15,8 +15,7 @@ from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
     is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_safe_read_location, is_within_any_tmp_dir, is_within_claude_jobs_dir,
-    overlaps_sensitive_read_path, read_script_file,
+    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
 from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
 
@@ -246,6 +245,10 @@ def _check_subcommand_tool(seg, spec):
     if spec.get('case_insensitive'):
         sub = sub.lower()
 
+    output_check = spec.get('output_check')
+    if output_check and not output_check(tokens, sub, args):
+        return False
+
     if sub in spec['trusted']:
         return True
 
@@ -422,8 +425,78 @@ def _git_apply_ok(segment):
                 and _GIT_APPLY_REPORT_FLAGS.intersection(command.split()))
 
 
+# Options that make git write a file at a path it is given, for any subcommand
+# ('*') or one subcommand. --output is a diff option, so log, show,
+# format-patch, range-diff and the rest take it too.
+_GIT_OUTPUT_OPTIONS = {
+    '*': {'--output'},
+    'format-patch': {'--output-directory', '-o'},
+    'archive': {'-o'},
+    'index-pack': {'-o'},
+}
+
+
+def _git_output_paths(sub, args):
+    """The paths git is told to write by _GIT_OUTPUT_OPTIONS, or None when an
+    option is missing its value. git takes a long option by any prefix of its
+    name and a short one inside a cluster (-ko), so both count."""
+    names = _GIT_OUTPUT_OPTIONS['*'] | _GIT_OUTPUT_OPTIONS.get(sub, set())
+    longs = [n for n in names if n.startswith('--')]
+    shorts = {n[1] for n in names if not n.startswith('--')}
+    paths = []
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == '--':
+            break
+        value = None
+        if arg.startswith('--'):
+            name, eq, value = arg.partition('=')
+            if len(name) < 4 or not any(n.startswith(name) for n in longs):
+                continue
+            if not eq:
+                value = None
+        elif arg.startswith('-') and len(arg) > 1:
+            at = next((k for k, ch in enumerate(arg[1:], 1) if ch in shorts), None)
+            if at is None:
+                continue
+            value = arg[at + 1:] or None
+        else:
+            continue
+        if value is None:
+            if i >= len(args):
+                return None
+            value = args[i]
+            i += 1
+        paths.append(value)
+    return paths
+
+
+def _git_outputs_ok(tokens, sub, args):
+    """True when every file a git option writes (_git_output_paths) lands
+    where a command may write (_dest_allowed). A relative path is read from
+    the folder `-C` moves git into, since git writes it there."""
+    paths = _git_output_paths(sub, args)
+    if paths is None:
+        return False
+    base = None
+    i = 1
+    while i < len(tokens) and tokens[i].startswith('-'):
+        if tokens[i] == '-C' and i + 1 < len(tokens):
+            base = os.path.join(base, tokens[i + 1]) if base else tokens[i + 1]
+        i += 2 if tokens[i] in GIT_GLOBAL_OPTS_WITH_ARG else 1
+    for path in paths:
+        if base and not (os.path.isabs(path) or path.startswith(('~', '/', '\\'))):
+            path = os.path.join(base, path)
+        if not _dest_allowed(path):
+            return False
+    return True
+
+
 GIT_SPEC = {
     'command': 'git',
+    'output_check': _git_outputs_ok,
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
@@ -1057,14 +1130,14 @@ CWD_FILE_COMMAND_CONFIG = {
 
 
 def _dest_allowed(path):
-    # /dev/null discards whatever's written to it, so it's always a safe
-    # destination -- same carve-out is_output_redirection_safe() already
-    # makes for `> /dev/null`.
+    """Where a command may write a file: the working directory, a trusted
+    location (paths.is_in_trusted_location), a worktree the same command
+    creates with `git worktree add`, a settings.json allowed-edit path,
+    ~/.claude/plugins/, and /dev/null, which discards what it is given."""
     if path.strip().strip('"\'') == '/dev/null':
         return True
-    return (is_path_within_cwd(path) or is_path_within_git_worktree(path)
-            or is_path_within_allowed_edits(path) or is_path_within_claude_plugins(path)
-            or is_within_claude_jobs_dir(path) or is_within_any_tmp_dir(path))
+    return (is_path_within_cwd(path) or is_in_trusted_location(path) or is_path_within_git_worktree(path)
+            or is_path_within_allowed_edits(path) or is_path_within_claude_plugins(path))
 
 
 def _source_allowed(path):
@@ -1075,11 +1148,7 @@ def _source_allowed(path):
 
 def check_cwd_file_command(seg, command):
     """Approve cp/mv/touch/ln/chmod only when every destination passes
-    _dest_allowed: the working directory, a worktree the same command creates
-    with `git worktree add`, a settings.json
-    allowed-edit path, ~/.claude/plugins/, the Claude jobs dir, /dev/null, or
-    any `.tmp` directory anywhere on disk (always scratch space); cp/mv/ln may
-    also write to a trusted destination dir.
+    _dest_allowed; cp/mv/ln may also write to a trusted destination dir.
     Sources may also come from safe read locations."""
     cfg = CWD_FILE_COMMAND_CONFIG.get(command)
     if not cfg:
@@ -1136,9 +1205,9 @@ def check_cwd_file_command(seg, command):
 # ----------------------------------------------- output redirection ----------
 def is_output_redirection_safe(segment):
     """True if every redirection that writes a file (find_redirections in
-    shell.py reads them) targets a path in the working directory, .tmp/, or
-    /dev/null. A target bash would expand or split, or a redirection with no
-    target, is not safe."""
+    shell.py reads them) targets a path in the working directory, a trusted
+    location (paths.is_in_trusted_location), or /dev/null. A target bash would
+    expand or split, or a redirection with no target, is not safe."""
     found = find_redirections(segment)
     if found is None:
         return False
@@ -1151,7 +1220,7 @@ def is_output_redirection_safe(segment):
         if target == '/dev/null':
             continue
         # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
-        if not (is_path_within_cwd(target) or is_within_any_tmp_dir(target)):
+        if not (is_path_within_cwd(target) or is_in_trusted_location(target)):
             return False
     return True
 
