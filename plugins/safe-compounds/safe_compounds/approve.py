@@ -12,6 +12,7 @@ from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
 )
+from .wildcards import write_out_wildcards
 
 # The commands a wrapper may run when it adds arguments the hook never sees
 # (xargs input, find's file names). Each only reads its file arguments and
@@ -139,7 +140,16 @@ def find_unquoted_url_block(segments):
 
 
 def is_segment_trusted(seg, trusted):
-    """True if a single command segment uses only trusted operations."""
+    """True if a single command segment uses only trusted operations, as
+    written or with its trusted-location wildcards written out
+    (wildcards.write_out_wildcards)."""
+    if _is_written_segment_trusted(seg, trusted):
+        return True
+    expanded = write_out_wildcards(seg)
+    return expanded != seg and _is_written_segment_trusted(expanded, trusted)
+
+
+def _is_written_segment_trusted(seg, trusted):
     seg = seg.strip()
     if not seg or seg.startswith('#'):
         return True

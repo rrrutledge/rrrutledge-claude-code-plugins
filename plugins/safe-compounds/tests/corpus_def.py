@@ -580,6 +580,10 @@ CASES = [
      "command": 'cat ~/.claude/CLAUDE.md | head -5; mkdir -p /c/Users/russe/.claude/jobs/cd7048a0/tmp',
      "expect": "BLOCK"},
     {"id": "mkdir_tmp_ok", "tool": "Bash", "command": "mkdir -p .tmp/x", "expect": "ALLOW"},
+    # A wildcard over files in a trusted location is judged written out.
+    {"id": "node_test_wildcard", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js 2>&1 | tail -8", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
+    {"id": "rm_wildcard_in_tmp", "tool": "Bash", "command": "rm -f .tmp/out/*.log", "files": {".tmp/out/a.log": ""}, "expect": "ALLOW"},
+    {"id": "wildcard_matches_nothing", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js", "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},

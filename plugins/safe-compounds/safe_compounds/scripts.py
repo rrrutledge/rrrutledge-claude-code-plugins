@@ -29,7 +29,7 @@ import re
 import shlex
 import sys
 
-from . import ai, config
+from . import ai, config, wildcards
 from .log import log_debug
 from .paths import (
     is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, local_script_path,
@@ -216,9 +216,14 @@ def _runs_unread(target):
 
 
 def _node_tests_stay_in_repo(files):
-    """True when every file, folder, or glob `node --test` is told to run sits
-    in a trusted script folder (_runs_unread)."""
-    return all(_runs_unread(target) for target in files)
+    """True when every file or folder `node --test` is told to run sits in a
+    trusted script folder (_runs_unread). node expands a quoted wildcard
+    itself, so one passes when its matches are all in trusted locations
+    (wildcards.trusted_matches)."""
+    return all(
+        wildcards.trusted_matches(target, recursive=True) is not None if wildcards.has_wildcard(target)
+        else _runs_unread(target)
+        for target in files)
 
 
 def _py_compile_stays_in_repo(args):
