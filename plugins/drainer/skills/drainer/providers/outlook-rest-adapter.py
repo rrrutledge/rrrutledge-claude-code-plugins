@@ -92,8 +92,9 @@ class Provider(ProviderBase):
                            "-".join((item.get("subject") or "").split()[:3]))
 
     def stable_id(self, item):
-        # Tagged with the Outlook REST id: two messages can share sender, minute and subject.
-        return tagged_id(self._readable_id(item), item.get("id"))
+        # Tagged with the Internet Message-ID: two messages can share sender, minute and subject, and the
+        # REST id changes when a message moves between folders.
+        return tagged_id(self._readable_id(item), item.get("internetMessageId") or item.get("id"))
 
     def legacy_ids(self, item):
         return (self._readable_id(item),)

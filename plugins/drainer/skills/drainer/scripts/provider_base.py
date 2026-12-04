@@ -208,8 +208,8 @@ def tagged_id(readable, source_key):
     (an email's message id, a Teams conversation id).
 
     The readable part alone can repeat: two messages from one sender in the same second under one
-    subject read identically, and the poller would treat them as one item. The hash keeps two distinct objects apart however alike they read. With no source key it falls back
-    to the readable part."""
+    subject read identically, and the poller would treat them as one item. The hash keeps two distinct
+    objects apart however alike they read. With no source key it falls back to the readable part."""
     if not source_key:
         return readable
     tag = hashlib.sha1(str(source_key).encode("utf-8")).hexdigest()[:ID_TAG_LEN]
@@ -841,7 +841,7 @@ class ProviderBase:
 
         The default reads it straight off `enumerate(limit)` - the same envelope-only candidate listing
         the poller starts a cycle from, which captures no bodies, so this adds no body-fetch cost. Each
-        listed item whose `stable_id` is NOT in `exclude_ids` counts as pending; `exclude_ids` is the set
+        listed item not `recorded` in `exclude_ids` (under its `stable_id` or a legacy id) counts as pending; `exclude_ids` is the set
         of this provider's ids already parked in the digest queue (fyi/junk/auto-handle items
         intentionally awaiting the digest), so those never inflate the needs-you barometer. `oldest_received`
         is the earliest real arrival time among the pending items (via `received_dt`, which skips items with
@@ -934,7 +934,9 @@ class ProviderBase:
 
     def legacy_ids(self, item):
         """Ids this item may have been recorded under by an earlier id scheme, so changing `stable_id`
-        keeps already-handled items recorded (see `recorded`). The default, no earlier scheme, is empty."""
+        keeps already-handled items recorded (see `recorded`). The default, no earlier scheme, is empty.
+        An old id shared by two objects stays recorded for both, so a message the old scheme merged
+        into another before the change stays merged; one arriving after it gets its own id."""
         return ()
 
     def recorded(self, item, ids):

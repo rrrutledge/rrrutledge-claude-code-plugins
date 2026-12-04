@@ -101,6 +101,11 @@ for file, base, key in (("gmail-adapter.py", envelope, "id"),
     check(f"{p.name}: same readable part, two ids",
           (p.legacy_ids(a) == p.legacy_ids(b), p.stable_id(a) != p.stable_id(b)), (True, True))
 
+rest = adapter("outlook-rest-adapter.py", "outlook_rest_move")
+moved = {**envelope, "internetMessageId": "<abc@gitlab>"}
+check("outlook-rest: a folder move that changes the REST id keeps the item id",
+      rest.stable_id({**moved, "id": "before-move"}), rest.stable_id({**moved, "id": "after-move"}))
+
 print("\ncollect_new: both messages come through, and handled mail stays seen")
 new = collect(outlook, [approval, comment])
 check("both are new, under distinct ids", sorted(it["_id"] for it in new),

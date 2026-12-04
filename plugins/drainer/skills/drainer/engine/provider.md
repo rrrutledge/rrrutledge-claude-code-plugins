@@ -23,12 +23,10 @@ Every adapter defines these:
 - **`name`** - the source key as it appears in `drainer.local.md` → `providers`.
 - **`enumerate(limit)`** - return up to `limit` candidate item dicts (newest-first; Start-now-or-earlier for date-gated sources like Trello).
   Surface an auth failure clearly here (the poller skips the source on error).
-- **`stable_id(item)`** - a deterministic id, stable across cycles (the poller dedups on it via seen-state).
-  Give each distinct object its own id by keying it on the source's own unique id (`provider_base.tagged_id`); an id scheme change lists the old form in `legacy_ids` so handled items stay seen.
-- **`capture(item, iid, runtime_dir)`** - write `<runtime_dir>/items/<iid>.json` (fields: `id`, `source`, `triage`, `kind`, `from`, `received`, `snippet`, deep-link `url`, `messageId`, body-file pointer) plus the body file, and return the `<iid>.json` path.
+- **`stable_id(item)`** - a deterministic id, stable across cycles (the poller dedups on it via seen-state).- **`capture(item, iid, runtime_dir)`** - write `<runtime_dir>/items/<iid>.json` (fields: `id`, `source`, `triage`, `kind`, `from`, `received`, `snippet`, deep-link `url`, `messageId`, body-file pointer) plus the body file, and return the `<iid>.json` path.
   The poller calls this for every dispatched item.
 
-`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 5-6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing, holds, and batches; `correspondent` holds dispatch only when the adapter sets `holds_by_correspondent`, per `engine/poller-core.md` "Hold by correspondent"), `batch_title` (a batch worker's session title), `triage_text`, `screen_signal`, `rescue`, and `search_records` (worker-core §2's search).
+`ProviderBase` gives every other hook a default an adapter overrides when its source supports it: among them `clear` (the poller's own clears, `engine/poller-core.md` steps 5-6), `still_in_inbox_ids` (reconcile), `conversation_key` and `correspondent` (routing, holds, and batches; `correspondent` holds dispatch only when the adapter sets `holds_by_correspondent`, per `engine/poller-core.md` "Hold by correspondent"), `batch_title` (a batch worker's session title), `legacy_ids` (the old form of an id after an id scheme change), `triage_text`, `screen_signal`, `rescue`, and `search_records` (worker-core §2's search).
 Each hook's docstring in `provider_base.py` says what it does and what its default is.
 
 ## Prose (markdown) - what the worker reads

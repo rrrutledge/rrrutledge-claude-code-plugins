@@ -39,7 +39,7 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js <command
 
 | Command | What it does |
 |---|---|
-| `enumerate` | JSON array of **all** inbox messages, newest-first (pages the whole inbox via `@odata.nextLink`). Each item: `id`, `from`{name,address}, `subject`, `received`, `preview`, `isRead`, `hasAttachments`, `webLink`. |
+| `enumerate` | JSON array of **all** inbox messages, newest-first (pages the whole inbox via `@odata.nextLink`). Each item: `id`, `internetMessageId` (the RFC822 Message-ID, which survives a folder move where `id` changes), `from`{name,address}, `subject`, `received`, `preview`, `isRead`, `hasAttachments`, `webLink`. |
 | `get <id>` | Full message JSON: `from`, `to[]`, `cc[]`, `subject`, `received`, `bodyType`, `body`, `preview`, `webLink`, `hasAttachments`. |
 | `delete <id>` | Moves the message to **Deleted Items** (reversible). |
 | `token [--force]` | Ensure/refresh the cached token; prints a one-line status. `--force` re-sniffs. |

@@ -2774,7 +2774,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         if it["_source"] not in seen_by:
             seen_by[it["_source"]] = load_seen(runtime_dir, it["_source"])
-        if it["_id"] in seen_by[it["_source"]]:
+        if prov[it["_source"]].recorded(it, seen_by[it["_source"]]):
             pending.remove(runtime_dir, it["_source"], it["_id"])
             continue
         fresh.append(it)
