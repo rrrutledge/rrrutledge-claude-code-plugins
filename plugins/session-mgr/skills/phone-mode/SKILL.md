@@ -20,10 +20,14 @@ Run the command that matches what Russell says.
 
 ## What phone mode parks
 
-This list is the one definition: phone mode parks a step on it, and every other step goes ahead as usual.
+This test is the one definition of what phone mode parks: ask of each step the session waits on Russell for, can he do it well from his phone?
+A step he can goes ahead as usual, and a step that needs his computer is parked.
 
-- **A browser sign-in for Russell:** a page asking him to sign in, in the browser this session drives.
-  Work on a page that needs no sign-in, or is already signed in, goes ahead.
+Judge it on two things:
+
+- **Whether his phone can reach it.** He can answer in the session and tap a link to work in his phone's own browser.
+  A browser this session launched, such as one showing a sign-in page, and anything else open only on his computer need him there.
+- **Whether the result is as good from a phone.** A step his phone can open still needs the computer when the result depends on what a computer offers, such as a screenshot that has to hold a large screen's worth at once.
 
 ## Park the work
 
@@ -31,7 +35,7 @@ Phone mode being on is Russell's say-so to park and close, so run these steps wi
 
 1. **Check the switch** with `phone_mode.py status`.
    When it prints `off`, handle the step as usual.
-2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and its URL, how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
+2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where he does it (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
    Add what the session that finishes the card needs from this one: a resume instruction this session was handed, copied whole with absolute paths, and a `Recurs:` card's current Start, which its next occurrence counts from.
    Copy each file that session needs into the main checkout's `.tmp/`, which outlives this session's worktree, and name it in the text.
 3. **Put it on the card.**
