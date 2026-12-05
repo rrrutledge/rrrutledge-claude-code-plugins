@@ -153,7 +153,7 @@ Under `scripts/` (run with `node`):
 ## Answer before a new message
 
 Before a new message goes out, Russell answers whatever is already waiting on him in the conversation the message joins.
-This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to a person's waiting message is itself that answer.
+This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to the waiting message is itself that answer.
 
 First find the conversation the new message joins.
 A post straight into a channel, DM, or group DM joins its top level, the messages posted there before it.
@@ -173,9 +173,9 @@ Act on its `on-demand:` line:
 - **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.
   Close this session paused in the same turn, per session-mgr's `resume-on-completion.md`; a "warning" line beside it means the Stop hook won't enforce the pause, so close paused all the same.
-- **An open worker holds it:** the line reads "held behind open worker", and that worker already has this person's waiting messages.
+- **An open worker holds it:** the line reads "held behind open worker", and that worker already has what is waiting on Russell in this conversation.
   Hand it the resume instruction by the existing-peer path in `resume-on-completion.md`, using the session id the line names, then close paused.
-- **A paused worker holds it:** the line reads "held behind paused worker", and that worker closed paused with this person's earlier messages unfinished.
+- **A paused worker holds it:** the line reads "held behind paused worker", and that worker closed paused with earlier messages in this conversation unfinished.
   Tell Russell that worker by its title from `claude agents`, with the id beside it, and ask whether to resume it or send the new message anyway.
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
@@ -185,7 +185,7 @@ After a drain, it runs once the drain is done, whether the drain had nothing for
 Read the conversation the message joins:
 
 - **The top level:** run `--history --with-threads --limit=100` on the channel or DM and read its top-level messages, and each one's thread for Russell's reply to it.
-  Also run `--search --top-level --top=100` for the recent messages there of each person the new message is for, to catch one of theirs older than the 100 timeline messages `--history` returned; read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
+  Also run `--search --top-level --top=100` for the recent messages there of each person the new message is for, to catch one of theirs older than the 100 timeline messages `--history` returned (past those 100, the search reaches the recipients' messages and leaves the rest); read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
   A top-level message is answered by a later top-level message from Russell or his reply in its thread.
 - **A thread:** run `--history --thread-ts=<the thread's root ts> --limit=1000` and read the whole thread.
   A message in it is answered by a later reply from Russell in that thread.
