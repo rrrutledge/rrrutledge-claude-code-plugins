@@ -120,6 +120,8 @@ For each tool call the hook produces one of:
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  `python -m` on a module in `_MODULE_COMMANDS` (`scripts.py`) is judged as its command run directly, so `python -m yt_dlp` and `yt-dlp` share one approval path (the `_module_command_ok` docstring).
+  A Python tool that gets a verdict is added to that table, so both spellings get it.
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
@@ -183,7 +185,7 @@ blanket-approved, etc.).
 
 A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
 Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-`python -m pytest` and `node --test` on test files and folders in those places also run without the AI check.
+`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 

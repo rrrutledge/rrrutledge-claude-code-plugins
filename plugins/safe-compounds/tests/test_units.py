@@ -2074,6 +2074,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
         assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
+    @pytest.mark.parametrize('call, planted', [
+        ('-m yt_dlp --skip-download https://example.com/v', 'yt_dlp.py'),
+        ('-m yt_dlp --skip-download https://example.com/v', 'json.py'),
+        ('-m pyflakes app/__main__.py', 'pyflakes/__init__.py'),
+        ('-m pyflakes app/__main__.py', 'ast.py'),
+        ('-m pip list', 'pip.py'),
+        ('-m docx2pdf --version', 'docx2pdf.py'),
+    ])
+    def test_module_command_prompts_when_cwd_would_shadow_it(self, cwd, call, planted):
+        assert is_segment_trusted(f'python {call}', set()) is True
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -P {call}', set()) is True
+        assert is_segment_trusted(f'python -I {call}', set()) is True
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"

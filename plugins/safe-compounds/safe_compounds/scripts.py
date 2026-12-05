@@ -215,7 +215,7 @@ def command_words(segment):
 
 
 def _pytest_stays_in_repo(args):
-    """True when `python -m pytest args` uses only the options above and names
+    """True when `pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
     read of its contents. Any other test path doesn't pass. A `--doctest*` option
@@ -343,14 +343,6 @@ def _node_tests_stay_in_repo(files):
         for target in files)
 
 
-def _cwd_shadows_stdlib():
-    """True when a module or package in CWD has a standard library module's name:
-    `python -m` searches CWD first, so it would run in place of the standard
-    library's."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd]))
-
-
 # json.tool options that only change how the JSON is parsed or printed.
 _JSON_TOOL_FLAGS = {
     '--sort-keys', '--no-ensure-ascii', '--json-lines', '--tab', '--no-indent', '--compact', '-h', '--help',
@@ -368,7 +360,7 @@ def _json_tool_writes_only_scratch(args):
     if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
            for name, value in opts):
         return False
-    if len(files) > 2 or _cwd_shadows_stdlib():
+    if len(files) > 2 or _cwd_shadows():
         return False
     if len(files) < 2:
         return True
@@ -378,13 +370,50 @@ def _json_tool_writes_only_scratch(args):
     return is_within_any_tmp_dir(output) and not overlaps_sensitive_read_path(source)
 
 
+def _cwd_shadows(*names):
+    """True when a module or package in CWD has a standard library module's
+    name, or one of `names`: `python -m` searches CWD first, so it would run in
+    place of the installed one."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
+
+
+# Modules that are a command's other spelling, as {module: command}. A module
+# whose command the hook has a verdict for belongs here, so that verdict is
+# written once. The table is explicit because a module can share a command's
+# name and be a different program (`python -m test` runs CPython's test suite).
+_MODULE_COMMANDS = {
+    'docx2pdf': 'docx2pdf', 'pip': 'pip', 'pyflakes': 'pyflakes', 'pytest': 'pytest', 'yt_dlp': 'yt-dlp',
+}
+
+
+def _module_command_ok(seg, module, args):
+    """Judge `python -m module args` exactly as the command in _MODULE_COMMANDS
+    run directly with `args`, so both spellings share one approval path. CWD
+    must also hold nothing that would load in place of the module or the
+    standard library (_cwd_shadows), unless -P or -I keeps CWD off the module
+    search path. pytest skips that check in a trusted script folder, since it
+    runs that folder's code unread anyway."""
+    from .approve import is_segment_trusted
+    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
+    cwd_runs_anyway = module == 'pytest' and is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not (cwd_runs_anyway or {'-P', '-I'} & set(interpreter_flags)) and _cwd_shadows(module):
+        return False
+    return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
+
+
+def check_pytest_segment(seg):
+    """Approve a `pytest` call in the form _pytest_stays_in_repo allows."""
+    words = command_words(seg)
+    return bool(words) and _pytest_stays_in_repo(words[1:])
+
+
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD or
     in a trusted location, with -q or --quiet the only options, and nothing in
-    CWD shadows the standard library (`_cwd_shadows_stdlib`). py_compile
-    compiles each file without running it and writes the file's __pycache__
-    entry."""
-    if _cwd_shadows_stdlib():
+    CWD shadows the standard library (_cwd_shadows). py_compile compiles each
+    file without running it and writes the file's __pycache__ entry."""
+    if _cwd_shadows():
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
@@ -634,14 +663,11 @@ def _check_segment(seg, command, language):
         return _node_tests_stay_in_repo(value)
     if kind == 'module':
         name, args = value
-        if name == 'pip':
-            from . import commands
-            return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
         if name == 'json.tool':
             return _json_tool_writes_only_scratch(args)
-        return name == 'pytest' and _pytest_stays_in_repo(args)
+        return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:
