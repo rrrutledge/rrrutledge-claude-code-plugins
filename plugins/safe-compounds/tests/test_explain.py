@@ -2,6 +2,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -348,6 +349,29 @@ def test_daily_stays_quiet_about_covered_calls(daily_env):
     explain.append(prompts.ledger_path(), {'shape': 'foo', 'status': 'covered', 'reason': 'main'})
     explain.daily()
     assert daily_env.sessions == []
+
+
+def test_delete_merged_deletes_only_what_the_lessons_branch_holds(env, monkeypatch, tmp_path):
+    origin, repo = str(tmp_path / 'origin.git'), str(tmp_path / 'clone')
+
+    def run(*args):
+        subprocess.run(['git', '-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+                       check=True, capture_output=True)
+
+    subprocess.run(['git', 'init', '--bare', origin], check=True, capture_output=True)
+    subprocess.run(['git', 'clone', origin, repo], check=True, capture_output=True)
+    run('commit', '--allow-empty', '-m', 'held')
+    for name in ('safe-compounds-lessons', 'safe-compounds-lesson/held', 'safe-compounds-lesson/own'):
+        run('push', 'origin', f'HEAD:refs/heads/{name}')
+    run('commit', '--allow-empty', '-m', 'new')
+    run('push', 'origin', 'HEAD:refs/heads/safe-compounds-lesson/new')
+    monkeypatch.setattr(explain, 'PLUGIN_DIR', os.path.join(repo, 'plugins', 'safe-compounds'))
+    monkeypatch.setattr(explain, 'open_pr_heads', lambda repo: {'safe-compounds-lesson/own'})
+    monkeypatch.setattr(explain, 'live_session_ids', lambda: set())
+    explain.delete_merged()
+    left = subprocess.run(['git', '-C', origin, 'for-each-ref', '--format=%(refname:lstrip=2)', 'refs/heads/safe-compounds-lesson'],
+                          check=True, capture_output=True, text=True).stdout.split()
+    assert left == ['safe-compounds-lesson/new', 'safe-compounds-lesson/own']
 
 
 # ----------------------------------------------------------- trace-waiting ---
