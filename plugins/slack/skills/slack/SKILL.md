@@ -44,7 +44,10 @@ Under `scripts/` (run with `node`):
     Channel items: `subject` is `"@mention in #name"` when the unread messages mention you, with `from` the last person who mentioned you, else `"Unread in #name"`.
   - Show one: `node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]` — the message
     text plus a `chat.getPermalink` url. Pass `--thread-ts` to read a threaded reply. `--json` emits
-    `{channel,ts,threadTs,from,fromId,isMe,received,text,permalink}`, with `isMe` as in History.
+    `{channel,ts,threadTs,from,fromId,isMe,received,text,permalink,files}`, with `isMe` as in History.
+    Each file the message carries prints as an `[Attachment: <name> (<mimetype>)] <permalink>` line after its text, and a closing line gives the `--save-files` command that saves them.
+  - Save files: `node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]` - downloads every file the message carries into `<dir>` and prints each saved path, or why a file wasn't saved.
+    Open each saved image before judging or answering the message, reading it inside a subagent so the image stays out of the session's context.
   - Sent since: `node slack.js --sent-since=<YYYY-MM-DD> [--json]` - every message you posted on or
     after that day, oldest first, from `search.messages` `from:me`: channel, ts, threadTs, send time, and
     the raw mrkdwn text.
@@ -59,8 +62,9 @@ Under `scripts/` (run with `node`):
     the channel/DM/group-DM timeline (`conversations.history`). Use this for a situational check — a
     captured item's `url`/`ts` points at one message, not the whole conversation, so pull the history
     around it to see anything posted after capture, in either direction (the contact's reply, or your
-    own follow-up). `--json` emits an array of `{ts,threadTs,replyCount,from,fromId,isMe,received,text}`,
+    own follow-up). `--json` emits an array of `{ts,threadTs,replyCount,from,fromId,isMe,received,text,files}`,
     where `isMe` marks a message you posted.
+    Each message's files print as Show one's `[Attachment: …]` lines.
     Each message lists its reactions, yours marked (`reactions` in `--json`, as `{name,mine}`).
     `--with-threads` puts every reply of each timeline message under it.
   - Read cursor: `node slack.js --read-cursor --channel=<C> [--thread-ts=<tts>] [--json]` - your `last_read`
