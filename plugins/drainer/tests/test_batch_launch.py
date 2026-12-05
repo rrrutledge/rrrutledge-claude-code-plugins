@@ -251,11 +251,10 @@ print("\nspawn_worker: a batch seed lists every item and each swept item gets th
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))
 real = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(real)
-real.spawn_bg = lambda *a, **k: "abc12345"
-def fake_receipt(anchor, short_id):
-    with open(anchor + ".session", "w", encoding="utf-8") as f:
-        f.write(short_id)
-    return short_id
+def fake_launch(prompt_file, **kw):
+    with open(prompt_file + ".session", "w", encoding="utf-8") as f:
+        f.write("abc12345")
+    return "abc12345", "abc12345"
 
 
 def read(path):
@@ -263,7 +262,7 @@ def read(path):
         return f.read()
 
 
-real.write_receipt = fake_receipt
+real.launch = fake_launch
 with tempfile.TemporaryDirectory() as tmp:
     rt = os.path.join(tmp, "rt")
     files = [Provider().capture(item(i), i, rt) for i in ("r1", "r2", "r3")]
