@@ -153,15 +153,16 @@ _INTERPRETER_OPTIONS = {
 }
 
 # pytest's own options, judged from `pytest --help` (9.1). These pick, order, or
-# set up tests, shape output, list what exists, or clear pytest's own cache.
-# An option in none of the tables below prompts:
+# set up tests, stop early, shape output, list what exists, or clear pytest's
+# own cache. An option in none of the tables below, a combined `-r<chars>` word
+# aside, prompts:
 #   --basetemp deletes the folder it names.
 #   --pastebin uploads the results.
 #   --pdb and --trace start a debugger that runs whatever arrives on stdin.
 #   --pdbcls, --pyargs, and -p (except `no:`) load code from anywhere Python
 #   can import it.
-#   -o/--override-ini sets any config value, import paths, the cache folder, and
-#   more options among them.
+#   -o/--override-ini sets any config value, including import paths, the cache
+#   folder, and extra command-line options (addopts).
 #   An option a plugin adds hasn't been reviewed.
 _PYTEST_FLAGS = {
     '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
@@ -196,8 +197,8 @@ _PYTEST_VALUED = {
 # Options whose value may be left off. argparse takes the next word as the value
 # unless that word is an option.
 _PYTEST_OPTIONAL_VALUE = {'--cache-show', '--debug'}
-# Where pytest roots its test names and cache, looks for conftest.py, and reads
-# its config. The path has the same trust test as a test path.
+# Options naming where pytest roots its test names and cache, looks for
+# conftest.py, or reads its config. The path has the same trust test as a test path.
 _PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'}
 # Options naming a file pytest writes. The path must be one a command may write.
 _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
@@ -217,9 +218,10 @@ def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass. A doctest option
+    read of its contents. Any other test path doesn't pass. A `--doctest*` option
     with no test path needs the working directory to pass the same test, since
-    pytest would then run code from every module or matching file under it.
+    --doctest-modules and --doctest-glob make pytest run code from every module
+    or matching file under it.
 
     Two words pytest reads its own way don't pass either: an `@file` word, which
     it replaces with the arguments listed in that file, and a separate value
@@ -250,9 +252,8 @@ def _pytest_stays_in_repo(args):
         named = True
         if not _is_pytest_code_path(arg.split('::', 1)[0]):
             return False
-    if named or not any(arg.startswith('--doctest') for arg in args):
-        return True
-    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    return (named or not any(arg.startswith('--doctest') for arg in args)
+            or _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd())))
 
 
 def _is_pytest_code_path(path):
@@ -265,7 +266,8 @@ def _pytest_value_passes(name, value):
         return bool(value) and _is_pytest_code_path(value)
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
-        # pytest expands `$`, `%` and `~` itself, so such a name is not the file it writes.
+        # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
+        # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
         return value == '/dev/null' or (
             bool(value) and not re.search(r'[$%]|^~', value)
