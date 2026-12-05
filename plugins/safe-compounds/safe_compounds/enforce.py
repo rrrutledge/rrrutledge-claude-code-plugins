@@ -17,6 +17,7 @@ proceed to approval. Individual detectors are exposed for unit testing.
 """
 import os
 import re
+import shlex
 
 from .cloud import _program
 from .commands import (
@@ -32,8 +33,8 @@ from .wrappers import unwrap
 from .scripts import env_chdir_script, extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
-    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_options, split_segments,
-    strip_command_prefixes, strip_var_assignment,
+    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
+    split_segments, strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -540,9 +541,19 @@ def _expand_home_spelling(token):
 
 _WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
 _WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
-# WRITER_SPECS reads no xxd option as taking a value, which over-reports its
-# output files. That is harmless for an approval and wrong for a block.
-_XXD_VALUED = ('-c', '-g', '-l', '-n', '-o', '-R', '-s')
+# xxd's options that take the next word as a value. It spells long options with
+# one dash, so each is matched as a whole word. WRITER_SPECS reads none of them
+# as valued, which over-reports output files: harmless for an approval and wrong
+# for a block.
+_XXD_VALUED = {
+    '-c', '-cols', '-g', '-groupsize', '-l', '-len', '-n', '-name', '-o', '-s', '-seek', '-R',
+}
+
+
+def _xxd_outputs(args):
+    positionals = [a for i, a in enumerate(args)
+                   if (a == '-' or not a.startswith('-')) and (i == 0 or args[i - 1] not in _XXD_VALUED)]
+    return positionals[1:]
 
 
 def _written_paths(command):
@@ -551,14 +562,12 @@ def _written_paths(command):
     (the only programs with sources), and the output files of the programs in
     WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on their own."""
     for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        while tokens and re.match(r'[A-Za-z_]\w*=', tokens[0]):
-            tokens = tokens[1:]
+        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
         if not tokens:
             continue
-        word = first_word(seg.strip())
+        word = first_word(shlex.join(tokens))
         if word in WRITER_SPECS:
-            _, outputs = writer_outputs(word, tokens[1:], _XXD_VALUED if word == 'xxd' else ())
+            outputs = _xxd_outputs(tokens[1:]) if word == 'xxd' else writer_outputs(word, tokens[1:])[1]
             for path in outputs:
                 yield word, _expand_home_spelling(path), []
             continue
@@ -602,15 +611,18 @@ def detect_loose_project_file_write(command):
     folder (paths.is_new_loose_project_file), the Bash side of the same block
     on Write/Edit. A destination that is an existing folder is judged by the
     file each source would become in it. mkdir and copied folders make folders,
-    which this leaves alone, and a folder an earlier mkdir in the command makes
-    counts as existing."""
+    which this leaves alone, and a folder an earlier mkdir in the command makes,
+    its parents included, counts as existing."""
     made = set()
     for word, dest, sources in _written_paths(command):
         if word == 'mkdir':
-            made.add(dest.rstrip('/\\'))
+            folder = dest.rstrip('/\\')
+            while folder and folder not in made:
+                made.add(folder)
+                folder = os.path.dirname(folder)
         if word in ('mkdir', 'chmod'):
             continue
-        files = [s for s in sources if not is_folder(s)]
+        files = [s for s in sources if s.rstrip('/\\') not in made and not is_folder(s)]
         if sources and not files:
             continue
         targets = [dest]
@@ -1086,8 +1098,12 @@ def enforce_bash(command, written=None):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '
                     'single-file change, or write a Python script in .tmp/ for a bulk edit.')
-        if word in ('python', 'python3', 'env'):
-            filename = _subprocess_in_tmp_python(seg, word)
+        bare = seg.strip()
+        while len(parts := bare.split(None, 1)) == 2 and parts[0] in SHELL_BODY_KEYWORDS:
+            bare = parts[1]
+        program = first_word(bare)
+        if program in ('python', 'python3', 'env'):
+            filename = _subprocess_in_tmp_python(bare, program)
             if filename:
                 return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
                         'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
