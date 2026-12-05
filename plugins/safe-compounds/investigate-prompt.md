@@ -25,22 +25,21 @@ The trace shows one of three results:
 - **Main refuses it**: any other result. Run `explain.py trace-waiting <call file>` to replay the call against the rules waiting to reach main.
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
-When it lists any, this prompt reached Russell after them, so none of their outcomes kept this call from him.
-Read each earlier verdict's reason and lesson branch against this call to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
+When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
+For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
 
 ## 3. Close when the call is already handled
 
 A call is handled when either of these holds:
 
-- Main covers it.
-- `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under it intends.
+- **Main already covers it**: step 2's second result.
+- **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under it intends.
   A branch from another command shape counts.
   `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
 
 An earlier investigation with no recorded verdict leaves the call unhandled.
 
-When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, with no `--branch`, and close with the `session-mgr:close` skill.
-Do this without reporting to Russell or asking him anything.
+When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, with no `--branch`, and close on your own with the `session-mgr:close` skill, keeping the result to the ledger.
 
 ## 4. Judge the call yourself
 

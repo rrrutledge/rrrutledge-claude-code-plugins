@@ -28,10 +28,10 @@ trace CALL_FILE
 trace-waiting CALL_FILE
     Traces the call through the rules waiting to reach main: every origin
     branch the ledger holds an allow or block rule verdict for, and
-    `safe-compounds-lessons`, each unmerged one by its own copy of this plugin
-    with the AI off, so only its code can decide. Prints each branch's decision,
-    and for a branch that decides, its hook log and the rule verdicts that could
-    stand behind the decision.
+    `safe-compounds-lessons`, each unmerged one by this plugin as origin/main
+    would hold it with the branch merged, with the AI off, so only code can
+    decide. Prints each branch's decision, and for a branch that decides, its
+    hook log and the rule verdicts that could stand behind the decision.
 
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
@@ -43,9 +43,9 @@ daily
     `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
     deletes the merged lesson branches from origin and appends a `daily` marker
     holding the session's id to the ledger, so a failed launch leaves the work
-    to retry. The next run reports the ledger's verdicts and questions after the
-    last marker. Starts nothing when there is no lesson branch, proposal,
-    verdict, or question.
+    to retry. The next run reports the ledger's questions and its verdicts
+    other than `covered` after the last marker. Starts nothing when there is no
+    lesson branch, proposal, question, or verdict other than `covered`.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -416,9 +416,8 @@ def launch_shape(repo, shape, call, depth, history):
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
     even after a failure. Every prompt starts one, whatever verdicts or running
-    investigations its shape already has: a repeat prompt means no earlier
-    outcome has reached the running hook, so the brief lists them for the new
-    session, which closes on its own when the call is already handled.
+    investigations its shape already has, and the brief lists them for the new
+    session (investigate-prompt.md says what it does with them).
     Each launch gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
     The one call skipped is one from an investigation that an investigation's
@@ -492,10 +491,13 @@ def unmerged_branches(repo):
     listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
                  'refs/remotes/origin/safe-compounds-lesson').stdout.split()
     lessons = [b for b in listed if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
-    learned = 'origin/' + LEARNED_BRANCH
-    carried = (git(repo, 'rev-parse', '--verify', '--quiet', learned).returncode == 0
-               and git(repo, 'merge-base', '--is-ancestor', learned, 'origin/main').returncode != 0)
-    return sorted(lessons), carried
+    return sorted(lessons), unmerged(repo, 'origin/' + LEARNED_BRANCH)
+
+
+def unmerged(repo, ref):
+    """Whether `ref` exists and holds work that main lacks."""
+    return (git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode == 0
+            and git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode != 0)
 
 
 def merge_all(path, branches):
@@ -625,19 +627,20 @@ def trace(args):
 
 def waiting_branches(repo, ledger):
     """The unmerged origin branches that can hold a rule on its way to main."""
-    names = {e['branch'].removeprefix('origin/') for e in ledger
-             if e.get('status') in RULE_VERDICTS and e.get('branch')}
-    return [name for name in sorted(names | {LESSONS_BRANCH})
-            if git(repo, 'rev-parse', '--verify', '--quiet', f'origin/{name}').returncode == 0
-            and git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', 'origin/main').returncode != 0]
+    names = {e['branch'] for e in ledger if e.get('status') in RULE_VERDICTS and e.get('branch')}
+    return [name for name in sorted(names | {LESSONS_BRANCH}) if unmerged(repo, f'origin/{name}')]
 
 
 def trace_branch(repo, name, call_file):
-    """What `trace` prints for the call when run from origin/`name`'s copy of this plugin."""
-    scratch = tempfile.mkdtemp()
-    try:
+    """What `trace` prints for the call when run from this plugin as origin/main
+    would hold it with origin/`name` merged."""
+    merged = git(repo, 'merge-tree', '--write-tree', 'origin/main', f'origin/{name}')
+    if merged.returncode != 0:
+        return 'Trace failed: the branch does not merge cleanly onto main.'
+    tree = merged.stdout.split()[0]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         archive = os.path.join(scratch, 'plugin.tar')
-        packed = git(repo, 'archive', '--format=tar', '-o', archive, f'origin/{name}', 'plugins/safe-compounds')
+        packed = git(repo, 'archive', '--format=tar', '-o', archive, tree, 'plugins/safe-compounds')
         if packed.returncode != 0:
             return f'Trace failed: {packed.stderr.strip()}'
         with tarfile.open(archive) as tar:
@@ -645,13 +648,11 @@ def trace_branch(repo, name, call_file):
         result = subprocess.run(
             [sys.executable, os.path.join(scratch, 'plugins', 'safe-compounds', 'tools', 'explain.py'),
              'trace', call_file],
-            env=dict(os.environ, SAFE_COMPOUNDS_DISABLE_AI='1'),
+            env=dict(os.environ, SAFE_COMPOUNDS_DISABLE_AI='1', PYTHONIOENCODING='utf-8'),
             capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180)
         if result.returncode != 0:
-            return f'Trace failed: {result.stderr.strip()[-500:]}'
+            return f'Trace failed: {(result.stderr.strip().splitlines() or ["no error output"])[-1]}'
         return result.stdout.strip()
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def trace_waiting(args):
@@ -671,11 +672,13 @@ def trace_waiting(args):
             continue
         print(output)
         print('Recorded rule verdicts:')
+        # The lessons branch's merge commits name the lesson branches it gathered, which then leave origin.
+        gathered = (git(repo, 'log', '--format=%B', f'origin/main..origin/{name}').stdout
+                    if name == LESSONS_BRANCH else '')
         for e in ledger:
-            branch = (e.get('branch') or '').removeprefix('origin/')
-            # The lessons branch gathers lesson branches and then they leave origin.
+            branch = e.get('branch')
             if e.get('status') in RULE_VERDICTS and branch and (
-                    branch == name or (name == LESSONS_BRANCH and branch not in names)):
+                    branch == name or f"origin/{branch}'" in gathered):
                 print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
 
 
