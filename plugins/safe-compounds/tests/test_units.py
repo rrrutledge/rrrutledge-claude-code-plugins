@@ -1926,6 +1926,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest --basetemp=/c/Users/x/Documents',
         'python -m pytest --junitxml=/c/Users/x/out.xml',
         'python -m pytest --pastebin=all',
+        'python -m pytest --doctest-modules --collect-only',
         'python -m py_compile', 'python -m py_compile -q', 'python -m py_compile -',
         'python -m py_compile evil.js',
         'python -m py_compile ../elsewhere/x.py',

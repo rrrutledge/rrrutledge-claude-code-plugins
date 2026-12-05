@@ -152,21 +152,56 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# pytest options that only pick tests, shape terminal output, or stop early.
-# Any other option prompts: some load code, and some write or delete files
-# (--basetemp, --junitxml) or upload results (--pastebin).
+# pytest's own options, judged from `pytest --help` (9.1). These pick, order, or
+# set up tests, stop early, shape output, list what exists, or clear pytest's
+# own cache. An option in none of the tables below, a combined `-r<chars>` word
+# aside, prompts:
+#   --basetemp deletes the folder it names.
+#   --pastebin uploads the results.
+#   --pdb and --trace start a debugger that runs whatever arrives on stdin.
+#   --pdbcls, --pyargs, and -p (except `no:`) load code from anywhere Python
+#   can import it.
+#   -o/--override-ini sets any config value, including import paths, the cache
+#   folder, and extra command-line options (addopts).
+#   An option a plugin adds hasn't been reviewed.
 _PYTEST_FLAGS = {
     '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
-    '--last-failed', '--failed-first', '--exitfirst', '--showlocals', '--quiet', '--verbose',
-    '--no-header', '--no-summary', '--disable-warnings', '--strict-markers', '--capture=no',
+    '--last-failed', '--failed-first', '--new-first', '--exitfirst', '--showlocals', '--no-showlocals',
+    '--quiet', '--verbose', '--no-header', '--no-summary', '--no-fold-skipped', '--force-short-summary',
+    '--disable-warnings', '--disable-pytest-warnings', '--xfail-tb', '--full-trace', '--runxfail',
+    '--strict', '--strict-config', '--strict-markers',
+    '--stepwise', '--sw-skip', '--stepwise-skip', '--sw-reset', '--stepwise-reset', '--cache-clear',
+    '--markers', '--fixtures', '--funcargs', '--fixtures-per-test',
+    '--setup-only', '--setup-show', '--setup-plan',
+    '--noconftest', '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
+    '--doctest-modules', '--doctest-ignore-import-errors', '--doctest-continue-on-failure',
+    '--disable-plugin-autoload', '--trace-config', '-V', '--version', '-h', '--help',
 }
 _PYTEST_VALUED = {
-    '-k': None, '-m': None, '--tb': None, '--maxfail': None, '--durations': None, '--color': None,
+    **dict.fromkeys({
+        '-k', '-m', '-r', '--report-chars', '--tb', '--maxfail', '--max-warnings', '--durations',
+        '--durations-min', '--verbosity', '--color', '--code-highlight', '--show-capture', '--capture',
+        '--junitprefix', '--junit-prefix', '--lfnf', '--last-failed-no-failures', '--import-mode', '--assert',
+        '--doctest-report', '--doctest-glob',
+        '--log-level', '--log-format', '--log-date-format', '--log-cli-level', '--log-cli-format',
+        '--log-cli-date-format', '--log-file-mode', '--log-file-level', '--log-file-format',
+        '--log-file-date-format', '--log-auto-indent', '--log-disable',
+        # These only drop tests from collection: pytest never runs or writes what they name.
+        '--ignore', '--ignore-glob', '--deselect',
+        # A glob over the names in pytest's cache.
+        '--cache-show',
+    }),
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
-    # These only drop tests from collection, so any value is safe: pytest never runs or writes what they name.
-    '--ignore': None, '--ignore-glob': None, '--deselect': None,
 }
+# Options whose value may be left off. argparse takes the next word as the value
+# unless that word is an option.
+_PYTEST_OPTIONAL_VALUE = {'--cache-show', '--debug'}
+# Options naming where pytest roots its test names and cache, looks for
+# conftest.py, or reads its config. The path has the same trust test as a test path.
+_PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'}
+# Options naming a file pytest writes. The path must be one a command may write.
+_PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 
 
 def command_words(segment):
@@ -183,28 +218,64 @@ def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass."""
+    read of its contents. Any other test path doesn't pass. A `--doctest*` option
+    with no test path needs the working directory to pass the same test, since
+    --doctest-modules and --doctest-glob make pytest run code from every module
+    or matching file under it.
+
+    Two words pytest reads its own way don't pass either: an `@file` word, which
+    it replaces with the arguments listed in that file, and a separate value
+    starting with `-`, since pytest loads a `-p<plugin>` word even where another
+    option's value goes."""
+    if any(arg.startswith('@') for arg in args):
+        return False
+    named = False
     i = 0
     while i < len(args):
         arg = args[i]
         i += 1
         if arg.startswith('-'):
-            name, has_value, value = arg.partition('=')
             if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+', arg):
                 continue
-            if name not in _PYTEST_VALUED or (not has_value and i >= len(args)):
-                return False
+            name, has_value, value = arg.partition('=')
             if not has_value:
-                value = args[i]
-                i += 1
-            check = _PYTEST_VALUED[name]
-            if check and not check(value):
+                if i < len(args) and not args[i].startswith('-'):
+                    value = args[i]
+                    i += 1
+                elif name == '--debug':
+                    value = 'pytestdebug.log'
+                elif name not in _PYTEST_OPTIONAL_VALUE:
+                    return False
+            if not _pytest_value_passes(name, value):
                 return False
             continue
-        target = arg.split('::', 1)[0]
-        if local_script_path(target) is None or not _runs_unread(target):
+        named = True
+        if not _is_pytest_code_path(arg.split('::', 1)[0]):
             return False
-    return True
+    return (named or not any(arg.startswith('--doctest') for arg in args)
+            or _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd())))
+
+
+def _is_pytest_code_path(path):
+    return local_script_path(path) is not None and _runs_unread(path)
+
+
+def _pytest_value_passes(name, value):
+    """True when pytest option `name` is safe with `value`."""
+    if name in _PYTEST_CODE_PATHS:
+        return bool(value) and _is_pytest_code_path(value)
+    if name in _PYTEST_WRITE_PATHS:
+        from . import commands
+        # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
+        # the file it writes. Every write option gets the same test.
+        # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
+        return value == '/dev/null' or (
+            bool(value) and not re.search(r'[$%]|^~', value)
+            and local_script_path(value) is not None and commands._dest_allowed(value))
+    if name not in _PYTEST_VALUED:
+        return False
+    check = _PYTEST_VALUED[name]
+    return not check or check(value)
 
 
 def _runs_unread(target):
