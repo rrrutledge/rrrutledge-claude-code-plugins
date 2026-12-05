@@ -34,8 +34,8 @@ trace-waiting CALL_FILE
 
 to-main --branch B --shape S
     Gets the rule on waiting branch B to main now: a second call it handles
-    prompted before the daily run gathered it, so it goes to main in a PR of
-    its own rather than waiting for the next day. Prints who is already taking
+    prompted before the daily run gathered it, so it goes to main now, in a
+    PR of its own. Prints who is already taking
     it there and starts nothing when main holds B, when the lessons branch
     holds it (the daily lessons session's PR takes it), when an open PR holds
     it, or when a session started to open its PR is still live. Otherwise
@@ -497,7 +497,7 @@ def fresh_worktree(repo, branch, date):
     return path
 
 
-def unmerged_branches(repo, own_prs=()):
+def unmerged_branches(repo, own_prs):
     """The origin lesson branches not yet on main, leaving out the `own_prs`
     on their way to main in a PR of their own, and whether the rolling learned
     branch is one of the unmerged."""
@@ -508,13 +508,12 @@ def unmerged_branches(repo, own_prs=()):
     return sorted(lessons), unmerged(repo, 'origin/' + LEARNED_BRANCH)
 
 
-def open_pr_heads():
+def open_pr_heads(repo):
     """The head branches of the repo's open PRs. Raises when gh fails, since
     the daily run would otherwise gather, and delete, a branch whose own PR is open."""
     result = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500',
                              '--json', 'headRefName', '--jq', '.[].headRefName'],
-                            cwd=os.path.dirname(os.path.dirname(PLUGIN_DIR)),
-                            capture_output=True, text=True, encoding='utf-8', timeout=120)
+                            cwd=repo, capture_output=True, text=True, encoding='utf-8', timeout=120)
     if result.returncode != 0:
         raise RuntimeError(f'gh pr list failed: {result.stderr.strip()}')
     return set(result.stdout.split())
@@ -599,7 +598,7 @@ def daily():
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
     new_entries = since_last_marker(ledger)
-    lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads()))
+    lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads(repo)))
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
     if not (lessons or carried or proposed or verdicts):
@@ -658,7 +657,7 @@ def trace(args):
         print('Hook log: empty')
 
 
-def waiting_branches(repo, ledger, heads=()):
+def waiting_branches(repo, ledger, heads):
     """The unmerged origin branches that can hold a rule on its way to main.
     A branch the daily run has had its turn at, or the lessons branch already
     holds, is left to the lessons branch, since review may have changed or
@@ -708,7 +707,7 @@ def trace_waiting(args):
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
     try:
-        heads = open_pr_heads()
+        heads = open_pr_heads(repo)
     except (RuntimeError, OSError, subprocess.TimeoutExpired):
         heads = set()
     names = waiting_branches(repo, ledger, heads)
@@ -750,15 +749,13 @@ def live_session_ids():
 def heading_to_main(repo, branch, ledger):
     """Who already takes `branch` to main, or None when nobody does."""
     ref = f'origin/{branch}'
-    if branch == LESSONS_BRANCH:
-        return 'the daily lessons session, in its PR'
     if git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode != 0:
         return 'nobody needs to: it is gone from origin, merged or gathered into the lessons branch'
     if git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode == 0:
         return 'nobody needs to: main holds it'
     if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{LESSONS_BRANCH}').returncode == 0:
         return 'the daily lessons session, in its PR, since the lessons branch holds it'
-    for head in sorted(open_pr_heads()):
+    for head in sorted(open_pr_heads(repo)):
         if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{head}').returncode == 0:
             return f'the open PR from `{head}`'
     live = live_session_ids()

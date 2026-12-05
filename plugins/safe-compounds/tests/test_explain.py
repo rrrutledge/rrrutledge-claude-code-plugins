@@ -307,7 +307,7 @@ def daily_env(env, monkeypatch, tmp_path):
     state.sessions = []
     state.git = FakeGit()
     state.heads = set()
-    monkeypatch.setattr(explain, 'open_pr_heads', lambda: state.heads)
+    monkeypatch.setattr(explain, 'open_pr_heads', lambda repo: state.heads)
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
     monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
@@ -405,7 +405,7 @@ def test_waiting_branches_are_the_unmerged_ones_with_a_chosen_rule(monkeypatch):
                                    ('prompt', 'stays-prompt'), ('gone', 'allow-rule'),
                                    ('gathered', 'allow-rule'))]
     before_daily = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/prompt'}, {'status': 'daily'}]
-    assert explain.waiting_branches('repo', before_daily + ledger) == [
+    assert explain.waiting_branches('repo', before_daily + ledger, set()) == [
         'safe-compounds-lesson/rule', 'safe-compounds-lessons']
 
 
@@ -458,7 +458,7 @@ def to_main_env(env, monkeypatch, tmp_path):
             code = 0
         return type('R', (), {'returncode': code, 'stdout': '', 'stderr': ''})()
     monkeypatch.setattr(explain, 'git', git)
-    monkeypatch.setattr(explain, 'open_pr_heads', lambda: state.heads)
+    monkeypatch.setattr(explain, 'open_pr_heads', lambda repo: state.heads)
     monkeypatch.setattr(explain, 'live_session_ids', lambda: state.live)
     monkeypatch.setattr(explain, 'start_session',
                         lambda repo, title, brief: state.sessions.append((title, brief)) or state.session_id)
@@ -507,6 +507,8 @@ def test_to_main_relaunches_when_the_earlier_session_has_ended(to_main_env):
 
 
 def test_to_main_leaves_the_lessons_branch_to_its_session(to_main_env, capsys):
+    to_main_env.on_origin.add('origin/safe-compounds-lessons')
+    to_main_env.holders.add('origin/safe-compounds-lessons')
     run_to_main('safe-compounds-lessons')
     assert to_main_env.sessions == []
     assert 'daily lessons session' in capsys.readouterr().out
