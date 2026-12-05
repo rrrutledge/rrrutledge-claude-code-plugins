@@ -185,13 +185,20 @@ with tempfile.TemporaryDirectory() as tmp:
     poller.record_opened_worker(tmp, "orphan1", OLD, poller.ORPHAN_RESUME_WEIGHT)
     SCAN.append({"id": "orphan1", "pid": 4, "status": "busy"})
     check("unreadable scan counts none", poller.working_workers(tmp, None, NOW), {})
-    check("credits the busy ones and the just-launched unlisted one, an orphan resume in full",
+    check("credits the busy ones, and the just-launched ones not yet live (listed starting, or unlisted), "
+          "an orphan resume in full",
           poller.working_workers(tmp, SCAN, NOW, save=False),
-          {"busy1-guid": 0.5, "unlisted": 0.5, "orphan1": 1.0})
+          {"busy1-guid": 0.5, "gone1-guid": 0.5, "unlisted": 0.5, "orphan1": 1.0})
     check("save=False leaves the record as it was", len(poller._read_opened(tmp)), 6)
     poller.working_workers(tmp, SCAN, NOW)
-    check("save drops the exited one at once, and the unlisted one past the launch hold",
-          sorted(poller._read_opened(tmp)), ["busy1-guid", "idle1", "orphan1", "unlisted"])
+    check("save drops the one never seen live past the launch hold",
+          sorted(poller._read_opened(tmp)), ["busy1-guid", "gone1-guid", "idle1", "orphan1", "unlisted"])
+    SCAN[2]["pid"] = 5
+    poller.working_workers(tmp, SCAN, NOW)
+    del SCAN[2]["pid"]
+    poller.working_workers(tmp, SCAN, NOW)
+    check("one seen live and then listed with no pid has exited, and leaves at once",
+          "gone1-guid" in poller._read_opened(tmp), False)
     SCAN[0]["status"] = "idle"
     check("a worker that pauses stops counting as working (worker_counts counts it waiting)",
           sorted(poller.working_workers(tmp, SCAN, NOW)), ["orphan1", "unlisted"])

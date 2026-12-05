@@ -2025,8 +2025,7 @@ def open_slots(waiting, total, auto_count, cfg, credit=0.0):
 
     `credit` (working_workers) is the share of the gap the drainer's working workers already cover. Each
     new worker this pass opens covers WORKING_WORKER_WEIGHT of what remains, so the remainder takes
-    remainder / WORKING_WORKER_WEIGHT new workers. The credit lets the last pass's workers, still working
-    toward their first stop, fill their share of the gap. The loop decrements the result per dispatch
+    remainder / WORKING_WORKER_WEIGHT new workers. The loop decrements the result per dispatch
     (slot_cost), since each opened worker also counts against the concurrency cap at once.
 
     `auto_count` is the auto-handle workers already opened this pass (unconditional, but still live
@@ -2039,16 +2038,12 @@ def open_slots(waiting, total, auto_count, cfg, credit=0.0):
     return max(0, min(wanted, cfg["max_concurrent"] - total - auto_count))
 
 
-def launch_weight(it):
-    """The share of a waiting session a launch for `it` counts for: ORPHAN_RESUME_WEIGHT for an orphan
-    resume, WORKING_WORKER_WEIGHT for a fresh worker."""
-    return ORPHAN_RESUME_WEIGHT if it["_source"] == "orphan-sessions" else WORKING_WORKER_WEIGHT
-
-
 def slot_cost(it):
     """The open_slots budget a launch for `it` uses: 1 for a fresh worker, proportionally more for an
     orphan resume, which is likelier to reach Russell."""
-    return max(1, round(launch_weight(it) / WORKING_WORKER_WEIGHT))
+    if it["_source"] == "orphan-sessions":
+        return round(ORPHAN_RESUME_WEIGHT / WORKING_WORKER_WEIGHT)
+    return 1
 
 
 # The share of a waiting session that a working fresh needs-you worker counts for in open_slots: about
@@ -2073,20 +2068,17 @@ def working_workers(runtime_dir, agents, now, save=True):
     A worker joins the record at launch (record_opened_worker) and counts while the scan shows it live and
     busy, for up to WORKING_CREDIT_LIMIT of each busy stretch; while it waits, on Russell or on a
     background task, worker_counts counts it as waiting instead, and its next busy stretch starts a fresh
-    limit. One the scan doesn't list yet counts while it is younger than LAUNCH_HOLD, the same grace the
-    cap gives it. It leaves the record once it has exited: the scan lists it with no pid, or still doesn't
-    list it after LAUNCH_HOLD. An unreadable scan (`agents` None) returns nothing, since open_slots then
-    opens nothing anyway. `save` writes the updated record back; the dry run leaves it."""
+    limit. Until the scan first shows it live, it counts while it is younger than LAUNCH_HOLD, the same
+    grace the cap gives it. It leaves the record once it has exited: after it has been seen live, the
+    scan lists it with no pid or stops listing it; before, LAUNCH_HOLD passes without it showing live. The
+    dispatch loop runs this every pass, so a pause between passes is seen. An unreadable scan (`agents`
+    None) returns nothing, since open_slots then opens nothing anyway. `save` writes the updated record
+    back; the dry run leaves it."""
     data = _read_opened(runtime_dir)
     if agents is None:
         return {}
-    live, listed = {}, set()
-    for a in agents:
-        for k in (a.get("id"), a.get("sessionId")):
-            if k:
-                listed.add(k)
-                if a.get("pid"):
-                    live[k] = a.get("status")
+    live = {k: a.get("status") for a in agents if a.get("pid")
+            for k in (a.get("id"), a.get("sessionId")) if k}
 
     def age(iso):
         try:
@@ -2100,7 +2092,7 @@ def working_workers(runtime_dir, agents, now, save=True):
             continue
         weight = rec.get("weight", WORKING_WORKER_WEIGHT)
         if sid in live:
-            rec = dict(rec)
+            rec = dict(rec, seen_live=True)
             if live[sid] == "busy":
                 rec["busy_since"] = rec.get("busy_since") or now.isoformat()
                 busy_for = age(rec["busy_since"])
@@ -2109,7 +2101,7 @@ def working_workers(runtime_dir, agents, now, save=True):
             else:
                 rec["busy_since"] = None
             keep[sid] = rec
-        elif sid not in listed:
+        elif not rec.get("seen_live"):
             launched_ago = age(rec.get("launched"))
             if launched_ago is not None and launched_ago < LAUNCH_HOLD:
                 keep[sid] = rec
@@ -2645,7 +2637,7 @@ def main():
                   for b in ("needs-you", "auto-handle", "fyi", "junk")}
         total_all = sum(totals.values())
         buf = ("scan failed" if wcounts is None
-               else f"{waiting}/{cfg['target_reviewable']} waiting, {len(working)} working, "
+               else f"{waiting}/{cfg['target_reviewable']} waiting, {len(working)} working worth {sum(working.values()):g}, "
                     f"{total}/{cfg['max_concurrent']} total")
         print(f"DRY-RUN - {len(all_new)} new of {total_all} across {len(providers)} source(s) | "
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
@@ -2930,6 +2922,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         fresh.append(it)
     if not fresh:
+        if _read_opened(runtime_dir):  # so a pause during a quiet stretch still ends its busy stretch
+            working_workers(runtime_dir, _claude_agents(), started)
         return 0
 
     holds = load_launch_holds(runtime_dir, started)
@@ -3162,9 +3156,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 continue
             short_id = spawn_resume(it["session_id"], it["cwd"], repo)
             if not short_id:
-                slots -= slot_cost(it)
+                slots -= 1  # a failed resume opened nothing, so it takes only a fresh worker's share
                 continue
-            record_opened_worker(runtime_dir, short_id, started, ORPHAN_RESUME_WEIGHT)
+            record_opened_worker(runtime_dir, short_id, datetime.now(timezone.utc), ORPHAN_RESUME_WEIGHT)
             try:  # the note goes out from a later pass, once the session is reachable
                 owe_wake_note(runtime_dir, short_id, it, peers, baseline)  # peers: the scan plus this pass's launches
             except Exception as e:  # the session is awake either way, so it is still recorded seen below
@@ -3208,7 +3202,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                                                                   if batch else ""))
                 claim("launches", iid)
                 if sid := _session_guid(runtime_dir, iid)[0]:
-                    record_opened_worker(runtime_dir, sid, started)
+                    record_opened_worker(runtime_dir, sid, datetime.now(timezone.utc))
                 if not it.get("_screen") and peers is not None:  # a flagged item's subject-built title stays out of other seeds
                     peers.append(launched_peer(title))
                 if "conversationKey" in stamp:
@@ -3239,7 +3233,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         dispatched += 1
 
     buf = ("scan failed" if wcounts is None
-           else f"{waiting}/{cfg['target_reviewable']} waiting, {len(working)} working before this pass, "
+           else f"{waiting}/{cfg['target_reviewable']} waiting, {len(working)} working worth {sum(working.values()):g} before this pass, "
                 f"{total}/{cfg['max_concurrent']} total")
     print(f"dispatched {dispatched} worker(s) ({spawn_archived} source mail archived at spawn), "
           f"{batched} more item(s) launched in those workers' batches, "

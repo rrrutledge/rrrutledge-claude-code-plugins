@@ -14,7 +14,7 @@ Every other provider's needs-you item opens a **fresh** worker session that read
 This source is different: resuming the session (via `run-poller.py`'s dedicated `spawn_resume()`, which reopens it as a background session with `claude --bg --resume <session_id>` in the session's own original `cwd`) IS the entire action, followed by the wake note (see "The wake note" below).
 The resumed session carries the full history under a new session id, and the launcher drops the old id from session-mgr's live-session registry so it never reads as crashed again.
 A retired background session is woken in place instead (see `spawn_bg` in session-mgr's `bg_session.py`).
-Orphans take needs-you worker slots like any other item, so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once.
+Orphans draw on the needs-you worker budget, at a higher share than a fresh worker (`slot_cost` in `run-poller.py`), so a backlog of them comes back a few at a time as the waiting pile drops below `target_reviewable` rather than all at once.
 An orphan that ended within the last week goes ahead of every other source; an older one waits behind every other needs-you item (`order_needs` in `run-poller.py`).
 A resume that returns no session id stays unrecorded and pending, and the next dispatch pass tries again.
 The resumed session keeps the orphan's original name, read back from the orphan's transcript (its last custom title, else its AI-generated title), so several resumed sessions stay distinguishable and a second crash still reads the same name; a session with no recorded name is titled `Resume: <directory>`.
