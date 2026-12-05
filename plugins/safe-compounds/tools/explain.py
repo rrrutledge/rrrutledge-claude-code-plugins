@@ -16,8 +16,9 @@ launch CALL_FILE
     still holds. Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
-    Appends an investigation's verdict to the ledger. V is one of VERDICTS, or
-    `to-main-declined` from a to-main session that opened no PR.
+    Appends an investigation's verdict to the ledger. V is one of VERDICTS,
+    `fixed-on-main` as a synonym for `covered`, or `to-main-declined` from a
+    to-main session that opened no PR.
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, and cwd) through
@@ -41,8 +42,9 @@ to-main --branch B --shape S
     holds it (the daily lessons session's PR takes it), when an open PR holds
     it, or when a session started to open its PR is still starting or live
     (`to_main_session_live`). Otherwise records the launch in the ledger as
-    `to-main`, then starts a session on `to-main-prompt.md` to open that PR,
-    recording `to-main-failed` when none starts.
+    `to-main`, readies a worktree on the branch with main merged in
+    (`to_main_worktree`), then starts a session on `to-main-prompt.md` to open
+    that PR, recording `to-main-failed` when none starts.
 
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
@@ -566,10 +568,24 @@ def taken_to_main(ledger, heads, live):
     launches = active_to_main(ledger)
     if heads is None:
         return {e['branch'] for _, e in launches}
-    last = max((i for i, e in enumerate(ledger) if e.get('status') == 'daily'), default=-1)
-    recent = {e['branch'] for i, e in launches if i > last}
+    return {h for h in heads if h.startswith(LESSON_PREFIX)} | launched_to_main(ledger, live)
+
+
+def launched_to_main(ledger, live):
+    """The branches with an active `to-main` launch since the last daily run,
+    or whose session is still live (`to_main_session_live`)."""
+    launches = active_to_main(ledger)
+    start = len(ledger) - len(since_last_marker(ledger))
+    recent = {e['branch'] for i, e in launches if i >= start}
     live_ones = {e['branch'] for _, e in launches if to_main_session_live(e, live)}
-    return {h for h in heads if h.startswith(LESSON_PREFIX)} | recent | live_ones
+    return recent | live_ones
+
+
+def declined_to_main(ledger):
+    """The branches whose latest `to-main` record is a `to-main-declined`."""
+    latest = {e.get('branch'): e['status'] for e in ledger
+              if e.get('status') in (TO_MAIN,) + TO_MAIN_ENDED}
+    return {b for b, status in latest.items() if status == 'to-main-declined'}
 
 
 def unmerged(repo, ref):
@@ -620,6 +636,9 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
     lines += ['', '## Verdicts with no branch']
     shapes = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS]
     lines += [f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}' for e in shapes]
+    lines += ['', '## Rules a to-main session declined to take to main']
+    lines += [f'- `{e.get("branch")}`: {e.get("reason") or "no reason recorded"}'
+              for e in new_entries if e.get('status') == 'to-main-declined']
     lines += ['', '## Questions for Russell']
     asked = [e for e in new_entries if e.get('question')]
     lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
@@ -711,10 +730,13 @@ def waiting_branches(repo, ledger, heads, live):
     holds, is left to the lessons branch, since review may have changed or
     dropped its rule: so only verdicts after the last daily marker count.
     A branch taken to main on its own (`taken_to_main`) waits too, since the
-    daily run leaves it out."""
+    daily run leaves it out; with the open PRs unreadable (`heads` None), only
+    its launch counts, so a doubtful branch leaves the call to Russell. A
+    branch a to-main session declined (`declined_to_main`) waits for nothing."""
     names = {e['branch'] for e in since_last_marker(ledger)
              if e.get('status') in RULE_VERDICTS and e.get('branch')}
-    names |= taken_to_main(ledger, heads, live)
+    names |= taken_to_main(ledger, set() if heads is None else heads, live)
+    names -= declined_to_main(ledger)
     lessons = f'origin/{LESSONS_BRANCH}'
     return [name for name in sorted(names | {LESSONS_BRANCH})
             if unmerged(repo, f'origin/{name}')
@@ -762,7 +784,7 @@ def trace_waiting(args):
     for name in names:
         try:
             output = trace_branch(repo, name, os.path.abspath(args.call_file))
-        except (subprocess.TimeoutExpired, tarfile.TarError, OSError) as e:
+        except Exception as e:  # one branch's failure leaves the others to trace
             output = f'Trace failed: {type(e).__name__}'
         print(f'## {name}')
         if not output.startswith(('Decision: allow', 'Decision: deny')):
@@ -795,20 +817,37 @@ def heading_to_main(repo, branch, ledger):
     for head in sorted(open_pr_heads(repo) or ()):
         if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{head}').returncode == 0:
             return f'the open PR from `{head}`'
-    live = live_session_ids()
-    for _, e in active_to_main(ledger):
-        if e.get('branch') == branch and to_main_session_live(e, live):
-            return f'the session {e.get("session_id") or "still starting"}, which is opening its PR'
+    if branch in launched_to_main(ledger, live_session_ids()):
+        return 'the to-main session started for it, which is opening its PR'
     return None
 
 
-def write_to_main_brief(repo, branch, shape, ledger):
+def to_main_worktree(repo, branch):
+    """Check out origin/`branch` detached in a fresh worktree and merge
+    origin/main into it; return the path and whether that merge conflicted.
+    A conflicting merge is aborted, for the session to redo and resolve."""
+    path = os.path.join(repo, '.claude', 'worktrees', f'safe-compounds-to-main-{branch.rsplit("/", 1)[-1]}')
+    git(repo, 'worktree', 'remove', '--force', path)
+    shutil.rmtree(path, ignore_errors=True)
+    git(repo, 'worktree', 'prune')
+    added = git(repo, 'worktree', 'add', '-f', '--detach', path, f'origin/{branch}')
+    if added.returncode != 0:
+        raise RuntimeError(f'worktree add failed: {added.stderr.strip()}')
+    if git(path, 'merge', '--no-edit', 'origin/main').returncode != 0:
+        git(path, 'merge', '--abort')
+        return path, True
+    return path, False
+
+
+def write_to_main_brief(repo, branch, shape, ledger, worktree, conflicts):
     lines = [
         f'# Take `{branch}` to main now',
         '',
         'Follow `plugins/safe-compounds/to-main-prompt.md` in this repo.',
         '',
         f'Branch: `{branch}`',
+        f'Worktree: `{worktree}`',
+        f'Merging origin/main conflicts: {"yes" if conflicts else "no, it is merged"}',
         f'Shape that prompted again: `{shape}`',
         '',
         '## Rule verdicts recorded on the branch',
@@ -828,6 +867,9 @@ def to_main(args):
     fetched = git(repo, 'fetch', 'origin', '--prune')
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    if not args.branch.startswith(LESSON_PREFIX) and args.branch != LESSONS_BRANCH:
+        print(f'`{args.branch}` is no lesson branch; copy the `## <branch>` name trace-waiting printed.')
+        return
     ledger = read_lines(ledger_path())
     taker = heading_to_main(repo, args.branch, ledger)
     if taker:
@@ -839,8 +881,13 @@ def to_main(args):
              'depth': MAX_DEPTH}
     append(ledger_path(), entry)
     try:
-        brief = write_to_main_brief(repo, args.branch, args.shape, ledger)
+        worktree, conflicts = to_main_worktree(repo, args.branch)
+        brief = write_to_main_brief(repo, args.branch, args.shape, ledger, worktree, conflicts)
         session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
+    except subprocess.TimeoutExpired:
+        # spawn-session may still have started the session, so the pending entry stays until the next daily run.
+        print(f'The launch for `{args.branch}` timed out; its session may still start.')
+        return
     except Exception as e:
         log_debug(f'explain: to-main launch failed for {args.branch}: {type(e).__name__}: {e}')
         session = None
@@ -861,8 +908,6 @@ def main():
     launch_parser.add_argument('call_file')
     rec = sub.add_parser('record')
     rec.add_argument('--shape', required=True)
-    # Accepts `fixed-on-main` as well, which investigation sessions already running record for a covered call,
-    # and `to-main-declined`, which a to-main session records when it opens no PR.
     rec.add_argument('--verdict', required=True, choices=VERDICTS + ('fixed-on-main', 'to-main-declined'))
     rec.add_argument('--reason', required=True)
     rec.add_argument('--branch')

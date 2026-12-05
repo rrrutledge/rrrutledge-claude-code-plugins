@@ -482,6 +482,7 @@ def to_main_env(env, monkeypatch, tmp_path):
     monkeypatch.setattr(explain, 'git', git)
     monkeypatch.setattr(explain, 'open_pr_heads', lambda repo: state.heads)
     monkeypatch.setattr(explain, 'live_session_ids', lambda: state.live)
+    monkeypatch.setattr(explain, 'to_main_worktree', lambda repo, branch: ('wt-path', True))
     monkeypatch.setattr(explain, 'start_session',
                         lambda repo, title, brief: state.sessions.append((title, brief)) or state.session_id)
     monkeypatch.setattr(explain, 'PLUGIN_DIR', str(tmp_path / 'repo' / 'plugins' / 'safe-compounds'))
@@ -501,6 +502,7 @@ def test_to_main_starts_a_session_and_records_it(to_main_env, capsys):
     with open(brief, encoding='utf-8') as f:
         text = f.read()
     assert f'Branch: `{BRANCH}`' in text and 'runs tests only' in text and 'to-main-prompt.md' in text
+    assert 'Worktree: `wt-path`' in text and 'Merging origin/main conflicts: yes' in text
     entries = [{k: v for k, v in e.items() if k != 'time'} for e in prompts.read_lines(prompts.ledger_path())]
     pending = {'shape': 'node --test', 'status': 'to-main', 'branch': BRANCH, 'depth': explain.MAX_DEPTH}
     assert entries[1:] == [pending, dict(pending, session_id='new-sid')]
@@ -511,12 +513,13 @@ def test_a_launch_still_starting_blocks_a_second_one(to_main_env, capsys):
     explain.append(prompts.ledger_path(), {'time': int(time.time()), 'status': 'to-main', 'branch': BRANCH})
     run_to_main()
     assert to_main_env.sessions == []
-    assert 'still starting' in capsys.readouterr().out
+    assert 'to-main session started for it' in capsys.readouterr().out
 
 
-def test_a_launch_that_never_returned_stops_blocking(to_main_env):
+def test_a_launch_that_never_returned_stops_blocking_after_the_daily_run(to_main_env):
     explain.append(prompts.ledger_path(), {'time': int(time.time()) - explain.PENDING_SECONDS - 1,
                                            'status': 'to-main', 'branch': BRANCH})
+    explain.append(prompts.ledger_path(), {'status': 'daily'})
     run_to_main()
     assert len(to_main_env.sessions) == 1
 
@@ -532,10 +535,11 @@ def test_unreadable_open_prs_still_start_a_session(to_main_env):
     (lambda s: s.holders.add('origin/safe-compounds-lessons'), 'daily lessons session'),
     (lambda s: (s.heads.add('other-pr'), s.holders.add('origin/other-pr')), 'open PR from `other-pr`'),
     (lambda s: s.on_origin.clear(), 'gone from origin'),
-    (lambda s: s.live.add('old-sid'), 'session old-sid'),
+    (lambda s: s.live.add('old-sid'), 'to-main session started for it'),
 ])
 def test_to_main_starts_nothing_when_someone_already_takes_it(to_main_env, capsys, setup, who):
     explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': BRANCH, 'session_id': 'old-sid'})
+    explain.append(prompts.ledger_path(), {'status': 'daily'})
     setup(to_main_env)
     run_to_main()
     assert to_main_env.sessions == []
@@ -544,8 +548,32 @@ def test_to_main_starts_nothing_when_someone_already_takes_it(to_main_env, capsy
 
 def test_to_main_relaunches_when_the_earlier_session_has_ended(to_main_env):
     explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': BRANCH, 'session_id': 'old-sid'})
+    explain.append(prompts.ledger_path(), {'status': 'daily'})
     run_to_main()
     assert len(to_main_env.sessions) == 1
+
+
+def test_a_declined_branch_stops_counting_as_waiting(monkeypatch):
+    monkeypatch.setattr(explain, 'git', lambda repo, *a: type('R', (), {
+        'returncode': 0 if a[0] == 'rev-parse' else 1})())
+    ledger = [{'status': 'allow-rule', 'branch': BRANCH},
+              {'status': 'to-main', 'branch': BRANCH, 'session_id': 'live-sid'},
+              {'status': 'to-main-declined', 'branch': BRANCH}]
+    assert explain.waiting_branches('repo', ledger, set(), {'live-sid'}) == ['safe-compounds-lessons']
+
+
+def test_to_main_turns_away_a_branch_that_is_no_lesson(to_main_env, capsys):
+    run_to_main('safe-compounds-learned')
+    assert to_main_env.sessions == []
+    assert 'no lesson branch' in capsys.readouterr().out
+
+
+def test_a_timed_out_launch_keeps_its_pending_entry(to_main_env, monkeypatch):
+    def timeout(repo, title, brief):
+        raise explain.subprocess.TimeoutExpired('spawn', 180)
+    monkeypatch.setattr(explain, 'start_session', timeout)
+    run_to_main()
+    assert [e['status'] for e in prompts.read_lines(prompts.ledger_path())] == ['to-main']
 
 
 def test_to_main_leaves_the_lessons_branch_to_its_session(to_main_env, capsys):

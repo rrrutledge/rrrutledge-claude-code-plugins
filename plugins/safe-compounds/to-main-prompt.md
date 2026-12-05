@@ -2,13 +2,13 @@
 
 A rule Russell chose is on a lesson branch, waiting for the daily lessons run to gather it.
 A second call it handles has prompted him before that run, so the rule goes to main now in a draft PR of its own.
-Your brief names the branch, the shape that prompted again, and the rule verdicts recorded on the branch.
+Your brief names the branch, the worktree it is checked out in, whether merging main into it conflicts, the shape that prompted again, and the rule verdicts recorded on the branch.
 
 ## 1. Ready the branch
 
-Enter a worktree on the branch, checked out from `origin/<branch>`.
-Merge `origin/main` into it, resolving any conflict so the rule and main both survive.
-Run `python -m pytest plugins/safe-compounds -q` until it passes, then push the branch.
+Work in the worktree the brief names.
+When the brief says merging main conflicts, merge `origin/main` and resolve each conflict so the rule and main both survive.
+Run `python -m pytest plugins/safe-compounds -q` until it passes, then push with `git push origin HEAD:<branch>`.
 
 ## 2. Review it
 
@@ -22,3 +22,4 @@ Run `python plugins/safe-compounds/tools/explain.py record --shape "<shape from 
 Open one draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`.
 Write its body as one lesson section, the way `daily-lessons-prompt.md` step 3 describes, and add that the rule skipped the daily lessons PR because a second call it handles prompted before the daily run gathered it.
 Then stay open as that prompt's step 4 describes.
+When Russell closes the PR without merging it, run the `to-main-declined` record from step 2 with his reason.
