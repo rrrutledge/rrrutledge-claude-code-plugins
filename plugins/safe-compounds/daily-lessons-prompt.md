@@ -11,7 +11,7 @@ Work in the worktree the brief names.
 Merge each branch the brief lists as conflicting, resolving each conflict so both lessons survive.
 When two lessons contradict each other, keep the narrower one and say so in the PR.
 Run `python -m pytest plugins/safe-compounds -q` until it passes, then commit and push.
-Once the push lands, run `explain.py delete-merged` to delete the lesson branches it holds from origin.
+Once the push lands, run `explain.py delete-merged` to delete from origin the lesson branches the lessons branch holds.
 
 ## 2. Review it
 
