@@ -30,8 +30,8 @@ from .paths import (
     normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import unwrap
-from .scripts import env_chdir_script, extract_script_filename
+from .wrappers import join, unwrap
+from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
@@ -250,6 +250,25 @@ def detect_xargs_python_script(command):
             if script is None or (replace and replace in script):
                 return True
     return False
+
+
+def detect_stdin_script(command):
+    """Return the interpreter a segment runs on code read from stdin (`python -`,
+    `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
+    xargs or find -exec adds arguments to isn't one: those can name the script."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        runs = unwrap(tokens)
+        if runs is None:
+            candidates = [strip_command_prefixes(tokens)]
+        else:
+            candidates = [run.tokens for run in runs or [] if not run.appended]
+        for words in candidates:
+            program = _program(words[0]) if words else ''
+            if program in ('python', 'python3', 'py', 'node'):
+                if classify_interpreter_call(join(words), program)[0] == 'stdin':
+                    return program
+    return None
 
 
 def detect_shell_script(command):
@@ -1204,6 +1223,15 @@ def enforce_bash(command, written=None):
                 'file names. Name each script as its own command instead, listing the files first if '
                 'needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
+
+    # Before the redirection rules, whose `cat file | command` advice would lead here.
+    interpreter = detect_stdin_script(command)
+    if interpreter:
+        suffix = 'js' if interpreter == 'node' else 'py'
+        return (f'BLOCKED: "{interpreter}" is reading its code from stdin, which can\'t be safety-checked. '
+                f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
+                f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
+                f'{interpreter} --version')
 
     shell_script = detect_shell_script(command)
     if shell_script:
