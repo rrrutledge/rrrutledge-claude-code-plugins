@@ -50,8 +50,9 @@ Under `scripts/` (run with `node`):
     after that day, oldest first, from `search.messages` `from:me`: channel, ts, threadTs, send time, and
     the raw mrkdwn text.
     Read by the send-confidence outcome sweep.
-  - Search: `node slack.js --search=<query> [--top=20] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
+  - Search: `node slack.js --search=<query> [--top=20] [--top-level] [--json]` - `search.messages` across every DM, group DM, and channel you can read, newest first.
     Takes Slack's search syntax.
+    `--top-level` keeps the hits posted at a conversation's top level.
   - **Mentions in what these commands print.**
     Run `--resolve-name=<id>` on a raw chip like `<@U040TBXNFJT>` before saying who it is, and when that also returns only the id, report the id as unknown.
   - History: `node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]` — recent
@@ -153,12 +154,18 @@ Under `scripts/` (run with `node`):
 
 ## Answer before a new message
 
-Before a new message goes to a person, Russell answers what that person is already waiting on there.
-This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
-The test is whether an addressee has a message in that conversation that Russell has yet to answer, read or unread.
+Before a new message goes out, Russell answers whatever is already waiting on him in the conversation the message joins.
+This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to the waiting message is itself that answer.
+
+First find the conversation the new message joins.
+A post straight into a channel, DM, or group DM joins its top level, the messages posted there before it.
+A post in a thread joins that thread.
+The top level and each thread are separate conversations, so a message waiting in one leaves a new post in another free to go.
+
+Then the test is the same for either: whether that conversation holds a message, from anyone in it, that calls for Russell's response and that he has yet to answer, read or unread.
 Run the check below before authoring the new message.
 
-**A DM or group DM** starts by draining the conversation now:
+**A new top-level message in a DM or group DM** starts by draining that conversation's top level now:
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
@@ -168,19 +175,27 @@ Act on its `on-demand:` line:
 - **The drain has nothing for Russell:** the line reads "nothing to drain" or files the item as fyi or junk, so check the history, below.
 - **A worker was launched:** the line reads "launched", and that worker resumes this session once its item is done.
   Close this session paused in the same turn, per session-mgr's `resume-on-completion.md`; a "warning" line beside it means the Stop hook won't enforce the pause, so close paused all the same.
-- **An open worker holds it:** the line reads "held behind open worker", and that worker already has this person's waiting messages.
+- **An open worker holds it:** the line reads "held behind open worker", and that worker already has what is waiting on Russell in this conversation.
   Hand it the resume instruction by the existing-peer path in `resume-on-completion.md`, using the session id the line names, then close paused.
-- **A paused worker holds it:** the line reads "held behind paused worker", and that worker closed paused with this person's earlier messages unfinished.
+- **A paused worker holds it:** the line reads "held behind paused worker", and that worker closed paused with earlier messages in this conversation unfinished.
   Tell Russell that worker by its title from `claude agents`, with the id beside it, and ask whether to resume it or send the new message anyway.
 - **Held or failed for another reason, or no `on-demand:` line at all:** the line or the error names the reason.
   Rerun the command a few minutes later, and tell Russell when a rerun gives the same reason.
 
-**The history check** covers a channel, and every DM or group DM once its drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
-Run `--history --with-threads --limit=100` on the conversation, and `--search` for an addressee's recent messages there, to catch a reply in a thread whose parent is older than the 100 timeline messages `--history` returned.
-An addressee's message is answered by a later message from Russell, or by his reaction where that is all it calls for.
-When one is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
+**The history check** runs for every new message.
+After a drain, it runs once the drain is done, whether the drain had nothing for Russell or a worker has just resumed this session.
+Read the conversation the message joins:
+
+- **The top level:** run `--history --with-threads --limit=100` on the channel or DM and read its top-level messages, and each one's thread for Russell's reply to it.
+  Also run `--search --top-level --top=100` for the recent messages there of each person the new message is for, to catch one of theirs older than the 100 timeline messages `--history` returned; read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
+  A top-level message is answered by a later top-level message from Russell or his reply in its thread.
+- **A thread:** run `--history --thread-ts=<the thread's root ts> --limit=1000` and read the whole thread.
+  A message in it is answered by a later reply from Russell in that thread.
+
+A reaction from Russell answers a message where that is all it calls for.
+When a message that calls for his response is unanswered, draft the answer to it first, per `message-draft`'s `slack` mode, and show it to Russell.
 Author the new message once he has sent that answer.
-When every addressee's message is answered, author the new message now.
+When nothing in the conversation is waiting on him, author the new message now.
 
 ## Sending
 

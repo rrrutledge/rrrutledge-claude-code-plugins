@@ -30,8 +30,12 @@ MCP_IRREVERSIBLE_VERBS = (
     'send', 'publish', 'submit', 'pay', 'book', 'transfer', 'execute', 'run',
     'trigger', 'deploy', 'merge',
 )
-# Read-only tools whose names carry no listed verb.
-MCP_READONLY_TOOLS = ('mcp__claude_ai_Google_Calendar__suggest_time',)
+# Read-only or surely reversible tools whose names carry no listed verb.
+MCP_SAFE_TOOLS = (
+    'mcp__claude_ai_Google_Calendar__suggest_time',
+    # Lists Claude's own tab group; createIfEmpty can open a window to close.
+    'mcp__claude-in-chrome__tabs_context_mcp',
+)
 
 
 def _is_plain_accept(tool_input):
@@ -45,8 +49,23 @@ def _is_plain_accept(tool_input):
             and not tool_input.get('responseComment'))
 
 
+# Claude in Chrome `computer` actions that capture the page or move the view.
+_CHROME_LOOK_ACTIONS = ('screenshot', 'zoom', 'wait', 'scroll', 'scroll_to', 'hover')
+
+
+def _is_chrome_look(tool_input):
+    """A browser action that only looks: capture, wait, scroll or hover.
+
+    A screenshot saved to disk adds a new file, which can be deleted.
+    Clicks, typing, key presses and drags can send or submit, so they prompt,
+    as does any action not listed.
+    """
+    return tool_input.get('action') in _CHROME_LOOK_ACTIONS
+
+
 MCP_INPUT_RULES = {
     'mcp__claude_ai_Google_Calendar__respond_to_event': _is_plain_accept,
+    'mcp__claude-in-chrome__computer': _is_chrome_look,
 }
 
 
@@ -64,8 +83,8 @@ def classify_mcp_tool(tool_name, tool_input=None):
         log_debug(f"MCP {tool_name}: server blanket-approved (configured)")
         return True
 
-    if tool_name in MCP_READONLY_TOOLS:
-        log_debug(f"MCP {tool_name}: known read-only tool, approving")
+    if tool_name in MCP_SAFE_TOOLS:
+        log_debug(f"MCP {tool_name}: known safe tool, approving")
         return True
 
     if tool_name in MCP_INPUT_RULES:

@@ -1,7 +1,8 @@
 """Tests for the batch launch: pending needs-you items sharing a conversation key launch together as
 one worker, up to BATCH_MAX, skipping screen-flagged items and items whose correspondent already has an
 open worker; a live holder at the cap takes no more forwarded items; a forward waits while its
-correspondent has an open worker outside the conversation; and the batch seed, receipts, and title.
+correspondent has an open worker outside the conversation; on demand, a worker on a DM's thread leaves the
+DM's top-level item free; and the batch seed, receipts, and title.
 
 Run directly:
     python plugins/drainer/tests/test_batch_launch.py
@@ -199,6 +200,26 @@ hold(rt, "acme-b", "guid-other", {"conversationKey": K, "correspondent": "acme",
 forwarded.clear()
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("forwarded", forwarded, ["thread-reply"])
+
+
+class SlackProvider(Provider):
+    name = "slack"
+    holds_by_correspondent = False
+
+    def conversation_key(self, it):
+        thread = it.get("threadTs")
+        return f"slack|{it['channel']}|{thread}" if thread else f"slack|{it['channel']}"
+
+
+print("\ndispatch_pass on demand: a worker on a thread in the DM leaves its top-level item free to launch")
+rt, cfg = setup([item("dm-top", None, "acme", _source="slack", channel="D1")])
+hold(rt, "t1", "guid-batch", {"conversationKey": "slack|D1|1700.1", "correspondent": "bolt"})
+forwarded.clear()
+on_demand = []
+poller.dispatch_pass(cfg, {"slack": SlackProvider()}, rt, rt, pending.load_all(rt), channel="D1", now=True,
+                     on_demand=on_demand)
+check("launched, not held behind the thread's worker",
+      ([entry[0] for entry in launches], forwarded, ids(pending.load_all(rt))), (["dm-top"], [], []))
 poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver = real_live, real_route, real_resolver
 
 print("\ndispatch_pass: a batch the provider names marks every item as a batch's; an unnamed one marks none")
@@ -230,11 +251,10 @@ print("\nspawn_worker: a batch seed lists every item and each swept item gets th
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))
 real = importlib.util.module_from_spec(spec2)
 spec2.loader.exec_module(real)
-real.spawn_bg = lambda *a, **k: "abc12345"
-def fake_receipt(anchor, short_id):
-    with open(anchor + ".session", "w", encoding="utf-8") as f:
-        f.write(short_id)
-    return short_id
+def fake_launch(prompt_file, **kw):
+    with open(prompt_file + ".session", "w", encoding="utf-8") as f:
+        f.write("abc12345")
+    return "abc12345", "abc12345"
 
 
 def read(path):
@@ -242,7 +262,7 @@ def read(path):
         return f.read()
 
 
-real.write_receipt = fake_receipt
+real.launch = fake_launch
 with tempfile.TemporaryDirectory() as tmp:
     rt = os.path.join(tmp, "rt")
     files = [Provider().capture(item(i), i, rt) for i in ("r1", "r2", "r3")]

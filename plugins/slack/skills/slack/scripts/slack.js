@@ -40,11 +40,12 @@
 //                 `from:me`: channel, ts, threadTs, sent time, and the raw mrkdwn text as posted. Read-only;
 //                 the send-confidence outcome sweep matches staged drafts against it. Search indexing lags
 //                 a post by a few seconds, so a just-sent message can be missing for a moment)
-// Search:        node slack.js --search=<query> [--top=20] [--json]
+// Search:        node slack.js --search=<query> [--top=20] [--top-level] [--json]
 //                (search.messages across every DM, group DM, and channel you can read, newest first:
 //                 channel, sender, sent time, text, and permalink. Takes Slack's search syntax, so a
 //                 person's name, a company, or an identifier finds a heads-up wherever it was posted.
-//                 Read-only)
+//                 --top-level keeps the hits posted at a conversation's top level, dropping thread
+//                 replies, and reads up to 5 pages to fill --top. Read-only)
 // Every read command above prints message text with its mention chips rendered as names (chips.js);
 // --sent-since and --list-drafts keep the raw mrkdwn, since each is matched against staged draft bodies.
 // Resolve name:  node slack.js --resolve-name=<U|W|S|D|C|G id> [--json]
@@ -700,21 +701,32 @@ async function searchSender(hit) {
   return name && name !== hit.user ? name : hit.username || hit.user || '';
 }
 
+const SEARCH_PAGES = 5;
+
 async function search() {
   if (typeof args.search !== 'string' || !args.search.trim()) throw new Error('--search takes a query: --search=<query>');
   const query = args.search;
   const top = Math.max(1, Math.min(parseInt(args.top, 10) || 20, 100));
-  const r = await call('search.messages', { query, sort: 'timestamp', sort_dir: 'desc', count: String(top) });
   // An IM hit's channel `name` is the other member's user id.
   const where = async (c) => (c.is_im ? `a DM with ${await userName(c.name)}` : c.is_mpim ? 'a group DM' : `#${c.name || c.id}`);
   const out = [];
-  for (const hit of (r.messages || {}).matches || []) {
-    out.push({
-      channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
-      ts: hit.ts, threadTs: permalinkThreadTs(hit.permalink),
-      from: await searchSender(hit),
-      sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
-    });
+  // --top-level drops replies after each page, so it reads further pages (up to SEARCH_PAGES) to fill `top`.
+  const pages = args['top-level'] ? SEARCH_PAGES : 1;
+  for (let page = 1; page <= pages && out.length < top; page++) {
+    const r = await call('search.messages', { query, sort: 'timestamp', sort_dir: 'desc', count: String(top), page: String(page) });
+    const matches = (r.messages || {}).matches || [];
+    for (const hit of matches) {
+      if (out.length >= top) break;
+      const rootTs = permalinkThreadTs(hit.permalink);
+      if (args['top-level'] && rootTs && rootTs !== hit.ts) continue;  // a reply; a thread's parent stays
+      out.push({
+        channel: (hit.channel && hit.channel.id) || '', where: await where(hit.channel || {}),
+        ts: hit.ts, threadTs: rootTs,
+        from: await searchSender(hit),
+        sent: tsToIso(hit.ts), text: await messageText(hit), permalink: hit.permalink || '',
+      });
+    }
+    if (matches.length < top) break;  // the last page
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   console.log(`${out.length} message(s) matching ${JSON.stringify(query)}, newest first:`);

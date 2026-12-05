@@ -13,7 +13,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    convert_msys_path_to_windows, is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
@@ -305,7 +305,8 @@ def is_force_push_args(args):
     a short cluster like -uf), or a `+ref` refspec, which forces that ref."""
     for a in args:
         if a.startswith('--'):
-            if a.split('=', 1)[0] in _FORCE_PUSH_LONG_FLAGS:
+            # --force-w and --force-i are prefixes git accepts.
+            if a.startswith('--force') and _names_option(a, _FORCE_PUSH_LONG_FLAGS):
                 return True
         elif a.startswith('-'):
             if 'f' in a[1:]:
@@ -318,50 +319,101 @@ def is_force_push_args(args):
 GIT_PROTECTED_BRANCHES = {'main', 'master', 'develop', 'development', 'trunk', 'HEAD'}
 
 
-def _git_ref_succeeds(*git_args):
+# The flags a branch delete may carry. None takes a value, so every other word
+# is the remote or a ref.
+_GIT_DELETE_PUSH_FLAGS = {'-d', '--delete', '-q', '--quiet', '-v', '--verbose', '-n', '--dry-run',
+                          '--porcelain', '--progress'}
+
+
+def _git_read(repo_opts, *git_args):
+    """The stdout of a read-only git call, or None when it fails."""
     try:
-        result = subprocess.run(['git', *git_args], capture_output=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
-        return False
-    return result.returncode == 0
-
-
-def _git_default_branch():
-    try:
-        result = subprocess.run(['git', 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD'],
-                                capture_output=True, text=True, timeout=10)
-    except (OSError, subprocess.SubprocessError):
+        result = subprocess.run(['git', *repo_opts, *git_args], capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL,
+                                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
+                                     'SSH_ASKPASS_REQUIRE': 'never'})
+    except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
-    if result.returncode != 0:
+    return result.stdout if result.returncode == 0 else None
+
+
+def _git_remote_refs(repo_opts, remote):
+    """(default branch ref, {ref: commit}) read live from where `git push
+    <remote>` goes, or None when that can't be read."""
+    urls = (_git_read(repo_opts, 'remote', 'get-url', '--push', '--all', remote) or '').splitlines()
+    if len(urls) != 1 or urls[0].startswith('-'):
         return None
-    return result.stdout.strip().removeprefix('origin/') or None
+    listing = _git_read(repo_opts, 'ls-remote', '--symref', urls[0])
+    if listing is None:
+        return None
+    default, refs = None, {}
+    for line in listing.splitlines():
+        value, _, ref = line.partition('\t')
+        if value.startswith('ref: '):
+            if ref == 'HEAD':
+                default = value.removeprefix('ref: ')
+        else:
+            refs[ref] = value
+    return default, refs
 
 
-def _git_push_deletable(branch):
-    """A remote branch is safe to delete when it is not a protected/default
-    branch and a local branch of the same name remains, so the delete is undone
-    by pushing that local branch again."""
-    branch = branch.removeprefix('refs/heads/')
-    if not branch or branch in GIT_PROTECTED_BRANCHES or branch == _git_default_branch():
+def _git_commit_held(repo_opts, commit, main_commit):
+    """True when a local branch or the remote's default branch contains `commit`."""
+    if (_git_read(repo_opts, 'for-each-ref', '--count=1', '--contains', commit, 'refs/heads') or '').strip():
+        return True
+    return bool(main_commit) and _git_read(repo_opts, 'merge-base', '--is-ancestor', commit, main_commit) is not None
+
+
+def _git_branch_delete_ok(global_opts, args):
+    """A remote branch delete passes when every branch it names is unprotected
+    and its remote tip stays held (_git_commit_held), so pushing that commit
+    again undoes the delete. Both are read in the repo `-C` names. Any other
+    global option, or a flag outside _GIT_DELETE_PUSH_FLAGS, prompts."""
+    if len(global_opts) % 2 or any(opt != '-C' for opt in global_opts[::2]):
         return False
-    return _git_ref_succeeds('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')
-
-
-def _git_push_ok(args):
-    """Plain pushes pass; force pushes never do (enforce.py blocks them with a
-    "make a new commit" message). A branch delete (--delete, -d, or a `:ref`
-    refspec) passes only for non-protected branches still present locally."""
-    if is_force_push_args(args):
+    if any(a.startswith('-') and a not in _GIT_DELETE_PUSH_FLAGS for a in args):
         return False
     positional = [a for a in args if not a.startswith('-')]
-    delete_flag = '--delete' in args or '-d' in args
-    targets = positional[1:] if delete_flag else []
-    targets += [a[1:] for a in positional if a.startswith(':')]
-    if not delete_flag and not targets:
-        return True
-    if not targets:
+    if '-d' in args or '--delete' in args:
+        targets = positional[1:]
+    else:
+        targets = [r[1:] for r in positional[1:] if r.startswith(':')]
+    branches = [t.removeprefix('refs/heads/') for t in targets]
+    if not branches or GIT_PROTECTED_BRANCHES.intersection(branches):
         return False
-    return all(_git_push_deletable(t) for t in targets)
+    repo_opts = []
+    for path in global_opts[1::2]:
+        repo_opts += ['-C', convert_msys_path_to_windows(os.path.expanduser(path))]
+    listed = _git_remote_refs(repo_opts, positional[0])
+    if listed is None:
+        return False
+    default, refs = listed
+    # A remote that doesn't say which branch is its default could be losing it.
+    if default is None:
+        return False
+    for branch in branches:
+        ref = f'refs/heads/{branch}'
+        if ref == default or ref not in refs:
+            return False
+        if not _git_commit_held(repo_opts, refs[ref], refs.get(default)):
+            return False
+    return True
+
+
+def _git_push_ok(segment):
+    """Plain pushes pass; force pushes never do (enforce.py blocks them with a
+    "make a new commit" message). --mirror and --prune delete branches they
+    don't name, so they prompt. A branch delete (--delete, -d, or a `:ref`
+    refspec) is judged by _git_branch_delete_ok."""
+    tokens = shell_tokenize(segment)
+    sub, args = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
+    if is_force_push_args(args) or any(_names_option(a, ('--mirror', '--prune')) for a in args):
+        return False
+    deletes = any(_names_option(a, ('--delete',)) or (a.startswith('-') and not a.startswith('--') and 'd' in a)
+                  or a.startswith(':') for a in args)
+    if not deletes:
+        return True
+    return _git_branch_delete_ok(tokens[1:len(tokens) - len(args) - 1], args)
 
 
 def _git_checkout_ok(args):
@@ -483,9 +535,9 @@ _GIT_HOOK_CONFIG_KEYS = {'init.templatedir', 'core.hookspath'}
 
 def _names_option(arg, names):
     """True if `arg` is one of the long options `names`, written in full or by
-    a prefix git would accept (four characters or more)."""
+    a prefix of it (`--` and one letter or more)."""
     name = arg.split('=', 1)[0]
-    return len(name) >= 4 and any(n.startswith(name) for n in names)
+    return len(name) >= 3 and name.startswith('--') and any(n.startswith(name) for n in names)
 
 
 def _new_repo_targets(sub, args):
@@ -564,8 +616,8 @@ GIT_SPEC = {
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
-                 'push': _git_push_ok, 'read-tree': _git_read_tree_ok},
-    'segment_specials': {'apply': _git_apply_ok},
+                 'read-tree': _git_read_tree_ok},
+    'segment_specials': {'apply': _git_apply_ok, 'push': _git_push_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
     'category': None,  # no AI fallback: unknown git subcommands prompt

@@ -1,12 +1,11 @@
 """The calls the hook handed to the user, recorded so each one gets investigated.
 
 When the hook defers a call to the normal permission prompt, it records the call
-in a file of its own: the tool, its input, the session and its transcript, the working directory,
+in a file of its own: the tool, its input, the session, the working directory,
 why the hook deferred it, and the AI judge's verdict when the judge ruled on the
 segment that was refused. It then starts `tools/explain.py launch` on that file
 as a background process and exits, so the prompt appears without waiting on the
-investigation. That script starts an investigation session for the call, and
-its docstring says which calls from investigation sessions it skips.
+investigation. That script starts an investigation session for the call.
 
 Off until the config names the local checkout of this repo in
 `auto_explain_repo`, which is where investigations write their fixes. It is also
@@ -79,7 +78,6 @@ def record_defer(reason, segment=None):
         entry = {
             'time': int(time.time()),
             'session_id': _call.get('session_id', ''),
-            'transcript_path': _call.get('transcript_path', ''),
             'cwd': _call.get('cwd') or os.environ.get('CLAUDE_CWD', os.getcwd()),
             'tool': _call.get('tool_name', ''),
             'input': tool_input,

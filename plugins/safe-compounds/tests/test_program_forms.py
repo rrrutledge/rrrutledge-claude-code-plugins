@@ -50,6 +50,7 @@ APPROVED = [
     'claude plugin tag plugins/x --dry-run -m "release %s" --remote origin',
     'claude agents --help', 'claude rm --help', 'claude plugin eval --help', 'claude mcp serve -h',
     'claude daemon --help', 'claude remote-control --help', 'claude self-hosted-runner --help',
+    'claude stop 6d173417', 'claude kill 6d173417', 'claude stop --help',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
 ]
@@ -70,8 +71,8 @@ PROMPTED = [
     'claude -p auth logout', 'claude -p update',
     'claude agents', 'claude agents --all', 'claude agents --json --model sonnet',
     'claude agents --json --dangerously-skip-permissions', 'claude agents --cwd --json',
-    'claude attach 6d173417', 'claude rm 6d173417', 'claude rm 6d173417 --help', 'claude stop 6d173417',
-    'claude kill 6d173417', 'claude respawn --all', 'claude respawn 6d173417 --help',
+    'claude attach 6d173417', 'claude rm 6d173417', 'claude rm 6d173417 --help', 'claude stop',
+    'claude stop 6d173417 --force', 'claude kill 6d173417 4242', 'claude respawn --all', 'claude respawn 6d173417 --help',
     'claude auth login', 'claude auth logout', 'claude setup-token', 'claude auto-mode reset',
     'claude auto-mode reset --yes', 'claude install', 'claude install latest --force', 'claude upgrade',
     'claude mcp add x http://localhost:1', 'claude mcp remove x', 'claude mcp login x', 'claude mcp logout x',
