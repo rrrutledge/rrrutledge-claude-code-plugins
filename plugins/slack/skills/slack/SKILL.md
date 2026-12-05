@@ -153,7 +153,7 @@ Under `scripts/` (run with `node`):
 ## Answer before a new message
 
 Before a new message goes to a person, Russell answers what that person is already waiting on in the conversation the message joins.
-This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people; a reply to a person's waiting messages is itself that answer.
+This covers a new message in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to a person's waiting message is itself that answer.
 
 First find the conversation the new message joins.
 A post straight into a channel or DM joins its top level, the messages posted there before it.
@@ -187,7 +187,7 @@ Read the conversation the message joins:
 - **The top level:** run `--history --with-threads --limit=100` on the channel or DM and read its top-level messages, and each one's thread for Russell's reply to it.
   Also run `--search --top-level --top=100` for an addressee's recent messages there, to catch a top-level message older than the 100 timeline messages `--history` returned; read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
   A top-level message is answered by a later top-level message from Russell or his reply in its thread.
-- **A thread:** run `--history --thread-ts=<the thread's root ts>` and read the whole thread.
+- **A thread:** run `--history --thread-ts=<the thread's root ts> --limit=1000` and read the whole thread.
   A message in it is answered by a later reply from Russell in that thread.
 
 A reaction from Russell answers a message where that is all it calls for.
