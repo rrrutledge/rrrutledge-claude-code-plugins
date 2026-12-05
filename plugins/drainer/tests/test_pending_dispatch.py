@@ -180,8 +180,10 @@ rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="20
 cfg["target_reviewable"] = 2
 poller.record_opened_worker(rt, "w1-guid", poller.datetime.now(poller.timezone.utc))
 agents_scan.append({"pid": 2, "status": "busy", "kind": "background", "id": "w1", "sessionId": "w1-guid"})
-poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-agents_scan.pop()
+try:
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+finally:
+    agents_scan.pop()
 check("a gap of 1 less the working worker's half takes one new worker", launched, ["a"])
 
 print("\ndispatch_pass: an item already dispatched leaves the list without a worker")

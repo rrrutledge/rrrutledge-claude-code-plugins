@@ -142,15 +142,21 @@ check("2 already waiting -> a gap of 3 takes 6", poller.open_slots(2, 4, 0, cfg)
 check("already at target -> open 0", poller.open_slots(5, 8, 0, cfg), 0)
 check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
 
-print("\nopen_slots credits the working workers as half a waiting session each")
-check("4 working cover 2 of a gap of 3 -> open 2", poller.open_slots(2, 8, 0, cfg, 4), 2)
-check("5 working cover 2.5 of a gap of 3 -> open 1", poller.open_slots(2, 8, 0, cfg, 5), 1)
-check("6 working cover the whole gap -> open 0", poller.open_slots(2, 8, 0, cfg, 6), 0)
-check("more working than the gap needs -> floored at 0", poller.open_slots(2, 8, 0, cfg, 9), 0)
+print("\nopen_slots subtracts the working workers' credit from the gap")
+check("credit 2 of a gap of 3 -> open 2", poller.open_slots(2, 8, 0, cfg, 2.0), 2)
+check("credit 2.5 of a gap of 3 -> open 1", poller.open_slots(2, 8, 0, cfg, 2.5), 1)
+check("credit covering the whole gap -> open 0", poller.open_slots(2, 8, 0, cfg, 3.0), 0)
+check("more credit than the gap -> floored at 0", poller.open_slots(2, 8, 0, cfg, 4.5), 0)
 real_weight = poller.WORKING_WORKER_WEIGHT
 poller.WORKING_WORKER_WEIGHT = 0.3
-check("a weight with no exact binary form adds no worker (3 / 0.3 -> 10)", poller.open_slots(2, 0, 0, cfg), 10)
-poller.WORKING_WORKER_WEIGHT = real_weight
+try:
+    check("a weight with no exact binary form adds no worker (3 / 0.3 -> 10)", poller.open_slots(2, 0, 0, cfg), 10)
+finally:
+    poller.WORKING_WORKER_WEIGHT = real_weight
+
+print("\nslot_cost: a fresh worker uses 1 slot, an orphan resume (a whole waiting session) uses 2")
+check("fresh worker", poller.slot_cost({"_source": "gmail"}), 1)
+check("orphan resume", poller.slot_cost({"_source": "orphan-sessions"}), 2)
 
 print("\nopen_slots is bounded by the max_concurrent headroom")
 check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
@@ -176,19 +182,26 @@ with tempfile.TemporaryDirectory() as tmp:
     for sid, when in (("busy1-guid", OLD), ("idle1", OLD), ("gone1-guid", NEW), ("unlisted", NEW),
                       ("old-unlisted", OLD)):
         poller.record_opened_worker(tmp, sid, when)
-    check("unreadable scan counts none", poller.working_workers(tmp, None, NOW), set())
-    check("counts the busy one and the just-launched unlisted one",
-          sorted(poller.working_workers(tmp, SCAN, NOW, save=False)), ["busy1-guid", "unlisted"])
-    check("save=False leaves the record as it was", len(poller._read_opened(tmp)), 5)
+    poller.record_opened_worker(tmp, "orphan1", OLD, poller.ORPHAN_RESUME_WEIGHT)
+    SCAN.append({"id": "orphan1", "pid": 4, "status": "busy"})
+    check("unreadable scan counts none", poller.working_workers(tmp, None, NOW), {})
+    check("credits the busy ones and the just-launched unlisted one, an orphan resume in full",
+          poller.working_workers(tmp, SCAN, NOW, save=False),
+          {"busy1-guid": 0.5, "unlisted": 0.5, "orphan1": 1.0})
+    check("save=False leaves the record as it was", len(poller._read_opened(tmp)), 6)
     poller.working_workers(tmp, SCAN, NOW)
     check("save drops the exited one at once, and the unlisted one past the launch hold",
-          sorted(poller._read_opened(tmp)), ["busy1-guid", "idle1", "unlisted"])
+          sorted(poller._read_opened(tmp)), ["busy1-guid", "idle1", "orphan1", "unlisted"])
     SCAN[0]["status"] = "idle"
     check("a worker that pauses stops counting as working (worker_counts counts it waiting)",
-          sorted(poller.working_workers(tmp, SCAN, NOW)), ["unlisted"])
+          sorted(poller.working_workers(tmp, SCAN, NOW)), ["orphan1", "unlisted"])
     SCAN[0]["status"] = "busy"
-    check("and counts again once it is working again",
-          sorted(poller.working_workers(tmp, SCAN, NOW)), ["busy1-guid", "unlisted"])
+    LATER = NOW + poller.timedelta(minutes=19)
+    check("and counts again once it is working again, on a fresh limit",
+          sorted(poller.working_workers(tmp, SCAN, LATER)), ["busy1-guid"])
+    check("a stretch busy past WORKING_CREDIT_LIMIT earns no credit",
+          sorted(poller.working_workers(tmp, SCAN, LATER + poller.timedelta(minutes=21))), [])
+    check("but the worker stays on the record", "busy1-guid" in poller._read_opened(tmp), True)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
