@@ -1016,8 +1016,8 @@ def enforce_bash(command, written=None):
                 'on top of the branch (a revert or a corrective commit) and push it normally with '
                 '`git push`. History cleanliness does not matter here, and a plain push needs no '
                 'approval. To clean up an abandoned branch, delete it with '
-                '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
-                'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
+                '`git push origin --delete <branch>` (allowed for an unprotected branch whose commits a local '
+                'branch or the default branch contains) or close its PR with `gh pr close <n> --delete-branch`.')
 
     if detect_git_gh(command):
         return ('BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: '
