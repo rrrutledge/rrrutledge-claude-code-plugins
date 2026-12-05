@@ -13,7 +13,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    convert_msys_path_to_windows, is_admin_only_program,is_path_within_allowed_edits, is_path_within_claude_plugins,
+    convert_msys_path_to_windows, is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
@@ -300,20 +300,13 @@ GIT_CONDITIONAL_SUBCOMMANDS = {
 _FORCE_PUSH_LONG_FLAGS = ('--force', '--force-with-lease', '--force-if-includes')
 
 
-def _abbreviates(arg, names):
-    """True if `arg` is one of the long options `names`, written in full or by
-    any prefix of one."""
-    name = arg.split('=', 1)[0]
-    return len(name) > 2 and name.startswith('--') and any(n.startswith(name) for n in names)
-
-
 def is_force_push_args(args):
     """True if `git push` args rewrite remote history: a force flag (long, or
     a short cluster like -uf), or a `+ref` refspec, which forces that ref."""
     for a in args:
         if a.startswith('--'):
             # --force-w and --force-i are prefixes git accepts.
-            if a.split('=', 1)[0] == '--force' or (a.startswith('--force-') and _abbreviates(a, _FORCE_PUSH_LONG_FLAGS)):
+            if a.startswith('--force') and _names_option(a, _FORCE_PUSH_LONG_FLAGS):
                 return True
         elif a.startswith('-'):
             if 'f' in a[1:]:
@@ -336,7 +329,9 @@ def _git_read(repo_opts, *git_args):
     """The stdout of a read-only git call, or None when it fails."""
     try:
         result = subprocess.run(['git', *repo_opts, *git_args], capture_output=True, text=True, timeout=10,
-                                stdin=subprocess.DEVNULL, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+                                stdin=subprocess.DEVNULL,
+                                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
+                                     'SSH_ASKPASS_REQUIRE': 'never'})
     except (OSError, subprocess.SubprocessError, UnicodeError):
         return None
     return result.stdout if result.returncode == 0 else None
@@ -379,26 +374,26 @@ def _git_branch_delete_ok(global_opts, args):
     if any(a.startswith('-') and a not in _GIT_DELETE_PUSH_FLAGS for a in args):
         return False
     positional = [a for a in args if not a.startswith('-')]
-    if not positional:
-        return False
-    remote, refspecs = positional[0], positional[1:]
     if '-d' in args or '--delete' in args:
-        targets = refspecs
+        targets = positional[1:]
     else:
-        targets = [r[1:] for r in refspecs if r.startswith(':')]
-    if not targets:
+        targets = [r[1:] for r in positional[1:] if r.startswith(':')]
+    branches = [t.removeprefix('refs/heads/') for t in targets]
+    if not branches or GIT_PROTECTED_BRANCHES.intersection(branches):
         return False
     repo_opts = []
     for path in global_opts[1::2]:
         repo_opts += ['-C', convert_msys_path_to_windows(os.path.expanduser(path))]
-    listed = _git_remote_refs(repo_opts, remote)
+    listed = _git_remote_refs(repo_opts, positional[0])
     if listed is None:
         return False
     default, refs = listed
-    for target in targets:
-        branch = target.removeprefix('refs/heads/')
+    # A remote that doesn't say which branch is its default could be losing it.
+    if default is None:
+        return False
+    for branch in branches:
         ref = f'refs/heads/{branch}'
-        if branch in GIT_PROTECTED_BRANCHES or ref == default or ref not in refs:
+        if ref == default or ref not in refs:
             return False
         if not _git_commit_held(repo_opts, refs[ref], refs.get(default)):
             return False
@@ -412,9 +407,9 @@ def _git_push_ok(segment):
     refspec) is judged by _git_branch_delete_ok."""
     tokens = shell_tokenize(segment)
     sub, args = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-    if is_force_push_args(args) or any(_abbreviates(a, ('--mirror', '--prune')) for a in args):
+    if is_force_push_args(args) or any(_names_option(a, ('--mirror', '--prune')) for a in args):
         return False
-    deletes = any(_abbreviates(a, ('--delete',)) or (a.startswith('-') and not a.startswith('--') and 'd' in a)
+    deletes = any(_names_option(a, ('--delete',)) or (a.startswith('-') and not a.startswith('--') and 'd' in a)
                   or a.startswith(':') for a in args)
     if not deletes:
         return True
@@ -540,9 +535,9 @@ _GIT_HOOK_CONFIG_KEYS = {'init.templatedir', 'core.hookspath'}
 
 def _names_option(arg, names):
     """True if `arg` is one of the long options `names`, written in full or by
-    a prefix git would accept (four characters or more)."""
+    a prefix of it (`--` and one letter or more)."""
     name = arg.split('=', 1)[0]
-    return len(name) >= 4 and any(n.startswith(name) for n in names)
+    return len(name) >= 3 and name.startswith('--') and any(n.startswith(name) for n in names)
 
 
 def _new_repo_targets(sub, args):
