@@ -1,24 +1,26 @@
-# safe-compounds: judge commands from per-program spec data, starting with git
+# safe-compounds: judge commands by shape, starting with git
 
 ## Goal
 
-Judging a new command, option, or config key becomes a data edit in one file per program.
-A behavior that more than one command or subcommand needs is written once, in a shared engine, and every program's data uses it by name.
+Every program safe in only some forms is judged by a small set of shared shapes, and judging a new command, option, or config key is a data edit in that program's spec file.
+A behavior that more than one command or subcommand needs is written once, in the engine that reads the shapes.
+A command spelled in a form the shapes don't read, when an equivalent spelling exists that they do, is BLOCKed with that spelling.
 Each behavior has one home: the spec entry that sets it, or the docstring of the one check that implements it.
 
 ## What the code holds today
 
-Six separate rule vocabularies judge programs that are safe in only some forms, each with its own argument reading:
+Most additions are data edits already: a subcommand, a flag that makes it unsafe, or a program safe in some forms each go in a table, per the README's "Adding a safe command".
+Six shapes exist, each with its own argument reading:
 
 - **`tool_rules.json` rules in `rules.py`:** `subcommands`, `unless_flags`, `paths_inside_repo`, with its own flag matcher.
-- **`SUBCOMMAND_SPECS` table in `commands.py`:** `trusted`, `conditional`, `specials`, `segment_specials`, `segment_check`, `output_check`, which takes the first non-flag word as the subcommand.
-- **Cloud nested specs in `cloud.py`:** closed `value_flags` and `bare_flags`, a `guard`, with its own `_flag_span`.
+- **`SUBCOMMAND_SPECS` table in `commands.py`:** `trusted`, `conditional`, and four slots (`specials`, `segment_specials`, `segment_check`, `output_check`) that point at functions.
+- **Cloud nested specs in `cloud.py`:** closed `value_flags` and `bare_flags` and a `guard` function, with its own `_flag_span`.
 - **`WRITER_SPECS` table in `program_forms.py`:** `valued`, `outputs`, `refuse`, `positional_outputs`.
 - **Per-program checkers in `program_forms.py`:** pandoc, decktape, yt-dlp, snyk, trivy, grype and claude each restate the same three sets (options that take a value, options that run a program, options that write a file) as module constants plus a function.
-- **Git's bespoke functions in `commands.py`:** about 380 lines of force-push and delete detection, output paths, new-repo targets, `-c` keys, and program-naming options, each parsing arguments its own way.
+- **Git's functions behind the `SUBCOMMAND_SPECS` slots (`GIT_SPEC`):** about 380 lines of force-push and delete detection, output paths, new-repo targets, `-c` keys, and program-naming options, each parsing arguments its own way.
 
-Abbreviated long options and clustered short options are handled in five places, each slightly differently.
-That is why #1743 and #1747 touched so many places, and why two false prompts remain: a push option's value containing `d` reads as a delete, and a clone short option's value containing `u` or `c` reads as a program option.
+No shape can say that an option's value is a program, or that a config key is safe to set, so #1743 and #1747 wrote those as functions.
+Abbreviated long options and clustered short options are read in five places, each slightly differently (`rules._has_flag`, `cloud._flag_span`, `commands._names_option`, `commands._git_output_paths`, `shell.split_options`), which leaves two false prompts: a push option's value containing `d` reads as a delete, and a clone short option's value containing `u` or `c` reads as a program option.
 
 ## Gaps reproduced on 2026-12-05
 
@@ -27,25 +29,27 @@ The repo is public, so the exact command lines stay in a local `.tmp/` file, and
 
 - **G1: some subcommands run programs unchecked.**
   Three git subcommands have an option or mode that runs a program, and none is checked.
-- **G2: `git config` writes keys later calls act on.**
-  `git config` can write a key that a later approved call acts on.
-- **G3: `-c` goes unchecked on most subcommands.**
-  `-c` can set a program-naming key on subcommands outside the six that #1747 checks.
-- **G4: bash expansion can change the subcommand.**
-  Bash expansion before the subcommand can change which subcommand runs from the one the checker reads.
+- **G2: a saved setting changes later calls.**
+  A persisted setting can change what a later approved call does.
+- **G3: one config route goes unchecked.**
+  One way of setting config for a single call goes unchecked on most subcommands.
+- **G4: the checker and bash read expansions differently.**
+  Some bash expansions are read differently by the checker than by bash.
 - **G5: a compound command's live check goes stale.**
   A live check in a compound command reads state that an earlier segment of the same command changes.
 - **G6: a wrapped command is judged on rebuilt text.**
   Reproduced only toward extra prompts: a quoted word under `timeout` is judged as if unquoted, and prompts where the same call alone is approved.
-- **G7: the live branch lookup runs in the hook's own folder.**
-  Found while reproducing G5: the read-only git calls behind a remote branch delete run where the hook process starts, which can differ from the folder the command runs in.
+- **G7: a live check reads the wrong place.**
+  One live check reads state from somewhere other than where the command acts.
 
 ## Design
 
-### One spec file per program
+The design below assumes the recommended answer to each of the Open decisions at the end.
 
-Each program gets `safe_compounds/specs/<program>.json`.
-A spec states the program's subcommand tree and options, and gives each risky option or positional a **role** from a closed vocabulary.
+### One spec shape for every program
+
+Each program gets `safe_compounds/specs/<program>.json`, in one format that covers what the six shapes above express between them.
+A spec states the program's subcommand tree and its options, and gives each risky option or positional a **role** from a closed vocabulary.
 JSON keeps the specs writable by `tools/sync_learned.py`, and each entry's `why` field holds what a code comment would.
 
 A spec entry's shape, shown with a push option #1747 already refuses:
@@ -53,7 +57,6 @@ A spec entry's shape, shown with a push option #1747 already refuses:
 ```json
 {
   "program": "git",
-  "option_style": "getopt_long",
   "fallback": "prompt",
   "global_options": {
     "-C": {"value": "required", "role": "chdir"},
@@ -61,32 +64,48 @@ A spec entry's shape, shown with a push option #1747 already refuses:
   },
   "subcommands": {
     "push": {
-      "effect": "reversible",
       "options": {
         "--receive-pack": {"value": "required", "role": "runs_program",
                            "why": "names the program git runs on the remote end"},
         "-o --push-option": {"value": "required"},
         "-d --delete": {"role": "deletes", "check": "remote_branch_held"}
       },
-      "positionals": [{"name": "remote"}, {"name": "refspec", "repeat": true, "check": "refspec"}]
+      "positionals": [{"name": "remote"}, {"name": "refspec", "repeat": true}]
     }
   },
   "config_keys": {"settable": ["user.name", "user.email"]}
 }
 ```
 
+### Normalize or block
+
+Each program has one standard spelling the shapes read, and the engine BLOCKs any other spelling of a form that has one, with a message giving the standard spelling.
+The message is built from the spec, so it names the full option or the rewritten command.
+For git that means:
+
+- **Abbreviated long options block.**
+  A prefix of a listed long option (`--rec` for `--receive-pack`) blocks with the full name.
+- **A `:branch` refspec delete blocks.**
+  It blocks with the `--delete <branch>` spelling, which the delete role reads.
+- **Words bash would rewrite block.**
+  A brace group, glob, or other expansion among a spec program's options and subcommand blocks with a request to write the words out (closes G4).
+- **A live-checked call runs alone.**
+  A call whose approval reads live state, inside a compound command or a wrapper, blocks with a request to run it as its own command (closes G5).
+- **`git apply` reads as a normal subcommand.**
+  Its whole-command pattern goes; `apply` takes listed options like any subcommand.
+
+A form keeps code only when no spelling makes its safety visible in the words: a live lookup, or a program text to parse.
+
 ### The engine applies every shared concept
 
 One engine reads any spec, so these hold for every program with no per-program code:
 
 - **Judge the words bash hands over.**
-  The engine judges the words bash hands the program (`shell.bash_words`); a segment whose words it can't be sure of prompts.
-  A wrapper hands the engine the words of the command it runs, so `wrappers.join` goes away.
-  This closes G4 and G6.
+  The engine judges the words bash hands the program (`shell.bash_words`).
+  A wrapper hands the engine the words of the command it runs, so `wrappers.join` goes away (closes G6).
 - **One parser reads every option.**
-  It reads options the way the spec's `option_style` says: `getopt_long` takes clustered short options, attached values, `--name=value`, and any unambiguous prefix of a long option, and everything after `--` is positional.
-  An option the spec gives a value consumes the next word as that value.
-  This closes the two false prompts.
+  It reads clustered short options, a value attached to a short option, `--name=value`, and `--name value`, and everything after `--` is positional.
+  An option the spec gives a value consumes the next word as that value, which closes the two false prompts.
 - **Unlisted options go to the fallback.**
   An option the spec doesn't list goes to the spec's `fallback`.
 - **Every risky option gets a role.**
@@ -106,27 +125,33 @@ One engine reads any spec, so these hold for every program with no per-program c
   Every route that sets a config value (`-c`, a clone's `--config`, a write by `git config`) resolves to a key and a value, and the key must be in the spec's `config_keys.settable` allowlist.
   This closes G2 and G3 for every subcommand at once.
 - **A subcommand can require an option.**
-  `requires_any` on a subcommand lists options of which one must be present, which expresses `clean` (dry run only) and `apply` (a report option only) as data.
-- **Live checks see the command's own state.**
-  A check that reads live state (a repo's refs, a running process) holds only when every earlier segment of the same command has `effect: read`, and it runs in the folder the command runs in.
-  This closes G5 and G7.
+  `requires_any` on a subcommand lists options of which one must be present, which expresses `clean` (dry run only) and `apply` (a report option only).
+- **A value can be held to a pattern.**
+  `match` and `refuse_match` on an option or positional hold its value to a pattern, which expresses `reset --hard` to a remote branch, `checkout` refusing `.`, and pandoc's Lua formats.
+- **Live checks read where the command acts.**
+  A check that reads live state reads it from the place the command acts on (closes G7).
 
-### Named checks hold what data can't
+### Named checks hold only live state and program text
 
 `safe_compounds/checks.py` holds a registry of functions a spec names in `check`, each taking the parsed call and returning a verdict with its reason.
-Git keeps three: `remote_branch_held`, `refspec` (a `:ref` delete or a `+ref` force), and `reset_hard_remote`.
+Git keeps one, `remote_branch_held`.
 
-### Where a refusal goes
+### Where each call lands
 
-A role refusal always prompts (or blocks, where the entry says so).
-Anything else a spec doesn't pass, an unlisted subcommand or option, goes to the spec's `fallback`: `prompt`, or `ai` for the AI judge of that one call.
-This replaces the README's "Rule or code" split with one field, so `tool_rules.json` and the program-form checkers share one home.
+A call lands in one of four places:
+
+- **A spelling the shapes don't read blocks,** with the standard spelling, per "Normalize or block".
+- **A role refusal prompts,** or blocks where its entry says so.
+- **An unlisted subcommand or option goes to the fallback:** `prompt`, or `ai` for the AI judge of that one call.
+- **Everything else is approved.**
+
+The `fallback` field replaces the README's "Rule or code" split, so `tool_rules.json` and the program-form checkers share one home.
 
 ### How the docs point at the specs
 
 With each behavior's home set as the Goal says, the rest of the docs point there.
 The `why` of the entry that refused a call is the reason the hook logs and an investigation reads.
-The README describes the engine and the role table once and points at `specs/` for what each program allows.
+The README describes the engine, the standard spellings, and the role table once, and points at `specs/` for what each program allows.
 `investigate-prompt.md` and the daily lessons prompt point at the spec file of the program in question.
 
 ### Adding a command
@@ -135,40 +160,43 @@ Each common addition is one data edit:
 
 - **An option that runs a program:** one entry with `"role": "runs_program"` and its `why`.
 - **A config key safe to set:** one string in `config_keys.settable`.
-- **A subcommand that only reads:** one entry with `"effect": "read"`.
-- **A program with no spec yet:** one new spec file, its skeleton generated by `tools/spec_skeleton.py` from the program's `--help` output, with a person or session assigning roles.
+- **A subcommand safe as listed:** one entry under `subcommands` with its options.
+- **A program with no spec yet:** one new spec file, its skeleton generated by `tools/spec_skeleton.py` from the program's help output for each subcommand, with a person or session assigning roles.
 
 ## Migration
 
-Each phase is one PR that keeps every existing corpus case's decision, adds the acceptance cases it closes, and deletes the code it replaces.
+Each phase is one PR that adds the acceptance cases it closes and deletes the code it replaces.
 
 1. **Engine and git.**
-   The parser, the roles, the bash-words and live-check rules, `checks.py`, `specs/git.json`, and `tools/spec_skeleton.py`.
+   The parser, the roles, the standard-spelling blocks, `checks.py`, `specs/git.json`, and `tools/spec_skeleton.py`.
    `GIT_SPEC` and the git functions in `commands.py` go.
    Closes G1 through G7 and the two false prompts.
 2. **Package managers and `tool_rules.json`.**
    npm, yarn, pip, pnpm, bun, schtasks, reg, wevtutil and every `tool_rules.json` entry become spec files, and `tools/sync_learned.py` writes its proposals into them.
 3. **Cloud CLIs and program forms.**
    The `cloud.py` specs, `WRITER_SPECS`, and the pandoc, decktape, yt-dlp, snyk, trivy, grype and claude checkers become spec files.
-   What stays in code becomes named checks: rm's repo-sized delete, awk's program text, kill's process lookup, and the kubectl and terraform guards.
+   Each remaining checker either gets a standard spelling and a block, or becomes a named check when its safety turns on live state or program text: rm's repo-sized delete, awk's program text, and kill's process lookup.
    gh and glab follow once their API-body judging has a role of its own.
 
 ## Acceptance cases
 
 Phase 1 ships with these corpus cases:
 
-- **Each reproduced gap gets a case:** G1 through G7 each get a corpus case expecting a prompt (G6 expecting the same decision as the unwrapped call).
+- **Each reproduced gap gets a case:** G1, G2 and G3 expect a prompt, G4 and G5 a block, G6 the same decision as the unwrapped call, and G7 a live check that reads where the command acts.
 - **The two false prompts get approved:** a push option value containing `d` and clone short-option values containing `u` or `c` are approved.
-- **No other corpus decision moves:** the full existing corpus passes unchanged.
+- **Standard-spelling blocks get cases:** an abbreviated long option and a `:branch` delete each expect a block naming the standard spelling.
+- **Every other corpus decision holds:** the PR lists each existing case whose decision moves to a block, and every other case passes unchanged.
 
 ## Open decisions
 
-Three choices need your call:
+Four choices need your call:
 
 1. **Closed options for git (recommended) or open.**
-   Closed means every git subcommand's options are listed, which `tools/spec_skeleton.py` generates from `git <subcommand> -h`; an unlisted option prompts, matching the allowlist in the README's Philosophy section.
+   Closed means every git subcommand's options are listed, which `tools/spec_skeleton.py` generates from git's help output for each subcommand; an unlisted option prompts, matching the allowlist in the README's Philosophy section.
    Open would keep today's behavior, where any option not marked risky passes, with a smaller first PR.
 2. **Config keys as an allowlist (recommended) or a list of program-naming keys.**
    An allowlist seeded from the keys in this machine's AI-verdict journal (`~/.claude/safe-compounds-journal.jsonl`) and hook log prompts on any key git adds later.
-3. **Migrate in three phases (recommended) or git alone.**
-   Phases 2 and 3 are where the size savings land; git alone fixes the gaps.
+3. **Clustered short options parsed (recommended) or blocked.**
+   Clusters such as `commit -am` are everyday spellings, and the one parser reads them from the spec's option list; blocking them would make the standard spelling one flag per word.
+4. **Migrate in three phases (recommended) or git alone.**
+   Phases 2 and 3 delete the remaining per-program parsers (`rules.py`'s flag matcher, `cloud.py`'s flag reading, and the `program_forms.py` checkers); git alone fixes the gaps.
