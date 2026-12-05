@@ -8,8 +8,7 @@ known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
 runs, or the call runs none (help, version, a syntax check). Code it can't read
-prompts, except where `approve.find_unquoted_url_block` BLOCKs the call with a
-request to quote a URL.
+prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
@@ -404,12 +403,11 @@ _MODULE_COMMANDS = {
 
 
 def _module_command_ok(seg, module, args):
-    """Judge `python -m module args` exactly as the command in _MODULE_COMMANDS
-    run directly with `args`, so both spellings share one approval path. CWD
-    must also hold nothing that would load in place of the module or the
-    standard library (_cwd_shadows), unless -P or -I keeps CWD off the module
-    search path. pytest skips that check in a trusted script folder, since it
-    runs that folder's code unread anyway."""
+    """After the CWD check, judge `python -m module args` as the command in
+    _MODULE_COMMANDS run directly with `args`. CWD must hold nothing that would
+    load in place of the module or the standard library (_cwd_shadows), unless
+    -P or -I keeps CWD off the module search path. pytest skips that check in a
+    trusted script folder, since it runs that folder's code unread anyway."""
     from .approve import is_segment_trusted
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
     cwd_runs_anyway = module == 'pytest' and is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))

@@ -104,9 +104,9 @@ _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 
 def _one_match(target):
     """A stand-in for one file a wildcard target could match: a plain name in
-    the same folder, or None when the pattern could reach further than files
-    there that someone named. The wildcard must sit in the last part, beside
-    some literal text. That part can't start with `.`, which would match dot
+    the same folder, or None when the pattern could match more than files in
+    that one folder picked out by literal text. The wildcard must sit in the
+    last part, beside some literal text. That part can't start with `.`, which would match dot
     files and folders. With no folder in front it must start with literal text
     other than `-`, so no matched file name is read as an option."""
     folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
@@ -125,9 +125,9 @@ def _rm_ok(args):
     always prompt: each removes far more than one task's own files. Folder
     names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
-    `*` or `?` is approved with no flag but -f and -v, since without -r rm
-    removes no folder, and in the pattern _one_match reads; the folder is then
-    judged as for one file in it. A brace or `[...]` never reaches here
+    `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
+    since without -r rm removes no folder, and in the pattern _one_match reads;
+    the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe)."""
     opts, targets = split_options(args, set())
     if not targets:
@@ -248,7 +248,7 @@ def _decktape_ok(args):
 
 
 # --------------------------------------------------------------- yt-dlp -------
-# Every option on `yt-dlp --help` was judged once. These prompt:
+# Of the options on `yt-dlp --help`, these prompt:
 #   --exec*, --netrc-cmd, --downloader*, --external-downloader*, --postprocessor-args, --ppa,
 #     --ffmpeg-location, --js-runtimes               run a program or hand it arguments
 #   --config-location(s), --plugin-dirs, --use-postprocessor, --alias
@@ -266,7 +266,8 @@ _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloade
                  '--downloader-args', '--external-downloader-args', '--js-runtimes',
                  '--remote-components', '--enable-file-urls', '--rm-cache-dir', '--mark-watched',
                  '-U', '--update', '--update-to'}
-# yt-dlp places these under the `-P` folders; the other written paths are relative to the working directory.
+# yt-dlp places these, and each `--print-to-file` FILE, under the `-P` folders;
+# the paths the other _YTDLP_WRITES options name are relative to the working directory.
 _YTDLP_TEMPLATES = {'-o', '--output'}
 _YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-dir'} | _YTDLP_TEMPLATES
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
