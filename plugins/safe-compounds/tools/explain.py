@@ -25,6 +25,13 @@ trace CALL_FILE
     code it is on already allows it. The replay's AI verdicts go to a throwaway
     journal, so a trace proposes no rules.
 
+trace-waiting CALL_FILE
+    Traces the call through the rules waiting to reach main: on each branch
+    `waiting_branches` picks, it runs this plugin as origin/main would hold it
+    with that branch merged, with the AI off, so only code can decide. Prints
+    each branch's decision, and for a branch that decides, its hook log and the
+    rule verdicts that could stand behind the decision.
+
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
     onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
@@ -35,9 +42,9 @@ daily
     `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
     deletes the merged lesson branches from origin and appends a `daily` marker
     holding the session's id to the ledger, so a failed launch leaves the work
-    to retry. The next run reports the ledger's verdicts and questions after the
-    last marker. Starts nothing when there is no lesson branch, proposal,
-    verdict, or question.
+    to retry. The next run reports the ledger's questions and its verdicts
+    other than `covered` after the last marker. Starts nothing when there is no
+    lesson branch, proposal, question, or verdict other than `covered`.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -56,6 +63,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -71,13 +79,15 @@ STALE_CALL_SECONDS = 3600
 MAX_DEPTH = 2
 HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
-VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
+RULE_VERDICTS = ('allow-rule', 'block-rule')
+# `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
+VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
-NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
+NO_BRANCH_VERDICTS = ('stays-prompt', 'timing')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -405,8 +415,8 @@ def launch_shape(repo, shape, call, depth, history):
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
     even after a failure. Every prompt starts one, whatever verdicts or running
-    investigations its shape already has: a repeat prompt means the earlier
-    outcome did not stop it, so the brief lists them for the new session.
+    investigations its shape already has, and the brief lists them for the new
+    session (investigate-prompt.md says what it does with them).
     Each launch gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
     The one call skipped is one from an investigation that an investigation's
@@ -480,10 +490,13 @@ def unmerged_branches(repo):
     listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
                  'refs/remotes/origin/safe-compounds-lesson').stdout.split()
     lessons = [b for b in listed if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
-    learned = 'origin/' + LEARNED_BRANCH
-    carried = (git(repo, 'rev-parse', '--verify', '--quiet', learned).returncode == 0
-               and git(repo, 'merge-base', '--is-ancestor', learned, 'origin/main').returncode != 0)
-    return sorted(lessons), carried
+    return sorted(lessons), unmerged(repo, 'origin/' + LEARNED_BRANCH)
+
+
+def unmerged(repo, ref):
+    """Whether `ref` exists and holds work that main lacks."""
+    return (git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode == 0
+            and git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode != 0)
 
 
 def merge_all(path, branches):
@@ -505,7 +518,8 @@ def since_last_marker(ledger):
 
 
 def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
-    by_branch = {e['branch']: e for e in new_entries if e.get('branch') and e.get('status') in VERDICTS}
+    by_branch = {e['branch']: e for e in new_entries
+                 if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
     lines = [
         f'# safe-compounds lessons from {date}',
         '',
@@ -610,6 +624,76 @@ def trace(args):
         print('Hook log: empty')
 
 
+def waiting_branches(repo, ledger):
+    """The unmerged origin branches that can hold a rule on its way to main.
+    A branch the daily run has had its turn at, or the lessons branch already
+    holds, is left to the lessons branch, since review may have changed or
+    dropped its rule: so only verdicts after the last daily marker count."""
+    names = {e['branch'] for e in since_last_marker(ledger)
+             if e.get('status') in RULE_VERDICTS and e.get('branch')}
+    lessons = f'origin/{LESSONS_BRANCH}'
+    return [name for name in sorted(names | {LESSONS_BRANCH})
+            if unmerged(repo, f'origin/{name}')
+            and (name == LESSONS_BRANCH
+                 or git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', lessons).returncode != 0)]
+
+
+def trace_branch(repo, name, call_file):
+    """What `trace` prints for the call when run from this plugin as origin/main
+    would hold it with origin/`name` merged."""
+    merged = git(repo, 'merge-tree', '--write-tree', 'origin/main', f'origin/{name}')
+    if merged.returncode == 1:
+        return 'Trace failed: the branch does not merge cleanly onto main.'
+    if merged.returncode != 0:
+        return f'Trace failed: {merged.stderr.strip()}'
+    tree = merged.stdout.split()[0]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
+        archive = os.path.join(scratch, 'plugin.tar')
+        packed = git(repo, 'archive', '--format=tar', '-o', archive, tree, 'plugins/safe-compounds')
+        if packed.returncode != 0:
+            return f'Trace failed: {packed.stderr.strip()}'
+        with tarfile.open(archive) as tar:
+            tar.extractall(scratch, filter='data')
+        result = subprocess.run(
+            [sys.executable, os.path.join(scratch, 'plugins', 'safe-compounds', 'tools', 'explain.py'),
+             'trace', call_file],
+            env=dict(os.environ, SAFE_COMPOUNDS_DISABLE_AI='1', PYTHONIOENCODING='utf-8'),
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180)
+        if result.returncode != 0:
+            return f'Trace failed: {(result.stderr.strip().splitlines() or ["no error output"])[-1]}'
+        return result.stdout.strip()
+
+
+def trace_waiting(args):
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    ledger = read_lines(ledger_path())
+    names = waiting_branches(repo, ledger)
+    if not names:
+        print('No branch is waiting to reach main.')
+    for name in names:
+        try:
+            output = trace_branch(repo, name, os.path.abspath(args.call_file))
+        except (subprocess.TimeoutExpired, tarfile.TarError, OSError) as e:
+            output = f'Trace failed: {type(e).__name__}'
+        print(f'## {name}')
+        if not output.startswith(('Decision: allow', 'Decision: deny')):
+            print(output.split('\n', 1)[0])
+            continue
+        print(output)
+        print('Recorded rule verdicts:')
+        # The lessons branch's merge commits name the lesson branches it gathered, which then leave origin.
+        gathered = (git(repo, 'log', '--format=%B', f'origin/main..origin/{name}').stdout
+                    if name == LESSONS_BRANCH else '')
+        for e in ledger:
+            branch = e.get('branch')
+            if e.get('status') in RULE_VERDICTS and branch and (
+                    branch == name or f"origin/{branch}'" in gathered):
+                print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -623,6 +707,7 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
+    sub.add_parser('trace-waiting').add_argument('call_file')
     sub.add_parser('daily')
     args = parser.parse_args()
     if args.command == 'launch':
@@ -637,6 +722,8 @@ def main():
             log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
     elif args.command == 'record':
         record(args)
+    elif args.command == 'trace-waiting':
+        trace_waiting(args)
     else:
         trace(args)
 

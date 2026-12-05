@@ -1,7 +1,8 @@
 # Investigate why safe-compounds prompted
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
-Bring Russell the result of tracing the call and judging its shape; when he picks an allow or block rule, make it on a branch, push the branch, and stop there.
+When the call is already handled, record that and close on your own.
+Otherwise bring Russell the result of tracing the call and judging its shape; when he picks an allow or block rule, make it on a branch, push the branch, and stop there.
 The daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
@@ -17,19 +18,41 @@ Enter a worktree on the branch the brief names, cut from `origin/main`, and work
 Run `explain.py trace <call file>` on each call file the brief lists.
 The log names the check that refused the call, and the AI judge's reason when the judge ran.
 
-The trace shows one of three results: main already covers the call (it says allow or deny), the refusal turned on timing, or main still refuses the call.
+The trace shows one of three results:
+
+- **Timing**: the refusal turned on a path an earlier command in the same turn created.
+- **Main covers it**: a rule on main says allow or deny.
+- **Main refuses it**: any other result, including an allow from the AI judge.
+  Run `explain.py trace-waiting <call file>` to replay the call against the rules waiting to reach main.
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
-When it lists any, this prompt reached Russell after them, so none of their outcomes kept this call from him.
-Read each earlier verdict's reason and lesson branch against this call to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
+When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
+For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
 
-## 3. Judge the call yourself
+## 3. Close when the call is already handled
+
+A call is handled when either of these holds:
+
+- **Main already covers it**: step 2's second result.
+- **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under that branch intends.
+  A branch from another command shape counts.
+  `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
+
+Each of these leaves the call unhandled, whatever a replay says:
+
+- **The refusal turned on timing**: the path exists by now, so a replay can allow a call that will prompt again.
+- **The brief marks the input cut short**: a replay sees only its start.
+- **An earlier investigation is the only cover**, with no recorded verdict.
+
+When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, then close on your own with the `session-mgr:close` skill.
+
+## 4. Judge the call yourself
 
 Decide whether the call meets the Philosophy, apart from what the hook or its AI judge decided.
 Judge the command shape: a rule approves every call of its form.
-Look for the change from step 4's outcomes that keeps this call from reaching Russell again.
+Look for the change from step 5's outcomes that keeps this call from reaching Russell again.
 
-## 4. Bring the result to Russell
+## 5. Bring the result to Russell
 
 Tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
 The outcome is one of:
@@ -37,12 +60,11 @@ The outcome is one of:
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so neither an allow rule nor a block that redirects to an approved form can work; give the reason each of those two fails.
-- **Fixed on main**: the trace on current main says allow or deny for this exact call.
-- **Timing**: the refusal turned on a path an earlier command in the same turn created.
+- **Timing**: step 2's first result.
 
 Talk it through with him in this session and stay open until he decides or says to leave a question open.
 
-## 5. Carry out his decision
+## 6. Carry out his decision
 
 When he picks an allow or block rule:
 
@@ -50,10 +72,11 @@ When he picks an allow or block rule:
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
 3. Commit and push the branch.
    Write the commit, comments, and corpus cases with generic commands and paths, since the repo is public.
-## 6. Record the verdict
+
+## 7. Record the verdict
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `stays-prompt`, `timing`, or `fixed-on-main`.
+The verdict is `allow-rule`, `block-rule`, `stays-prompt`, or `timing`; step 3 records `covered`.
 When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.
