@@ -668,8 +668,17 @@ _FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O'}
 
 def _is_wide_find_root(path):
     """True for `/`, a drive root (`/c`, `C:/`), /proc, /cygdrive, or home
-    (`~`, or its expanded Windows or MSYS spelling)."""
+    (`~`, or its expanded Windows or MSYS spelling), and for a wildcard that
+    takes in everything under one of those (`/*`, `~/*`) or names top-level
+    folders (`/c*`)."""
     p = path.replace('\\', '/').rstrip('/').lower()
+    parts = p.split('/')
+    first = next((i for i, part in enumerate(parts) if '*' in part or '?' in part), None)
+    if first is not None:
+        parent = '/'.join(parts[:first])
+        # An empty parent after a leading `/` is the filesystem root.
+        if first and (not parent or (not parts[first].strip('.*?') and _is_wide_find_root(parent))):
+            return True
     if p in ('', '~', '$home', '/proc', '/cygdrive') or re.fullmatch(r'/[a-z]|[a-z]:', p):
         return True
     home = os.path.expanduser('~').replace('\\', '/').rstrip('/').lower()

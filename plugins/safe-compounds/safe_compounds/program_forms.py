@@ -21,6 +21,7 @@ from .paths import (
     path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
 from .shell import bash_words, split_leading_assignments, split_options
+from .wildcards import quote_fixed_start_wildcards
 
 
 def _writable(path):
@@ -299,7 +300,9 @@ _FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` and the actions that write a file prompt."""
+    """Search freely; `-delete` and the actions that write a file prompt.
+    An unquoted wildcard is read as written where no match of it can be an
+    action (wildcards.quote_fixed_start_wildcards)."""
     return not any(a in _FIND_WRITES for a in args)
 
 
@@ -555,8 +558,10 @@ def is_program_form_safe(name, seg):
     expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal."""
+    both read as literal. `find` also takes the wildcards its rule names."""
     _, rest = split_leading_assignments(seg)
+    if name == 'find':
+        rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest))
     return words is not None and CHECKERS[name](words[1:])
