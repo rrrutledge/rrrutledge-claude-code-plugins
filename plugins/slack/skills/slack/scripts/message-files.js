@@ -32,11 +32,13 @@ function savedName(f, index, taken) {
   const type = (String(f.mimetype || '').match(/^image\/(?:x-)?(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff)/i) || [])[1];
   if (type && !IMAGE_NAME.test(name)) name = `${name}.${type.toLowerCase().replace('jpeg', 'jpg')}`;
   const dot = name.lastIndexOf('.');
-  const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  let [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
+  // A long name under the drainer's items folder can pass the Windows path limit.
+  if (name.length > 100) { stem = stem.slice(0, 100 - Math.min(ext.length, 20)); ext = ext.slice(0, 20); name = stem + ext; }
   let candidate = name;
   for (let n = 2; taken.has(candidate.toLowerCase()); n++) candidate = `${stem}-${n}${ext}`;
   taken.add(candidate.toLowerCase());
   return candidate;
 }
 
-module.exports = { unsavable, savedName };
+module.exports = { MAX_SAVE_BYTES, unsavable, savedName };

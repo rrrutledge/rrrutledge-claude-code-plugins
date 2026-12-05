@@ -124,5 +124,12 @@ with tempfile.TemporaryDirectory() as tmp:
           "not saved (download failed: HTTP 403) - save it with `node slack.js --save-files --channel=D1 --ts=101.0"
           in body, True)
 
+print("\n_attachment_lines - save results are matched to files by id")
+a, b = dict(SHOT, id="F1", name="a.png"), dict(SHOT, id="F2", name="b.png")
+lines = slack_adapter._attachment_lines([a, b], [{"id": "F2", "saved": "/x/b.png"}], "cmd").splitlines()[1:]
+check("a file gone from the message by save time is named so, and the other keeps its own copy",
+      (lines[0].endswith(f"not saved (no longer on the message) - open {SHOT['permalink']}"),
+       lines[1].endswith("saved: /x/b.png")), (True, True))
+
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

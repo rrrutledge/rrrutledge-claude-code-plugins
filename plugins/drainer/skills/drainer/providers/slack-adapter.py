@@ -59,17 +59,22 @@ def _attachment_lines(files, saved, save_cmd):
     posted it. A saved file points at its local copy (also listed under `## Attachments`). A file whose
     download or save run failed names the command that retries it, with the permalink as a fallback; a
     file slack.js can never save (deleted, external, a clip, a canvas, too large, unwritable) names why and
-    the permalink. `saved` is the per-file result of `_save_files` for this message."""
+    the permalink. `saved` is the per-file result of `_save_files` for this message, matched to `files` by
+    file id, since the save run re-reads the message and its files can have changed since enumerate."""
     if not files:
         return ""
+    by_id = {r["id"]: r for r in saved if r.get("id")}
     lines = []
     for i, f in enumerate(files):
         label = f"[Attachment: {f.get('name') or '(unnamed)'} ({f.get('mimetype') or ''})]"
-        result = saved[i] if i < len(saved) else {}
+        if by_id and f.get("id"):
+            result = by_id.get(f["id"], {"error": "no longer on the message"})
+        else:
+            result = saved[i] if i < len(saved) else {}
         why = result.get("error") or "saving failed"
         if result.get("saved"):
             lines.append(f"{label} saved: {result['saved']}")
-        elif why.startswith(("saving failed", "download")):
+        elif why.startswith(("saving failed", "download", "could not write")):
             lines.append(f"{label} not saved ({why}) - save it with `{save_cmd}` and open it before judging or "
                          f"answering, or open {f.get('permalink', '')}")
         else:

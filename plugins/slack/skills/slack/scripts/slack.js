@@ -225,6 +225,7 @@ const newer = (a, b) => parseFloat(a) > parseFloat(b || '0');
 // signed-in user's own id whoever posted the file. The link resolves by file id, so the owner's id goes
 // in that segment, and every id this script prints names the person it belongs to.
 const fileMeta = (files) => (files || []).map(f => ({
+  id: f.id || '',
   name: f.name || f.title || '(unnamed)',
   mimetype: f.mimetype || f.filetype || '',
   permalink: f.user ? (f.permalink || '').replace(/\/files\/[UW][A-Z0-9]+\//, `/files/${f.user}/`) : f.permalink || '',
@@ -572,7 +573,7 @@ async function show() {
 // Save the files one message carries into --out-dir, so a reader can open a posted screenshot rather
 // than judge the message by its words alone. The bytes come from each file's url_private_download with the
 // same token and cookie as every API call. Prints one line per file (saved path, or why it wasn't saved);
-// --json prints [{name, mimetype, saved}] or [{name, mimetype, error}]. Exits non-zero when a download or
+// --json prints [{id, name, mimetype, saved}] or [{id, name, mimetype, error}]. Each download gets 30s. Exits non-zero when a download or
 // write failed; a file that can't be saved by its nature (see message-files.js) is reported, not failed. Names already in --out-dir are left alone, so the files of several messages can share it.
 async function saveFiles() {
   if (!args.channel || !args.ts || !args['out-dir'] || args['out-dir'] === true) {
@@ -580,7 +581,7 @@ async function saveFiles() {
   }
   const fs = require('fs');
   const path = require('path');
-  const { unsavable, savedName } = require('./message-files');
+  const { MAX_SAVE_BYTES, unsavable, savedName } = require('./message-files');
   const m = await fetchOne(args.channel, args.ts, args['thread-ts']);
   if (!m) throw new Error('Message not found.');
   const outDir = path.resolve(String(args['out-dir']));
@@ -588,21 +589,23 @@ async function saveFiles() {
   const taken = new Set(fs.readdirSync(outDir).map(n => n.toLowerCase()));
   const out = [];
   for (const [i, f] of (m.files || []).entries()) {
-    const { name, mimetype } = fileMeta([f])[0];
+    const { id, name, mimetype } = fileMeta([f])[0];
     let error = unsavable(f);
     if (!error) {
       try {
-        const res = await fetch(f.url_private_download, { headers: { Authorization: `Bearer ${TOKEN}`, Cookie: `d=${COOKIE}` } });
+        const res = await fetch(f.url_private_download, { headers: { Authorization: `Bearer ${TOKEN}`, Cookie: `d=${COOKIE}` },
+          signal: AbortSignal.timeout(30000) });
         const type = res.headers.get('content-type') || '';
         // A sign-in page comes back as HTML with a 200, so a file that isn't HTML itself never accepts one.
         if (!res.ok) error = `download failed: HTTP ${res.status}`;
-        else if (/text\/html/i.test(type) && !/html/i.test(mimetype)) error = 'download returned a sign-in page';
+        else if (/text\/html/i.test(type) && !/html/i.test(`${mimetype} ${f.filetype || ''}`)) error = 'download returned a sign-in page';
+        else if (Number(res.headers.get('content-length')) > MAX_SAVE_BYTES) error = `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
         else {
           const bytes = Buffer.from(await res.arrayBuffer());
           const saved = path.join(outDir, savedName(f, i, taken));
           try {
             fs.writeFileSync(saved, bytes);
-            out.push({ name, mimetype, saved });
+            out.push({ id, name, mimetype, saved });
             continue;
           } catch (e) {
             error = `could not write the file: ${e.message}`;
@@ -614,7 +617,7 @@ async function saveFiles() {
       // A file unsavable() turns away is a fact about the file; a failed download or write is a failure.
       process.exitCode = 1;
     }
-    out.push({ name, mimetype, error });
+    out.push({ id, name, mimetype, error });
   }
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('The message carries no files.'); return; }

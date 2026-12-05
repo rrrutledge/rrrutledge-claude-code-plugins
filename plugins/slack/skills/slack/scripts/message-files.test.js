@@ -40,6 +40,12 @@ test('a video or audio clip, a canvas, and a post are left for the permalink', (
   assert.strictEqual(unsavable({ ...hosted('Plan', 'application/vnd.slack-docs'), mode: 'quip' }), 'a Slack canvas or post');
 });
 
+test('a long name is cut to 100 characters, keeping its extension', () => {
+  const name = savedName(hosted(`${'x'.repeat(250)}.png`, 'image/png'), 0, new Set());
+  assert.strictEqual(name.length, 100);
+  assert.ok(name.endsWith('.png'));
+});
+
 test('an image named without an image extension gets one', () => {
   assert.strictEqual(savedName(hosted('Screenshot 10.30', 'image/png'), 0, new Set()), 'Screenshot 10.30.png');
 });
