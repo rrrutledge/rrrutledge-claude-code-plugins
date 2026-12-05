@@ -400,19 +400,26 @@ def _cwd_shadows(*names):
 _MODULE_COMMANDS = {
     'docx2pdf': 'docx2pdf', 'pip': 'pip', 'pyflakes': 'pyflakes', 'pytest': 'pytest', 'yt_dlp': 'yt-dlp',
 }
+# Modules that import packages or plugin namespaces from outside the standard
+# library, so CWD can hand them code under names _cwd_shadows doesn't know.
+_THIRD_PARTY_IMPORTERS = {'docx2pdf', 'yt_dlp'}
 
 
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
-    _MODULE_COMMANDS run directly with `args`. CWD must hold nothing that would
-    load in place of the module or the standard library (_cwd_shadows), unless
-    -P or -I keeps CWD off the module search path. pytest skips that check in a
-    trusted script folder, since it runs that folder's code unread anyway."""
+    _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
+    search path. Without them, CWD must hold nothing that would load in place of
+    the module or the standard library (_cwd_shadows), and a module in
+    _THIRD_PARTY_IMPORTERS needs CWD to be a trusted script folder. pytest skips
+    both checks in such a folder, since it runs that folder's code unread
+    anyway."""
     from .approve import is_segment_trusted
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    cwd_runs_anyway = module == 'pytest' and is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
-    if not (cwd_runs_anyway or {'-P', '-I'} & set(interpreter_flags)) and _cwd_shadows(module):
-        return False
+    if not {'-P', '-I'} & set(interpreter_flags):
+        trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+        if not (module == 'pytest' and trusted_cwd) and (
+                _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
+            return False
     return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
 
 

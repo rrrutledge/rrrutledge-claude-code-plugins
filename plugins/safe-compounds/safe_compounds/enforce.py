@@ -236,6 +236,9 @@ def detect_xargs_python_script(command):
             continue
         replace = None
         for i, word in enumerate(words):
+            # Python's own `-I` comes after the interpreter, and isn't xargs's.
+            if _program(word) in ('python', 'python3', 'py'):
+                break
             if word.startswith('-') and not word.startswith('--') and 'I' in word:
                 replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
                 break

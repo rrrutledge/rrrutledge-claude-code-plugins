@@ -112,7 +112,8 @@ def _one_match(target):
     folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
     if any(mark in folder for mark in _WILDCARD_MARKS):
         return None
-    if not name.strip(_WILDCARD_MARKS) or name.startswith('.'):
+    # `*.*` and `?*` pick out nearly every file, so the literal text needs a letter or digit.
+    if not any(c.isalnum() for c in name if c not in _WILDCARD_MARKS) or name.startswith('.'):
         return None
     if not folder and name.startswith(('-', *_WILDCARD_MARKS)):
         return None
@@ -130,7 +131,8 @@ def _rm_ok(args):
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe)."""
     opts, targets = split_options(args, set())
-    if not targets:
+    # A wildcard in an option word could match a file named like any option.
+    if not targets or any(mark in name + (value or '') for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     for target in targets:
         if any(mark in target for mark in _WILDCARD_MARKS):
@@ -259,6 +261,7 @@ def _decktape_ok(args):
 #   --rm-cache-dir                                   deletes a folder tree
 #   --mark-watched                                   changes the account's watch history
 #   -U, --update, --update-to                        replace yt-dlp itself
+#   --compat-options with allow-unsafe-ext or all    lets the server pick an executable extension
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
@@ -273,9 +276,11 @@ _YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-di
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
 # refused names sit in the valued set too: split_options maps a prefix only onto
 # a valued name. `--print` sits there so it isn't read as short for `--print-to-file`.
-_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file', '--print', '--print-to-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
-# The `TYPES:` prefix of -o and -P. Two characters at least, so a drive letter stays in the path.
-_YTDLP_TYPES = re.compile(r'^([a-z_+,]{2,}):')
+_YTDLP_VALUED = ({'-f', '-a', '--format', '--batch-file', '--print', '--print-to-file', '--compat-options'}
+                 | _YTDLP_REFUSE | _YTDLP_WRITES)
+# The `TYPES:` prefix of -o and -P, which yt-dlp reads in any case. Two characters
+# at least, so a drive letter stays in the path.
+_YTDLP_TYPES = re.compile(r'^([a-z_+,]{2,}):', re.IGNORECASE)
 
 
 def _ytdlp_print_files(args):
@@ -313,13 +318,15 @@ def _ytdlp_ok(args):
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
+        if name == '--compat-options' and {'all', 'allow-unsafe-ext'} & set(value.lower().split(',')):
+            return False
         if name not in _YTDLP_WRITES:
             continue
         kind = None
         if name in _YTDLP_TEMPLATES or name in ('-P', '--paths'):
             match = _YTDLP_TYPES.match(value)
             if match:
-                kind, value = match[1], value[match.end():]
+                kind, value = match[1].lower(), value[match.end():]
         if name in _YTDLP_TEMPLATES:
             templates.append(value)
         elif name not in ('-P', '--paths'):
