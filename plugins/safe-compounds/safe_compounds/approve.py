@@ -3,15 +3,18 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands, program_forms, rules, wrappers
+from . import ai, archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
-from .scripts import check_direct_script_segment, check_node_segment, check_python_segment
+from .scripts import (
+    check_direct_script_segment, check_node_segment, check_python_segment, is_env_chdir_script_safe,
+)
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
 )
+from .wildcards import write_out_wildcards
 
 # The commands a wrapper may run when it adds arguments the hook never sees
 # (xargs input, find's file names). Each only reads its file arguments and
@@ -139,7 +142,20 @@ def find_unquoted_url_block(segments):
 
 
 def is_segment_trusted(seg, trusted):
-    """True if a single command segment uses only trusted operations."""
+    """True if a single command segment uses only trusted operations, as
+    written or with its trusted-location wildcards written out
+    (wildcards.write_out_wildcards). The written-out form is judged by the
+    rules alone, so the AI judges a call once."""
+    if _is_written_segment_trusted(seg, trusted):
+        return True
+    expanded = write_out_wildcards(seg)
+    if expanded == seg:
+        return False
+    with ai.no_calls():
+        return _is_written_segment_trusted(expanded, trusted)
+
+
+def _is_written_segment_trusted(seg, trusted):
     seg = seg.strip()
     if not seg or seg.startswith('#'):
         return True
@@ -180,6 +196,9 @@ def is_segment_trusted(seg, trusted):
     program = _program(word)
     if program in wrappers.SHELLS:
         return False
+    # Ahead of unwrap, whose env options leave out the ones that change folder.
+    if program == 'env' and is_env_chdir_script_safe(seg):
+        return True
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
