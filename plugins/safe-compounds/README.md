@@ -233,15 +233,18 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
-That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
-A repeat of a shape starts one too, and the session's brief lists that shape's earlier verdicts.
+That session follows [`investigate-prompt.md`](investigate-prompt.md).
+When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
+Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
+A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
+A repeat of a shape starts an investigation too, and the session's brief lists that shape's earlier verdicts.
 Every investigation goes through session-mgr's duplicate check, so a repeat that arrives while one of its shape is still running is handed to that one; the `explain.py launch` docstring says how.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
 ## Daily lessons PR
 
-Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed, and the rolling `safe-compounds-learned` branch when it is unmerged.
+Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed except one going to main in its own PR ([Investigating prompts](#investigating-prompts)), and the rolling `safe-compounds-learned` branch when it is unmerged.
 It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR (or adds the day's lessons to the one still open), and stays open so you can ask it questions.
 The branch starts again from main once its PR merges.
 The `explain.py` docstring gives the steps.
@@ -329,9 +332,10 @@ safe_compounds/
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
-tools/explain.py         starts an investigation per deferred call, and the daily lessons run; its ledger and trace
+tools/explain.py         starts an investigation per deferred call, the daily lessons run, and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
+to-main-prompt.md        what a session taking a waiting rule to main does
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
