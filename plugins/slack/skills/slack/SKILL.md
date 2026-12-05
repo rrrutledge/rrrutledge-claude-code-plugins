@@ -44,9 +44,7 @@ Under `scripts/` (run with `node`):
     Channel items: `subject` is `"@mention in #name"` when the unread messages mention you, with `from` the last person who mentioned you, else `"Unread in #name"`.
   - Show one: `node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]` — the message
     text plus a `chat.getPermalink` url. Pass `--thread-ts` to read a threaded reply. `--json` emits
-    `{channel,ts,threadTs,from,fromId,isMe,received,text,permalink,files}`, with `isMe` as in History.
-    A message's files are part of what it says: `--show` prints an `[Attachment: <name> (<mimetype>)]` line for each.
-  - Save files: `node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]` - downloads every file the message carries into `<dir>` and prints each saved path, or why a file wasn't saved.
+    `{channel,ts,threadTs,from,fromId,isMe,received,text,permalink,files}`, with `isMe` as in History.  - Save files: `node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]` - downloads every file the message carries into `<dir>` and prints each saved path, or why a file wasn't saved.
     Open each saved image before judging or answering the message, reading it inside a subagent when the session's context is precious.
   - Sent since: `node slack.js --sent-since=<YYYY-MM-DD> [--json]` - every message you posted on or
     after that day, oldest first, from `search.messages` `from:me`: channel, ts, threadTs, send time, and
@@ -146,7 +144,8 @@ Under `scripts/` (run with `node`):
   the uploaded files into the conversation with the reviewed body as their caption (`--send --file=<path>[,<path>...]`).
 - `drafts.list` / `drafts.create` / `drafts.delete` - read the server-side draft list, save an unsent draft,
   and delete one (`--list-drafts`, `--create-draft`, `--delete-draft`, `--create-draft --replace`).
-- `files.info` - name each file a listed draft carries (`--list-drafts`).- `files.delete` - remove the files a `--create-draft --file` run uploaded when that draft then fails to save.
+- `files.info` - name each file a listed draft carries (`--list-drafts`).
+- `files.delete` - remove the files a `--create-draft --file` run uploaded when that draft then fails to save.
 - `conversations.open` - open or find the existing 1:1 DM for a known user ID (`--open-dm`; also used
   internally by `--find-dm` once it's matched a name to a user).
 - `users.conversations` - backs `--find-channel`.

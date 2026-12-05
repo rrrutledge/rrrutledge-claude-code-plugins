@@ -571,8 +571,8 @@ async function show() {
 // Save the files one message carries into --out-dir, so a reader can open a posted screenshot rather
 // than judge the message by its words alone. The bytes come from each file's url_private_download with the
 // same token and cookie as every API call. Prints one line per file (saved path, or why it wasn't saved);
-// --json prints [{name, mimetype, saved}] or [{name, mimetype, error}]. Exits non-zero when any file
-// failed to save. Names already in --out-dir are left alone, so the files of several messages can share it.
+// --json prints [{name, mimetype, saved}] or [{name, mimetype, error}]. Exits non-zero when a download or
+// write failed; a file that can't be saved by its nature (see message-files.js) is reported, not failed. Names already in --out-dir are left alone, so the files of several messages can share it.
 async function saveFiles() {
   if (!args.channel || !args.ts || !args['out-dir'] || args['out-dir'] === true) {
     throw new Error('--save-files requires --channel, --ts, and --out-dir');
@@ -597,18 +597,24 @@ async function saveFiles() {
         if (!res.ok) error = `download failed: HTTP ${res.status}`;
         else if (/text\/html/i.test(type) && !/html/i.test(mimetype)) error = 'download returned a sign-in page';
         else {
+          const bytes = Buffer.from(await res.arrayBuffer());
           const saved = path.join(outDir, savedName(f, i, taken));
-          fs.writeFileSync(saved, Buffer.from(await res.arrayBuffer()));
-          out.push({ name, mimetype, saved });
-          continue;
+          try {
+            fs.writeFileSync(saved, bytes);
+            out.push({ name, mimetype, saved });
+            continue;
+          } catch (e) {
+            error = `could not write the file: ${e.message}`;
+          }
         }
       } catch (e) {
         error = `download failed: ${e.message}`;
       }
+      // A file unsavable() turns away is a fact about the file; a failed download or write is a failure.
+      process.exitCode = 1;
     }
     out.push({ name, mimetype, error });
   }
-  if (out.some(r => r.error)) process.exitCode = 1;
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('The message carries no files.'); return; }
   for (const r of out) console.log(r.saved ? `saved: ${r.saved}` : `not saved: ${r.name} (${r.mimetype}) - ${r.error}`);

@@ -35,8 +35,9 @@ test('a sender-supplied path or forbidden character never leaves the save folder
   assert.strictEqual(savedName(hosted('shot.png. ', 'image/png'), 5, taken), 'shot.png');
 });
 
-test('a video or audio clip is left for the permalink', () => {
+test('a video or audio clip, a canvas, and a post are left for the permalink', () => {
   assert.strictEqual(unsavable(hosted('clip.mov', 'video/quicktime')), 'a video or audio clip');
+  assert.strictEqual(unsavable({ ...hosted('Plan', 'application/vnd.slack-docs'), mode: 'quip' }), 'a Slack canvas or post');
 });
 
 test('an image named without an image extension gets one', () => {

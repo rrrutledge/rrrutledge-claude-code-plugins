@@ -46,15 +46,18 @@ def provider():
     return p
 
 
-def stub_node(calls, fail_ts=()):
+def stub_node(calls, fail_ts=(), crash_ts=()):
     """--show returns a message carrying SHOT; --save-files writes each file it is asked about, except for a
-    message whose ts is in fail_ts, where the download fails."""
+    message whose ts is in fail_ts, where the download fails, or in crash_ts, where the run dies with no
+    output."""
     def run(cmd):
         calls.append(cmd)
         opts = dict(a[2:].split("=", 1) for a in cmd[1:] if "=" in a)
         if "--show" in cmd:
             return SimpleNamespace(returncode=0, stdout=json.dumps(
                 {"text": "Yes.", "permalink": "https://x.slack.com/p1", "files": [SHOT]}), stderr="")
+        if "--save-files" in cmd and opts["ts"] in crash_ts:
+            return SimpleNamespace(returncode=1, stdout="", stderr="Error: conversations.replies failed: invalid_auth")
         if "--save-files" in cmd:
             if opts["ts"] in fail_ts:
                 out = [{"name": "image.png", "mimetype": "image/png", "error": "download failed: HTTP 403"}]
@@ -101,15 +104,21 @@ with tempfile.TemporaryDirectory() as tmp:
 print("\ncapture - a span saves each message's files, and a failed save says how to retry")
 with tempfile.TemporaryDirectory() as tmp:
     calls = []
-    slack_adapter.run_node = stub_node(calls, fail_ts=("101.0",))
+    slack_adapter.run_node = stub_node(calls, fail_ts=("101.0",), crash_ts=("102.0",))
     span = [{"ts": "100.0", "from": "Pat", "text": "here", "files": [SHOT]},
             {"ts": "101.0", "from": "Pat", "text": "and", "files": [SHOT]},
-            {"ts": "102.0", "from": "Pat", "text": "?"}]
+            {"ts": "102.0", "from": "Pat", "text": "?", "files": [SHOT, PDF]}]
     p.capture(item(ts="102.0", threadTs="90.0", unread=span, unreadCount=3), "slack-D1-102", tmp)
     body = open(os.path.join(tmp, "items", "slack-D1-102.slack.md"), encoding="utf-8").read()
     saves = [c for c in calls if "--save-files" in c]
     check("one save per message that carries files, in the thread",
-          [(c[3], c[5]) for c in saves], [("--ts=100.0", "--thread-ts=90.0"), ("--ts=101.0", "--thread-ts=90.0")])
+          [(c[3], c[5]) for c in saves],
+          [("--ts=100.0", "--thread-ts=90.0"), ("--ts=101.0", "--thread-ts=90.0"), ("--ts=102.0", "--thread-ts=90.0")])
+    retry_cmds = [line.split("`")[1] for line in body.splitlines() if "save it with `" in line]
+    check("each retry command is runnable in Git Bash (no backslashes)",
+          (len(retry_cmds), any("\\" in c for c in retry_cmds)), (3, False))
+    check("a run that dies with no output names its error on every file it carried",
+          body.count("saving failed: Error: conversations.replies failed: invalid_auth"), 2)
     check("the saved one points at its copy", "saved: " in body and "shot-100.0.png" in body, True)
     check("the failed one names why and the command to save it",
           "not saved (download failed: HTTP 403) - save it with `node slack.js --save-files --channel=D1 --ts=101.0"

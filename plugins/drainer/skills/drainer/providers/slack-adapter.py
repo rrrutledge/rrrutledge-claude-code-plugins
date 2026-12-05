@@ -26,8 +26,8 @@ run-poller.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SE
 import json
 import os
 import re
+import shlex
 import shutil
-import subprocess
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -57,19 +57,19 @@ def _indented(text):
 def _attachment_lines(files, saved, save_cmd):
     """One body line per file a message carried, right after its text, so a worker sees which message
     posted it. A saved file points at its local copy (also listed under `## Attachments`). A file whose
-    download failed names the command that retries it, with the permalink as a fallback; a file slack.js
-    can never save (deleted, external, a clip, too large) names why and the permalink. `saved` is
-    slack.js --save-files' per-file result for this message, None when that run failed outright."""
+    download or save run failed names the command that retries it, with the permalink as a fallback; a
+    file slack.js can never save (deleted, external, a clip, a canvas, too large, unwritable) names why and
+    the permalink. `saved` is the per-file result of `_save_files` for this message."""
     if not files:
         return ""
     lines = []
     for i, f in enumerate(files):
         label = f"[Attachment: {f.get('name') or '(unnamed)'} ({f.get('mimetype') or ''})]"
-        result = saved[i] if saved is not None and i < len(saved) else {}
+        result = saved[i] if i < len(saved) else {}
         why = result.get("error") or "saving failed"
         if result.get("saved"):
             lines.append(f"{label} saved: {result['saved']}")
-        elif why == "saving failed" or why.startswith("download"):
+        elif why.startswith(("saving failed", "download")):
             lines.append(f"{label} not saved ({why}) - save it with `{save_cmd}` and open it before judging or "
                          f"answering, or open {f.get('permalink', '')}")
         else:
@@ -116,15 +116,20 @@ class Provider(ProviderBase):
         names = " | ".join(f"{f.get('name') or '(unnamed)'} ({f.get('mimetype') or 'unknown type'})" for f in files)
         return (item.get("preview") or "") + (f"\nAttachments: {names}" if files else "")
 
-    def _save_files(self, channel, ts, thread_ts, att_dir):
-        """Download one message's files into att_dir via slack.js --save-files. Returns its per-file results
-        ({name, mimetype, saved} or {..., error}), or None when the run produced no parseable output."""
+    def _save_files(self, channel, ts, thread_ts, att_dir, count):
+        """Download one message's `count` files into att_dir via slack.js --save-files. Returns its per-file
+        results ({name, mimetype, saved} or {..., error}). A run with no parseable output (an auth failure, a
+        timeout partway through) yields one result per file carrying the run's own error, and points at
+        `## Attachments` for any copy it wrote before stopping."""
         res = run_node(self._save_cmd(channel, ts, thread_ts, att_dir) + ["--json"])
         try:
             out = json.loads(res.stdout or "")
+            if isinstance(out, list):
+                return out
         except ValueError:
-            return None
-        return out if isinstance(out, list) else None
+            pass
+        reason = ((res.stderr or "").strip().splitlines() or ["no output"])[-1][:200]
+        return [{"error": f"saving failed: {reason}; any copy saved before it stopped is under ## Attachments"}] * count
 
     def _save_cmd(self, channel, ts, thread_ts, att_dir):
         cmd = [self.slackjs, "--save-files", f"--channel={channel}", f"--ts={ts}", f"--out-dir={att_dir}"]
@@ -288,8 +293,10 @@ class Provider(ProviderBase):
         def file_lines(msg_ts, files):
             if not files:
                 return ""
-            saved = self._save_files(channel, msg_ts, thread_ts, att_dir)
-            save_cmd = subprocess.list2cmdline(["node"] + self._save_cmd(channel, msg_ts, thread_ts, att_dir))
+            saved = self._save_files(channel, msg_ts, thread_ts, att_dir, len(files))
+            # Workers run commands in Git Bash: forward slashes and POSIX quoting survive it.
+            save_cmd = shlex.join(["node"] + [a.replace("\\", "/")
+                                              for a in self._save_cmd(channel, msg_ts, thread_ts, att_dir)])
             return _attachment_lines(files, saved, save_cmd)
 
         if len(unread) > 1:

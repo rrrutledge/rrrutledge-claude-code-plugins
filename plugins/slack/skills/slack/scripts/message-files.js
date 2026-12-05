@@ -8,11 +8,13 @@ const MAX_SAVE_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i;
 
-// Why a file can't be saved, or '' when it can: a deleted file, a link to another service, a video or
-// audio clip, and a file too large to look at have no bytes a reader can look at from disk.
+// Why a file can't be saved, or '' when it can: a deleted file, a link to another service, a canvas or
+// post (Slack serves it as a web page), a video or audio clip, and a file too large to look at have no
+// bytes a reader can look at from disk.
 function unsavable(f) {
   if (!f || f.mode === 'tombstone') return 'deleted';
   if (f.is_external || f.mode === 'external') return 'stored outside Slack';
+  if (['quip', 'canvas', 'post', 'docs'].includes(f.mode)) return 'a Slack canvas or post';
   if (!f.url_private_download) return 'no download link';
   if (/^(video|audio)\//i.test(f.mimetype || '')) return 'a video or audio clip';
   if (f.size > MAX_SAVE_BYTES) return `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
