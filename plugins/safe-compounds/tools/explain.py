@@ -541,7 +541,7 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
         if ref.startswith(PENDING_REFS):
             source = f'`{ref}` (from `{name}`)'
         else:
-            # Only a lesson branch's bare name is what a reader merges or looks up; any other ref stays whole.
+            # A merged lesson branch is listed by its bare name, for looking up; any other ref stays whole.
             source = f'`{name}`' if name.startswith(LESSON_PREFIX) else f'`{ref}`'
         return f'- {source}: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}'
 

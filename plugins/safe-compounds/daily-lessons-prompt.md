@@ -1,6 +1,6 @@
 # Open today's safe-compounds lessons PR
 
-Every lesson safe-compounds learned today is on one branch, and your job is to turn it into one draft PR Russell reviews, then answer his questions about it.
+Your job is to get every lesson your brief lists onto one branch, turn it into one draft PR Russell reviews, then answer his questions about it.
 Your brief names the branch, the worktree it is checked out in, what is on it, and what still needs you.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
@@ -23,7 +23,7 @@ The investigation sessions wrote this code unreviewed, so read each lesson again
 When the branch holds no change from main (the brief lists only verdicts), open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
 
 Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
-When one is open, today's lessons are already pushed to it: add a comment with the body parts below, covering today's lessons, and skip the rest of this step.
+When one is open, the lessons your brief lists are already pushed to it: add a comment with the body parts below, covering those lessons, and skip the rest of this step.
 When none is open, open one draft PR from the branch to main, titled `safe-compounds: lessons from <date>`.
 Russell approved each investigation's `allow-rule` or `block-rule` lesson in that investigation's chat.
 The body has these parts, in order, leaving out an empty one, with generic example commands since the repo is public:
