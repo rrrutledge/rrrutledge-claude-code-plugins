@@ -514,7 +514,7 @@ def _section_fires(rules, items):
 def _context_for_batch(local_dir, items):
     """context.md, minus any `## ` section whose declared trigger nothing in this batch matches.
 
-    The shared brain is embedded in every triage prompt and is by far the largest fixed part of it,
+    The shared brain goes with every triage call and is by far the largest fixed part of its input,
     yet several of its sections only bear on one kind of item - a vendor's notification mail, one
     service's digests. Those can declare a trigger and sit out the cycles they have nothing to say
     about.
