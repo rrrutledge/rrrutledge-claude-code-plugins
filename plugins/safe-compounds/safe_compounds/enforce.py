@@ -175,10 +175,16 @@ def detect_powershell_cmdlet(command):
 
 
 def detect_inline_script(command):
+    """The inline-code flag a python or node segment uses, with its rewrite.
+    Words after python's `-m <module>` belong to the module, so a `-c` there
+    (pytest's config file) is not inline code."""
     for seg in command_segments(command):
         word = first_word(seg.strip())
         if word in ('python', 'python3', 'py'):
-            if '-c' in seg.strip().split():
+            words = seg.strip().split()
+            if '-m' in words:
+                words = words[:words.index('-m')]
+            if '-c' in words:
                 return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
         elif word == 'node':
             if '-e' in seg.strip().split():
