@@ -33,7 +33,9 @@ test('list items and lists carry the paragraph font without paragraph margins', 
 
 test('table cells carry the font and headings keep their own size', async () => {
   const html = await render('## Title\n\n| a |\n|---|\n| b |');
-  for (const s of [...styles(html, 'th'), ...styles(html, 'td')]) assert.match(s, FONT);
+  const cells = [...styles(html, 'th'), ...styles(html, 'td')];
+  assert.strictEqual(cells.length, 2);
+  for (const s of cells) assert.match(s, FONT);
   const [h2] = styles(html, 'h2');
   assert.match(h2, /font-family:Calibri/);
   assert.doesNotMatch(h2, /font-size/);

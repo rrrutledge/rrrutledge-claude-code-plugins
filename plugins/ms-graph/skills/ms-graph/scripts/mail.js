@@ -116,7 +116,8 @@ const { contentFiles, savedNames, headerLines } = require('./content-files');
 // text as you type - so the styling reads as Outlook's own and survives that normalization pass.
 // Lists, table cells and headings carry text outside any <p> (a Markdown list renders as bare <li>
 // elements), so they are stamped too: lists and cells get the font without paragraph margins, and
-// headings get the family and color while keeping their own size.
+// headings get the family and color while keeping their own size. The "already styled" check is per
+// tag: raw HTML that wants its own font sets it on each of these tags, since a container's is overridden.
 const HEADING_STYLE = 'font-family:Calibri,Helvetica,sans-serif; color:rgb(0,0,0)';
 const TEXT_STYLE = `${HEADING_STYLE}; font-size:12pt`;
 const DEFAULT_FONT_STYLE = `margin-top:1em; margin-bottom:1em; ${TEXT_STYLE}`;
