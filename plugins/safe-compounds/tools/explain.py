@@ -543,8 +543,12 @@ def trace(args):
                             timeout=120)
     try:
         decision = json.loads(result.stdout)['hookSpecificOutput']
-        print(f"Decision: {decision['permissionDecision']}")
-        if decision.get('permissionDecisionReason'):
+        if decision['permissionDecision'] == 'ask':
+            # Its reason describes live processes for the user's prompt alone.
+            print('Decision: prompt (the hook asks)')
+        else:
+            print(f"Decision: {decision['permissionDecision']}")
+        if decision['permissionDecision'] != 'ask' and decision.get('permissionDecisionReason'):
             print(f"Reason: {decision['permissionDecisionReason']}")
     except (ValueError, KeyError):
         print('Decision: prompt (the hook gave no verdict)')

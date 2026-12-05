@@ -101,6 +101,10 @@ def test_tool_shell_command_is_extracted():
     'git clone https://me:s3cr3t@example.com/r.git',
     'curl -u me:s3cr3t example.com',
     'curl -ume:s3cr3t example.com',
+    'curl -H "Cookie: session=s3cr3t" x',
+    'curl "https://host/a?x=1&sig=s3cr3t"',
+    'GH_PAT=s3cr3t gh pr list',
+    'tool --pwd s3cr3t',
     'curl -u "me:two s3cr3t" example.com',
     'tool -d "{\\"api_key\\":\\"s3cr3t\\"}"',
     'tool --password \\"s3cr3t\\"',
@@ -123,6 +127,7 @@ def test_session_title_is_not_masked(processes, monkeypatch, capsys):
     'taskkill //S otherhost //F //PID 300',
     'taskkill -S otherhost //PID 300',
     'taskkill //F //PID 300 && taskkill //F //IM chrome.exe',
+    'taskkill //F //PID 300 && env taskkill //F //IM chrome.exe',
 ])
 def test_targets_a_pid_list_would_misstate_are_not_described(processes, capsys, command):
     assert run_hook(command, capsys) is None

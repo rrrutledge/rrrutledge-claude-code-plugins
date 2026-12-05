@@ -77,7 +77,7 @@ For each tool call the hook produces one of:
 - **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
-  The exception is a refused `taskkill /PID` whose targets the hook can describe: it asks, so the prompt can name what it would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
+  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be

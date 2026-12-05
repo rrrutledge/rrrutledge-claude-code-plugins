@@ -41,7 +41,9 @@ SECRET_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     r'(authorization["\']?\s*[:=]\s*["\']?(?:[a-z]+\s+)?)[^\s"\']+',
     r'(\bbearer\s+)[^\s"\']+',
     # A named value: flag, variable, or JSON key.
-    r'((?:token|secret|password|passwd|api[-_]?key|--pat(?![\w-]))[\w-]*["\']?(?:\s*[=:]\s*|\s+))' + _VALUE,
+    r'(\bcookie\s*:\s*)[^"\']+',
+    r'([?&](?:sig|signature|key|code|auth)=)[^&\s"\']+',
+    r'((?:token|secret|password|passwd|pwd(?![\w-])|api[-_]?key|(?:--|_)pat(?![\w-]))[\w-]*["\']?(?:\s*[=:]\s*|\s+))' + _VALUE,
     # user:password after -u/--user, and inside a URL.
     r'((?<!\S)(?:-u|--user)[\s=]*["\'][^"\':]*:)[^"\']+',
     r'((?<!\S)(?:-u|--user)[\s=]*[^\s:"\'\\/]{2,}:)[^\s"\']+',
@@ -83,7 +85,7 @@ def readable_command(command_line):
     boilerplate gives way to the command it runs, and secret-looking values are
     masked."""
     text = command_line
-    if '__CLAUDE_MARK_PATH' in text:
+    if '$__claude_line' in text:
         return "Claude Code Bash tool shell (it reads its command from a pipe, so the command isn't visible)"
     if 'shell-snapshots' in text:
         try:
@@ -127,7 +129,7 @@ def _session_id_of(pid):
 
 
 def _transcript_title(session_id):
-    """The title in an ended session's transcript, or None."""
+    """The title in a session's transcript, or None."""
     if not re.fullmatch(r'[0-9a-fA-F-]+', session_id):
         return None
     titles = {}

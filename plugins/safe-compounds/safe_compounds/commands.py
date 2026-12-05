@@ -1242,16 +1242,19 @@ def is_taskkill_safe(seg):
 def describe_taskkill(segments):
     """Text naming what the `taskkill /PID` calls among `segments` that
     weren't approved would stop, or None when there is nothing to name or it
-    can't be read. Only a segment that starts with `taskkill` or `taskkill.exe`
-    is read, its options spelled with `/` or `-`. One naming another machine
-    (`/S`) is left out, since its PIDs aren't this machine's. A call that also
-    picks targets by name or filter (`/IM`, `/FI`) gets None, since a list of
-    PIDs would understate it."""
+    can't be read. A segment that starts with `taskkill` or `taskkill.exe` is
+    read, its options spelled with `/` or `-`. One naming another machine
+    (`/S`) is left out, since its PIDs aren't this machine's. The whole command
+    gets None, since a list of PIDs would understate what it stops, when any
+    `taskkill` picks targets by name or filter (`/IM`, `/FI`) or sits further
+    into its segment, as after `then`."""
     try:
         targets = {}
         for seg in segments:
             tokens = shell_tokenize(strip_redirections(seg.strip()))
             if not tokens or tokens[0].lower().removesuffix('.exe') != 'taskkill':
+                if any(t.lower().removesuffix('.exe') == 'taskkill' for t in tokens):
+                    return None
                 continue
             flags = [_normalize_taskkill_flag(re.sub(r'^-', '/', t)) for t in tokens]
             if '/im' in flags or '/fi' in flags:
