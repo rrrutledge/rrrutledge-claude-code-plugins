@@ -17,7 +17,9 @@ from .paths import (
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
+from .shell import (
+    bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+)
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -244,6 +246,10 @@ def _check_subcommand_tool(seg, spec):
         return spec.get('allow_empty', False)
     if spec.get('case_insensitive'):
         sub = sub.lower()
+
+    segment_check = spec.get('segment_check')
+    if segment_check and not segment_check(seg, sub):
+        return False
 
     output_check = spec.get('output_check')
     if output_check and not output_check(tokens, sub, args):
@@ -610,8 +616,42 @@ def _git_outputs_ok(tokens, sub, args):
     return all(is_path_within_cwd(located(p)) or is_in_trusted_location(located(p)) for p in new_repos or ())
 
 
+# The options of each subcommand that talks to another repo which name a program
+# to run, or (clone) set config that can.
+_GIT_PROGRAM_OPTIONS = {
+    'push': ('--receive-pack', '--exec'),
+    'fetch': ('--upload-pack',),
+    'pull': ('--upload-pack',),
+    'ls-remote': ('--upload-pack', '--exec'),
+    'clone': ('--upload-pack', '--config'),
+    'archive': ('--exec',),
+}
+
+
+def _git_names_no_program(segment, sub):
+    """False when a subcommand in _GIT_PROGRAM_OPTIONS could be handed a program
+    to run: by one of those options (or clone's -u and -c), by a `-c` or
+    `--exec-path` before the subcommand, or by words bash
+    would rewrite before git reads them (bash_words), such as a brace group
+    that expands into an option, a `:branch` delete or a `+ref` force."""
+    if sub not in _GIT_PROGRAM_OPTIONS:
+        return True
+    words = bash_words(segment)
+    if words is None:
+        return False
+    _, args = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
+    global_opts = words[1:len(words) - len(args) - 1]
+    if any(o == '-c' or o.startswith('--exec-path') for o in global_opts):
+        return False
+    if any(_names_option(a, _GIT_PROGRAM_OPTIONS[sub]) for a in args):
+        return False
+    return not (sub == 'clone' and any(a.startswith('-') and not a.startswith('--') and set(a) & {'u', 'c'}
+                                       for a in args))
+
+
 GIT_SPEC = {
     'command': 'git',
+    'segment_check': _git_names_no_program,
     'output_check': _git_outputs_ok,
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
@@ -1229,10 +1269,47 @@ def is_taskkill_safe(seg):
         return False
     from . import procs
     host_pid = procs.self_tab_host_pid()
-    return all(
-        pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid)
-        for pid in pids
-    )
+    for pid in pids:
+        # is_absent goes last: a target can exit while the ancestry walk runs.
+        if not (pid == host_pid or procs.is_own_descendant(pid) or procs.is_absent(pid)):
+            log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
+            return False
+    return True
+
+
+def describe_taskkill(segments):
+    """Text naming what the `taskkill /PID` calls among `segments` that
+    weren't approved would stop, or None when there is nothing to name or it
+    can't be read. A segment that starts with `taskkill` or `taskkill.exe` is
+    read, its options spelled with `/` or `-`. One naming another machine
+    (`/S`) is left out, since its PIDs aren't this machine's. The whole command
+    gets None, since a list of PIDs would understate what it stops, when any
+    `taskkill` picks targets by name or filter (`/IM`, `/FI`) or sits further
+    into its segment, as after `then`."""
+    try:
+        targets = {}
+        for seg in segments:
+            tokens = shell_tokenize(strip_redirections(seg.strip()))
+            if not tokens or tokens[0].lower().removesuffix('.exe') != 'taskkill':
+                if any(t.lower().removesuffix('.exe') == 'taskkill' for t in tokens):
+                    return None
+                continue
+            flags = [_normalize_taskkill_flag(re.sub(r'^-', '/', t)) for t in tokens]
+            if '/im' in flags or '/fi' in flags:
+                return None
+            named = [int(value) for flag, value in zip(flags, tokens[1:]) if flag == '/pid' and value.isdigit()]
+            # approve.py sends only the bare name to is_taskkill_safe.
+            approved = tokens[0].lower() == 'taskkill' and is_taskkill_safe(strip_redirections(seg.strip()))
+            if named and '/s' not in flags and not approved:
+                for pid in named:
+                    targets[pid] = targets.get(pid, False) or '/t' in flags
+        if not targets:
+            return None
+        from . import process_prompt
+        return process_prompt.describe(targets)
+    except Exception as e:
+        log_debug(f"taskkill: could not describe the targets: {type(e).__name__}: {e}")
+        return None
 
 
 # -------------------------------------------------- CWD-scoped file ops -------
