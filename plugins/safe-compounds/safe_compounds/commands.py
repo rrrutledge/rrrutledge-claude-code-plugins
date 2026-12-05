@@ -247,6 +247,10 @@ def _check_subcommand_tool(seg, spec):
     if spec.get('case_insensitive'):
         sub = sub.lower()
 
+    segment_check = spec.get('segment_check')
+    if segment_check and not segment_check(seg, sub):
+        return False
+
     output_check = spec.get('output_check')
     if output_check and not output_check(tokens, sub, args):
         return False
@@ -612,8 +616,42 @@ def _git_outputs_ok(tokens, sub, args):
     return all(is_path_within_cwd(located(p)) or is_in_trusted_location(located(p)) for p in new_repos or ())
 
 
+# The options of each subcommand that talks to another repo which name a program
+# to run, or (clone) set config that can.
+_GIT_PROGRAM_OPTIONS = {
+    'push': ('--receive-pack', '--exec'),
+    'fetch': ('--upload-pack',),
+    'pull': ('--upload-pack',),
+    'ls-remote': ('--upload-pack', '--exec'),
+    'clone': ('--upload-pack', '--config'),
+    'archive': ('--exec',),
+}
+
+
+def _git_names_no_program(segment, sub):
+    """False when a subcommand in _GIT_PROGRAM_OPTIONS could be handed a program
+    to run: by one of those options (or clone's -u and -c), by a `-c` or
+    `--exec-path` before the subcommand, or by words bash
+    would rewrite before git reads them (bash_words), such as a brace group
+    that expands into an option, a `:branch` delete or a `+ref` force."""
+    if sub not in _GIT_PROGRAM_OPTIONS:
+        return True
+    words = bash_words(segment)
+    if words is None:
+        return False
+    _, args = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
+    global_opts = words[1:len(words) - len(args) - 1]
+    if any(o == '-c' or o.startswith('--exec-path') for o in global_opts):
+        return False
+    if any(_names_option(a, _GIT_PROGRAM_OPTIONS[sub]) for a in args):
+        return False
+    return not (sub == 'clone' and any(a.startswith('-') and not a.startswith('--') and set(a) & {'u', 'c'}
+                                       for a in args))
+
+
 GIT_SPEC = {
     'command': 'git',
+    'segment_check': _git_names_no_program,
     'output_check': _git_outputs_ok,
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,

@@ -47,7 +47,7 @@ A mistake you foresee while writing, or one that recurs after the text ships, ge
 A single standalone negative guardrail is a rare last resort, kept for a mistake that survives repeated rounds of sharpening.
 A single-valued fact forecloses its alternatives the moment it's named - stating which branch a PR targets already rules out every other branch, so state it once and let it stand alone.
 **Check:** a "don't do X, do Y" couplet where "do Y" alone would carry it; a definition that says what something is for and then appends what it is not for ("A is for X; not for Y", "goes on X instead, not here"), where the positive half stands alone; a trailing or parenthetical clause that rules out the alternative after the right thing is named ("by title, never by id", "(the title only; the id stays hidden)"); a prohibition where a recipe would bind better.
-Innocent: a standalone guardrail that meets the last-resort condition above.
+Innocent: a standalone guardrail that meets the last-resort condition above; a quoted reading a piece should give its audience set beside the reading to head off, where the contrast is the point being made.
 
 **Frame in the positive affirmative.**
 Describe a subject by what it is and what it did, not by what it lacked or fell short of - "I had to learn it" carries what "I was behind" only concedes, and "it spread because it worked" says positively what "a thing that doesn't work dies" states as the absence of failure.
@@ -130,6 +130,7 @@ A noun that comes in kinds takes the word saying which kind when the point depen
 
 **Say it plainly.**
 **Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+Innocent: the quoted contrast of readings that **State guidance positively** allows.
 Sentence length and rhythm are drafting judgment rather than a decidable check, so they stay in `document-authoring`.
 
 **State facts without editorializing.**
