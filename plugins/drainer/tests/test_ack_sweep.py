@@ -213,12 +213,10 @@ demo = Demo()
 rt = runtime()
 due = ack_sweep.sweep([item("old", "c-old", OLD, corr="pat@example.com")], {"demo": demo}, rt,
                       {"pat@example.com": "Reply to Pat"}, now=NOW)
-check("a held conversation past the threshold whose person has a worker open still surfaces, naming that worker",
-      [(d["itemId"], d["inProgress"]) for d in due], [("old", "Reply to Pat")])
+check("an item whose person has a session open gets no ack", due, [])
 due = ack_sweep.sweep([item("old", "c-old", OLD)], {"demo": Demo()}, runtime(), {"demo|c-old": "Capture Rate next wave"},
                       now=NOW)
-check("a conversation a handoff session holds names that session", [d["inProgress"] for d in due],
-      ["Capture Rate next wave"])
+check("nor one whose conversation a handoff session holds", due, [])
 
 demo = Demo()
 rt = runtime()
@@ -390,12 +388,8 @@ check("an item gone from the source is dropped", r.recheck(r.entry("demo|c-w"))[
       "no longer waiting (handled, or read)")
 
 r, demo = review_for([due_entry(waiting)], [waiting], opened={"w@example.com": "Reply to W"})
-check("an item whose person now has a worker open still re-checks as eligible", r.recheck(r.entry("demo|c-w"))[1],
-      None)
-buf = io.StringIO()
-with contextlib.redirect_stdout(buf):
-    ack_sweep.cmd_prepare(r)
-check("and prepare names the session holding it", json.loads(buf.getvalue())[0]["inProgress"], "Reply to W")
+check("an item whose person now has a session open is dropped", r.recheck(r.entry("demo|c-w"))[1],
+      "a session holds it now ('Reply to W')")
 
 r, demo = review_for([due_entry(waiting)], [waiting])
 demo.threads["c-w"] = {"messages": [mine(NOW - timedelta(minutes=10))], "listUnsubscribe": False}
@@ -446,8 +440,8 @@ print("\ndispatched items")
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 due = ack_sweep.daily_sweep(r, now=NOW)
-check("a dispatched item past 48 business hours with no reply from Russell surfaces",
-      [(d["itemId"], d["inProgress"]) for d in due], [("taken", None)])
+check("a dispatched item past 48 business hours whose worker has closed, with no reply from Russell, surfaces",
+      [d["itemId"] for d in due], ["taken"])
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("answered", "c-answered", OLD, _kind="reply"))
@@ -461,8 +455,7 @@ check("and its thread isn't read again for the same wait", demo.thread_calls, ["
 r, demo = review_for([], [], opened={"demo|c-parked": "Capture Rate next wave"})
 capture(r.runtime_dir, item("parked", "c-parked", OLD, _kind="work-then-reply"))
 due = ack_sweep.daily_sweep(r, now=NOW)
-check("a dispatched item past the threshold whose session is still open surfaces, naming that session",
-      [(d["itemId"], d["inProgress"]) for d in due], [("parked", "Capture Rate next wave")])
+check("a dispatched item past the threshold whose session is still open waits for that session", due, [])
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("chore", "c-chore", OLD, _kind="work"))
@@ -507,9 +500,6 @@ try:
 except SystemExit as e:
     code = e.code
 check("send refuses a conversation a session now holds", (code, demo.sent), (3, []))
-with contextlib.redirect_stdout(io.StringIO()):
-    ack_sweep.cmd_send(r, "demo|c-taken", BODY, despite_holder=True)
-check("unless Russell sent that row back for an ack", demo.sent, [("taken", BODY)])
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("moved", "c-moved", OLD, _kind="reply"))

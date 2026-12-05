@@ -10,9 +10,8 @@ written down in advance:
 - the business-hours clock, which skips weekends and the days `us_holidays` returns;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else. It covers a conversation whether its newest message is still held for a worker or a
-  worker already took it, since a worker can park, stall on someone else, or hand its work to another
-  session without Russell ever replying. A conversation a worker or handoff still holds is listed with
-  that session's title rather than hidden;
+  worker already took it, since a worker can close, or hand its work to another session, without Russell
+  ever replying. A conversation a live or paused session still holds waits until that session ends;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
 - the review session's script steps: re-checking each due item, sending an approved ack through the
   source's own send path (or, for a copy another mailbox auto-forwarded, that mailbox's), writing the ledger, clearing a reply that fully handles its item, and recording
@@ -23,7 +22,7 @@ presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
-    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>] [--despite-holder]
+    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
     python ack_sweep.py hand-done --repo <repo> --key <k>
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
@@ -374,9 +373,9 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
     read again until a newer message restarts the wait.
 
     `holders` maps a conversation key or correspondent to the title of a worker, or a session it handed
-    off to, that holds it. A held conversation past the threshold is still listed, carrying that title as
-    `inProgress`: a session that has sat 48 business hours without a reply is exactly what the sweep
-    watches for."""
+    off to, that holds it. A held conversation is left out: Russell works through his open sessions, so
+    the one holding it is already in front of him. Once that session ends with no reply, the conversation
+    comes due like any other."""
     now = now or datetime.now(timezone.utc)
     ledger = load_ack_ledger(runtime_dir)
     answered_path = os.path.join(runtime_dir, ANSWERED_FILE)
@@ -394,6 +393,8 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
     candidates = []
     for key, members in convs.items():
         target, clock, corr = max(members, key=lambda m: m[1])  # the newest waiting message, per wait_started
+        if _holder(holders, key, corr):
+            continue  # a session Russell works through holds it
         p = providers_by_name[target["_source"]]
         info = None
         if target.get("_chaser"):
@@ -431,7 +432,6 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
             "from": target.get("from"), "subject": target.get("subject"),
             "correspondent": corr, "clockStart": _iso(clock), "businessHours": round(hours, 1),
             "link": info.get("link") or "", "hasDraft": bool(info.get("hasDraft")),
-            "inProgress": _holder(holders, key, corr),
             "sendPath": "by-hand" if relay else "api",
             "received": target.get("received"), "item": _public_item(target), "covers": [],
         })
@@ -451,7 +451,7 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
     if dry_run:
         for c in due:
             print(f"  ack due: [{c['source']}] {c['from']} | {c['subject']} - waited {c['businessHours']} "
-                  f"business hours ({c['sendPath']})" + (f", held by '{c['inProgress']}'" if c["inProgress"] else ""))
+                  f"business hours ({c['sendPath']})")
     else:
         _write_json(os.path.join(runtime_dir, DUE_FILE), {"updated": _iso(now), "due": due})
         # A conversation this sweep still covers keeps its entry, and so does every conversation of a source
@@ -673,6 +673,12 @@ class Review:
         reason = veto(p, current)
         if reason:
             return None, reason, None
+        holders = self.open_holders()
+        if holders is None:
+            return None, "couldn't scan for open sessions", None
+        holder = _holder(holders, entry["key"], p.correspondent(current))
+        if holder:
+            return None, f"a session holds it now ('{holder}')", None
         info = read_thread(self.providers, p, current)
         if info is None:
             return None, "could not read the thread, or find a forwarded copy's original", None
@@ -719,11 +725,7 @@ def cmd_prepare(review):
                 m = _LINKEDIN_THREAD_RX.search(text or "")
                 link = m.group(0) if m else link
             linkedin = "linkedin.com" in (current.get("fromAddress") or "").lower()
-            holders = review.open_holders()
-            in_progress = (_holder(holders, entry["key"], p.correspondent(current)) if holders is not None
-                           else entry.get("inProgress"))
-            row.update(status="ready", link=link, hasDraft=bool(info.get("hasDraft")), inProgress=in_progress,
-                       message=text,
+            row.update(status="ready", link=link, hasDraft=bool(info.get("hasDraft")), message=text,
                        linkedin=linkedin, repliesFrom=(info.get("replyVia") or {}).get("source", entry["source"]))
         out.append(row)
     print(json.dumps(out, indent=2))
@@ -739,23 +741,17 @@ def _cover_entries(review, entry, at):
                                                   "coveredBy": entry["key"]})
 
 
-def cmd_send(review, key, body_file, handles=False, scored_body=None, despite_holder=False):
+def cmd_send(review, key, body_file, handles=False, scored_body=None):
     entry = review.entry(key)
     if entry["sendPath"] != "api":
         raise SystemExit(f"{key} has no programmatic send path; Russell sends it by hand (hand-done)")
     if not has_receipt(body_file):
         raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
-    p = review.providers.get(entry["source"])
-    if current and not despite_holder:
-        # A session holding the conversation, even one that opened after prepare, writes the real reply,
-        # unless Russell sent the row back for an ack knowing which session holds it.
-        holders = review.open_holders()
-        holder = _holder(holders, key, p.correspondent(current))
-        reason = "couldn't scan for open sessions" if holders is None else holder and f"in progress in '{holder}'"
-    if not current or reason:
+    if not current:
         print(json.dumps({"key": key, "sent": False, "reason": reason}))
         sys.exit(3)
+    p = review.providers[entry["source"]]
     via = info.get("replyVia")
     sender = review.providers[via["source"]] if via else p
     ref = sender.send_reply(via["item"] if via else current, body_file)
@@ -837,7 +833,6 @@ def main():
     ap.add_argument("--body-file")
     ap.add_argument("--scored-body")
     ap.add_argument("--handles", action="store_true")
-    ap.add_argument("--despite-holder", action="store_true")
     ap.add_argument("--item")
     args = ap.parse_args()
     if args.command == "lookup":
@@ -850,7 +845,7 @@ def main():
     if args.command == "send":
         if not args.body_file:
             raise SystemExit("send needs --body-file")
-        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body, args.despite_holder)
+        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
     return cmd_hand_done(review, args.key)
