@@ -16,7 +16,8 @@ launch CALL_FILE
     still holds. Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
-    Appends an investigation's verdict to the ledger. V is one of VERDICTS.
+    Appends an investigation's verdict to the ledger. V is one of VERDICTS, or
+    `to-main-declined` from a to-main session that opened no PR.
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, and cwd) through
@@ -40,7 +41,8 @@ to-main --branch B --shape S
     holds it (the daily lessons session's PR takes it), when an open PR holds
     it, or when a session started to open its PR is still starting or live
     (`to_main_session_live`). Otherwise records the launch in the ledger as
-    `to-main`, then starts a session on `to-main-prompt.md` to open that PR.
+    `to-main`, then starts a session on `to-main-prompt.md` to open that PR,
+    recording `to-main-failed` when none starts.
 
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
@@ -97,6 +99,8 @@ BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
+# A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
+TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
 # How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
 PENDING_SECONDS = 300
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
@@ -545,17 +549,26 @@ def to_main_session_live(entry, live):
     return live is None or session in live
 
 
+def active_to_main(ledger):
+    """The ledger's `to-main` launches, with their index, leaving out a launch
+    a later `to-main-failed` or `to-main-declined` entry on its branch ends."""
+    ended = {e.get('branch'): i for i, e in enumerate(ledger) if e.get('status') in TO_MAIN_ENDED}
+    return [(i, e) for i, e in enumerate(ledger)
+            if e.get('status') == TO_MAIN and i > ended.get(e.get('branch'), -1)]
+
+
 def taken_to_main(ledger, heads, live):
     """The lesson branches on their way to main on their own: each has an open
-    PR, a `to-main` launch since the last daily run, or a `to-main` session
-    still live. When the open PRs can't be read (`heads` None), every branch
-    ever given a `to-main` launch counts, so the daily run never gathers, and
-    deletes, a branch whose own PR is open."""
-    launches = [e for e in ledger if e.get('status') == TO_MAIN]
+    PR, or an active `to-main` launch (`active_to_main`) since the last daily
+    run or whose session is still live. When the open PRs can't be read
+    (`heads` None), every branch with an active launch counts, so the daily run
+    never gathers, and deletes, a branch whose own PR is open."""
+    launches = active_to_main(ledger)
     if heads is None:
-        return {e['branch'] for e in launches}
-    recent = {e['branch'] for e in since_last_marker(ledger) if e.get('status') == TO_MAIN}
-    live_ones = {e['branch'] for e in launches if to_main_session_live(e, live)}
+        return {e['branch'] for _, e in launches}
+    last = max((i for i, e in enumerate(ledger) if e.get('status') == 'daily'), default=-1)
+    recent = {e['branch'] for i, e in launches if i > last}
+    live_ones = {e['branch'] for _, e in launches if to_main_session_live(e, live)}
     return {h for h in heads if h.startswith(LESSON_PREFIX)} | recent | live_ones
 
 
@@ -647,8 +660,10 @@ def daily():
     session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
     if session is None:
         return
+    # A to-main launched since the ledger was read keeps its branch, which the lessons PR now also holds.
+    taken = {e.get('branch') for e in read_lines(ledger_path())[len(ledger):] if e.get('status') == TO_MAIN}
     for branch in merged:
-        if branch in lessons:
+        if branch in lessons and branch.removeprefix('origin/') not in taken:
             git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
     marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
     if session:
@@ -715,6 +730,8 @@ def trace_branch(repo, name, call_file):
         return 'Trace failed: the branch does not merge cleanly onto main.'
     if merged.returncode != 0:
         return f'Trace failed: {merged.stderr.strip()}'
+    if not merged.stdout.split():
+        return 'Trace failed: git merge-tree printed no tree.'
     tree = merged.stdout.split()[0]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         archive = os.path.join(scratch, 'plugin.tar')
@@ -779,8 +796,8 @@ def heading_to_main(repo, branch, ledger):
         if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{head}').returncode == 0:
             return f'the open PR from `{head}`'
     live = live_session_ids()
-    for e in ledger:
-        if e.get('status') == TO_MAIN and e.get('branch') == branch and to_main_session_live(e, live):
+    for _, e in active_to_main(ledger):
+        if e.get('branch') == branch and to_main_session_live(e, live):
             return f'the session {e.get("session_id") or "still starting"}, which is opening its PR'
     return None
 
@@ -816,13 +833,20 @@ def to_main(args):
     if taker:
         print(f'`{args.branch}` is on its way to main: {taker}.')
         return
-    # Recorded before the launch, so an investigation finishing alongside this one sees it and starts none.
+    # Recorded before the launch, so a second investigation, or the daily run, reading the ledger
+    # while spawn-session runs counts the branch as taken.
     entry = {'time': int(time.time()), 'shape': args.shape, 'status': TO_MAIN, 'branch': args.branch,
              'depth': MAX_DEPTH}
     append(ledger_path(), entry)
-    brief = write_to_main_brief(repo, args.branch, args.shape, ledger)
-    session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
+    try:
+        brief = write_to_main_brief(repo, args.branch, args.shape, ledger)
+        session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
+    except Exception as e:
+        log_debug(f'explain: to-main launch failed for {args.branch}: {type(e).__name__}: {e}')
+        session = None
     if session is None:
+        append(ledger_path(), {'time': int(time.time()), 'shape': args.shape,
+                               'status': 'to-main-failed', 'branch': args.branch})
         print(f'Launch failed, so nobody is taking `{args.branch}` to main yet; the hook debug log says why.')
         return
     if session:
@@ -837,8 +861,9 @@ def main():
     launch_parser.add_argument('call_file')
     rec = sub.add_parser('record')
     rec.add_argument('--shape', required=True)
-    # `fixed-on-main` was `covered`'s name; an investigation launched before the rename still records it.
-    rec.add_argument('--verdict', required=True, choices=VERDICTS + ('fixed-on-main',))
+    # Accepts `fixed-on-main` as well, which investigation sessions already running record for a covered call,
+    # and `to-main-declined`, which a to-main session records when it opens no PR.
+    rec.add_argument('--verdict', required=True, choices=VERDICTS + ('fixed-on-main', 'to-main-declined'))
     rec.add_argument('--reason', required=True)
     rec.add_argument('--branch')
     rec.add_argument('--question')

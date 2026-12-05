@@ -556,7 +556,31 @@ def test_to_main_leaves_the_lessons_branch_to_its_session(to_main_env, capsys):
     assert 'daily lessons session' in capsys.readouterr().out
 
 
-def test_a_failed_launch_records_only_the_pending_entry(to_main_env):
+def test_a_failed_launch_ends_its_entry_so_a_retry_starts_one(to_main_env):
     to_main_env.session_id = None
     run_to_main()
-    assert [e.get('session_id') for e in prompts.read_lines(prompts.ledger_path())] == [None]
+    ledger = prompts.read_lines(prompts.ledger_path())
+    assert [e['status'] for e in ledger] == ['to-main', 'to-main-failed']
+    assert explain.taken_to_main(ledger, set(), set()) == set()
+    to_main_env.session_id = 'new-sid'
+    run_to_main()
+    assert len(to_main_env.sessions) == 2
+
+
+def test_a_declined_branch_no_longer_counts_as_taken_while_its_session_stays_open():
+    ledger = [{'status': 'to-main', 'branch': 'safe-compounds-lesson/x', 'session_id': 'live-sid'},
+              {'status': 'to-main-declined', 'branch': 'safe-compounds-lesson/x'}]
+    assert explain.taken_to_main(ledger, set(), {'live-sid'}) == set()
+    assert explain.taken_to_main(ledger, None, {'live-sid'}) == set()
+
+
+def test_daily_keeps_a_branch_taken_to_main_while_it_ran(daily_env, monkeypatch):
+    daily_env.git = FakeGit(lessons=('aaa',))
+    real_start = explain.start_session
+
+    def start(repo, title, brief):
+        explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': 'safe-compounds-lesson/aaa'})
+        return real_start(repo, title, brief)
+    monkeypatch.setattr(explain, 'start_session', start)
+    explain.daily()
+    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') not in daily_env.git.calls
