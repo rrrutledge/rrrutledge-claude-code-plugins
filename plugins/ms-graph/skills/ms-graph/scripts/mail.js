@@ -137,7 +137,7 @@ function withDefaultFont(html) {
 // A --body-file is authored as Markdown (matching the gmail skill), so blank-line-separated
 // paragraphs, `1.`/`-` lists, **bold**, and [links](url) render as structured HTML with their line
 // breaks intact instead of collapsing into one run-on block. Raw HTML in the file passes through,
-// with the default font stamped on its unstyled tags (see withDefaultFont). `--text` (draft-new)
+// with the default font stamped on its unstyled text blocks (see withDefaultFont). `--text` (draft-new)
 // bypasses this to send the file as literal plain text.
 // Returns { html, inline }: inline is the inline-image attachments the html references (see inlineImages).
 // A Markdown image path's backslashes become forward slashes first: Markdown reads a backslash before
