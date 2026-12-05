@@ -883,7 +883,7 @@ def detect_node_report_outside(command):
                 if not has_value:
                     value = words[i + 1] if i + 1 < len(words) else ''
                 value = _expand_home_spelling(value)
-                if value in ('', 'stdout', 'stderr'):
+                if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr'):
                     continue
                 if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
                     return value

@@ -5,7 +5,7 @@ import os
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
-from .shell import ShellTokenizer, bash_words
+from .shell import ShellTokenizer, bash_words, shell_tokenize
 
 # A word holding any of these is left alone: quoting, expansions, other pattern
 # forms, operators, and assignments all change how bash reads it.
@@ -66,10 +66,11 @@ def _raw_words(segment):
 
 def _written_out(word, deletes):
     """The quoted file names bash puts in place of the unquoted `word`, or None
-    to leave it as written. When the call deletes, a word that takes everything
+    to leave it as written. A word that starts with a wildcard stays: an
+    earlier segment could create a file that it then matches as an option. When the call deletes, a word that takes everything
     in a folder (`dir/*`) names the folder too, so rm's own protections for
     that folder still apply."""
-    if not has_wildcard(word) or _NOT_PLAIN & set(word) or word.startswith(('-', '#')) or '://' in word:
+    if not has_wildcard(word) or _NOT_PLAIN & set(word) or word.startswith(('-', '#', '*', '?')) or '://' in word:
         return None
     if word.startswith('~'):
         home = bash_words('~')
@@ -94,7 +95,9 @@ def write_out_wildcards(segment):
     pieces, last = [], 0
     spans = list(_raw_words(segment))
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
-    deletes = any(segment[start:end].rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe') for start, end in spans)
+    # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
+    deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
+                  for start, end in spans for word in shell_tokenize(segment[start:end]))
     for start, end in spans:
         names = _written_out(segment[start:end], deletes)
         if names is not None:

@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import archives, commands, program_forms, rules, wrappers
+from . import ai, archives, commands, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
@@ -144,11 +144,15 @@ def find_unquoted_url_block(segments):
 def is_segment_trusted(seg, trusted):
     """True if a single command segment uses only trusted operations, as
     written or with its trusted-location wildcards written out
-    (wildcards.write_out_wildcards)."""
+    (wildcards.write_out_wildcards). The written-out form is judged by the
+    rules alone, so the AI judges a call once."""
     if _is_written_segment_trusted(seg, trusted):
         return True
     expanded = write_out_wildcards(seg)
-    return expanded != seg and _is_written_segment_trusted(expanded, trusted)
+    if expanded == seg:
+        return False
+    with ai.no_calls():
+        return _is_written_segment_trusted(expanded, trusted)
 
 
 def _is_written_segment_trusted(seg, trusted):

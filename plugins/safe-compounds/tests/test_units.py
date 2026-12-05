@@ -1949,7 +1949,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         set_config()
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
-        for seg in ('python lib/*.py', 'python */a.py', 'python -m pytest lib/test_*.py',
+        for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
                     'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
                     'rm -rf lib/sub/*'):
             assert is_segment_trusted(seg, set()) is True, seg
@@ -1959,6 +1959,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
             'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
             # Emptying a folder is judged as deleting it too.
             'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
+            r'\rm -rf .tmp/*', "'rm' -rf .tmp/*", 'python */a.py',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
