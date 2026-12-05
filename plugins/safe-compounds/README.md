@@ -97,6 +97,7 @@ For each tool call the hook produces one of:
   A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
+  The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder (the `is_env_chdir_script_safe` docstring in `scripts.py`).
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command in `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`), run by its name rather than a path into a trusted location, is approved.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command in that set takes it.
   A command given a variable through `env` prompts, under any wrapper.
@@ -116,6 +117,7 @@ For each tool call the hook produces one of:
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+- **`git gh`** - BLOCKed with a redirect to `gh` on its own (the `detect_git_gh` docstring in `enforce.py` gives the reason).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab` merge request edits** - a `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
@@ -131,18 +133,21 @@ For each tool call the hook produces one of:
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home; a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
+  So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
+  A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
   A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
-  Known read-only tools whose names carry no verb from the lists in `mcp.py` are
-  built in and approved by full name.
+  Known read-only or surely reversible tools whose names carry no verb from the
+  lists in `mcp.py` are built in and approved by full name.
   A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input: accepting a
   calendar invite with no comment is approved, and every other reply prompts.
+  The Claude in Chrome `computer` tool is approved for the actions that only look (the `_is_chrome_look` docstring in `mcp.py`).
   Whole servers can be blanket-approved via config, and individual tools (by full
   name) can be blanket-approved too.
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.

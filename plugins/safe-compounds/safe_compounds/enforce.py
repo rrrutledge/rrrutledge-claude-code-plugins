@@ -17,6 +17,7 @@ proceed to approval. Individual detectors are exposed for unit testing.
 """
 import os
 import re
+import shlex
 
 from .cloud import _program
 from .commands import (
@@ -24,14 +25,16 @@ from .commands import (
 )
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, is_within_claude_jobs_dir, normalize_path_cross_platform,
-    path_under, read_script_file, resolve_against_cwd,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_new_loose_project_file, is_within_claude_jobs_dir,
+    normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
+from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import unwrap
-from .scripts import extract_script_filename
+from .scripts import env_chdir_script, extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
-    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_segments, strip_command_prefixes, strip_var_assignment,
+    has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
+    split_segments, strip_command_prefixes, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -164,6 +167,33 @@ def detect_powershell_herestring(command):
         if re.search(rf'\n{quote}@(?:\r?\n|$)', command[m.end():]):
             return True
     return False
+
+
+_HTML_ESCAPE = re.compile(r'&(?:amp|lt|gt);')
+
+
+def detect_html_escape(command):
+    """Return the first `&amp;`, `&lt;` or `&gt;` outside quotes and comments,
+    else None. Bash reads its `&` and `;` as operators, which leaves `amp`, `lt`
+    or `gt` as a word of its own, so the command was written HTML-escaped by
+    mistake. Quoted text is data (`grep '&amp;' page.html`) and passes."""
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        if not tok.in_quotes():
+            if tok.peek() == '#' and (tok.pos == 0 or command[tok.pos - 1] in ' \t\n;&|()<>'):
+                while not tok.at_end() and tok.peek() != '\n':
+                    tok.advance()
+                continue
+            match = _HTML_ESCAPE.match(command, tok.pos)
+            if match:
+                return match.group(0)
+        tok.advance()
+    return None
 
 
 def detect_powershell_cmdlet(command):
@@ -444,8 +474,15 @@ def detect_complex_bash(command):
 
 
 def _subprocess_in_tmp_python(seg, word):
-    """Block .tmp/ python scripts that shell out via subprocess."""
-    filename = extract_script_filename(seg, word)
+    """Block .tmp/ python scripts that shell out via subprocess, run directly
+    or through `env -C`."""
+    if word == 'env':
+        program, filename = env_chdir_script(seg) or (None, None)
+        if program not in ('python', 'python3', 'py'):
+            return None
+        filename = filename.replace('\\', '/')
+    else:
+        filename = extract_script_filename(seg, word)
     if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
         content = read_script_file(filename)
         if content and re.search(r'(?<!\w)subprocess[.\s]', content):
@@ -502,21 +539,40 @@ def _expand_home_spelling(token):
     return re.sub(r'^\$\{?HOME\}?(?=/|\\|$)', '~', token)
 
 
-_JOBS_WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
-_JOBS_WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
+_WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
+_WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
+# xxd's options that take the next word as a value, each matched as a whole
+# word. The block needs them; the comment on xxd in program_forms.WRITER_SPECS
+# says why the approval reads none.
+_XXD_VALUED = {
+    '-c', '-cols', '-g', '-groupsize', '-l', '-len', '-n', '-name', '-o', '-s', '-seek', '-R',
+}
 
 
-def detect_claude_jobs_write(command):
-    """True if a segment creates or writes a path under ~/.claude/jobs (mkdir,
-    touch, chmod on any path; cp/mv/ln on the destination). Claude Code always
-    shows its own confirmation for `~/.claude` paths, so the hook can't
-    suppress it; scratch belongs in `.tmp/` instead."""
+def _xxd_outputs(args):
+    positionals = [a for i, a in enumerate(args)
+                   if (a == '-' or not a.startswith('-')) and (i == 0 or args[i - 1] not in _XXD_VALUED)]
+    return positionals[1:]
+
+
+def _written_paths(command):
+    """Yield (program, destination, sources) for each path a segment creates or
+    writes: every argument of mkdir/touch/chmod, the destination of cp/mv/ln
+    (the only programs with sources), and the output files of the programs in
+    WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on their own."""
     for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
+        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
+        while tokens and re.match(r'\w+\+?=', tokens[0]):  # `time VAR=value cp ...`
+            tokens = tokens[1:]
         if not tokens:
             continue
-        word = first_word(seg.strip())
-        if word not in _JOBS_WRITERS_ALL_ARGS | _JOBS_WRITERS_DEST_ARG:
+        word = first_word(shlex.join(tokens))
+        if word in WRITER_SPECS:
+            outputs = _xxd_outputs(tokens[1:]) if word == 'xxd' else writer_outputs(word, tokens[1:])[1]
+            for path in outputs:
+                yield word, _expand_home_spelling(path), []
+            continue
+        if word not in _WRITERS_ALL_ARGS | _WRITERS_DEST_ARG:
             continue
         args = []
         dest_flag_value = None
@@ -527,14 +583,53 @@ def detect_claude_jobs_write(command):
                 dest_flag_value = tokens[i + 1]
                 i += 2
                 continue
-            if not t.startswith('-'):
+            if t.startswith('--target-directory='):
+                dest_flag_value = t.partition('=')[2]
+            elif not t.startswith('-'):
                 args.append(t)
             i += 1
-        if word in _JOBS_WRITERS_DEST_ARG:
-            dests = [dest_flag_value] if dest_flag_value else args[-1:]
+        args = [_expand_home_spelling(a) for a in args]
+        if word in _WRITERS_DEST_ARG:
+            if dest_flag_value:
+                yield word, _expand_home_spelling(dest_flag_value), args
+            elif args:
+                yield word, args[-1], args[:-1]
         else:
-            dests = args + ([dest_flag_value] if dest_flag_value else [])
-        if any(is_within_claude_jobs_dir(_expand_home_spelling(d)) for d in dests):
+            for path in args + ([_expand_home_spelling(dest_flag_value)] if dest_flag_value else []):
+                yield word, path, []
+
+
+def detect_claude_jobs_write(command):
+    """True if a segment creates or writes a path under ~/.claude/jobs (the
+    paths _written_paths lists). Claude Code always shows its own confirmation
+    for `~/.claude` paths, so the hook can't suppress it; scratch belongs in
+    `.tmp/` instead."""
+    return any(is_within_claude_jobs_dir(dest) for _, dest, _ in _written_paths(command))
+
+
+def detect_loose_project_file_write(command):
+    """True if a segment would create a file directly in a Claude project
+    folder (paths.is_new_loose_project_file), the Bash side of the same block
+    on Write/Edit. A destination that is an existing folder is judged by the
+    file each source would become in it. mkdir and copied folders make folders,
+    which this leaves alone, and a folder an earlier mkdir in the command makes,
+    its parents included, counts as existing."""
+    made = set()
+    for word, dest, sources in _written_paths(command):
+        if word == 'mkdir':
+            folder = dest.rstrip('/\\')
+            while folder and folder not in made:
+                made.add(folder)
+                folder = os.path.dirname(folder)
+        if word in ('mkdir', 'chmod'):
+            continue
+        files = [s for s in sources if s.rstrip('/\\') not in made and not is_folder(s)]
+        if sources and not files:
+            continue
+        targets = [dest]
+        if sources and (dest.rstrip('/\\') in made or is_folder(dest)):
+            targets = [os.path.join(dest, os.path.basename(s.rstrip('/\\'))) for s in files]
+        if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
 
@@ -745,6 +840,21 @@ def detect_git_force_push(command):
     return False
 
 
+def detect_git_gh(command):
+    """True if a segment runs `git gh`. Git has no `gh` subcommand: it would run
+    whatever alias or `git-gh` program the machine happens to have, which the
+    hook can't read from the text. The GitHub CLI is `gh` on its own, so the
+    call is blocked with a pointer to that form."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) != 'git':
+            continue
+        sub, _ = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
+        if sub == 'gh':
+            return True
+    return False
+
+
 _CLAUDE_LAUNCH_FLAGS = {
     '-p', '--print', '--bg', '--background', '--allowedTools', '--allowed-tools',
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
@@ -791,9 +901,12 @@ def detect_claude_agents_view(command):
     return False
 
 
-def enforce_bash(command):
+def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
-    proceed to approval. Mirrors the legacy block ordering exactly."""
+    proceed to approval. Mirrors the legacy block ordering exactly.
+
+    `written` is the command before `rewrite_for_judging`, for the HTML escape
+    check: the rewrite turns the `&` of a `&lt;` into `;`."""
     _, heredocs_found = strip_heredocs(command)
     if heredocs_found is not None:
         return ('BLOCKED: Heredoc syntax (<< EOF) detected. Per CLAUDE.md rules, never use heredocs. '
@@ -814,6 +927,12 @@ def enforce_bash(command):
                 'drive-relative path that lands files in the wrong directory and prompts on later '
                 'cleanup. Rewrite the path either in double quotes ("C:\\Users\\...") or with forward '
                 'slashes (C:/Users/...), then re-run.')
+
+    html_escape = detect_html_escape(command if written is None else written)
+    if html_escape:
+        return (f'BLOCKED: The command you wrote contains the HTML escape "{html_escape}" outside '
+                'quotes. Bash does not decode it. Re-send the command with the plain characters: '
+                '& for &amp;, < for &lt;, > for &gt;. If you meant the literal text, put it in quotes.')
 
     if detect_gh_api_contents_write(command):
         return ('BLOCKED: "gh api" is writing directly to the GitHub Contents API '
@@ -865,6 +984,12 @@ def enforce_bash(command):
                 '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
                 'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
 
+    if detect_git_gh(command):
+        return ('BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: '
+                '`gh <command> ...`, with `-R <owner>/<repo>` to name another repository in place '
+                'of `git -C <path>`. If the `git gh` part was a stray fragment with nothing to run, '
+                'drop it and re-run the rest.')
+
     launch_flag = detect_claude_launch(command)
     if launch_flag:
         return (f'BLOCKED: `claude` with `{launch_flag}` starts a session by hand. Hand off instead: '
@@ -910,6 +1035,10 @@ def enforce_bash(command):
                 'always shows its own confirmation for any ~/.claude path, no matter what this '
                 'hook decides -- it can\'t be suppressed here. Put scratch files in .tmp/ in the '
                 'current directory (or the session scratchpad dir) instead, never under ~/.claude.')
+
+    if detect_loose_project_file_write(command):
+        return ('BLOCKED: Command creates a new file directly in a Claude project folder '
+                '(~/.claude/projects/<project>/), ' + LOOSE_PROJECT_FILE_REMEDY)
 
     if detect_global_claude_md_read(command):
         return ('BLOCKED: Command reads the global ~/.claude/CLAUDE.md through Bash. Those '
@@ -970,8 +1099,12 @@ def enforce_bash(command):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '
                     'single-file change, or write a Python script in .tmp/ for a bulk edit.')
-        if word in ('python', 'python3'):
-            filename = _subprocess_in_tmp_python(seg, word)
+        bare = seg.strip()
+        while len(parts := bare.split(None, 1)) == 2 and parts[0] in SHELL_BODY_KEYWORDS:
+            bare = parts[1]
+        program = first_word(bare)
+        if program in ('python', 'python3', 'env'):
+            filename = _subprocess_in_tmp_python(bare, program)
             if filename:
                 return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
                         'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '

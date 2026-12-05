@@ -32,10 +32,10 @@ import sys
 from . import ai, config
 from .log import log_debug
 from .paths import (
-    is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd, is_script_missing, local_script_path,
-    read_script_file,
+    convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
+    is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, variables_may_change
+from .shell import ASSIGNMENT_ONLY, bash_words, has_unquoted_windows_drive_path, split_options, variables_may_change
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
 
@@ -215,21 +215,100 @@ def _runs_unread(target):
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
 
 
+def is_env_chdir_script_safe(seg):
+    """True for `env -C DIR <python or node> script args` (or `--chdir`) when
+    the script, looked up from DIR (env_chdir_script), sits in a trusted script
+    folder.
+
+    Such a script runs without a read of its contents from any folder, so DIR
+    only decides which file runs. Any other command under `env -C` doesn't
+    pass, since every other check reads relative paths from the working
+    directory. So do a second env option, and a `..` in DIR or the script,
+    which a link could make land elsewhere than the text says."""
+    found = env_chdir_script(seg)
+    return bool(found) and _runs_unread(found[1])
+
+
+def env_chdir_script(seg):
+    """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
+    the form is_env_chdir_script_safe describes, else None."""
+    words = command_words(seg)
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
+        return None
+    option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
+    rest = words[2:]
+    if option == '--chdir' and has_value:
+        pass
+    elif option in ('-C', '--chdir') and not has_value and rest:
+        folder, rest = rest[0], rest[1:]
+    else:
+        return None
+    if not rest or rest[0] not in ('node', 'python', 'python3', 'py'):
+        return None
+    script = extract_script_filename(shlex.join(rest), rest[0])
+    if not folder or not script or any('..' in re.split(r'[/\\]', part) for part in (folder, script)):
+        return None
+    base = local_script_path(folder)
+    if base is None:
+        return None
+    if os.name == 'nt':
+        script = convert_msys_path_to_windows(script)
+        # A rooted path with no drive (/tmp/x.py), or one relative to a drive
+        # (C:x.py), names no folder this process can work out.
+        drive, tail = os.path.splitdrive(script)
+        if bool(drive) != tail.startswith(('/', '\\')):
+            return None
+    return rest[0], os.path.join(base, script)
+
+
 def _node_tests_stay_in_repo(files):
     """True when every file, folder, or glob `node --test` is told to run sits
     in a trusted script folder (_runs_unread)."""
     return all(_runs_unread(target) for target in files)
 
 
+def _cwd_shadows_stdlib():
+    """True when a module or package in CWD has a standard library module's name:
+    `python -m` searches CWD first, so it would run in place of the standard
+    library's."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd]))
+
+
+# json.tool options that only change how the JSON is parsed or printed.
+_JSON_TOOL_FLAGS = {
+    '--sort-keys', '--no-ensure-ascii', '--json-lines', '--tab', '--no-indent', '--compact', '-h', '--help',
+}
+
+
+def _json_tool_writes_only_scratch(args):
+    """True when `python -m json.tool args` uses only the options above and
+    `--indent N`, nothing in CWD shadows the standard library, and it either
+    prints its result or writes it to an output file in a `.tmp` folder. Any
+    other output file prompts, since json.tool overwrites it (the input file
+    itself included). An input that could be a credential file may be printed,
+    and prompts when there is an output file to copy it into."""
+    opts, files = split_options(args, {'--indent'})
+    if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
+           for name, value in opts):
+        return False
+    if len(files) > 2 or _cwd_shadows_stdlib():
+        return False
+    if len(files) < 2:
+        return True
+    source, output = map(local_script_path, files)
+    if source is None or output is None:
+        return False
+    return is_within_any_tmp_dir(output) and not overlaps_sensitive_read_path(source)
+
+
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD or
-    in a trusted location, with -q or --quiet the only options, and no module or package in CWD has a
-    standard library module's name: `python -m` searches CWD first, so a module
-    with such a name would run in place of the standard library's. py_compile
+    in a trusted location, with -q or --quiet the only options, and nothing in
+    CWD shadows the standard library (`_cwd_shadows_stdlib`). py_compile
     compiles each file without running it and writes the file's __pycache__
     entry."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    if any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd])):
+    if _cwd_shadows_stdlib():
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
@@ -484,6 +563,8 @@ def _check_segment(seg, command, language):
             return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
+        if name == 'json.tool':
+            return _json_tool_writes_only_scratch(args)
         return name == 'pytest' and _pytest_stays_in_repo(args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)

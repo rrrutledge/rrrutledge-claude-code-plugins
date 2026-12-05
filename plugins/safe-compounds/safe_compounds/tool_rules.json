@@ -10,6 +10,9 @@
   "heif-convert": {
     "paths_inside_repo": true
   },
+  "mktemp": {
+    "paths_inside_repo": true
+  },
   "pdfimages": {
     "paths_inside_repo": true
   },
