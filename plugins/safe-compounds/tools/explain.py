@@ -1,9 +1,10 @@
 """Start an investigation for every call the hook handed to the user, and keep their verdicts.
 
 The hook writes each deferred call to a file of its own
-(safe_compounds/prompts.py) and starts `launch` on it in the background. The
-other subcommands are what an investigation session runs
-(plugins/safe-compounds/investigate-prompt.md says when).
+(safe_compounds/prompts.py) and starts `launch` on it in the background.
+Each other subcommand's entry below, or the prompt of the session that runs it
+(`investigate-prompt.md`, `daily-lessons-prompt.md`, `to-main-prompt.md` in
+plugins/safe-compounds), says when it runs.
 
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
@@ -59,6 +60,10 @@ daily
     to retry. The next run reports the ledger's questions and its verdicts
     other than `covered` after the last marker. Starts nothing when there is no
     lesson branch, proposal, question, or verdict other than `covered`.
+
+delete-merged
+    Deletes from origin every lesson branch origin's lessons branch holds,
+    leaving out those going to main in a PR of their own (`to-main`).
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -631,6 +636,21 @@ def daily():
     append(ledger_path(), marker)
 
 
+def delete_merged():
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    taken = taken_to_main(read_lines(ledger_path()), open_pr_heads(repo), live_session_ids())
+    listed = git(repo, 'for-each-ref', f'--merged=origin/{LESSONS_BRANCH}',
+                 '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin/safe-compounds-lesson')
+    for sha, name in (line.split() for line in listed.stdout.splitlines()):
+        if name not in taken:
+            pushed = git(repo, 'push', f'--force-with-lease=refs/heads/{name}:{sha}',
+                         'origin', f':refs/heads/{name}')
+            print(f'Deleted {name}.' if pushed.returncode == 0 else f'Kept {name}: {pushed.stderr.strip()}')
+
+
 # ------------------------------------------------------------ record/trace ---
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
@@ -653,8 +673,12 @@ def trace(args):
                             timeout=120)
     try:
         decision = json.loads(result.stdout)['hookSpecificOutput']
-        print(f"Decision: {decision['permissionDecision']}")
-        if decision.get('permissionDecisionReason'):
+        if decision['permissionDecision'] == 'ask':
+            # Its reason describes live processes for the user's prompt alone.
+            print('Decision: prompt (the hook asks)')
+        else:
+            print(f"Decision: {decision['permissionDecision']}")
+        if decision['permissionDecision'] != 'ask' and decision.get('permissionDecisionReason'):
             print(f"Reason: {decision['permissionDecisionReason']}")
     except (ValueError, KeyError):
         print('Decision: prompt (the hook gave no verdict)')
@@ -859,6 +883,7 @@ def main():
     tm.add_argument('--branch', required=True)
     tm.add_argument('--shape', required=True)
     sub.add_parser('daily')
+    sub.add_parser('delete-merged')
     args = parser.parse_args()
     if args.command == 'launch':
         try:
@@ -870,6 +895,8 @@ def main():
             daily()
         except Exception as e:
             log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
+    elif args.command == 'delete-merged':
+        delete_merged()
     elif args.command == 'record':
         record(args)
     elif args.command == 'trace-waiting':

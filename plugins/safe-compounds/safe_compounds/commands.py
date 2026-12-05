@@ -17,7 +17,9 @@ from .paths import (
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
+from .shell import (
+    bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+)
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -1267,10 +1269,47 @@ def is_taskkill_safe(seg):
         return False
     from . import procs
     host_pid = procs.self_tab_host_pid()
-    return all(
-        pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid)
-        for pid in pids
-    )
+    for pid in pids:
+        # is_absent goes last: a target can exit while the ancestry walk runs.
+        if not (pid == host_pid or procs.is_own_descendant(pid) or procs.is_absent(pid)):
+            log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
+            return False
+    return True
+
+
+def describe_taskkill(segments):
+    """Text naming what the `taskkill /PID` calls among `segments` that
+    weren't approved would stop, or None when there is nothing to name or it
+    can't be read. A segment that starts with `taskkill` or `taskkill.exe` is
+    read, its options spelled with `/` or `-`. One naming another machine
+    (`/S`) is left out, since its PIDs aren't this machine's. The whole command
+    gets None, since a list of PIDs would understate what it stops, when any
+    `taskkill` picks targets by name or filter (`/IM`, `/FI`) or sits further
+    into its segment, as after `then`."""
+    try:
+        targets = {}
+        for seg in segments:
+            tokens = shell_tokenize(strip_redirections(seg.strip()))
+            if not tokens or tokens[0].lower().removesuffix('.exe') != 'taskkill':
+                if any(t.lower().removesuffix('.exe') == 'taskkill' for t in tokens):
+                    return None
+                continue
+            flags = [_normalize_taskkill_flag(re.sub(r'^-', '/', t)) for t in tokens]
+            if '/im' in flags or '/fi' in flags:
+                return None
+            named = [int(value) for flag, value in zip(flags, tokens[1:]) if flag == '/pid' and value.isdigit()]
+            # approve.py sends only the bare name to is_taskkill_safe.
+            approved = tokens[0].lower() == 'taskkill' and is_taskkill_safe(strip_redirections(seg.strip()))
+            if named and '/s' not in flags and not approved:
+                for pid in named:
+                    targets[pid] = targets.get(pid, False) or '/t' in flags
+        if not targets:
+            return None
+        from . import process_prompt
+        return process_prompt.describe(targets)
+    except Exception as e:
+        log_debug(f"taskkill: could not describe the targets: {type(e).__name__}: {e}")
+        return None
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

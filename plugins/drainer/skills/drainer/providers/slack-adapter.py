@@ -26,6 +26,8 @@ run-poller.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SE
 import json
 import os
 import re
+import shlex
+import shutil
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -34,7 +36,7 @@ from datetime import datetime, timezone
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, run_node, find_skill_script  # noqa: E402
+from provider_base import ProviderBase, ProviderError, run_node, find_skill_script, attachments_section  # noqa: E402
 
 # slack.js's exact wording (see its `call()`) when ITS OWN internal auto-refresh already ran and still
 # didn't clear invalid_auth - the strong signal that a human is needed now, not just another cycle's
@@ -52,16 +54,32 @@ def _indented(text):
     return textwrap.indent(text, "  ", lambda _: True)
 
 
-def _attachment_lines(files):
-    """Render slack.js's per-message `files` metadata (name/mimetype/permalink) as body lines so a
-    worker always knows a message carried an image/file, and where to look - see the handoff this
-    closes: a text-only capture silently dropped a screenshot the sender's message depended on."""
+def _attachment_lines(files, saved, save_cmd):
+    """One body line per file a message carried, right after its text, so a worker sees which message
+    posted it. A saved file points at its local copy (also listed under `## Attachments`). A file whose
+    download or save run failed names the command that retries it, with the permalink as a fallback; a
+    file slack.js can never save (deleted, external, a clip, a canvas, too large, unwritable) names why and
+    the permalink. `saved` is the per-file result of `_save_files` for this message, matched to `files` by
+    file id, since the save run re-reads the message and its files can have changed since enumerate."""
     if not files:
         return ""
-    return "\n" + "\n".join(
-        f"[Attachment: {f.get('name', '(unnamed)')} ({f.get('mimetype', '')})] {f.get('permalink', '')}"
-        for f in files
-    )
+    by_id = {r["id"]: r for r in saved if r.get("id")}
+    lines = []
+    for i, f in enumerate(files):
+        label = f"[Attachment: {f.get('name') or '(unnamed)'} ({f.get('mimetype') or ''})]"
+        if by_id and f.get("id"):
+            result = by_id.get(f["id"], {"error": "no longer on the message"})
+        else:
+            result = saved[i] if i < len(saved) else {}
+        why = result.get("error") or "saving failed"
+        if result.get("saved"):
+            lines.append(f"{label} saved: {result['saved']}")
+        elif why.startswith(("saving failed", "download", "could not write")):
+            lines.append(f"{label} not saved ({why}) - save it with `{save_cmd}` and open it before judging or "
+                         f"answering, or open {f.get('permalink', '')}")
+        else:
+            lines.append(f"{label} not saved ({why}) - open {f.get('permalink', '')}")
+    return "\n" + "\n".join(lines)
 
 
 class Provider(ProviderBase):
@@ -93,6 +111,34 @@ class Provider(ProviderBase):
         if len(unread) > 1:
             signal["newestMessage"] = f"{unread[-1].get('from') or '?'}: {unread[-1].get('text') or ''}"
         return signal or None
+
+    def triage_text(self, item):
+        """The preview, plus the `Attachments:` line an email's header carries, naming each file the unread
+        span carries (engine/triage.md reads an image there as a picture that is part of the message). A
+        screenshot sent as the whole answer otherwise reaches triage and the screen as its few words of text
+        with no sign of the picture."""
+        files = [f for m in (item.get("unread") or []) for f in (m.get("files") or [])]
+        names = " | ".join(f"{f.get('name') or '(unnamed)'} ({f.get('mimetype') or 'unknown type'})" for f in files)
+        return (item.get("preview") or "") + (f"\nAttachments: {names}" if files else "")
+
+    def _save_files(self, channel, ts, thread_ts, att_dir, count):
+        """Download one message's `count` files into att_dir via slack.js --save-files. Returns its per-file
+        results ({name, mimetype, saved} or {..., error}). A run with no parseable output (an auth failure, a
+        timeout partway through) yields one result per file carrying the run's own error, and points at
+        `## Attachments` for any copy it wrote before stopping."""
+        res = run_node(self._save_cmd(channel, ts, thread_ts, att_dir) + ["--json"])
+        try:
+            out = json.loads(res.stdout or "")
+            if isinstance(out, list):
+                return out
+        except ValueError:
+            pass
+        reason = ((res.stderr or "").strip().splitlines() or ["no output"])[-1][:200]
+        return [{"error": f"saving failed: {reason}; any copy saved before it stopped is under ## Attachments"}] * count
+
+    def _save_cmd(self, channel, ts, thread_ts, att_dir):
+        cmd = [self.slackjs, "--save-files", f"--channel={channel}", f"--ts={ts}", f"--out-dir={att_dir}"]
+        return cmd + ([f"--thread-ts={thread_ts}"] if thread_ts else [])
 
     def enumerate(self, limit):
         res = run_node([self.slackjs, "--list-unread", "--json", f"--top={limit}"])
@@ -241,10 +287,27 @@ class Provider(ProviderBase):
         # to handle each one. enumerate already computed this span (same last_read snapshot, no extra API
         # call); fall back to the single shown message when it's absent (older slack.js or a lone message).
         unread = item.get("unread") or []
+        # Each message's files are saved beside the body, so a posted screenshot is opened from disk like an
+        # emailed one, and listed under `## Attachments` with any text extracted from it.
+        # A re-capture of the same item starts from an empty folder, so its files are listed once.
+        att_dir = os.path.join(items_dir, f"{iid}.attachments")
+        shutil.rmtree(att_dir, ignore_errors=True)
+        if not shown_files and len(unread) == 1:
+            shown_files = unread[0].get("files") or []
+
+        def file_lines(msg_ts, files):
+            if not files:
+                return ""
+            saved = self._save_files(channel, msg_ts, thread_ts, att_dir, len(files))
+            # Workers run commands in Git Bash: forward slashes and POSIX quoting survive it.
+            save_cmd = shlex.join(["node"] + [a.replace("\\", "/")
+                                              for a in self._save_cmd(channel, msg_ts, thread_ts, att_dir)])
+            return _attachment_lines(files, saved, save_cmd)
+
         if len(unread) > 1:
             parts = [f"**{m.get('from') or item.get('from') or '?'}**{_author_id(m.get('fromId'))} "
                      f"({(m.get('received') or '')[:16].replace('T', ' ')}):\n{_indented(m.get('text', ''))}"
-                     f"{_attachment_lines(m.get('files'))}"
+                     f"{file_lines(m.get('ts') or ts, m.get('files'))}"
                      for m in unread]
             body = (f"{len(unread)} unread messages since your last read, oldest first. Group them into "
                     "distinct asks first - several rapid-fire messages on one topic are one ask; different "
@@ -255,12 +318,13 @@ class Provider(ProviderBase):
                     "draft, or tracked on a follow-up card.\n\n"
                     + "\n\n".join(parts))
         else:
-            body = _indented(text) + _attachment_lines(shown_files)
+            body = _indented(text) + file_lines(ts, shown_files)
         with open(body_file, "w", encoding="utf-8") as f:
             f.write(f"# {item.get('subject')}\n\nFrom: {item.get('from')}{_author_id(item.get('fromId'))}\n"
                     f"Channel: {item.get('channelName')} ({channel})\nReceived: {item.get('received')}\n"
                     f"Unread messages: {item.get('unreadCount')}\n"
-                    f"Link: {permalink}\nMessageRef: {channel}:{ts}\n\n---\n\n{body}\n")
+                    f"Link: {permalink}\nMessageRef: {channel}:{ts}\n\n---\n\n{body}\n"
+                    f"{attachments_section(att_dir)}")
         # Every attachment across the captured span, flattened - shown_files for the single-message case,
         # each unread message's own files for the multi-message case. Kept on the record for other tooling;
         # the body lines above are what a worker actually reads.

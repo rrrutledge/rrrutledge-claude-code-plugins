@@ -5,8 +5,8 @@ terminal tab hosting it) rather than trusting an argument value.
 Pure ctypes against kernel32's toolhelp snapshot API - no third-party
 dependency (psutil may or may not be installed on a given machine; stdlib
 always is). Any failure (wrong platform, API error, unexpected data, or an
-ancestry shape we don't recognize) returns None so callers fail closed to a
-manual prompt instead of guessing.
+ancestry shape we don't recognize) reads as unproven, so callers fail closed to
+a manual prompt instead of guessing.
 """
 import ctypes
 import os
@@ -125,7 +125,7 @@ def _process_creation_time(pid):
     """Return `pid`'s creation time as a single comparable integer (the raw
     FILETIME), or None on any failure (exited process, access denied, wrong
     platform). Used to guard against Windows PID reuse - see
-    `is_own_descendant`."""
+    `ownership_gap`."""
     if os.name != 'nt':
         return None
     try:
@@ -196,8 +196,16 @@ def windows_pid_for_bash_pid(pid):
 def is_own_descendant(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
                        snapshot=None, creation_times=None):
     """True only if `pid` is a live descendant of THIS session's own
-    claude.exe process - proven via a live OS process-ancestry walk plus a
-    creation-time check on every hop, not by trusting the PID itself.
+    claude.exe process; `ownership_gap` holds the proof."""
+    return ownership_gap(pid, start_pid, max_depth, snapshot, creation_times) is None
+
+
+def ownership_gap(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
+                  snapshot=None, creation_times=None):
+    """None when `pid` is a live descendant of THIS session's own claude.exe
+    process - proven via a live OS process-ancestry walk plus a creation-time
+    check on every hop, not by trusting the PID itself. Otherwise a short
+    reason naming the step where the proof failed, for the log and the prompt.
 
     `pid` must never resolve to this session's claude.exe itself, or to
     anything above it (a terminal tab host, WindowsTerminal.exe,
@@ -227,32 +235,39 @@ def is_own_descendant(pid, start_pid=None, max_depth=MAX_ANCESTOR_DEPTH,
     try:
         snap = snapshot if snapshot is not None else _snapshot()
         if not snap:
-            return False
+            return 'the process list could not be read'
         anchor = os.getpid() if start_pid is None else start_pid
         claude_pid = _find_ancestor_claude_pid(anchor, max_depth, snap)
-        if claude_pid is None or pid == claude_pid:
-            return False
+        if claude_pid is None:
+            return "this session's claude.exe was not found"
+        if pid == claude_pid:
+            return "it is this session's claude.exe itself"
 
         current = pid
         seen = {current}
         child_time = _lookup_creation_time(current, creation_times)
         if child_time is None:
-            return False
+            return 'its start time could not be read'
         for _ in range(max_depth):
             entry = snap.get(current)
             if not entry:
-                return False
-            ppid, _name = entry
+                return f'PID {current} is not in the process list'
+            ppid, name = entry
+            step = f'{name} {current}'
             if ppid == 0 or ppid in seen:
-                return False
+                return f'the chain ends at {step}'
+            if ppid not in snap:
+                return f'the parent of {step} has exited'
             parent_time = _lookup_creation_time(ppid, creation_times)
-            if parent_time is None or parent_time > child_time:
-                return False
+            if parent_time is None:
+                return f'the start time of the parent of {step} could not be read'
+            if parent_time > child_time:
+                return f'the parent PID of {step} was reused by a newer process'
             if ppid == claude_pid:
-                return True
+                return None
             seen.add(ppid)
             current = ppid
             child_time = parent_time
-        return False
-    except Exception:
-        return False
+        return 'the chain is too long to follow'
+    except Exception as e:
+        return f'the check failed: {type(e).__name__}'
