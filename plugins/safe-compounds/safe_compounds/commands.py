@@ -17,7 +17,9 @@ from .paths import (
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
-from .shell import bash_words, find_redirections, get_subcommands, shell_tokenize, split_options
+from .shell import (
+    bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+)
 
 # ---------------------------------------------------------------- curl --------
 CURL_WRITE_FLAGS = {
@@ -1177,10 +1179,40 @@ def is_taskkill_safe(seg):
         return False
     from . import procs
     host_pid = procs.self_tab_host_pid()
-    return all(
-        pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid)
-        for pid in pids
-    )
+    for pid in pids:
+        if pid == host_pid or procs.is_absent(pid) or procs.is_own_descendant(pid):
+            continue
+        # A target can exit between the two checks above, failing both.
+        if procs.is_absent(pid):
+            log_debug(f"taskkill: PID {pid} exited while being checked")
+            continue
+        log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
+        return False
+    return True
+
+
+def describe_taskkill(segments):
+    """Text naming what the `taskkill /PID` calls among `segments` that
+    `is_taskkill_safe` refuses would stop, or None when there is nothing to
+    name or it can't be read."""
+    try:
+        pids, tree = [], False
+        for seg in segments:
+            tokens = shell_tokenize(strip_redirections(seg.strip()))
+            if not tokens or tokens[0].lower().removesuffix('.exe') != 'taskkill':
+                continue
+            flags = [_normalize_taskkill_flag(t) for t in tokens]
+            named = [int(value) for flag, value in zip(flags, tokens[1:]) if flag == '/pid' and value.isdigit()]
+            if named and not is_taskkill_safe(strip_redirections(seg.strip())):
+                pids += named
+                tree = tree or '/t' in flags
+        if not pids:
+            return None
+        from . import process_prompt
+        return process_prompt.describe(pids, tree)
+    except Exception as e:
+        log_debug(f"taskkill: could not describe the targets: {type(e).__name__}: {e}")
+        return None
 
 
 # -------------------------------------------------- CWD-scoped file ops -------

@@ -28,7 +28,8 @@ Output uses the current hook schema: an allow/deny permissionDecision, or no
 decision at all to defer to the normal permission flow (a manual prompt).
 The README's "Three decisions" says which calls deny and which defer. A defer
 that carries a reason for Claude puts it in additionalContext, which adds no
-decision.
+decision. A refused `taskkill /PID` is the one `ask` decision, since only an
+`ask` can show the user text (what the call would stop) in the prompt.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -42,6 +43,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from safe_compounds import config, paths, prompts, scripts  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted  # noqa: E402
+from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
@@ -75,14 +77,19 @@ def deny(reason):
     sys.exit(0)
 
 
-def defer(reason='', segment=None, context=None):
-    """No decision, so Claude Code prompts. With auto_explain_repo set, the call is
+def defer(reason='', segment=None, context=None, ask=None):
+    """Leave the call to a prompt: no decision, or an `ask` decision when `ask`
+    holds text to show the user in it. With auto_explain_repo set, the call is
     recorded for an investigation first (prompts.py). `context` is told to Claude."""
     if reason:
         prompts.record_defer(reason, segment)
+    output = {}
     if context:
-        print(json.dumps({'hookSpecificOutput': {
-            'hookEventName': 'PreToolUse', 'additionalContext': context}}))
+        output['additionalContext'] = context
+    if ask:
+        output.update(permissionDecision='ask', permissionDecisionReason=ask)
+    if output:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', **output}}))
     sys.exit(0)
 
 
@@ -120,7 +127,7 @@ def handle_bash(command):
         unsafe = scripts.get_unsafe_reason()
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
-              untrusted, context=unsafe)
+              untrusted, context=unsafe, ask=describe_taskkill(non_empty))
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
     # command containing a $() / backtick substitution before this point, so by
