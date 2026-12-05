@@ -55,7 +55,7 @@ def lesson_refs(repo, prefix):
     return run(repo, 'for-each-ref', '--format=%(refname)', prefix).split()
 
 
-def test_daily_empties_origin_and_holds_a_conflict_until_the_lessons_branch_has_it(repo, monkeypatch):
+def test_daily_empties_origin_and_holds_a_conflict_until_a_lessons_pr_has_it(repo, monkeypatch):
     commit(repo, 'safe-compounds-lesson/aaa', 'one\n')
     commit(repo, 'safe-compounds-lesson/bbb', 'two\n')
     explain.daily()
@@ -78,6 +78,18 @@ def test_daily_empties_origin_and_holds_a_conflict_until_the_lessons_branch_has_
     monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: [head])
     explain.daily()
     assert lesson_refs(repo, 'refs/safe-compounds-pending') == []
+
+
+def test_a_failed_launch_keeps_a_waiting_lesson_it_already_pushed(repo, monkeypatch):
+    commit(repo, 'safe-compounds-lesson/aaa', 'one\n')
+    run(repo, 'fetch', '-q', 'origin')
+    kept = 'refs/safe-compounds-pending/aaa/abc'
+    run(repo, 'update-ref', kept, 'origin/safe-compounds-lesson/aaa')
+    run(repo, 'push', '-q', 'origin', '--delete', 'safe-compounds-lesson/aaa')
+    monkeypatch.setattr(explain, 'start_session', lambda repo, title, brief: None)
+    explain.daily()
+    explain.daily()
+    assert lesson_refs(repo, 'refs/safe-compounds-pending') == [kept]
 
 
 def test_daily_keeps_a_branch_that_gained_a_commit_after_the_fetch(repo, monkeypatch):

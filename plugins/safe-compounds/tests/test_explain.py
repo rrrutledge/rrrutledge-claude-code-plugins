@@ -253,8 +253,8 @@ def kept(name):
 
 
 class FakeGit:
-    """Stands in for `explain.git`: remote branches, waiting lessons, which commits are on main or the
-    lessons branch, which merges conflict."""
+    """Stands in for `explain.git`: remote branches, waiting lessons, which commits are on main or in a
+    lessons PR, which merges conflict."""
 
     def __init__(self, lessons=(), learned=False, merged=(), conflicts=(), pending=(), held=()):
         self.remote = [f'origin/safe-compounds-lesson/{n}' for n in lessons]
@@ -273,7 +273,7 @@ class FakeGit:
         elif args[0] == 'for-each-ref':
             out = '\n'.join(f'{b} {sha_of(b.rsplit("/", 1)[1])}' for b in self.remote)
         elif args[:2] == ('merge-base', '--is-ancestor'):
-            held = args[2] in self.held and args[3] == 'origin/safe-compounds-lessons'
+            held = args[2] in self.held and args[3] == 'pr-head'
             code = 0 if args[2] in self.merged or held else 1
         elif args[:2] == ('update-ref', '-d'):
             del self.pending[args[2]]
@@ -293,7 +293,7 @@ def daily_env(env, monkeypatch, tmp_path):
     state.sessions = []
     state.git = FakeGit()
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
-    monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: [])
+    monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: ['pr-head'])
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
     monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
     monkeypatch.setattr(explain, 'start_session',
@@ -333,7 +333,7 @@ def test_daily_deletes_a_conflicting_branch_and_keeps_its_commit(daily_env):
     assert 'Lessons merged (1)' in text
 
 
-def test_daily_collects_a_waiting_lesson_until_the_lessons_branch_holds_it(daily_env):
+def test_daily_collects_a_waiting_lesson_until_a_lessons_pr_holds_it(daily_env):
     explain.append(prompts.ledger_path(), {'shape': 'foo', 'status': 'allow-rule', 'reason': 'read-only',
                                            'branch': 'safe-compounds-lesson/ccc'})
     explain.append(prompts.ledger_path(), {'status': 'daily', 'time': 1})
@@ -349,14 +349,6 @@ def test_daily_collects_a_lesson_once_when_its_branch_is_still_on_origin(daily_e
     daily_env.git = FakeGit(lessons=('aaa',), pending=('aaa',))
     explain.daily()
     assert [c[-1] for c in daily_env.git.calls if c[0] == 'merge'] == ['origin/safe-compounds-lesson/aaa']
-
-
-def test_a_waiting_lesson_is_settled_by_a_lessons_prs_head(daily_env, monkeypatch):
-    daily_env.git = FakeGit(pending=('ccc',))
-    monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: ['squashed-head'])
-    daily_env.git.merged = {sha_of('ccc')}
-    assert explain.settle_pending('repo') == {}
-    assert daily_env.git.pending == {}
 
 
 @pytest.mark.parametrize('on_origin', [set(), None])

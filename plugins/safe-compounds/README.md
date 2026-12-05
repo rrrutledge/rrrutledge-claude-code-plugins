@@ -244,6 +244,7 @@ For a prompt that never passed through the hook's deferral, ask a session to fol
 Once a day `tools/explain.py daily` gathers what safe-compounds has learned onto one branch, `safe-compounds-lessons`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed, any earlier lesson still waiting to reach that branch, and the rolling `safe-compounds-learned` branch when it is unmerged.
 It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR (or adds the day's lessons to the one still open), and stays open so you can ask it questions.
 Once that session starts, the collected lesson branches leave origin, conflicting ones included.
+A conflicting lesson then lives only on this machine until the lessons PR holds it.
 The branch starts again from main once its PR merges.
 The `explain.py` docstring gives the steps.
 

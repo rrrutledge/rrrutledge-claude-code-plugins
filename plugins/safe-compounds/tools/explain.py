@@ -38,9 +38,10 @@ daily
     conflicting ones included (one that gained a commit meanwhile stays for the
     next run), and appends a `daily` marker holding the session's id to the
     ledger, so a failed launch leaves the work to retry. A waiting lesson's ref
-    is removed by a later run once its commit is on main, on the lessons branch,
-    or in the head of one of the lessons branch's PRs, which still holds it
-    after a squash merge; until then each run collects it again. The next run
+    is removed by a later run once its commit is on main or in the head of one
+    of the lessons branch's PRs, which still holds it after a squash merge;
+    until then each run collects it again, even when the lessons branch already
+    holds it, since a failed launch leaves it there with nobody reviewing it. The next run
     reports the ledger's verdicts and questions after the last marker. Starts
     nothing when there is no lesson branch, waiting lesson, proposal, verdict,
     or question.
@@ -80,7 +81,7 @@ DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
-# Local refs holding the collected lessons that are not yet on the lessons branch.
+# Local refs holding the collected lessons that no lessons PR or main holds yet.
 PENDING_REFS = 'refs/safe-compounds-pending/'
 NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
@@ -277,7 +278,7 @@ def history_lines(repo, shape, history):
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
         if branch:
             where = ('still on origin, not yet gathered by the daily job' if branch in (on_origin or ()) else
-                     f'collected, waiting at `{waiting[branch]}` for the lessons branch' if branch in waiting else
+                     f'collected, waiting at `{waiting[branch]}` for a lessons PR' if branch in waiting else
                      'origin unread' if on_origin is None else
                      'gone from origin: gathered into the `safe-compounds-lessons` PR, or merged')
             line += f'; branch `{branch}` ({where})'
@@ -497,12 +498,12 @@ def lessons_pr_heads(repo):
 
 
 def settle_pending(repo):
-    """Remove the ref of each waiting lesson that has reached main, the lessons
-    branch, or one of its PRs; return {ref: commit} for the rest."""
+    """Remove the ref of each waiting lesson that has reached main or one of the
+    lessons branch's PRs; return {ref: commit} for the rest."""
     pending = pending_lessons(repo)
     if not pending:
         return {}
-    holders = ['origin/main', f'origin/{LESSONS_BRANCH}', *lessons_pr_heads(repo)]
+    holders = ['origin/main', *lessons_pr_heads(repo)]
     waiting = {}
     for ref, commit in pending.items():
         if any(git(repo, 'merge-base', '--is-ancestor', commit, h).returncode == 0 for h in holders):
