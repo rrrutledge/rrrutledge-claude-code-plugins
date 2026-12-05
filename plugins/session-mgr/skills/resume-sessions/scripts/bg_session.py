@@ -1,8 +1,9 @@
 """The one place a Claude session is launched: a headless `claude --bg` background session, reachable
-from claude.ai/code and the phone over Remote Control. Every automated launch goes through spawn_bg -
-drainer workers, handoffs, diagnostics, the daily digest, crash resumes, resume-on-completion - either
-by importing this module or by running spawn-session.py, its command-line front end. Nothing opens a
-Windows Terminal tab.
+from claude.ai/code and the phone over Remote Control. Every automated fresh launch goes through launch -
+drainer workers, handoffs, diagnostics, the daily digest, safe-compounds' investigations - either by
+importing this module or by running spawn-session.py, its command-line front end, so every one gets the
+before-you-start section (add_duplicate_check). Crash resumes and resume-on-completion continue an
+existing session through spawn_bg. Nothing opens a Windows Terminal tab.
 
 Two facts about background sessions shape this module:
   - A `claude --bg` call doesn't run the session itself. It hands it to a long-running `claude daemon`
@@ -952,9 +953,9 @@ def forget_session(session_guid):
 
 
 # ------------------------------------------------------------------------------- before-you-start check
-# Every launched session - a handoff (spawn-session.py) or a drainer worker (run-poller.py) - gets this
-# section in its launch prompt, and a woken orphan gets it in its wake note (orphan_wake_note): check where
-# the work stands at its source, then compare it against the live sessions and settle any overlap by
+# Every fresh launch gets this section in its brief or prompt file (launch, through
+# add_duplicate_check), and a woken orphan gets it in its wake note (orphan_wake_note): check where the work
+# stands at its source, then compare it against the live sessions and settle any overlap by
 # duplicate-sessions.md. Built here once so births and wakes say the same thing.
 
 DUPLICATE_CHECK_HEADING = "## Before you start, check where the work stands and that no other session has it"
@@ -998,22 +999,40 @@ def live_peers(agents, parent_id):
     return lines[-MAX_PEERS:], parent_title
 
 
-def duplicate_check_section(agents, parent_id=None, always=False):
+def duplicate_check_section(agents, parent_id=None):
     """The before-you-start section of a launch prompt or wake note: STATUS_CHECK, then the live sessions to
     compare against (the newest MAX_PEERS, the parent left out and named) and the paused ones with the guid
     a resume takes, pointing at duplicate-sessions.md. When the scan failed (`agents` is None) or there is
-    nothing to list, a launch gets "" so it never waits on this, and `always` (a wake note) gets the
-    STATUS_CHECK alone."""
+    nothing to list, it is STATUS_CHECK alone."""
     peers, parent_title = live_peers(agents, parent_id) if agents is not None else ([], "")
     if agents is not None:
         peers += [f"- {' '.join((e.get('name') or '').split()) or '(untitled)'} (paused, resume id {guid})"
                   for guid, e in paused_sessions(agents).items()]
     if not peers and not parent_title:
-        return DUPLICATE_CHECK.format(peers_part="") if always else ""
+        return DUPLICATE_CHECK.format(peers_part="")
     parent_line = DUPLICATE_PARENT_LINE.format(title=parent_title) + "\n" if parent_title else ""
     return DUPLICATE_CHECK.format(peers_part=DUPLICATE_PEERS.format(
         parent_line=parent_line, doc=DUPLICATE_DOC.replace("\\", "/"),
         peers="\n".join(peers) or "(no other live sessions)"))
+
+
+def add_duplicate_check(path, parent_id=None):
+    """Append the before-you-start section to the brief or prompt file at `path`, from a fresh `claude
+    agents` scan, with `parent_id` (the launching session) named as the parent.
+    A file that already holds the section keeps it, so a launcher that placed it ahead of a tail that must
+    stay last (spawn-session.py's resume instruction or worker contract, the drainer's resume instruction)
+    keeps that order. A failed scan still adds STATUS_CHECK; any other failure adds nothing and never
+    blocks the launch."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            body = f.read()
+        if re.search("^" + re.escape(DUPLICATE_CHECK_HEADING) + "$", body, re.M):
+            return
+        section = duplicate_check_section(claude_agents(), parent_id)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(body.rstrip() + "\n" + section)
+    except Exception:
+        return
 
 
 # ------------------------------------------------------------------------------- orphan wake note
@@ -1037,7 +1056,7 @@ Then do exactly one of these:
 def orphan_wake_note(agents):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
     before-you-start section against `agents` (a `claude agents` scan), then ORPHAN_WAKE_OUTCOMES."""
-    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents, always=True) + ORPHAN_WAKE_OUTCOMES
+    return ORPHAN_WAKE_INTRO + duplicate_check_section(agents) + ORPHAN_WAKE_OUTCOMES
 
 
 def prompt_seed(prompt_file, lead=""):
@@ -1084,15 +1103,21 @@ def write_receipt(anchor_file, short_id):
     return ident
 
 
-def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None):
-    """Seed and launch one session - the shared body of spawn-session.py and every in-process caller.
-    Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
-    follow-up. Returns `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief
-    or prompt file, or the new session's guid (short id if unlisted) when there is no file;
-    `(None, None)` when nothing launched."""
+def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
+           scratch_only=False):
+    """Seed and launch one session - the one launch path for spawn-session.py and every in-process
+    caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
+    follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
+    session running this named as the parent), whether the session's instructions come as `brief` or
+    `prompt_file`. Returns
+    `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt file, or
+    the new session's guid (short id if unlisted) when there is no file; `(None, None)` when nothing
+    launched."""
     anchor = brief or prompt_file
+    if anchor and not resume:
+        add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
     seed = brief_seed(brief) if brief else prompt_seed(prompt_file, lead) if prompt_file else None
-    short_id = spawn_bg(seed, model, cwd, name, resume=resume)
+    short_id = spawn_bg(seed, model, cwd, name, resume=resume, scratch_only=scratch_only)
     if not short_id:
         return None, None
     return short_id, (write_receipt(anchor, short_id) if anchor else session_guid(short_id) or short_id)

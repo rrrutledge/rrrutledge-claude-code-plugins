@@ -18,6 +18,7 @@ import bg_session  # noqa: E402
 import worker_job  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # handoff links stay off the machine's record
+bg_session.claude_agents = lambda: None  # the launch's duplicate check never scans the machine
 COORDINATOR = "cccccccc-1111-2222-3333-444444444444"
 
 

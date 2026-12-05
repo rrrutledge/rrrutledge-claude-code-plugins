@@ -713,8 +713,7 @@ spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS
 digest = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(digest)
 launches = []
-digest.spawn_bg = lambda seed, model, cwd, name, **kw: launches.append(name) or "bg-1"
-digest.write_receipt = lambda prompt_file, bg_id: bg_id
+digest.launch = lambda name, **kw: launches.append(name) or ("bg-1", "bg-1")
 rt = runtime()
 check("nothing due: no review session",
       (digest.launch_ack_review(rt, "R", {"digest_model": "m"}, sweep=lambda repo: []), launches), (None, []))
