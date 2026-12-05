@@ -142,7 +142,7 @@ def test_other_forms_prompt(cmd):
 
 @pytest.mark.parametrize('root, wide', [
     ('/*', True), ('/c*', True), ('C:/*', True), ('~/*', True), ('/c/Use*', True), ('/c/Users/*', True),
-    ('C:/Users/som*', True), ('/c/*/someone', True),
+    ('C:/Users/som*', True), ('/c/*/someone', True), ('~/?*', True), ('~/***', True), ('-- ~/*', True),
     ('~/*/src', False), ('/c/*/project/logs', False), ('~/notes*/', False), ('c*', False), ('src/*', False),
     ('/srv/app*', False),
 ])

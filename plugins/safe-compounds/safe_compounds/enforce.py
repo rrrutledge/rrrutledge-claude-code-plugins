@@ -665,7 +665,7 @@ def detect_global_claude_md_read(command):
     return False
 
 
-_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O'}
+_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O', '--'}
 
 
 def _is_wide_find_root(path):
@@ -680,10 +680,9 @@ def _is_wide_find_root(path):
         return (p in ('', '~', '$home', '/proc', '/cygdrive', *homes)
                 or bool(re.fullmatch(r'/[a-z]|[a-z]:', p)))
     parts = p.split('/')
-    # A lone word (`c*`) is relative to the working directory.
-    if len(parts) == 1:
-        return False
-    if parts[-1] in ('*', '**', '.*') and _is_wide_find_root('/'.join(parts[:-1])):
+    # A lone `*` is relative to the working directory, so it has no parent to judge.
+    takes_all = '*' in parts[-1] and not parts[-1].lstrip('.').strip('*?')
+    if len(parts) > 1 and takes_all and _is_wide_find_root('/'.join(parts[:-1])):
         return True
     if parts[0] == '~':
         parts = homes[1].split('/') + parts[1:]
@@ -706,7 +705,7 @@ def detect_unbounded_wide_find(command):
     alone."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
-        if not tokens or tokens[0] != 'find' or '-maxdepth' in tokens:
+        if not tokens or _program(tokens[0]) != 'find' or '-maxdepth' in tokens:
             continue
         i = 1
         while i < len(tokens) and (tokens[i] in _FIND_LEADING_OPTS or tokens[i].startswith('-O')):
@@ -1100,8 +1099,9 @@ def enforce_bash(command, written=None):
                 'confirmation for ~/.claude paths that this hook can\'t suppress.')
 
     if detect_unbounded_wide_find(command):
-        return ('BLOCKED: This find walks the whole filesystem (/, a drive root, or home) with no '
-                '-maxdepth, which in Git Bash runs for hours and outlives the session. To locate a plugin '
+        return ('BLOCKED: This find has no -maxdepth and starts at /, a drive root, home, or a wildcard '
+                'that can take in one of them or a folder above home. Such a walk in Git Bash can run for '
+                'hours and outlive the session. To locate a plugin '
                 'script, take its path from the resolved skill-directory list in your drainer seed '
                 'prompt, or from the plugin\'s checked-out source under ~/Dev. Otherwise use the '
                 'Glob tool on a specific directory, or point find at that directory (or add '
