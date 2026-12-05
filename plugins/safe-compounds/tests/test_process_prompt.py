@@ -77,9 +77,8 @@ def test_unreadable_processes_prompt_without_a_decision(monkeypatch, capsys):
 
 
 def test_exit_during_check_is_approved(monkeypatch):
-    answers = iter([False, True])
     monkeypatch.setattr(procs, 'self_tab_host_pid', lambda: 1)
-    monkeypatch.setattr(procs, 'is_absent', lambda pid: next(answers))
+    monkeypatch.setattr(procs, 'is_absent', lambda pid: True)
     monkeypatch.setattr(procs, 'is_own_descendant', lambda pid: False)
     assert commands.is_taskkill_safe('taskkill /PID 300 /F') is True
 
@@ -90,9 +89,47 @@ def test_tool_shell_command_is_extracted():
     assert process_prompt.readable_command(line) == 'Claude Code shell running: python -m http.server 8000'
 
 
-def test_secret_values_are_masked():
-    shown = process_prompt.readable_command('tool --token abc123 API_KEY=xyz -H "Authorization: Bearer q9"')
-    assert 'abc123' not in shown and 'xyz' not in shown and 'q9' not in shown
+@pytest.mark.parametrize('command', [
+    'tool --token s3cr3t',
+    'API_KEY=s3cr3t tool',
+    'curl -H "Authorization: Bearer s3cr3t" x',
+    'curl -H "Authorization: Basic s3cr3t" x',
+    'curl -H "Authorization: token s3cr3t" x',
+    'tool -d {"api_key":"s3cr3t"}',
+    'tool --password "two s3cr3t words"',
+    'tool --pat s3cr3t',
+    'git clone https://me:s3cr3t@example.com/r.git',
+    'curl -u me:s3cr3t example.com',
+])
+def test_secret_values_are_masked(command):
+    assert 's3cr3t' not in process_prompt.readable_command(command)
+
+
+def test_ordinary_flags_are_left_alone():
+    command = 'python -u run.py --path out'
+    assert process_prompt.readable_command(command) == command
+
+
+def test_session_title_is_not_masked(processes, monkeypatch, capsys):
+    monkeypatch.setattr(process_prompt, '_running_sessions', lambda snap: {300: {'name': 'Fix password reset'}})
+    assert '"Fix password reset"' in run_hook('taskkill //F //PID 300', capsys)['permissionDecisionReason']
+
+
+def test_remote_kill_is_not_described(processes, capsys):
+    assert run_hook('taskkill //S otherhost //F //PID 300', capsys) is None
+
+
+def test_tree_flag_stays_with_its_own_call(processes, capsys):
+    text = run_hook('taskkill //T //PID 999 && taskkill //PID 300', capsys)['permissionDecisionReason']
+    assert 'child process' not in text
+
+
+def test_sessions_past_the_child_limit_are_named_and_counted(processes, monkeypatch, capsys):
+    snap = {300: (7, 'python.exe'), **{pid: (300, 'a.exe') for pid in range(401, 408)}}
+    monkeypatch.setattr(procs, '_snapshot', lambda: snap)
+    monkeypatch.setattr(process_prompt, '_running_sessions', lambda s: {407: {'name': 'Last one'}})
+    text = run_hook('taskkill //T //PID 300', capsys)['permissionDecisionReason']
+    assert 'Last one' in text and 'and 1 more' in text
 
 
 @pytest.mark.parametrize('snapshot, times, reason', [

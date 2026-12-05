@@ -5,8 +5,8 @@ terminal tab hosting it) rather than trusting an argument value.
 Pure ctypes against kernel32's toolhelp snapshot API - no third-party
 dependency (psutil may or may not be installed on a given machine; stdlib
 always is). Any failure (wrong platform, API error, unexpected data, or an
-ancestry shape we don't recognize) returns None so callers fail closed to a
-manual prompt instead of guessing.
+ancestry shape we don't recognize) reads as unproven, so callers fail closed to
+a manual prompt instead of guessing.
 """
 import ctypes
 import os
@@ -125,7 +125,7 @@ def _process_creation_time(pid):
     """Return `pid`'s creation time as a single comparable integer (the raw
     FILETIME), or None on any failure (exited process, access denied, wrong
     platform). Used to guard against Windows PID reuse - see
-    `is_own_descendant`."""
+    `ownership_gap`."""
     if os.name != 'nt':
         return None
     try:

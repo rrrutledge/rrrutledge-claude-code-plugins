@@ -4,8 +4,10 @@ bare PID tells the person approving it nothing.
 Each PID gets its program name, how long it has run, whether it is proven to be
 this session's own, the title of the Claude session behind it, its command, and
 with `/T` the processes under it. Anything that can't be read is left out or
-said to be unreadable. The description changes no decision: the caller has
-already decided to prompt.
+said to be unreadable. The caller has already declined to approve the call.
+When there is text to show, the hook sends it with an `ask` decision, which
+prompts even when an allow rule matches; otherwise it adds no decision.
+Secret-looking values are masked by pattern, so an unusual spelling can slip by.
 
 The session behind a process is the one named by CLAUDE_CODE_SESSION_ID in its
 environment, which Claude Code gives every shell and which a child keeps after
@@ -34,14 +36,21 @@ MAX_CHILDREN = 6
 FILETIME_EPOCH_SECONDS = 11644473600
 PROCESS_COMMAND_LINE_INFORMATION = 60
 
-SECRET_VALUE = re.compile(
-    r'(?i)((?:token|secret|password|passwd|api[-_]?key|authorization)\w*(?:\s*[=:]\s*|\s+)(?:bearer\s+)?)\S+')
+_VALUE = r'(?:"[^"]*"|\'[^\']*\'|[^\s"\']+)'
+SECRET_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
+    # An authorization header, its scheme kept.
+    r'(authorization["\']?\s*[:=]\s*["\']?(?:[a-z]+\s+)?)[^\s"\']+',
+    r'(\bbearer\s+)[^\s"\']+',
+    # A named value: flag, variable, or JSON key.
+    r'((?:token|secret|password|passwd|api[-_]?key|--pat(?![\w-]))[\w-]*["\']?(?:\s*[=:]\s*|\s+))' + _VALUE,
+    # user:password after -u/--user, and inside a URL.
+    r'((?<!\S)(?:-u|--user)(?:\s+|=)["\']?[^\s:"\']+:)[^\s"\']+',
+    r'(://)[^/\s"\']+(?=@)',
+))
 
 
 def _command_line(pid):
     """Return `pid`'s command line, or None when it can't be read."""
-    if os.name != 'nt':
-        return None
     kernel32 = ctypes.windll.kernel32
     handle = kernel32.OpenProcess(procs.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
@@ -62,24 +71,30 @@ def _command_line(pid):
         kernel32.CloseHandle(handle)
 
 
+def _one_line(text):
+    """`text` fit for one prompt line: control characters become spaces and a
+    long tail is cut."""
+    text = ' '.join(''.join(c if c.isprintable() else ' ' for c in text).split())
+    return text if len(text) <= COMMAND_WIDTH else text[:COMMAND_WIDTH - 3] + '...'
+
+
 def readable_command(command_line):
     """Shorten a command line to what a person needs: a Claude Code shell's
-    boilerplate gives way to the command it runs, secret-looking values are
-    masked, and control characters become spaces."""
+    boilerplate gives way to the command it runs, and secret-looking values are
+    masked."""
     text = command_line
     if '__CLAUDE_MARK_PATH' in text:
         return "Claude Code Bash tool shell (it reads its command from a pipe, so the command isn't visible)"
     if 'shell-snapshots' in text:
         try:
-            words = shlex.split(text.split(' -c ', 1)[1])
-            script = words[0] if len(words) == 1 else ' '.join(words)
+            script = ' '.join(shlex.split(text.split(' -c ', 1)[1]))
             inner = shlex.split(script)
             text = 'Claude Code shell running: ' + inner[inner.index('eval') + 1]
         except (ValueError, IndexError):
             pass
-    text = SECRET_VALUE.sub(r'\1***', text)
-    text = ' '.join(''.join(c if c.isprintable() else ' ' for c in text).split())
-    return text if len(text) <= COMMAND_WIDTH else text[:COMMAND_WIDTH - 3] + '...'
+    for pattern in SECRET_PATTERNS:
+        text = pattern.sub(r'\1***', text)
+    return _one_line(text)
 
 
 def _claude_dir():
@@ -130,15 +145,16 @@ def _transcript_title(session_id):
 def _session_line(pid, sessions):
     """What `pid` has to do with a Claude session, or None for nothing known."""
     if pid in sessions:
-        title = readable_command(sessions[pid].get('name') or 'untitled')
+        info = sessions[pid]
+        title = _one_line(info.get('name') or _transcript_title(str(info.get('sessionId'))) or 'untitled')
         return f'IS the Claude session "{title}" - killing it ends that session'
     session_id = _session_id_of(pid)
     if not session_id:
         return None
     running = next((s for s in sessions.values() if s.get('sessionId') == session_id), None)
-    title = running.get('name') if running else _transcript_title(session_id)
+    title = (running or {}).get('name') or _transcript_title(session_id)
     state = 'still running' if running else 'no longer running'
-    named = f'"{readable_command(title)}"' if title else f'{readable_command(session_id)[:8]} (untitled)'
+    named = f'"{_one_line(title)}"' if title else f'{_one_line(session_id)[:8]} (untitled)'
     return f'Started by the session {named}, {state}'
 
 
@@ -153,26 +169,22 @@ def _age(created, now):
     return f'running {seconds / 3600:.1f} hours'
 
 
-def _descendants(pid, snap, creation_time):
+def _descendants(pid, snap):
     """PIDs under `pid`, skipping a child older than its parent (a reused PID)."""
-    found, queue, seen = [], [pid], {pid}
-    while queue:
-        parent = queue.pop(0)
-        parent_time = creation_time(parent)
+    found = [pid]
+    for parent in found:
+        parent_time = procs._process_creation_time(parent)
         for child, (ppid, _name) in snap.items():
-            if ppid != parent or child in seen:
+            if ppid != parent or child in found:
                 continue
-            child_time = creation_time(child)
-            if parent_time is not None and child_time is not None and child_time < parent_time:
-                continue
-            seen.add(child)
-            found.append(child)
-            queue.append(child)
-    return found
+            child_time = procs._process_creation_time(child)
+            if parent_time is None or child_time is None or child_time >= parent_time:
+                found.append(child)
+    return found[1:]
 
 
-def describe(pids, tree):
-    """The prompt text for killing `pids` (with their descendants when `tree`)."""
+def describe(targets):
+    """The prompt text for killing `targets`, {PID: whether its descendants go too}."""
     snap = procs._snapshot()
     if not snap:
         return None
@@ -180,7 +192,7 @@ def describe(pids, tree):
     host_pid = procs.self_tab_host_pid()
     sessions = _running_sessions(snap)
     lines = ['What this taskkill would stop:']
-    for pid in pids:
+    for pid, tree in targets.items():
         if pid not in snap:
             lines.append(f'PID {pid}: already exited')
             continue
@@ -192,18 +204,17 @@ def describe(pids, tree):
             lines.append(f'  {session}')
         command = _command_line(pid)
         lines.append(f'  Command: {readable_command(command) if command else "could not be read"}')
-        children = _descendants(pid, snap, procs._process_creation_time) if tree else []
+        children = _descendants(pid, snap) if tree else []
         if children:
             lines.append(f'  Also stops {len(children)} child process(es):')
-            for child in children[:MAX_CHILDREN]:
+            # Every session is named, however far down the tree it sits.
+            ordered = sorted(children, key=lambda child: child not in sessions)
+            shown = ordered[:max(MAX_CHILDREN, sum(child in sessions for child in children))]
+            for child in shown:
                 command = _command_line(child)
                 detail = _session_line(child, sessions) if child in sessions else (
                     readable_command(command) if command else None)
                 lines.append(f'    {child} {snap[child][1]}' + (f': {detail}' if detail else ''))
-            # A session further down the list still gets named.
-            for child in children[MAX_CHILDREN:]:
-                if child in sessions:
-                    lines.append(f'    {child} {snap[child][1]}: {_session_line(child, sessions)}')
-            if len(children) > MAX_CHILDREN:
-                lines.append(f'    and {len(children) - MAX_CHILDREN} more')
+            if len(children) > len(shown):
+                lines.append(f'    and {len(children) - len(shown)} more')
     return '\n'.join(lines)

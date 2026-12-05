@@ -24,12 +24,11 @@ Decision order (preserved from the original single-file hook):
                        trust (allow)
   anything else    -> defer (no output)
 
-Output uses the current hook schema: an allow/deny permissionDecision, or no
-decision at all to defer to the normal permission flow (a manual prompt).
-The README's "Three decisions" says which calls deny and which defer. A defer
+Output uses the current hook schema: an allow, deny, or ask permissionDecision,
+or no decision at all to defer to the normal permission flow (a manual prompt).
+The README's "Three decisions" says which calls deny, ask, and defer. A defer
 that carries a reason for Claude puts it in additionalContext, which adds no
-decision. A refused `taskkill /PID` is the one `ask` decision, since only an
-`ask` can show the user text (what the call would stop) in the prompt.
+decision.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
@@ -79,7 +78,7 @@ def deny(reason):
 
 def defer(reason='', segment=None, context=None, ask=None):
     """Leave the call to a prompt: no decision, or an `ask` decision when `ask`
-    holds text to show the user in it. With auto_explain_repo set, the call is
+    holds text to show the user, which only an `ask` can put in the prompt. With auto_explain_repo set, the call is
     recorded for an investigation first (prompts.py). `context` is told to Claude."""
     if reason:
         prompts.record_defer(reason, segment)
