@@ -21,9 +21,9 @@ import re
 from . import ai
 from .log import log_debug
 from .paths import (
-    PLUGIN_CACHE_PATTERN, convert_msys_path_to_windows, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination, is_stray_root_file,
-    is_within_claude_jobs_dir, resolve_against_cwd,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_stray_root_file, is_within_claude_jobs_dir, resolve_against_cwd,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -67,14 +67,6 @@ def _temp_redirect_reason(file_path):
         'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt). '
         'Per CLAUDE.md, .tmp/ is the only location for temporary staging files.'
     )
-
-
-def _file_exists(file_path):
-    """Whether the file exists, reading ~, relative, and MSYS /c/... forms the way the path checks do."""
-    path = resolve_against_cwd(file_path)
-    if os.name == 'nt':
-        path = convert_msys_path_to_windows(path)
-    return os.path.exists(path)
 
 
 def _stray_root_reason(file_path):
@@ -126,6 +118,14 @@ JOBS_DIR_ENTRY = {
 }
 
 
+def _loose_project_file_reason(file_path):
+    base = os.path.basename(file_path.replace('\\', '/'))
+    return (
+        f'BLOCKED: "{base}" would be a new file directly in a Claude project folder (~/.claude/projects/<project>/), '
+        + LOOSE_PROJECT_FILE_REMEDY
+    )
+
+
 def _blocked_dir_reason(file_path, entry):
     base = os.path.basename(file_path.replace('\\', '/'))
     alternative = entry.get('alternative', DEFAULT_BLOCKED_DIR_ALTERNATIVE)
@@ -146,6 +146,9 @@ def decide_write_edit(file_path):
     # tools treat ~/.claude/jobs identically; a path ending in .tmp/ inside it is still blocked.
     if is_within_claude_jobs_dir(file_path):
         return 'block', _blocked_dir_reason(file_path, JOBS_DIR_ENTRY)
+
+    if is_new_loose_project_file(file_path):
+        return 'block', _loose_project_file_reason(file_path)
 
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
@@ -172,7 +175,7 @@ def decide_write_edit(file_path):
     # contents in place, and outside git an overwrite can't be undone.
     if is_path_within_allowed_edits(file_path):
         return 'allow', None
-    exists = _file_exists(file_path)
+    exists = file_exists(file_path)
     if is_path_within_trusted_destination(file_path) and not exists:
         return 'allow', None
 
