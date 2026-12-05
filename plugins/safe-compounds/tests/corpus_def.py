@@ -827,6 +827,8 @@ CASES = [
      "command": "yt-dlp -P HOME:C:/Windows https://example.com/v", "expect": "PROMPT"},
     {"id": "yt_dlp_unsafe_ext_prompts", "tool": "Bash",
      "command": "yt-dlp --compat-options allow-unsafe-ext https://example.com/v", "expect": "PROMPT"},
+    {"id": "yt_dlp_unsafe_ext_spaced_prompts", "tool": "Bash",
+     "command": 'yt-dlp --compat-options "filename, allow-unsafe-ext" https://example.com/v', "expect": "PROMPT"},
     {"id": "rm_star_dot_star_prompts", "tool": "Bash", "command": "rm -f ./*.*", "expect": "PROMPT"},
     {"id": "rm_wildcard_option_prompts", "tool": "Bash", "command": "rm -* .tmp/x", "expect": "PROMPT"},
     {"id": "xargs_python_isolated_fixed_script", "tool": "Bash", "command": "ls | xargs python -I .tmp/x.py",

@@ -106,13 +106,14 @@ def _one_match(target):
     """A stand-in for one file a wildcard target could match: a plain name in
     the same folder, or None when the pattern could match more than files in
     that one folder picked out by literal text. The wildcard must sit in the
-    last part, beside some literal text. That part can't start with `.`, which would match dot
-    files and folders. With no folder in front it must start with literal text
-    other than `-`, so no matched file name is read as an option."""
+    last part, beside literal text that has a letter or digit, since text such
+    as a lone `.` picks out nearly every file. That part can't start with `.`,
+    which would match dot files and folders. With no folder in front it must
+    start with literal text other than `-`, so no matched file name is read as
+    an option."""
     folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
     if any(mark in folder for mark in _WILDCARD_MARKS):
         return None
-    # `*.*` and `?*` pick out nearly every file, so the literal text needs a letter or digit.
     if not any(c.isalnum() for c in name if c not in _WILDCARD_MARKS) or name.startswith('.'):
         return None
     if not folder and name.startswith(('-', *_WILDCARD_MARKS)):
@@ -132,7 +133,7 @@ def _rm_ok(args):
     (is_program_form_safe)."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
-    if not targets or any(mark in name + (value or '') for name, value in opts for mark in _WILDCARD_MARKS):
+    if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     for target in targets:
         if any(mark in target for mark in _WILDCARD_MARKS):
@@ -269,8 +270,9 @@ _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloade
                  '--downloader-args', '--external-downloader-args', '--js-runtimes',
                  '--remote-components', '--enable-file-urls', '--rm-cache-dir', '--mark-watched',
                  '-U', '--update', '--update-to'}
-# yt-dlp places these, and each `--print-to-file` FILE, under the `-P` folders;
-# the paths the other _YTDLP_WRITES options name are relative to the working directory.
+# yt-dlp places these and each `--print-to-file` FILE under the `-P` folders, and
+# each typed `-P` folder under the home one. The home folder and the other
+# _YTDLP_WRITES paths are relative to the working directory.
 _YTDLP_TEMPLATES = {'-o', '--output'}
 _YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-dir'} | _YTDLP_TEMPLATES
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
@@ -318,7 +320,7 @@ def _ytdlp_ok(args):
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
-        if name == '--compat-options' and {'all', 'allow-unsafe-ext'} & set(value.lower().split(',')):
+        if name == '--compat-options' and {'all', 'allow-unsafe-ext'} & {v.strip() for v in value.lower().split(',')}:
             return False
         if name not in _YTDLP_WRITES:
             continue

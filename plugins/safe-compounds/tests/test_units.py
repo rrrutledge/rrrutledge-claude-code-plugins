@@ -2088,6 +2088,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted(f'python {call}', set()) is False
         assert is_segment_trusted(f'python -P {call}', set()) is True
         assert is_segment_trusted(f'python -I {call}', set()) is True
+        assert is_segment_trusted(f'python -W -P {call}', set()) is False
 
     @pytest.mark.parametrize('call, planted', [
         ('-m pyflakes app/__main__.py', 'pyflakes/__init__.py'),
