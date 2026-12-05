@@ -25,6 +25,14 @@ trace CALL_FILE
     code it is on already allows it. The replay's AI verdicts go to a throwaway
     journal, so a trace proposes no rules.
 
+trace-waiting CALL_FILE
+    Traces the call through the rules waiting to reach main: every origin
+    branch the ledger holds an allow or block rule verdict for, and
+    `safe-compounds-lessons`, each unmerged one by its own copy of this plugin
+    with the AI off, so only its code can decide. Prints each branch's decision,
+    and for a branch that decides, its hook log and the rule verdicts that could
+    stand behind the decision.
+
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
     onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
@@ -56,6 +64,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -71,13 +80,15 @@ STALE_CALL_SECONDS = 3600
 MAX_DEPTH = 2
 HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
-VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
+RULE_VERDICTS = ('allow-rule', 'block-rule')
+# `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
+VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
-NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
+NO_BRANCH_VERDICTS = ('stays-prompt', 'timing')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -405,8 +416,9 @@ def launch_shape(repo, shape, call, depth, history):
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
     even after a failure. Every prompt starts one, whatever verdicts or running
-    investigations its shape already has: a repeat prompt means the earlier
-    outcome did not stop it, so the brief lists them for the new session.
+    investigations its shape already has: a repeat prompt means no earlier
+    outcome has reached the running hook, so the brief lists them for the new
+    session, which closes on its own when the call is already handled.
     Each launch gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
     The one call skipped is one from an investigation that an investigation's
@@ -505,7 +517,8 @@ def since_last_marker(ledger):
 
 
 def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
-    by_branch = {e['branch']: e for e in new_entries if e.get('branch') and e.get('status') in VERDICTS}
+    by_branch = {e['branch']: e for e in new_entries
+                 if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
     lines = [
         f'# safe-compounds lessons from {date}',
         '',
@@ -610,6 +623,62 @@ def trace(args):
         print('Hook log: empty')
 
 
+def waiting_branches(repo, ledger):
+    """The unmerged origin branches that can hold a rule on its way to main."""
+    names = {e['branch'].removeprefix('origin/') for e in ledger
+             if e.get('status') in RULE_VERDICTS and e.get('branch')}
+    return [name for name in sorted(names | {LESSONS_BRANCH})
+            if git(repo, 'rev-parse', '--verify', '--quiet', f'origin/{name}').returncode == 0
+            and git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', 'origin/main').returncode != 0]
+
+
+def trace_branch(repo, name, call_file):
+    """What `trace` prints for the call when run from origin/`name`'s copy of this plugin."""
+    scratch = tempfile.mkdtemp()
+    try:
+        archive = os.path.join(scratch, 'plugin.tar')
+        packed = git(repo, 'archive', '--format=tar', '-o', archive, f'origin/{name}', 'plugins/safe-compounds')
+        if packed.returncode != 0:
+            return f'Trace failed: {packed.stderr.strip()}'
+        with tarfile.open(archive) as tar:
+            tar.extractall(scratch, filter='data')
+        result = subprocess.run(
+            [sys.executable, os.path.join(scratch, 'plugins', 'safe-compounds', 'tools', 'explain.py'),
+             'trace', call_file],
+            env=dict(os.environ, SAFE_COMPOUNDS_DISABLE_AI='1'),
+            capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=180)
+        if result.returncode != 0:
+            return f'Trace failed: {result.stderr.strip()[-500:]}'
+        return result.stdout.strip()
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+
+
+def trace_waiting(args):
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    ledger = read_lines(ledger_path())
+    names = waiting_branches(repo, ledger)
+    if not names:
+        print('No branch is waiting to reach main.')
+    for name in names:
+        output = trace_branch(repo, name, os.path.abspath(args.call_file))
+        print(f'## {name}')
+        if not output.startswith(('Decision: allow', 'Decision: deny')):
+            print(output.split('\n', 1)[0])
+            continue
+        print(output)
+        print('Recorded rule verdicts:')
+        for e in ledger:
+            branch = (e.get('branch') or '').removeprefix('origin/')
+            # The lessons branch gathers lesson branches and then they leave origin.
+            if e.get('status') in RULE_VERDICTS and branch and (
+                    branch == name or (name == LESSONS_BRANCH and branch not in names)):
+                print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -623,6 +692,7 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
+    sub.add_parser('trace-waiting').add_argument('call_file')
     sub.add_parser('daily')
     args = parser.parse_args()
     if args.command == 'launch':
@@ -637,6 +707,8 @@ def main():
             log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
     elif args.command == 'record':
         record(args)
+    elif args.command == 'trace-waiting':
+        trace_waiting(args)
     else:
         trace(args)
 

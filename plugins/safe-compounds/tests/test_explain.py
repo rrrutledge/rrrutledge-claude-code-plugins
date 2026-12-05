@@ -376,3 +376,27 @@ def test_daily_leaves_everything_for_a_retry_when_the_launch_fails(daily_env, mo
     explain.daily()
     assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') not in daily_env.git.calls
     assert prompts.read_lines(prompts.ledger_path()) == []
+
+
+def test_daily_stays_quiet_about_covered_calls(daily_env):
+    explain.append(prompts.ledger_path(), {'shape': 'foo', 'status': 'covered', 'reason': 'main'})
+    explain.daily()
+    assert daily_env.sessions == []
+
+
+# ----------------------------------------------------------- trace-waiting ---
+def test_waiting_branches_are_the_unmerged_ones_with_a_chosen_rule(monkeypatch):
+    on_origin = {'origin/safe-compounds-lesson/rule', 'origin/safe-compounds-lesson/merged',
+                 'origin/safe-compounds-lesson/prompt', 'origin/safe-compounds-lessons'}
+
+    def git(repo, *args):
+        if args[0] == 'rev-parse':
+            code = 0 if args[-1] in on_origin else 1
+        else:
+            code = 0 if args[2].endswith('/merged') else 1
+        return type('R', (), {'returncode': code})()
+    monkeypatch.setattr(explain, 'git', git)
+    ledger = [{'status': status, 'branch': f'safe-compounds-lesson/{name}'}
+              for name, status in (('rule', 'allow-rule'), ('merged', 'block-rule'),
+                                   ('prompt', 'stays-prompt'), ('gone', 'allow-rule'))]
+    assert explain.waiting_branches('repo', ledger) == ['safe-compounds-lesson/rule', 'safe-compounds-lessons']
