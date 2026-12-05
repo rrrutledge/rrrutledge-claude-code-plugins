@@ -862,8 +862,8 @@ def enforce_bash(command):
                 'on top of the branch (a revert or a corrective commit) and push it normally with '
                 '`git push`. History cleanliness does not matter here, and a plain push needs no '
                 'approval. To clean up an abandoned branch, delete it with '
-                '`git push origin --delete <branch>` (allowed when the branch also exists locally and '
-                'is not main) or close its PR with `gh pr close <n> --delete-branch`.')
+                '`git push origin --delete <branch>` (allowed when a local branch or main contains its '
+                'commits) or close its PR with `gh pr close <n> --delete-branch`.')
 
     launch_flag = detect_claude_launch(command)
     if launch_flag:

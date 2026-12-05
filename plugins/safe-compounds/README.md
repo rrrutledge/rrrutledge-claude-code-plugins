@@ -84,6 +84,8 @@ For each tool call the hook produces one of:
 
 ## What it does
 
+- **Remote branch delete** - `git push` that deletes a branch is approved when a local branch or the remote's default branch contains what it deletes (the `_git_branch_delete_ok` docstring).
+  `git push --mirror` and `--prune` prompt.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,

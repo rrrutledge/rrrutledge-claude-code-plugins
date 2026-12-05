@@ -44,8 +44,8 @@ The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-
 **Closing a PR without merging it (superseded, duplicate, abandoned experiment): use `gh pr close <n> --delete-branch` as one command.**
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
-A separate `git push origin --delete <branch>` (or `git push origin :<branch>`) after the fact is also auto-approved when the branch is not main/master/the default branch and still exists locally, because pushing the local branch again undoes it.
-A delete of a branch with no local copy still prompts.
+A separate `git push origin --delete <branch>` (or `git push origin :<branch>`) after the fact is also auto-approved when the branch is unprotected and a local branch or the default branch contains its commits, because pushing that commit again undoes it.
+A delete that would leave commits in neither place prompts.
 
 When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as follow-up commits to the same branch.
 
