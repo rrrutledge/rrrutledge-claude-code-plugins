@@ -185,7 +185,7 @@ After a drain, it runs once the drain is done, whether the drain had nothing for
 Read the conversation the message joins:
 
 - **The top level:** run `--history --with-threads --limit=100` on the channel or DM and read its top-level messages, and each one's thread for Russell's reply to it.
-  Also run `--search --top-level --top=100` for the recent messages there of each person the new message is for, to catch one of theirs older than the 100 timeline messages `--history` returned (past those 100, the search reaches the recipients' messages and leaves the rest); read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
+  Also run `--search --top-level --top=100` for the recent messages there of each person the new message is for, to catch one of theirs older than the 100 timeline messages `--history` returned; read the thread of each such hit with `--history --thread-ts=<its ts>` for Russell's reply.
   A top-level message is answered by a later top-level message from Russell or his reply in its thread.
 - **A thread:** run `--history --thread-ts=<the thread's root ts> --limit=1000` and read the whole thread.
   A message in it is answered by a later reply from Russell in that thread.
