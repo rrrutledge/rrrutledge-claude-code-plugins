@@ -77,6 +77,8 @@ For each tool call the hook produces one of:
 - **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
+  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
+  The `describe_taskkill` docstring in `commands.py` says which calls are described.
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -
@@ -319,6 +321,7 @@ safe_compounds/
                          backs the taskkill checker's tab-host and own-descendant proofs
                          and the kill rule's own-descendant proof,
                          and treats a PID already gone from the process table as safe
+  process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
   enforce.py             the BLOCK rules ("rewrite into a validatable form")
