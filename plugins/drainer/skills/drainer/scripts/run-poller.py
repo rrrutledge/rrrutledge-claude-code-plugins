@@ -27,8 +27,9 @@ Usage:
     python run-poller.py --repo C:/Users/russe/Dev/personal-ai-pod --channel=<C> [--now] [--resume-me]
 
 On demand, --channel=<C> runs a cycle's enumerate, triage, screen, and dispatch on one Slack DM or
-group DM's items: only the Slack provider enumerates, and the conversation's top-level item goes on
-through the same conversation routing the keeper uses. Only the keeper's feed cycle runs reconcile and saves
+group DM's top-level items: only the Slack provider enumerates, and the conversation's top-level item goes on
+through the same conversation routing the keeper uses. A thread is its own conversation: the keeper's
+next cycle drains its replies, and a worker on a thread holds that thread alone. Only the keeper's feed cycle runs reconcile and saves
 provider health and the heartbeat, and only its dispatch passes save scan health. Two flags change how that
 conversation dispatches:
     --now        dispatch its item without waiting for a free worker slot (a failed session scan still holds).
@@ -899,8 +900,9 @@ def screen_items(items, repo, local_dir, model, providers_by_name, bg_config_dir
 
 
 def _apply_triage(it, v):
-    """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, and the
-    ack sweep reads `_sender` and `_chaser` from there, the one place a held item's verdicts last."""
+    """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, where
+    the ack sweep reads `_sender` and `_chaser` for a held item, and onto its captured record's `ackItem`
+    at dispatch (`_ack_item`), where the sweep reads them once a worker has taken it."""
     it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
     it["_complexity"] = v.get("complexity", "simple")
     it["_triageReason"] = (v.get("reason") or "").strip() or None
@@ -981,6 +983,16 @@ def _stamp_item_fields(json_file, **fields):
         write_json_atomic(json_file, rec)
     except (OSError, ValueError):
         pass
+
+
+def _ack_item(it):
+    """The item as the ack sweep reads it, stamped onto a needs-you item's captured record at dispatch
+    (`ackItem`): the item exactly as enumerated, with triage's `_bucket`, `_kind`, `_sender`, `_chaser`
+    and the `_screen` flag. Dispatch deletes the pending entry that held those verdicts, so this copy is
+    what lets the sweep still watch a conversation whose worker took the item but never replied
+    (ack_sweep.dispatched_items)."""
+    return {"ackItem": json.loads(json.dumps(
+        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder")}, default=str))}
 
 
 # ---------------------------------------------------------------------------- dispatch
@@ -1727,8 +1739,8 @@ def open_correspondents(runtime_dir, live):
     """The correspondent identities that currently have a LIVE worker session on a captured item.
 
     For a source that holds by correspondent (hold_identity), a second item sharing one of these is held
-    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked; the
-    ack sweep reads it too. Recomputed fresh every pass from
+    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked.
+    Recomputed fresh every pass from
     the same live-session signal `reconcile_unhandled` trusts - never a persisted "waiting" flag - so a
     worker that dies without clearing releases the hold on the next pass, and reconcile re-queues its item
     within one feed cycle. Worst case is one feed cycle's delay, never indefinite starvation.
@@ -1855,7 +1867,7 @@ def route_to_live_worker(it, provider, key, holder, agents, runtime_dir, repo):
     it["_correspondent"] = provider.correspondent(it)
     json_file = provider.capture(it, iid, runtime_dir)
     # A screen-flagged item is never routed, so only the owner-directive stamp a launch writes applies.
-    _stamp_item_fields(json_file, conversationKey=key,
+    _stamp_item_fields(json_file, conversationKey=key, **_ack_item(it),
                        **({"selfAuthenticated": True} if it.get("_selfAuthenticated") else {}))
     if not send_note(address, forward_note(iid, json_file, it["_bucket"]), repo):
         print(f"{iid}: delivery to the live worker on its conversation failed; launching a worker instead.")
@@ -2350,6 +2362,8 @@ def main():
             continue
         record_health_ok(health, provider.name)
         if args.channel:
+            # A thread item's channelType is "thread", so this keeps the DM's top level alone (the header
+            # says where thread replies go).
             new = [it for it in new
                    if it.get("channel") == args.channel and it.get("channelType") in ("im", "mpim")]
         seen_by_source[provider.name] = seen
@@ -2371,11 +2385,9 @@ def main():
             print(f"on-demand: held - the session scan failed, so a worker on {args.channel} can't be ruled out; "
                   "retry shortly.")
             return
-        # The DM itself, or any thread in it, counts as this conversation.
+        # The DM's top level is this conversation (the header says what a thread worker holds).
         key = providers[0].conversation_key({"channel": args.channel})
-        holders = [h for k, h in open_conversations(cfg["runtime_dir"], live, paused_ids(agents)).items()
-                   if k == key or k.startswith(key + "|")]
-        holder = min(holders, key=lambda h: HOLDER_RANK[h[1]], default=None)
+        holder = open_conversations(cfg["runtime_dir"], live, paused_ids(agents)).get(key)
         if holder:
             print(f"on-demand: held behind {_held_word(holder[1])} worker {holder[0]} "
                   f"on {args.channel}.")
@@ -2845,13 +2857,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # that worker can receive them.
     open_convs = open_conversations(runtime_dir, live, paused_ids(agents))
     claimed_convs = set(holds["convs"])
-    # On demand, a worker on a thread in the DM holds the DM's new top-level item too, so the on-demand
-    # line names that worker and the launching session can wait on it.
-    thread_holder = None
-    if channel:
-        base = prov["slack"].conversation_key({"channel": channel})
-        thread_holders = [h for k, h in open_convs.items() if k.startswith(base + "|")]
-        thread_holder = min(thread_holders, key=lambda h: HOLDER_RANK[h[1]], default=None)
     # The duplicate check's session list, grown as this pass launches workers; None when the scan failed,
     # so a seed never claims a partial list is the machine's live sessions.
     peers = None if agents is None else list(agents)
@@ -2971,11 +2976,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         # the item, which costs no new session.
         if routed(it, provider, key):
             continue
-        if thread_holder and not it.get("_screen") and "_conversationHolder" not in it:
-            held += 1
-            on_demand.append(f"held behind {_held_word(thread_holder[1])} worker "
-                             f"{thread_holder[0]} on {channel}.")
-            continue
         corr = hold_identity(provider, it)
         # A failed hand-over means the holder can't take the item, so it launches rather than waiting
         # behind that same holder's correspondent; its seed names the holder instead.
@@ -2994,7 +2994,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         it["_correspondent"] = provider.correspondent(it)
         json_file = provider.capture(it, iid, runtime_dir)
-        stamp = {}
+        stamp = _ack_item(it)
         if it.get("_screen"):
             stamp["screen"] = it["_screen"]  # so the worker leads with the injection warning
         if it.get("_selfAuthenticated"):
@@ -3047,7 +3047,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             batch_files = []
             for other in batch:
                 other_json = provider.capture(other, other["_id"], runtime_dir)
-                _stamp_item_fields(other_json, conversationKey=key, **named,
+                _stamp_item_fields(other_json, conversationKey=key, **named, **_ack_item(other),
                                    **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
                 batch_files.append((other["_id"], other_json, other))
             if named:
