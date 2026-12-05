@@ -1085,7 +1085,7 @@ class TestMcp:
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
 
-    def test_known_readonly_tool_allowed(self):
+    def test_known_safe_tool_allowed(self):
         set_config()
         assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
 
@@ -1896,6 +1896,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         # This cwd is in no repo, so its own test files are outside any trusted location.
         'python -u -m pytest tests',
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
+        'python -m json.tool a.json b.json', 'python -m json.tool a.json -',
+        'python -m json.tool a.json .tmp/../b.json', 'python -m json.tool *.json',
+        'python -m json.tool a.json .tmp/b.json c.json', 'python -m json.tool --indent x a.json',
+        'python -m json.tool --unknown a.json',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1907,6 +1911,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
+        'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
+        'python -m json.tool --indent=4 a.json .tmp/b.json', 'python -m json.tool a.json --compact .tmp/b.json',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -1923,9 +1929,37 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+            assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test "lib/*.test.js"', 'node --test ../x.test.js',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
+        ):
+            assert is_segment_trusted(seg, set()) is False, seg
+
+    def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / ".tmp").mkdir()
+        (repo / "lib" / "sub").mkdir()
+        for name in ('lib/a.py', 'lib/b.py', 'lib/test_a.py', 'lib/sub/c.log', '.tmp/x.json', '-dash.py'):
+            (repo / name).write_text("", encoding="utf-8")
+        subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+        set_config()
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
+                    'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
+                    'rm -rf lib/sub/*'):
+            assert is_segment_trusted(seg, set()) is True, seg
+        for seg in (
+            'python *.py',          # a match starting with `-` would be an option
+            'python "lib/*.py"',    # quoted, so python gets the pattern itself
+            'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
+            # Emptying a folder is judged as deleting it too.
+            'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
+            r'\rm -rf .tmp/*', "'rm' -rf .tmp/*", 'python */a.py',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
@@ -1992,6 +2026,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
+
+    @pytest.mark.parametrize('planted', ['json/__init__.py', 'argparse.py'])
+    def test_json_tool_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m json.tool a.json', set()) is False
+
+    def test_json_tool_does_not_copy_a_credential_file(self, cwd):
+        source = os.path.expanduser('~/.netrc').replace('\\', '/')
+        assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"

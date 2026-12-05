@@ -129,7 +129,7 @@ A noun that comes in kinds takes the word saying which kind when the point depen
 **Check:** can you point at what each noun refers to without reading around it?
 
 **Say it plainly.**
-**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
+**Check:** staged oppositions - "it's not just X, it's Y", a wrong or easy path set up only to reject it for the right one, or two balanced clauses held in tension; rule-of-three flourishes; vivid metaphors and set-phrase idioms, a correspondent's idiom restated as your own words included; an amplifier stacked on a noun where the plain noun would do ("great", "such an important") - reserve "great" for a standalone exclamation or genuine singular praise.
 Sentence length and rhythm are drafting judgment rather than a decidable check, so they stay in `document-authoring`.
 
 **State facts without editorializing.**

@@ -20,6 +20,6 @@ Run `python plugins/safe-compounds/tools/explain.py record --shape "<shape from 
 ## 3. Open the PR
 
 Open one draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`.
-Write its body as one lesson section, the way `daily-lessons-prompt.md` step 3 describes, and add that the rule skipped the daily lessons PR because a second call it handles prompted before the daily run gathered it.
+Write its body the way `daily-lessons-prompt.md` step 3 describes, for this one rule, and add that the rule skipped the daily lessons PR because a second call it handles prompted before the daily run gathered it.
 Then stay open as that prompt's step 4 describes.
 When Russell closes the PR without merging it, run the `to-main-declined` record from step 2 with his reason.

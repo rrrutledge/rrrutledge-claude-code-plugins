@@ -20,6 +20,7 @@ import bg_session  # noqa: E402
 import launch_marker  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # handoff links stay off the machine's record
+bg_session.claude_agents = lambda: None  # the launch's duplicate check never scans the machine
 
 spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
 spawn_session = importlib.util.module_from_spec(spec)

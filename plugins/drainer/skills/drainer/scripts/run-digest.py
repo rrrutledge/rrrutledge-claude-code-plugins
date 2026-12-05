@@ -25,7 +25,7 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 sys.path.insert(0, SCRIPT_DIR)
 from drainer_config import read_config, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
-from provider_base import (run_node, spawn_bg, prompt_seed, write_receipt, load_providers,  # noqa: E402
+from provider_base import (run_node, launch, load_providers,  # noqa: E402
                            ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
@@ -288,11 +288,11 @@ def main():
         f.write(summary)
     # Like a worker, the digest writes only runtime state under `.tmp/` and hands real work to a fresh
     # session, so it launches scratch_only (no worktree needed).
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary), cfg["digest_model"], repo, summary, scratch_only=True)
+    bg_id, receipt = launch(cwd=repo, model=cfg["digest_model"], name=summary, prompt_file=prompt_file,
+                            lead=summary, scratch_only=True)
     if not bg_id:
         print("run-digest: headless `claude --bg` launch returned no id; the digest did not start.")
         sys.exit(1)
-    receipt = write_receipt(prompt_file, bg_id)
     print(f"Launched the digest as background session {receipt} (model {cfg['digest_model']}) "
           f"for {runtime_dir}.")
     launch_ack_review(runtime_dir, repo, cfg)
@@ -338,11 +338,11 @@ def launch_ack_review(runtime_dir, repo, cfg, sweep=run_ack_sweep):
         return None
     prompt_file = write_ack_review_seed(runtime_dir, repo, due)
     summary = "Drainer ack review"
-    bg_id = spawn_bg(prompt_seed(prompt_file, summary), cfg["digest_model"], repo, summary, scratch_only=True)
+    bg_id, receipt = launch(cwd=repo, model=cfg["digest_model"], name=summary, prompt_file=prompt_file,
+                            lead=summary, scratch_only=True)
     if not bg_id:
         print("run-digest: the ack review launch returned no id; it did not start.")
         return None
-    receipt = write_receipt(prompt_file, bg_id)
     print(f"Launched the ack review ({len(due)} due) as background session {receipt}.")
     return receipt
 
