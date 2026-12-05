@@ -1479,7 +1479,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
         # instruction. A worker that dives straight into the work never runs ListAgents, so the live
         # sessions go in front of it. A conversation's own follow-ups are routed to its worker in code;
         # this list is for the same work arriving by another source, which only judgment can match.
-        f.write(duplicate_check_section(peers))
+        f.write(duplicate_check_section(peers, os.environ.get("CLAUDE_CODE_SESSION_ID")))
     # A one-line summary leads the seed so the first thing the worker reads says what the item is.
     # Written to a sibling file too so anything reading the item's summary off disk still finds it.
     summary_file = os.path.join(seeds, f"{iid}.summary.txt")

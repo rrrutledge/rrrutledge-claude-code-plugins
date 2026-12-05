@@ -9,6 +9,7 @@ import glob
 import hashlib
 import html
 import importlib.util
+import inspect
 import json
 import os
 import re
@@ -384,6 +385,13 @@ def _load_session_mgr(name):
 bg_session = _load_session_mgr("bg_session")
 spawn_bg = bg_session.spawn_bg
 launch = bg_session.launch
+if "scratch_only" not in inspect.signature(launch).parameters:
+    # An installed session-mgr older than the one launch path: launch the old way, with no before-you-start
+    # section beyond the one a caller writes itself.
+    def launch(*, cwd, model=None, name=None, prompt_file=None, lead="", scratch_only=False, **_):
+        short_id = bg_session.spawn_bg(bg_session.prompt_seed(prompt_file, lead), model, cwd, name,
+                                       scratch_only=scratch_only)
+        return (short_id, bg_session.write_receipt(prompt_file, short_id)) if short_id else (None, None)
 write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name

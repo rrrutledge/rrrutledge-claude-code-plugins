@@ -270,7 +270,6 @@ def main(argv=None):
             print("spawn-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
-    if a.resume_me:
         # launch adds the before-you-start section itself; it goes in here first so the brief still
         # ends on the resume instruction. A worker's copy gets it in _worker_seed_file, ahead of its contract.
         add_duplicate_check(brief, parent_id=launcher_id)

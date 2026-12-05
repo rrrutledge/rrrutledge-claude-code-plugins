@@ -1026,7 +1026,7 @@ def add_duplicate_check(path, parent_id=None):
     try:
         with open(path, encoding="utf-8") as f:
             body = f.read()
-        if DUPLICATE_CHECK_HEADING.split(",")[0] in body:  # "## Before you start", in any heading's wording
+        if DUPLICATE_CHECK_HEADING in body:
             return
         section = duplicate_check_section(claude_agents(), parent_id)
         with open(path, "w", encoding="utf-8") as f:

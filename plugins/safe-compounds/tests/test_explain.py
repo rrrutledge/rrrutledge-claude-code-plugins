@@ -213,7 +213,6 @@ def test_an_investigations_own_prompts_each_start_an_investigation(env, monkeypa
     briefs = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
-    explain.append(prompts.ledger_path(), {'shape': 'git push', 'status': 'launched', 'session_id': 'inv-1'})
     for session in ('user', 'inv-1', 'inv-2'):
         explain.launch(write_call(dict(bash_entry('git push'), session_id=session)))
     assert len(briefs) == 3 and len(set(briefs)) == 3
