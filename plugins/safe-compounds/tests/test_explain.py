@@ -306,6 +306,8 @@ def daily_env(env, monkeypatch, tmp_path):
     state.sync = 'Nothing new to propose.'
     state.sessions = []
     state.git = FakeGit()
+    state.heads = set()
+    monkeypatch.setattr(explain, 'open_pr_heads', lambda: state.heads)
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
     monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
@@ -405,3 +407,112 @@ def test_waiting_branches_are_the_unmerged_ones_with_a_chosen_rule(monkeypatch):
     before_daily = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/prompt'}, {'status': 'daily'}]
     assert explain.waiting_branches('repo', before_daily + ledger) == [
         'safe-compounds-lesson/rule', 'safe-compounds-lessons']
+
+
+def test_a_branch_taken_to_main_keeps_waiting_past_the_daily_run(monkeypatch):
+    on_origin = {'origin/safe-compounds-lesson/own-pr', 'origin/safe-compounds-lesson/opening',
+                 'origin/safe-compounds-lessons'}
+
+    def git(repo, *args):
+        code = (0 if args[-1] in on_origin else 1) if args[0] == 'rev-parse' else 1
+        return type('R', (), {'returncode': code})()
+    monkeypatch.setattr(explain, 'git', git)
+    ledger = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/own-pr'}, {'status': 'daily'},
+              {'status': 'to-main', 'branch': 'safe-compounds-lesson/opening'}]
+    heads = {'safe-compounds-lesson/own-pr', 'some-feature'}
+    assert explain.waiting_branches('repo', ledger, heads) == [
+        'safe-compounds-lesson/opening', 'safe-compounds-lesson/own-pr', 'safe-compounds-lessons']
+
+
+def test_daily_leaves_out_and_keeps_a_branch_taken_to_main(daily_env):
+    daily_env.git = FakeGit(lessons=('aaa', 'own', 'opening'))
+    daily_env.heads = {'safe-compounds-lesson/own'}
+    explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': 'safe-compounds-lesson/opening'})
+    explain.daily()
+    merges = [c[-1] for c in daily_env.git.calls if c[0] == 'merge' and c[1] == '--no-ff']
+    assert merges == ['origin/safe-compounds-lesson/aaa']
+    deleted = [c[-1] for c in daily_env.git.calls if c[:3] == ('push', 'origin', '--delete')]
+    assert deleted == ['safe-compounds-lesson/aaa']
+
+
+# ----------------------------------------------------------------- to-main ---
+BRANCH = 'safe-compounds-lesson/abc-123456'
+
+
+@pytest.fixture
+def to_main_env(env, monkeypatch, tmp_path):
+    state = type('S', (), {})()
+    state.on_origin = {f'origin/{BRANCH}'}
+    state.holders = set()
+    state.heads = set()
+    state.live = set()
+    state.sessions = []
+    state.session_id = 'new-sid'
+
+    def git(repo, *args):
+        if args[0] == 'rev-parse':
+            code = 0 if args[-1] in state.on_origin else 1
+        elif args[:2] == ('merge-base', '--is-ancestor'):
+            code = 0 if args[3] in state.holders else 1
+        else:
+            code = 0
+        return type('R', (), {'returncode': code, 'stdout': '', 'stderr': ''})()
+    monkeypatch.setattr(explain, 'git', git)
+    monkeypatch.setattr(explain, 'open_pr_heads', lambda: state.heads)
+    monkeypatch.setattr(explain, 'live_session_ids', lambda: state.live)
+    monkeypatch.setattr(explain, 'start_session',
+                        lambda repo, title, brief: state.sessions.append((title, brief)) or state.session_id)
+    monkeypatch.setattr(explain, 'PLUGIN_DIR', str(tmp_path / 'repo' / 'plugins' / 'safe-compounds'))
+    return state
+
+
+def run_to_main(branch=BRANCH):
+    explain.to_main(type('A', (), {'branch': branch, 'shape': 'node --test'})())
+
+
+def test_to_main_starts_a_session_and_records_it(to_main_env, capsys):
+    explain.append(prompts.ledger_path(), {'status': 'allow-rule', 'branch': BRANCH, 'shape': 'node --test',
+                                           'reason': 'runs tests only'})
+    run_to_main()
+    title, brief = to_main_env.sessions[0]
+    assert title == 'safe-compounds: `node --test` rule to main'
+    with open(brief, encoding='utf-8') as f:
+        text = f.read()
+    assert f'Branch: `{BRANCH}`' in text and 'runs tests only' in text and 'to-main-prompt.md' in text
+    last = prompts.read_lines(prompts.ledger_path())[-1]
+    assert {k: v for k, v in last.items() if k != 'time'} == {
+        'shape': 'node --test', 'status': 'to-main', 'branch': BRANCH, 'session_id': 'new-sid'}
+    assert 'Started session new-sid' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('setup, who', [
+    (lambda s: s.holders.add('origin/main'), 'main holds it'),
+    (lambda s: s.holders.add('origin/safe-compounds-lessons'), 'daily lessons session'),
+    (lambda s: (s.heads.add('other-pr'), s.holders.add('origin/other-pr')), 'open PR from `other-pr`'),
+    (lambda s: s.on_origin.clear(), 'gone from origin'),
+    (lambda s: s.live.add('old-sid'), 'live session old-sid'),
+])
+def test_to_main_starts_nothing_when_someone_already_takes_it(to_main_env, capsys, setup, who):
+    explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': BRANCH, 'session_id': 'old-sid'})
+    setup(to_main_env)
+    run_to_main()
+    assert to_main_env.sessions == []
+    assert who in capsys.readouterr().out
+
+
+def test_to_main_relaunches_when_the_earlier_session_has_ended(to_main_env):
+    explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': BRANCH, 'session_id': 'old-sid'})
+    run_to_main()
+    assert len(to_main_env.sessions) == 1
+
+
+def test_to_main_leaves_the_lessons_branch_to_its_session(to_main_env, capsys):
+    run_to_main('safe-compounds-lessons')
+    assert to_main_env.sessions == []
+    assert 'daily lessons session' in capsys.readouterr().out
+
+
+def test_to_main_records_nothing_when_the_launch_fails(to_main_env):
+    to_main_env.session_id = None
+    run_to_main()
+    assert prompts.read_lines(prompts.ledger_path()) == []

@@ -1,7 +1,7 @@
 # Investigate why safe-compounds prompted
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
-When the call is already handled, record that and close on your own.
+When the call is already handled, record that, send a rule still waiting for the daily run to main now, and close on your own.
 Otherwise bring Russell the result of tracing the call and judging its shape; when he picks an allow or block rule, make it on a branch, push the branch, and stop there.
 The daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
 
@@ -44,7 +44,12 @@ Each of these leaves the call unhandled, whatever a replay says:
 - **The brief marks the input cut short**: a replay sees only its start.
 - **An earlier investigation is the only cover**, with no recorded verdict.
 
-When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, then close on your own with the `session-mgr:close` skill.
+When every call in the brief is handled:
+
+1. For each waiting branch that covers a call, run `explain.py to-main --branch <branch> --shape "<shape from the brief>"`.
+   A rule that handles a second call before the daily run gathers it goes to main now: the command reports who already takes the branch there, or starts a session that opens its PR.
+2. Run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`.
+3. Close on your own with the `session-mgr:close` skill.
 
 ## 4. Judge the call yourself
 

@@ -226,6 +226,7 @@ With `auto_explain_repo` set in your config, every call the hook defers to a pro
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
+A waiting rule that handles a second call before the daily run gathers it goes to main at once: unless a PR or a live session already takes it there, the investigation starts a session that opens a draft PR for it ([`to-main-prompt.md`](to-main-prompt.md)), and the daily run leaves that branch out.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A repeat of a shape starts one too, and the session's brief lists that shape's earlier verdicts.
 A prompt from an investigation that another investigation's prompt started starts none; the `explain.py launch` docstring says why.

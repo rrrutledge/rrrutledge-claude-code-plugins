@@ -32,12 +32,23 @@ trace-waiting CALL_FILE
     each branch's decision, and for a branch that decides, its hook log and the
     rule verdicts that could stand behind the decision.
 
+to-main --branch B --shape S
+    Gets the rule on waiting branch B to main now: a second call it handles
+    prompted before the daily run gathered it, so it goes to main in a PR of
+    its own rather than waiting for the next day. Prints who is already taking
+    it there and starts nothing when main holds B, when the lessons branch
+    holds it (the daily lessons session's PR takes it), when an open PR holds
+    it, or when a session started to open its PR is still live. Otherwise
+    starts a session on `to-main-prompt.md` to open that PR, and records the
+    launch in the ledger as `to-main`.
+
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
     onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
     it again from main once its PR has merged), then, in a fresh worktree on
-    that branch, merges every origin lesson branch not on main
-    (and the rolling `safe-compounds-learned` branch when it is unmerged), lists
+    that branch, merges every origin lesson branch that is neither on main nor
+    on its way there in a PR of its own (`to-main`), and the rolling
+    `safe-compounds-learned` branch when it is unmerged, lists
     any that conflict, and pushes. Writes the lessons session's brief under
     `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
     deletes the merged lesson branches from origin and appends a `daily` marker
@@ -84,6 +95,8 @@ RULE_VERDICTS = ('allow-rule', 'block-rule')
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
+TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
+TO_MAIN = 'to-main'
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
@@ -239,14 +252,14 @@ def branch_id(shape):
 
 SEED = r"task instructions are in '[^']*"
 INVESTIGATION_BRIEF = re.compile(SEED + r"safe-compounds-investigations\W+[\w-]+(?:\.d(\d+))?\.md'")
-DAILY_BRIEF = re.compile(SEED + r"safe-compounds-daily\W+[\d-]+\.md'")
+DAILY_BRIEF = re.compile(SEED + r"safe-compounds-(?:daily\W+[\d-]+|to-main\W+[\w-]+)\.md'")
 SEED_LINES = 200
 
 
 def session_depth(transcript_path, session_id, ledger):
     """How many investigation launches lie behind the session that made a call:
     0 for an ordinary session, 1 for an investigation started by an ordinary
-    session's prompt or for the daily lessons session, 2 for an investigation
+    session's prompt, the daily lessons session, or a `to-main` session, 2 for an investigation
     started by an investigation's prompt.
     The higher of two readings. The first is the brief path in the session's
     seed: spawn-session seeds a session with "Your task instructions are in
@@ -256,10 +269,10 @@ def session_depth(transcript_path, session_id, ledger):
     every user message that is not a tool result. The seed exists before the
     session's first call, so it covers a call made while `launch` still waits
     on spawn-session. The second is the session's own ledger entry, a launch's
-    `depth` or the daily marker, which covers a transcript with no readable
-    seed."""
+    `depth`, the daily marker, or a `to-main` launch, which covers a transcript
+    with no readable seed."""
     depth = max((e.get('depth', 1) for e in ledger if session_id and e.get('session_id') == session_id
-                 and e.get('status') in ('launched', 'daily')), default=0)
+                 and e.get('status') in ('launched', 'daily', TO_MAIN)), default=0)
     try:
         with open(transcript_path, encoding='utf-8', errors='replace') as f:
             for line in itertools.islice(f, SEED_LINES):
@@ -484,13 +497,34 @@ def fresh_worktree(repo, branch, date):
     return path
 
 
-def unmerged_branches(repo):
-    """The origin lesson branches not yet on main, and whether the rolling
-    learned branch is one of the unmerged."""
+def unmerged_branches(repo, own_prs=()):
+    """The origin lesson branches not yet on main, leaving out the `own_prs`
+    on their way to main in a PR of their own, and whether the rolling learned
+    branch is one of the unmerged."""
     listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
                  'refs/remotes/origin/safe-compounds-lesson').stdout.split()
-    lessons = [b for b in listed if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
+    lessons = [b for b in listed if b.removeprefix('origin/') not in own_prs
+               and git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
     return sorted(lessons), unmerged(repo, 'origin/' + LEARNED_BRANCH)
+
+
+def open_pr_heads():
+    """The head branches of the repo's open PRs. Raises when gh fails, since
+    the daily run would otherwise gather, and delete, a branch whose own PR is open."""
+    result = subprocess.run(['gh', 'pr', 'list', '--state', 'open', '--limit', '500',
+                             '--json', 'headRefName', '--jq', '.[].headRefName'],
+                            cwd=os.path.dirname(os.path.dirname(PLUGIN_DIR)),
+                            capture_output=True, text=True, encoding='utf-8', timeout=120)
+    if result.returncode != 0:
+        raise RuntimeError(f'gh pr list failed: {result.stderr.strip()}')
+    return set(result.stdout.split())
+
+
+def taken_to_main(ledger, heads):
+    """The lesson branches on their way to main on their own: each has an open
+    PR, or a `to-main` launch since the last daily run whose session may still be opening it."""
+    launched = {e['branch'] for e in since_last_marker(ledger) if e.get('status') == TO_MAIN}
+    return {h for h in heads if h.startswith(LESSON_PREFIX)} | launched
 
 
 def unmerged(repo, ref):
@@ -565,7 +599,7 @@ def daily():
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
     new_entries = since_last_marker(ledger)
-    lessons, carried = unmerged_branches(repo)
+    lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads()))
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
     if not (lessons or carried or proposed or verdicts):
@@ -624,13 +658,16 @@ def trace(args):
         print('Hook log: empty')
 
 
-def waiting_branches(repo, ledger):
+def waiting_branches(repo, ledger, heads=()):
     """The unmerged origin branches that can hold a rule on its way to main.
     A branch the daily run has had its turn at, or the lessons branch already
     holds, is left to the lessons branch, since review may have changed or
-    dropped its rule: so only verdicts after the last daily marker count."""
+    dropped its rule: so only verdicts after the last daily marker count.
+    A branch taken to main on its own (`taken_to_main`, given the open PRs'
+    `heads`) waits too, since the daily run leaves it out."""
     names = {e['branch'] for e in since_last_marker(ledger)
              if e.get('status') in RULE_VERDICTS and e.get('branch')}
+    names |= taken_to_main(ledger, heads)
     lessons = f'origin/{LESSONS_BRANCH}'
     return [name for name in sorted(names | {LESSONS_BRANCH})
             if unmerged(repo, f'origin/{name}')
@@ -670,7 +707,11 @@ def trace_waiting(args):
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
-    names = waiting_branches(repo, ledger)
+    try:
+        heads = open_pr_heads()
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        heads = set()
+    names = waiting_branches(repo, ledger, heads)
     if not names:
         print('No branch is waiting to reach main.')
     for name in names:
@@ -694,6 +735,82 @@ def trace_waiting(args):
                 print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
 
 
+# ----------------------------------------------------------------- to-main ---
+def live_session_ids():
+    """The ids of the sessions `claude agents --json` lists as running; empty when it can't be read."""
+    try:
+        result = subprocess.run(['claude', 'agents', '--json'], capture_output=True, text=True,
+                                encoding='utf-8', timeout=60)
+        agents = json.loads(result.stdout or '[]')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return set()
+    return {a.get('sessionId') for a in agents if isinstance(a, dict) and a.get('pid')}
+
+
+def heading_to_main(repo, branch, ledger):
+    """Who already takes `branch` to main, or None when nobody does."""
+    ref = f'origin/{branch}'
+    if branch == LESSONS_BRANCH:
+        return 'the daily lessons session, in its PR'
+    if git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode != 0:
+        return 'nobody needs to: it is gone from origin, merged or gathered into the lessons branch'
+    if git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode == 0:
+        return 'nobody needs to: main holds it'
+    if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{LESSONS_BRANCH}').returncode == 0:
+        return 'the daily lessons session, in its PR, since the lessons branch holds it'
+    for head in sorted(open_pr_heads()):
+        if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{head}').returncode == 0:
+            return f'the open PR from `{head}`'
+    live = live_session_ids()
+    for e in ledger:
+        if e.get('status') == TO_MAIN and e.get('branch') == branch and e.get('session_id') in live:
+            return f'the live session {e["session_id"]}, which is opening its PR'
+    return None
+
+
+def write_to_main_brief(repo, branch, shape, ledger):
+    lines = [
+        f'# Take `{branch}` to main now',
+        '',
+        'Follow `plugins/safe-compounds/to-main-prompt.md` in this repo.',
+        '',
+        f'Branch: `{branch}`',
+        f'Shape that prompted again: `{shape}`',
+        '',
+        '## Rule verdicts recorded on the branch',
+    ]
+    lines += [f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}'
+              for e in ledger if e.get('status') in RULE_VERDICTS and e.get('branch') == branch]
+    folder = os.path.join(repo, TO_MAIN_BRIEF_DIR)
+    os.makedirs(folder, exist_ok=True)
+    brief = os.path.join(folder, f'{slug(shape)}-{secrets.token_hex(3)}.md')
+    with open(brief, 'w', encoding='utf-8') as f:
+        f.write('\n'.join(lines) + '\n')
+    return brief
+
+
+def to_main(args):
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    ledger = read_lines(ledger_path())
+    taker = heading_to_main(repo, args.branch, ledger)
+    if taker:
+        print(f'`{args.branch}` is on its way to main: {taker}.')
+        return
+    brief = write_to_main_brief(repo, args.branch, args.shape, ledger)
+    session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
+    if session is None:
+        print(f'Launch failed, so nobody is taking `{args.branch}` to main yet; the hook debug log says why.')
+        return
+    entry = {'time': int(time.time()), 'shape': args.shape, 'status': TO_MAIN, 'branch': args.branch}
+    if session:
+        entry['session_id'] = session
+    append(ledger_path(), entry)
+    print(f'Started session {session or "(id unread)"} to open the PR that takes `{args.branch}` to main.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -708,6 +825,9 @@ def main():
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
     sub.add_parser('trace-waiting').add_argument('call_file')
+    tm = sub.add_parser('to-main')
+    tm.add_argument('--branch', required=True)
+    tm.add_argument('--shape', required=True)
     sub.add_parser('daily')
     args = parser.parse_args()
     if args.command == 'launch':
@@ -724,6 +844,8 @@ def main():
         record(args)
     elif args.command == 'trace-waiting':
         trace_waiting(args)
+    elif args.command == 'to-main':
+        to_main(args)
     else:
         trace(args)
 
