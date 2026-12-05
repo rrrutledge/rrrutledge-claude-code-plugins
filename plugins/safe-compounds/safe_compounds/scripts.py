@@ -152,12 +152,16 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# pytest's own options, judged from `pytest --help` (9.1). These pick, order, or
-# set up tests, stop early, shape output, list what exists, or clear pytest's
-# own cache. An option in none of the tables below, a combined `-r<chars>` word
-# aside, prompts:
+# pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
+# These pick, order, or set up tests, stop early, shape output, list what
+# exists, run local worker processes, or clear pytest's own cache. An option in
+# none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
+# prompts:
 #   --basetemp deletes the folder it names.
 #   --pastebin uploads the results.
+#   --tx, --px, --rsyncdir, and --rsyncignore send code elsewhere.
+#   --noconftest drops the fixtures a suite uses to keep its tests isolated.
+#   -f/--looponfail waits forever.
 #   --pdb and --trace start a debugger that runs whatever arrives on stdin.
 #   --pdbcls, --pyargs, and -p (except `no:`) load code from anywhere Python
 #   can import it.
@@ -173,10 +177,17 @@ _PYTEST_FLAGS = {
     '--stepwise', '--sw-skip', '--stepwise-skip', '--sw-reset', '--stepwise-reset', '--cache-clear',
     '--markers', '--fixtures', '--funcargs', '--fixtures-per-test',
     '--setup-only', '--setup-show', '--setup-plan',
-    '--noconftest', '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
+    '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
     '--doctest-modules', '--doctest-ignore-import-errors', '--doctest-continue-on-failure',
-    '--disable-plugin-autoload', '--trace-config', '-V', '--version', '-h', '--help',
+    '--disable-plugin-autoload', '--trace-config', '-V', '-VV', '--version', '-h', '--help',
+    '-d', '--loadscope-reorder', '--no-loadscope-reorder',
 }
+
+
+def _is_worker_count(value):
+    return re.fullmatch(r'\d+|auto|logical', value) is not None
+
+
 _PYTEST_VALUED = {
     **dict.fromkeys({
         '-k', '-m', '-r', '--report-chars', '--tb', '--maxfail', '--max-warnings', '--durations',
@@ -190,7 +201,10 @@ _PYTEST_VALUED = {
         '--ignore', '--ignore-glob', '--deselect',
         # A glob over the names in pytest's cache.
         '--cache-show',
+        '--maxprocesses', '--dist', '--max-worker-restart', '--maxschedchunk', '--testrunuid',
     }),
+    '-n': _is_worker_count,
+    '--numprocesses': _is_worker_count,
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
 }
@@ -235,7 +249,8 @@ def _pytest_stays_in_repo(args):
         arg = args[i]
         i += 1
         if arg.startswith('-'):
-            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+', arg):
+            # -r and -n also take their value attached: -rfE, -n4, -nauto.
+            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+|-n(\d+|auto|logical)', arg):
                 continue
             name, has_value, value = arg.partition('=')
             if not has_value:
