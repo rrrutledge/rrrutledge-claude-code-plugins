@@ -8,7 +8,8 @@ Your brief names the branch, the worktree it is checked out in, what is on it, a
 ## 1. Finish the branch
 
 Work in the worktree the brief names.
-Merge each branch the brief lists as conflicting, resolving each conflict so both lessons survive.
+Merge each lesson the brief lists as conflicting with `git merge <the branch or ref it names>`, resolving each conflict so both lessons survive.
+Commit each as a merge: the daily run removes a `refs/safe-compounds-pending/` ref once its commit is in the branch's history, and lists it again until then.
 When two lessons contradict each other, keep the narrower one and say so in the PR.
 Run `python -m pytest plugins/safe-compounds -q` until it passes, then commit and push.
 

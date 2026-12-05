@@ -28,15 +28,22 @@ daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
     onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
     it again from main once its PR has merged), then, in a fresh worktree on
-    that branch, merges every origin lesson branch not on main
-    (and the rolling `safe-compounds-learned` branch when it is unmerged), lists
-    any that conflict, and pushes. Writes the lessons session's brief under
-    `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
-    deletes the merged lesson branches from origin and appends a `daily` marker
-    holding the session's id to the ledger, so a failed launch leaves the work
-    to retry. The next run reports the ledger's verdicts and questions after the
-    last marker. Starts nothing when there is no lesson branch, proposal,
-    verdict, or question.
+    that branch, merges every origin lesson branch not on main, every waiting
+    lesson (below), and the rolling `safe-compounds-learned` branch when it is
+    unmerged, lists any that conflict, and pushes. Each conflicting lesson
+    branch is kept as a waiting lesson: a local ref
+    `refs/safe-compounds-pending/<branch name>/<commit>`. Writes the lessons
+    session's brief under `<repo>/.tmp/safe-compounds-daily/`, starts that
+    session, and only then deletes every collected lesson branch from origin,
+    conflicting ones included (one that gained a commit meanwhile stays for the
+    next run), and appends a `daily` marker holding the session's id to the
+    ledger, so a failed launch leaves the work to retry. A waiting lesson's ref
+    is removed by a later run once its commit is on main, on the lessons branch,
+    or in the head of one of the lessons branch's PRs, which still holds it
+    after a squash merge; until then each run collects it again. The next run
+    reports the ledger's verdicts and questions after the last marker. Starts
+    nothing when there is no lesson branch, waiting lesson, proposal, verdict,
+    or question.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -73,6 +80,8 @@ DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
 LEARNED_BRANCH = 'safe-compounds-learned'
+# Local refs holding the collected lessons that are not yet on the lessons branch.
+PENDING_REFS = 'refs/safe-compounds-pending/'
 NO_BRANCH_VERDICTS = ('stays-prompt', 'timing', 'fixed-on-main')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
@@ -248,11 +257,13 @@ def branches_on_origin(repo, shape):
 def history_lines(repo, shape, history):
     """The brief's account of the shape's last HISTORY_LINES launches and
     verdicts, with whether each verdict's lesson branch is still on origin,
-    waiting for the daily job. A launch's planned branch shows only while
-    origin holds it, since an investigation pushes one only for a rule."""
+    waiting for the daily job, or is a waiting lesson. A launch's planned branch
+    shows only while origin holds it, since an investigation pushes one only for
+    a rule."""
     if not history:
         return ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
+    waiting = {lesson_name(ref): ref for ref in pending_lessons(repo)}
     lines = ['Earlier launches and verdicts, oldest first:', '']
     if len(history) > HISTORY_LINES:
         lines.append(f'- {len(history) - HISTORY_LINES} older entries left out')
@@ -267,6 +278,7 @@ def history_lines(repo, shape, history):
         if branch:
             where = ('origin unread' if on_origin is None else
                      'still on origin, not yet gathered by the daily job' if branch in on_origin else
+                     f'collected, waiting at `{waiting[branch]}` for the lessons branch' if branch in waiting else
                      'gone from origin: gathered into the `safe-compounds-lessons` PR, or merged')
             line += f'; branch `{branch}` ({where})'
         if e.get('question'):
@@ -419,16 +431,78 @@ def fresh_worktree(repo, branch, date):
     return path
 
 
+def refs_under(repo, prefix, name_format='refname'):
+    """{ref name: commit} for the refs under `prefix`."""
+    listed = git(repo, 'for-each-ref', f'--format=%({name_format}) %(objectname)', prefix).stdout
+    return dict(line.split() for line in listed.splitlines())
+
+
 def unmerged_branches(repo):
-    """The origin lesson branches not yet on main, and whether the rolling
-    learned branch is one of the unmerged."""
-    listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
-                 'refs/remotes/origin/safe-compounds-lesson').stdout.split()
-    lessons = [b for b in listed if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
+    """{branch: commit} for the origin lesson branches not yet on main, and
+    whether the rolling learned branch is one of the unmerged."""
+    listed = refs_under(repo, 'refs/remotes/origin/safe-compounds-lesson', 'refname:short')
+    lessons = {b: commit for b, commit in listed.items()
+               if git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0}
     learned = 'origin/' + LEARNED_BRANCH
     carried = (git(repo, 'rev-parse', '--verify', '--quiet', learned).returncode == 0
                and git(repo, 'merge-base', '--is-ancestor', learned, 'origin/main').returncode != 0)
-    return sorted(lessons), carried
+    return lessons, carried
+
+
+def pending_lessons(repo):
+    """{ref: commit} for the waiting lessons; empty when git can't be run."""
+    try:
+        return refs_under(repo, PENDING_REFS.rstrip('/'))
+    except (OSError, subprocess.SubprocessError):
+        return {}
+
+
+def lesson_name(ref):
+    """The lesson branch name behind an origin ref or a waiting lesson's ref."""
+    if ref.startswith(PENDING_REFS):
+        return LESSON_PREFIX + ref.removeprefix(PENDING_REFS).split('/')[0]
+    return ref.removeprefix('origin/')
+
+
+def keep_pending(repo, ref, commit):
+    """Hold a lesson branch's commit in a local ref of its own; return the ref."""
+    kept = f'{PENDING_REFS}{ref.rsplit("/", 1)[1]}/{commit[:12]}'
+    result = git(repo, 'update-ref', kept, commit)
+    if result.returncode != 0:
+        raise RuntimeError(f'keeping {ref} failed: {result.stderr.strip()}')
+    return kept
+
+
+def lessons_pr_heads(repo):
+    """The head commits of the lessons branch's PRs, fetched when missing here;
+    empty when gh can't list them, so the waiting lessons wait another run."""
+    try:
+        result = subprocess.run(['gh', 'pr', 'list', '--head', LESSONS_BRANCH, '--state', 'all', '--limit', '30',
+                                 '--json', 'number,headRefOid'],
+                                cwd=repo, capture_output=True, text=True, encoding='utf-8', timeout=120)
+        prs = json.loads(result.stdout) if result.returncode == 0 else []
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    for pr in prs:
+        if git(repo, 'cat-file', '-e', pr['headRefOid']).returncode != 0:
+            git(repo, 'fetch', 'origin', f'refs/pull/{pr["number"]}/head')
+    return [pr['headRefOid'] for pr in prs]
+
+
+def settle_pending(repo):
+    """Remove the ref of each waiting lesson that has reached main, the lessons
+    branch, or one of its PRs; return {ref: commit} for the rest."""
+    pending = pending_lessons(repo)
+    if not pending:
+        return {}
+    holders = ['origin/main', f'origin/{LESSONS_BRANCH}', *lessons_pr_heads(repo)]
+    waiting = {}
+    for ref, commit in pending.items():
+        if any(git(repo, 'merge-base', '--is-ancestor', commit, h).returncode == 0 for h in holders):
+            git(repo, 'update-ref', '-d', ref)
+        else:
+            waiting[ref] = commit
+    return waiting
 
 
 def merge_all(path, branches):
@@ -449,8 +523,17 @@ def since_last_marker(ledger):
     return ledger[last + 1:]
 
 
-def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
-    by_branch = {e['branch']: e for e in new_entries if e.get('branch') and e.get('status') in VERDICTS}
+def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, ledger):
+    new_entries = since_last_marker(ledger)
+    # A waiting lesson's verdict predates the last marker, and each branch name belongs to one launch.
+    by_branch = {e['branch']: e for e in ledger if e.get('branch') and e.get('status') in VERDICTS}
+
+    def lesson_line(ref):
+        name = lesson_name(ref)
+        e = by_branch.get(name, {})
+        source = f'`{ref}` (from `{name}`)' if ref.startswith(PENDING_REFS) else f'`{name}`'
+        return f'- {source}: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}'
+
     lines = [
         f'# safe-compounds lessons from {date}',
         '',
@@ -462,12 +545,9 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
         '',
         f'## Lessons merged ({len(merged)})',
     ]
-    for branch in merged:
-        name = branch.removeprefix('origin/')
-        e = by_branch.get(name, {})
-        lines.append(f'- `{name}`: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}')
-    lines += ['', f'## Branches that conflict, for you to merge ({len(conflicting)})']
-    lines += [f'- `{b.removeprefix("origin/")}`' for b in conflicting]
+    lines += [lesson_line(ref) for ref in merged]
+    lines += ['', f'## Lessons that conflict, for you to merge ({len(conflicting)})']
+    lines += [lesson_line(ref) for ref in conflicting]
     lines += ['', '## Rule proposals from the judged commands', sync_output or 'Nothing new to propose.']
     lines += ['', '## Verdicts with no branch']
     shapes = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS]
@@ -497,24 +577,31 @@ def daily():
     ledger = read_lines(ledger_path())
     new_entries = since_last_marker(ledger)
     lessons, carried = unmerged_branches(repo)
+    # A waiting lesson whose branch is still on origin (a failed launch or delete) is collected once.
+    waiting = [ref for ref, commit in settle_pending(repo).items() if commit not in lessons.values()]
+    collected = sorted(waiting) + sorted(lessons)
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
-    if not (lessons or carried or proposed or verdicts):
+    if not (collected or carried or proposed or verdicts):
         return
     path = fresh_worktree(repo, LESSONS_BRANCH, date)
-    merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
+    merged, conflicting = merge_all(path, collected + (['origin/' + LEARNED_BRANCH] if carried else []))
     carried = 'origin/' + LEARNED_BRANCH in merged
     pushed = git(path, 'push', 'origin', f'HEAD:refs/heads/{LESSONS_BRANCH}')
     if pushed.returncode != 0:
         raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
-    brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
-                              conflicting, carried, sync_output, new_entries)
+    unresolved = [keep_pending(repo, ref, lessons[ref]) if ref in lessons else ref for ref in conflicting]
+    brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [r for r in merged if r in collected],
+                              unresolved, carried, sync_output, ledger)
     session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
     if session is None:
         return
-    for branch in merged:
-        if branch in lessons:
-            git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
+    for ref, commit in lessons.items():
+        name = lesson_name(ref)
+        # The lease refuses the delete when the branch gained a commit after the fetch.
+        deleted = git(repo, 'push', f'--force-with-lease=refs/heads/{name}:{commit}', 'origin', f':refs/heads/{name}')
+        if deleted.returncode != 0:
+            log_debug(f'explain: {name} stays on origin: {deleted.stderr.strip()[-300:]}')
     marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
     if session:
         marker['session_id'] = session

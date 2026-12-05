@@ -21,7 +21,7 @@ The trace shows one of three results: main already covers the call (it says allo
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, this prompt reached Russell after them, so none of their outcomes kept this call from him.
-Read each earlier verdict's reason and lesson branch against this call to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
+Read each earlier verdict's reason and lesson branch against this call to find what those outcomes missed, and build on any earlier lesson the brief marks as still on origin or waiting at a ref.
 
 ## 3. Judge the call yourself
 

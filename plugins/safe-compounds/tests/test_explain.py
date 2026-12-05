@@ -1,4 +1,5 @@
 """The deferred-call files (prompts.py) and its launcher (tools/explain.py), with launches faked."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -238,11 +239,27 @@ def test_start_session_leaves_the_prompting_session_out_as_parent(env, monkeypat
 
 
 # ------------------------------------------------------------------- daily ---
-class FakeGit:
-    """Stands in for `explain.git`: remote branches, which are on main, which merges conflict."""
+def sha_of(name):
+    return hashlib.sha1(name.encode()).hexdigest()
 
-    def __init__(self, lessons=(), learned=False, merged=(), conflicts=()):
+
+def delete_of(name):
+    return ('push', f'--force-with-lease=refs/heads/safe-compounds-lesson/{name}:{sha_of(name)}',
+            'origin', f':refs/heads/safe-compounds-lesson/{name}')
+
+
+def kept(name):
+    return f'refs/safe-compounds-pending/{name}/{sha_of(name)[:12]}'
+
+
+class FakeGit:
+    """Stands in for `explain.git`: remote branches, waiting lessons, which commits are on main or the
+    lessons branch, which merges conflict."""
+
+    def __init__(self, lessons=(), learned=False, merged=(), conflicts=(), pending=(), held=()):
         self.remote = [f'origin/safe-compounds-lesson/{n}' for n in lessons]
+        self.pending = {kept(n): sha_of(n) for n in pending}
+        self.held = {sha_of(n) for n in held}
         self.learned = learned
         self.merged = {f'origin/safe-compounds-lesson/{n}' for n in merged}
         self.conflicts = {f'origin/safe-compounds-lesson/{n}' for n in conflicts}
@@ -251,10 +268,17 @@ class FakeGit:
     def __call__(self, repo, *args):
         self.calls.append(args)
         out, code = '', 0
-        if args[0] == 'for-each-ref':
-            out = '\n'.join(self.remote)
+        if args[0] == 'for-each-ref' and args[-1].startswith('refs/safe-compounds-pending'):
+            out = '\n'.join(f'{ref} {commit}' for ref, commit in self.pending.items())
+        elif args[0] == 'for-each-ref':
+            out = '\n'.join(f'{b} {sha_of(b.rsplit("/", 1)[1])}' for b in self.remote)
         elif args[:2] == ('merge-base', '--is-ancestor'):
-            code = 0 if args[2] in self.merged else 1
+            held = args[2] in self.held and args[3] == 'origin/safe-compounds-lessons'
+            code = 0 if args[2] in self.merged or held else 1
+        elif args[:2] == ('update-ref', '-d'):
+            del self.pending[args[2]]
+        elif args[0] == 'update-ref':
+            self.pending[args[1]] = args[2]
         elif args[0] == 'rev-parse':
             code = 0 if args[-1] == 'origin/safe-compounds-learned' and self.learned else 1
         elif args[0] == 'merge' and args[-1] in self.conflicts:
@@ -269,6 +293,7 @@ def daily_env(env, monkeypatch, tmp_path):
     state.sessions = []
     state.git = FakeGit()
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
+    monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: [])
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
     monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
     monkeypatch.setattr(explain, 'start_session',
@@ -292,18 +317,54 @@ def test_daily_merges_only_branches_not_on_main(daily_env):
     explain.daily()
     merges = [c[-1] for c in daily_env.git.calls if c[0] == 'merge' and c[1] == '--no-ff']
     assert merges == ['origin/safe-compounds-lesson/aaa']
-    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') in daily_env.git.calls
+    assert delete_of('aaa') in daily_env.git.calls
     assert len(daily_env.sessions) == 1
 
 
-def test_daily_lists_a_conflict_and_keeps_its_branch(daily_env):
+def test_daily_deletes_a_conflicting_branch_and_keeps_its_commit(daily_env):
     daily_env.git = FakeGit(lessons=('aaa', 'ccc'), conflicts=('ccc',))
     explain.daily()
     assert ('merge', '--abort') in daily_env.git.calls
-    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/ccc') not in daily_env.git.calls
+    assert delete_of('ccc') in daily_env.git.calls
+    assert daily_env.git.pending == {kept('ccc'): sha_of('ccc')}
     text = brief_text(daily_env)
-    assert 'Branches that conflict, for you to merge (1)' in text and '`safe-compounds-lesson/ccc`' in text
+    assert 'Lessons that conflict, for you to merge (1)' in text
+    assert f'`{kept("ccc")}` (from `safe-compounds-lesson/ccc`)' in text
     assert 'Lessons merged (1)' in text
+
+
+def test_daily_collects_a_waiting_lesson_until_the_lessons_branch_holds_it(daily_env):
+    explain.append(prompts.ledger_path(), {'shape': 'foo', 'status': 'allow-rule', 'reason': 'read-only',
+                                           'branch': 'safe-compounds-lesson/ccc'})
+    explain.append(prompts.ledger_path(), {'status': 'daily', 'time': 1})
+    daily_env.git = FakeGit(pending=('ccc', 'ddd'), held=('ddd',))
+    daily_env.git.conflicts = {kept('ccc')}
+    explain.daily()
+    assert daily_env.git.pending == {kept('ccc'): sha_of('ccc')}
+    assert f'`{kept("ccc")}` (from `safe-compounds-lesson/ccc`): allow-rule - read-only' in brief_text(daily_env)
+    assert not [c for c in daily_env.git.calls if c[0] == 'push' and 'ccc' in c[-1]]
+
+
+def test_daily_collects_a_lesson_once_when_its_branch_is_still_on_origin(daily_env):
+    daily_env.git = FakeGit(lessons=('aaa',), pending=('aaa',))
+    explain.daily()
+    assert [c[-1] for c in daily_env.git.calls if c[0] == 'merge'] == ['origin/safe-compounds-lesson/aaa']
+
+
+def test_a_waiting_lesson_is_settled_by_a_lessons_prs_head(daily_env, monkeypatch):
+    daily_env.git = FakeGit(pending=('ccc',))
+    monkeypatch.setattr(explain, 'lessons_pr_heads', lambda repo: ['squashed-head'])
+    daily_env.git.merged = {sha_of('ccc')}
+    assert explain.settle_pending('repo') == {}
+    assert daily_env.git.pending == {}
+
+
+def test_history_points_at_a_waiting_lessons_ref(env, monkeypatch):
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    monkeypatch.setattr(explain, 'pending_lessons', lambda repo: {kept('ccc'): sha_of('ccc')})
+    text = '\n'.join(explain.history_lines('repo', 'foo', [
+        {'status': 'allow-rule', 'reason': 'r', 'branch': 'safe-compounds-lesson/ccc'}]))
+    assert f'collected, waiting at `{kept("ccc")}`' in text
 
 
 def test_daily_writes_a_marker_with_the_sessions_id(daily_env):
@@ -336,5 +397,5 @@ def test_daily_leaves_everything_for_a_retry_when_the_launch_fails(daily_env, mo
     monkeypatch.setattr(explain, 'start_session', lambda repo, title, brief: None)
     daily_env.git = FakeGit(lessons=('aaa',))
     explain.daily()
-    assert ('push', 'origin', '--delete', 'safe-compounds-lesson/aaa') not in daily_env.git.calls
+    assert delete_of('aaa') not in daily_env.git.calls
     assert prompts.read_lines(prompts.ledger_path()) == []
