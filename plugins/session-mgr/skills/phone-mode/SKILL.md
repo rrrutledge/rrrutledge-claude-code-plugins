@@ -20,11 +20,11 @@ Run the command that matches what Russell says.
 
 ## What phone mode parks
 
-This test is the one definition: phone mode parks a step that needs Russell at his computer, and every other step goes ahead as usual.
-Ask it of each step the session waits on him for: can he do this from his phone?
+This test is the one definition: ask of each step the session waits on Russell for, does it need him at his computer?
+A step that does is parked, and a step he can do from his phone goes ahead as usual.
 
-- **At his computer, so it parks:** any step that takes his hands on that machine, such as signing in on a page in the browser this session drives, taking screenshots there, or working in a desktop app or his own browser session.
-- **From his phone, so it goes ahead:** any step he can finish there, such as answering a question, approving a draft, or picking from a list.
+For example, signing in on a page in the browser this session drives, taking screenshots on his computer, and working in a desktop app or his own browser session all park.
+Answering a question, approving a draft, and picking from a list all go ahead.
 
 ## Park the work
 
