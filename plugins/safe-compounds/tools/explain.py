@@ -9,11 +9,10 @@ launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
     `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on
     the brief through session-mgr's spawn-session.py, and records the launch,
-    its depth and lesson branch, and the new session's id in the ledger,
-    skipping the calls `launch` names and logging each skip to the hook's
-    debug log. The brief lists the earlier launches and verdicts on the call's
-    command shape (`shape_key`), and which of their lesson branches origin
-    still holds. Removes CALL_FILE either way.
+    its lesson branch, and the new session's id in the ledger. The brief lists
+    the earlier launches and verdicts on the call's command shape
+    (`shape_key`), and which of their lesson branches origin still holds.
+    Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS.
@@ -47,7 +46,6 @@ gitignored `.tmp/`.
 import argparse
 import datetime
 import hashlib
-import itertools
 import json
 import os
 import re
@@ -67,8 +65,6 @@ from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
 
 STALE_CALL_SECONDS = 3600
-# An investigation started by an investigation's prompt has depth 2, and its own prompts start nothing.
-MAX_DEPTH = 2
 HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
 VERDICTS = ('allow-rule', 'block-rule', 'stays-prompt', 'timing', 'fixed-on-main')
@@ -227,53 +223,6 @@ def branch_id(shape):
     return hashlib.sha1(shape.encode('utf-8')).hexdigest()[:10]
 
 
-SEED = r"task instructions are in '[^']*"
-INVESTIGATION_BRIEF = re.compile(SEED + r"safe-compounds-investigations\W+[\w-]+(?:\.d(\d+))?\.md'")
-DAILY_BRIEF = re.compile(SEED + r"safe-compounds-daily\W+[\d-]+\.md'")
-SEED_LINES = 200
-
-
-def session_depth(transcript_path, session_id, ledger):
-    """How many investigation launches lie behind the session that made a call:
-    0 for an ordinary session, 1 for an investigation started by an ordinary
-    session's prompt or for the daily lessons session, 2 for an investigation
-    started by an investigation's prompt.
-    The higher of two readings. The first is the brief path in the session's
-    seed: spawn-session seeds a session with "Your task instructions are in
-    '<brief>'", an
-    investigation's brief name ends in `.d<depth>.md` (one with no depth counts
-    as 1), and the first SEED_LINES lines of the transcript are searched in
-    every user message that is not a tool result. The seed exists before the
-    session's first call, so it covers a call made while `launch` still waits
-    on spawn-session. The second is the session's own ledger entry, a launch's
-    `depth` or the daily marker, which covers a transcript with no readable
-    seed."""
-    depth = max((e.get('depth', 1) for e in ledger if session_id and e.get('session_id') == session_id
-                 and e.get('status') in ('launched', 'daily')), default=0)
-    try:
-        with open(transcript_path, encoding='utf-8', errors='replace') as f:
-            for line in itertools.islice(f, SEED_LINES):
-                try:
-                    entry = json.loads(line)
-                except ValueError:
-                    continue
-                if not isinstance(entry, dict) or not isinstance(entry.get('message'), (dict, type(None))):
-                    continue
-                content = (entry.get('message') or {}).get('content') if entry.get('type') == 'user' else None
-                if not content or (isinstance(content, list)
-                                   and any(isinstance(c, dict) and c.get('type') == 'tool_result' for c in content)):
-                    continue
-                text = json.dumps(content)
-                found = INVESTIGATION_BRIEF.search(text)
-                if found:
-                    return max(depth, int(found.group(1) or 1))
-                if DAILY_BRIEF.search(text):
-                    return max(depth, 1)
-    except (OSError, TypeError, AttributeError):
-        pass
-    return depth
-
-
 # ------------------------------------------------------------------ launch ---
 def _local_time(ts):
     when = datetime.datetime.fromtimestamp(ts).astimezone()
@@ -326,11 +275,11 @@ def history_lines(repo, shape, history):
     return lines
 
 
-def write_brief(repo, shape, call, launch_id, depth, history):
-    """Write the call file and the brief; the brief's name carries its depth for `session_depth`."""
+def write_brief(repo, shape, call, launch_id, history):
+    """Write the call file and the brief, both named for this launch."""
     folder = os.path.join(repo, BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
-    name = f'{slug(shape)}-{launch_id}.d{depth}'
+    name = f'{slug(shape)}-{launch_id}'
     call_file = os.path.join(folder, f'{name}.call.json')
     tool_input = call.get('input') or {}
     with open(call_file, 'w', encoding='utf-8') as f:
@@ -372,11 +321,13 @@ def start_session(repo, title, brief):
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
+    # Without the prompting session's id, spawn-session's duplicate check lists that session as a live
+    # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     result = subprocess.run(
         [sys.executable, script, '--title', title,
          '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open'],
-        env=env, capture_output=True, text=True, timeout=180)
+        env=env, capture_output=True, text=True, timeout=300)
     if result.returncode != 0:
         log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
         return None
@@ -387,16 +338,16 @@ def start_session(repo, title, brief):
         return ''
 
 
-def launch_shape(repo, shape, call, depth, history):
+def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
     try:
-        session = spawn(repo, shape, write_brief(repo, shape, call, launch_id, depth, history))
+        session = spawn(repo, shape, write_brief(repo, shape, call, launch_id, history))
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
     entry = {'time': int(time.time()), 'shape': shape,
              'status': 'launch-failed' if session is None else 'launched',
-             'depth': depth, 'branch': lesson_branch(shape, launch_id)}
+             'branch': lesson_branch(shape, launch_id)}
     if session:
         entry['session_id'] = session
     append(ledger_path(), entry)
@@ -409,10 +360,9 @@ def launch(call_file):
     outcome did not stop it, so the brief lists them for the new session.
     Each launch gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
-    The one call skipped is one from an investigation that an investigation's
-    prompt started (MAX_DEPTH): an investigation's routine steps can prompt, and
-    an investigation for each of those prompts would hit the same steps and start
-    another, without end. Also removes call files an earlier launcher left
+    A repeat that arrives while an investigation of its shape is still live is
+    settled by session-mgr's duplicate check (duplicate-sessions.md), which
+    lists the session whose call prompted as a live peer. Also removes call files an earlier launcher left
     behind when it was killed."""
     try:
         for name in os.listdir(calls_dir()):
@@ -426,15 +376,10 @@ def launch(call_file):
         entry = read_lines(call_file)[0]
         if not repo:
             return
-        ledger = read_lines(ledger_path())
         shape = shape_key(entry)
-        depth = session_depth(entry.get('transcript_path'), entry.get('session_id'), ledger) + 1
-        if depth > MAX_DEPTH:
-            log_debug(f'explain: skipped `{shape}`, a call from session {entry.get("session_id")}, '
-                      'an investigation started by another investigation\'s prompt')
-            return
-        history = [e for e in ledger if e.get('shape') == shape and e.get('status') != 'launch-failed']
-        launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, depth, history)
+        history = [e for e in read_lines(ledger_path())
+                   if e.get('shape') == shape and e.get('status') != 'launch-failed']
+        launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
     finally:
