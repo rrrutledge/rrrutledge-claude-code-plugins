@@ -36,9 +36,11 @@ session id (its old id leaves the live-session registry) and queues the note as 
 a bare resume would wake it in place with nothing queued, so it would never learn why it woke.
 See resume-on-completion.md.
 
-A fresh --brief launch (not --resume, not --worker-of) also appends the sessions live at launch, minus
-the launching session (named as the parent), with the instruction to compare before starting and settle
-any overlap by duplicate-sessions.md. A failed `claude agents` scan adds nothing and never blocks.
+Every fresh launch, whichever flag carries its instructions, gets the before-you-start section in its
+brief or prompt file (bg_session.add_duplicate_check, which says where it sits relative to a resume
+instruction or worker contract): check where the work stands, then compare it against the sessions live
+at launch, minus the launching session (named as the parent), and settle any overlap by
+duplicate-sessions.md.
 
 What the launching session does next is the launch's third answer, and a fresh launch from inside a
 session records it (launch_marker.py) so the Stop hook can hold the session to it:
@@ -63,8 +65,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
-from bg_session import (DUPLICATE_CHECK_HEADING, claude_agents, duplicate_check_section, launch,  # noqa: E402
-                        paused_record, record_handoff, session_name)
+from bg_session import (add_duplicate_check, launch, paused_record, record_handoff,  # noqa: E402
+                        session_name)
 import launch_marker  # noqa: E402
 import worker_job  # noqa: E402
 
@@ -120,25 +122,6 @@ def _append_resume_me(brief, session_id, cwd, done_title):
             f.write(body.rstrip() + "\n" + RESUME_ME.format(command=command, report=report))
     return command
 
-def _append_duplicate_check(brief):
-    """Append the live-session list and the settle instruction (bg_session.duplicate_check_section, the
-    one builder the drainer's worker launch shares) to a fresh handoff brief, once, with the launching
-    session as the parent. A failed scan, or no live peers, adds nothing; the launch never waits on this."""
-    try:
-        agents = claude_agents()
-        with open(brief, encoding="utf-8") as f:
-            body = f.read()
-        if DUPLICATE_CHECK_HEADING.split(",")[0] in body:  # "## Before you start", in any heading's wording
-            return
-        section = duplicate_check_section(agents, os.environ.get("CLAUDE_CODE_SESSION_ID"))
-        if not section:
-            return
-        with open(brief, "w", encoding="utf-8") as f:
-            f.write(body.rstrip() + "\n" + section)
-    except Exception:  # the check is best-effort: whatever goes wrong, the launch still happens
-        return
-
-
 WORKER_CONTRACT = """
 
 ---
@@ -180,8 +163,9 @@ When the result file is written, run this without waiting for anyone:
 
 
 def _worker_seed_file(folder, slug, anchor, job):
-    """A copy of the brief or prompt file with the worker contract appended, written into the job
-    folder beside the worker's result so the original stays untouched. Returns the copy's path."""
+    """A copy of the brief or prompt file with the before-you-start section and the worker contract
+    appended, written into the job folder beside the worker's result so the original stays untouched
+    for the coordinator's next worker. Returns the copy's path."""
     with open(anchor, encoding="utf-8") as f:
         body = f.read()
     contract = WORKER_CONTRACT.format(job=job.get("job", os.path.basename(folder)),
@@ -189,7 +173,10 @@ def _worker_seed_file(folder, slug, anchor, job):
                                       worker_done=WORKER_DONE, folder=folder, slug=slug)
     path = os.path.join(folder, f"{slug}.brief.md")
     with open(path, "w", encoding="utf-8") as f:
-        f.write(body.rstrip() + "\n" + contract)
+        f.write(body)
+    add_duplicate_check(path, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
+    with open(path, "a", encoding="utf-8") as f:
+        f.write(contract)
     return path
 
 
@@ -273,11 +260,8 @@ def main(argv=None):
         return 1
 
     resume_me = None
-    # Before the resume-me tail, so the brief still ends on the resume instruction.
-    if brief and not a.resume and not a.worker_of and not (a.resume_me and not os.environ.get("CLAUDE_CODE_SESSION_ID")):
-        _append_duplicate_check(brief)
+    launcher_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if a.resume_me:
-        launcher_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
         if a.resume or not brief or a.worker_of:
             print("spawn-session: --resume-me needs a fresh launch with --brief (a coordinator's "
                   "workers resume it through --worker-of instead).")
@@ -286,6 +270,7 @@ def main(argv=None):
             print("spawn-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
+        add_duplicate_check(brief, parent_id=launcher_id)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
             print("spawn-session: --resume-me could not locate spawn-session.py to build the resume command.")

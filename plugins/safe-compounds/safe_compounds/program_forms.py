@@ -102,7 +102,8 @@ def _rm_ok(args):
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. Folder
     names are matched without case, as Windows matches them. A glob or brace
-    never reaches here (is_program_form_safe)."""
+    never reaches here (is_program_form_safe); a wildcard over trusted files
+    arrives written out (wildcards.py)."""
     _, targets = split_options(args, set())
     if not targets:
         return False
@@ -145,15 +146,22 @@ WRITER_SPECS = {
 }
 
 
-def _writer_ok(command, args):
+def writer_outputs(command, args):
+    """(options, output files) of a WRITER_SPECS program's args."""
     spec = WRITER_SPECS[command]
     opts, positionals = split_options(args, spec.get('valued', set()))
-    if any(name in spec.get('refuse', ()) for name, _ in opts):
-        return False
-    if not all(_writable(value) for name, value in opts if name in spec.get('outputs', ())):
-        return False
+    outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
-    return first is None or all(_writable(p) for p in positionals[first:])
+    if first is not None:
+        outputs += positionals[first:]
+    return opts, outputs
+
+
+def _writer_ok(command, args):
+    opts, outputs = writer_outputs(command, args)
+    if any(name in WRITER_SPECS[command].get('refuse', ()) for name, _ in opts):
+        return False
+    return all(_writable(path) for path in outputs)
 
 
 # --------------------------------------------------------------- pandoc -------
@@ -417,9 +425,13 @@ _CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--re
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
+# Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
+# recover when it starts again:
+_CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm, stop|kill, respawn                  end or restart another live session mid-turn
+#   rm                                      removes a session and deletes its worktree
+#   respawn                                 restarts one live session, or all of them, mid-turn
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
@@ -482,6 +494,8 @@ def _claude_ok(args):
         return True
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
+    if words[0] in _CLAUDE_STOP_COMMANDS:
+        return len(words) == 2 and not opts
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
         return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
                 and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))

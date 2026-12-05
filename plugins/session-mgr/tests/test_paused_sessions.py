@@ -127,7 +127,8 @@ def test_duplicate_check_lists_paused():
     check("live peer listed", "- Live one (working)" in text, text)
     check("paused peer listed with resume id", f"- Slack: thread in #ops (paused, resume id {A})" in text, text)
     reset()
-    check("nothing live or paused -> no section", bg_session.duplicate_check_section([]) == "")
+    check("nothing live or paused -> the status check alone",
+          bg_session.duplicate_check_section([]) == bg_session.DUPLICATE_CHECK.format(peers_part=""))
 
 
 def test_resume_cwd_defaults_to_paused_record():
@@ -157,7 +158,7 @@ def test_handoff_launch_records_link():
     D, E, F = "dddddddd-0000-0000-0000-000000000004", "eeeeeeee", "ffffffff-0000-0000-0000-000000000006"
     launched = iter([B, D, F])
     spawn_session.launch = lambda **kw: ("short", next(launched))
-    spawn_session.claude_agents = lambda: None
+    spawn_session.bg_session.claude_agents = lambda: None
     spawn_session.launch_marker.write = lambda *a, **kw: True
     spawn_session._append_resume_me = lambda brief, sid, cwd, title: "resume command"
     brief = os.path.join(TMP, "handoff.md")

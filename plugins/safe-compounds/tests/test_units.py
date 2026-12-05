@@ -420,21 +420,58 @@ class TestGit:
                     "git push origin +x", "git push --force-if-includes"):
             assert is_git_command_safe(cmd) is False, cmd
 
-    def test_push_delete_needs_local_unprotected_branch(self, monkeypatch):
-        from safe_compounds import commands
-        monkeypatch.setattr(commands, "_git_default_branch", lambda: "trunky")
-        local = {"feat"}
-        monkeypatch.setattr(commands, "_git_ref_succeeds",
-                            lambda *a: a[-1].removeprefix("refs/heads/") in local | {"main", "trunky"})
-        assert is_git_command_safe("git push origin --delete feat") is True
-        assert is_git_command_safe("git push origin -d feat") is True
-        assert is_git_command_safe("git push origin :feat") is True
-        assert is_git_command_safe("git push origin --delete gone") is False
-        assert is_git_command_safe("git push origin --delete main") is False
-        assert is_git_command_safe("git push origin :main") is False
-        assert is_git_command_safe("git push origin --delete trunky") is False
-        assert is_git_command_safe("git push origin --delete feat gone") is False
-        assert is_git_command_safe("git push --delete origin") is False
+    def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
+        def git(repo, *args):
+            subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
+                            *args], check=True, capture_output=True)
+
+        def commit_on(branch):
+            git(work, "checkout", "-q", "-b", branch, "trunky")
+            git(work, "commit", "-q", "--allow-empty", "-m", branch)
+            git(work, "push", "-q", "origin", branch)
+            git(work, "checkout", "-q", "trunky")
+
+        origin, work, other = tmp_path / "origin.git", tmp_path / "work", tmp_path / "other"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "trunky", str(origin)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "trunky", str(work)], check=True)
+        git(work, "commit", "-q", "--allow-empty", "-m", "start")
+        git(work, "remote", "add", "origin", str(origin))
+        git(work, "push", "-q", "origin", "trunky", "trunky:merged", "trunky:main")
+        for branch in ("kept", "renamed", "behind", "gone", "remote-only"):
+            commit_on(branch)
+        git(work, "branch", "-m", "renamed", "another-name")
+        git(work, "branch", "-f", "behind", "trunky")
+        git(work, "branch", "-D", "gone")
+        git(work, "push", "-q", "origin", "remote-only:second-copy")
+        git(work, "branch", "-D", "remote-only")
+        # `landed` is on the remote's default branch and in no local branch.
+        commit_on("landed")
+        git(work, "push", "-q", "origin", "landed:trunky")
+        git(work, "branch", "-D", "landed")
+        subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+        monkeypatch.chdir(work)
+
+        for cmd in ("git push origin --delete kept", "git push origin -d kept renamed merged",
+                    "git push origin :kept", "git push -q origin --delete refs/heads/merged",
+                    "git push origin --delete landed"):
+            assert is_git_command_safe(cmd) is True, cmd
+        for cmd in ("git push origin --delete behind", "git push origin --delete gone",
+                    "git push origin --delete remote-only", "git push origin --delete kept gone",
+                    "git push origin --delete no-such-branch", "git push origin --delete main",
+                    "git push origin :trunky", "git push --delete origin",
+                    "git push elsewhere --delete kept", "git push --mirror origin",
+                    "git push --prune origin", "git push origin --del gone",
+                    "git push -qd origin gone", "git -c a.b=c push origin --delete kept"):
+            assert is_git_command_safe(cmd) is False, cmd
+
+        # -C decides which repo holds the commits: the clone has no local `kept`.
+        assert is_git_command_safe(f"git -C '{other.as_posix()}' push origin --delete kept") is False
+        monkeypatch.chdir(other)
+        assert is_git_command_safe(f"git -C '{work.as_posix()}' push origin --delete kept") is True
+
+    def test_push_force_prefixes_not_safe(self):
+        for cmd in ("git push --force-w", "git push --force-i origin x"):
+            assert is_git_command_safe(cmd) is False, cmd
 
     def test_force_push_blocked_with_new_commit_message(self):
         reason = enforce_bash("git -C /repo push --force origin x")
@@ -1085,7 +1122,7 @@ class TestMcp:
         set_config()
         assert classify_mcp_tool("mcp__s__get_and_delete") is False
 
-    def test_known_readonly_tool_allowed(self):
+    def test_known_safe_tool_allowed(self):
         set_config()
         assert classify_mcp_tool("mcp__claude_ai_Google_Calendar__suggest_time") is True
 
@@ -1896,6 +1933,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         # This cwd is in no repo, so its own test files are outside any trusted location.
         'python -u -m pytest tests',
         'python -m pytest tests/test_a.py::test_b -p no:cacheprovider -k "a or b"',
+        'python -m json.tool a.json b.json', 'python -m json.tool a.json -',
+        'python -m json.tool a.json .tmp/../b.json', 'python -m json.tool *.json',
+        'python -m json.tool a.json .tmp/b.json c.json', 'python -m json.tool --indent x a.json',
+        'python -m json.tool --unknown a.json',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -1907,6 +1948,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
+        'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
+        'python -m json.tool --indent=4 a.json .tmp/b.json', 'python -m json.tool a.json --compact .tmp/b.json',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -1923,9 +1966,37 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+            assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test "lib/*.test.js"', 'node --test ../x.test.js',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
+        ):
+            assert is_segment_trusted(seg, set()) is False, seg
+
+    def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / ".tmp").mkdir()
+        (repo / "lib" / "sub").mkdir()
+        for name in ('lib/a.py', 'lib/b.py', 'lib/test_a.py', 'lib/sub/c.log', '.tmp/x.json', '-dash.py'):
+            (repo / name).write_text("", encoding="utf-8")
+        subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+        set_config()
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
+                    'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
+                    'rm -rf lib/sub/*'):
+            assert is_segment_trusted(seg, set()) is True, seg
+        for seg in (
+            'python *.py',          # a match starting with `-` would be an option
+            'python "lib/*.py"',    # quoted, so python gets the pattern itself
+            'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
+            # Emptying a folder is judged as deleting it too.
+            'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
+            r'\rm -rf .tmp/*', "'rm' -rf .tmp/*", 'python */a.py',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
@@ -1992,6 +2063,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
+
+    @pytest.mark.parametrize('planted', ['json/__init__.py', 'argparse.py'])
+    def test_json_tool_prompts_when_cwd_shadows_the_stdlib(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m json.tool a.json', set()) is False
+
+    def test_json_tool_does_not_copy_a_credential_file(self, cwd):
+        source = os.path.expanduser('~/.netrc').replace('\\', '/')
+        assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"

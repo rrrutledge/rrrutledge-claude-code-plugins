@@ -334,11 +334,18 @@ An ask only his own hands can finish is still ours to set up: open the page for 
 The reply then reports the ask done once he has done it.
 Triage's `kind` and `triageReason` are a quick read of a skimmed body; the ask in the item's own words decides what step 3 does.
 
-**A change to a plan Russell acts on is applied, then put in front of him.**
+**Do the work a message implies first, then answer the sender.**
+Ask what the message means Russell should now do in his own world - a calendar event to move, a card or tracker to update, a date or commitment to record, a file to save.
+That is the sender's ask too, even unstated, so it follows "An ask in the item is ours to carry out" above.
+The answer's form follows from whether the sender needs to see the result:
+- **They need to review what you did** (a document, a revised plan, anything they would check): a text reply that carries the artifact, per step 4.
+- **They can trust it's done** (Russell showing up at the new time): a reaction alone, telling them he got the message and is set to act on it.
+  It's the best answer whenever a written reply would only restate their message back to them.
+
+**A change to a plan Russell acts on gets briefed to him once his calendar matches it.**
 The test: if Russell never read this item, would he act on a plan that is no longer true - join a meeting at the old time, go to the old place, work to the old deadline?
 When the answer is yes, the item changes a plan, however small or casual its wording.
-Step 3's work is then to make his calendar match the new plan: before anything agrees to the change on his behalf, check his calendars for a conflict at the new time, then move the event where he owns it, or confirm the organizer's update reached his calendar where he doesn't.
-A reaction or short reply to the sender, auto-sent or not, answers only the sender, so the calendar work and the briefing still follow it.
+Its follow-through is to make his calendar match the new plan: before anything agrees to the change on his behalf, check his calendars for a conflict at the new time, then move the event where he owns it, or confirm the organizer's update reached his calendar where he doesn't.
 The item ends in §6's presentation, with a briefing that leads with the change (old plan → new plan) and says what you did to his calendar or what's left for him to do there.
 
 Opening the PR this item is about?
@@ -472,7 +479,7 @@ Self-close here only when ALL of these are unambiguously true:
 - no decision remains that only he could make (which option to pursue, whether to escalate, how to word something delicate, whether an ambiguous match is good enough)
 - nothing outbound-to-others or irreversible is pending his OK
 - no next step waits on Russell himself (per the trello provider's DUE-CARD outcome 3)
-- the item changes no plan he acts on, per step 3's "A change to a plan Russell acts on"
+- the item leaves nothing undone on his side and changes no plan he acts on, per step 3's "Do the work a message implies first" and "A change to a plan Russell acts on"
 
 **A briefing for Russell to read is not, by itself, something waiting on him.**
 Put the summary in the digest and close when all three hold:

@@ -220,9 +220,9 @@ check("no capture yet -> None", poller._failed_forward(rt, "missing"), None)
 
 def seed_for(item):
     """The seed spawn_worker writes for `item`, with the launch stubbed out."""
-    real_spawn, bg = poller.spawn_bg, sys.modules["bg_session"]
+    real_spawn, bg = poller.launch, sys.modules["bg_session"]
     real_agents = bg.claude_agents
-    poller.spawn_bg = lambda *a, **k: "abc12345"
+    poller.launch = lambda **k: ("abc12345", "abc12345")
     bg.claude_agents = lambda: []
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -236,7 +236,7 @@ def seed_for(item):
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
-        poller.spawn_bg, bg.claude_agents = real_spawn, real_agents
+        poller.launch, bg.claude_agents = real_spawn, real_agents
 
 
 print("\nspawn_worker seed: the live sessions to compare against, and a conversation holder it couldn't reach")

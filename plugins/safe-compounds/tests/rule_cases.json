@@ -196,5 +196,29 @@
   "tool": "Bash",
   "command": "gh run list",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mktemp_allow_1",
+  "tool": "Bash",
+  "command": "mktemp -d .tmp/work-XXXXXX",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mktemp_allow_2",
+  "tool": "Bash",
+  "command": "mktemp .tmp/file-XXXXXX",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mktemp_prompt_1",
+  "tool": "Bash",
+  "command": "mktemp -d ../outside/work-XXXXXX",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mktemp_prompt_2",
+  "tool": "Bash",
+  "command": "mktemp ../outside-XXXXXX",
+  "expect": "PROMPT"
  }
 ]
