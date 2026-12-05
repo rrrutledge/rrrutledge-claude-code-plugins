@@ -11,8 +11,8 @@ launch CALL_FILE
     the brief through session-mgr's spawn-session.py, and records the launch,
     its lesson branch, and the new session's id in the ledger. The brief lists
     the earlier launches and verdicts on the call's command shape
-    (`shape_key`), and which of their lesson branches origin still holds.
-    Removes CALL_FILE either way.
+    (`shape_key`), and which of their lesson branches origin still holds or are
+    waiting lessons (see `daily`). Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS.
@@ -256,10 +256,10 @@ def branches_on_origin(repo, shape):
 
 def history_lines(repo, shape, history):
     """The brief's account of the shape's last HISTORY_LINES launches and
-    verdicts, with whether each verdict's lesson branch is still on origin,
-    waiting for the daily job, or is a waiting lesson. A launch's planned branch
-    shows only while origin holds it, since an investigation pushes one only for
-    a rule."""
+    verdicts, with whether each verdict's lesson branch is still on origin (not
+    yet collected) or is a waiting lesson. A launch's planned branch shows only
+    while origin or a waiting lesson holds it, since an investigation pushes one
+    only for a rule."""
     if not history:
         return ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
@@ -272,13 +272,13 @@ def history_lines(repo, shape, history):
         branch = e.get('branch') or ''
         if e.get('status') == 'launched':
             line = f'- {when}: investigation launched (session `{e.get("session_id") or "unknown"}`)'
-            branch = branch if on_origin and branch in on_origin else ''
+            branch = branch if branch in (on_origin or ()) or branch in waiting else ''
         else:
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
         if branch:
-            where = ('origin unread' if on_origin is None else
-                     'still on origin, not yet gathered by the daily job' if branch in on_origin else
+            where = ('still on origin, not yet gathered by the daily job' if branch in (on_origin or ()) else
                      f'collected, waiting at `{waiting[branch]}` for the lessons branch' if branch in waiting else
+                     'origin unread' if on_origin is None else
                      'gone from origin: gathered into the `safe-compounds-lessons` PR, or merged')
             line += f'; branch `{branch}` ({where})'
         if e.get('question'):
@@ -475,17 +475,24 @@ def keep_pending(repo, ref, commit):
 
 def lessons_pr_heads(repo):
     """The head commits of the lessons branch's PRs, fetched when missing here;
-    empty when gh can't list them, so the waiting lessons wait another run."""
+    empty when gh can't list them, so a lesson held only by a PR head waits
+    another run."""
     try:
         result = subprocess.run(['gh', 'pr', 'list', '--head', LESSONS_BRANCH, '--state', 'all', '--limit', '30',
                                  '--json', 'number,headRefOid'],
                                 cwd=repo, capture_output=True, text=True, encoding='utf-8', timeout=120)
-        prs = json.loads(result.stdout) if result.returncode == 0 else []
-    except (OSError, ValueError, subprocess.SubprocessError):
+        if result.returncode != 0:
+            log_debug(f'explain: lessons PRs unlisted: {result.stderr.strip()[-300:]}')
+            return []
+        prs = json.loads(result.stdout)
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        log_debug(f'explain: lessons PRs unlisted: {type(e).__name__}: {e}')
         return []
     for pr in prs:
         if git(repo, 'cat-file', '-e', pr['headRefOid']).returncode != 0:
-            git(repo, 'fetch', 'origin', f'refs/pull/{pr["number"]}/head')
+            fetched = git(repo, 'fetch', 'origin', f'refs/pull/{pr["number"]}/head')
+            if fetched.returncode != 0:
+                log_debug(f'explain: head of PR {pr["number"]} unfetched: {fetched.stderr.strip()[-300:]}')
     return [pr['headRefOid'] for pr in prs]
 
 
@@ -531,7 +538,11 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
     def lesson_line(ref):
         name = lesson_name(ref)
         e = by_branch.get(name, {})
-        source = f'`{ref}` (from `{name}`)' if ref.startswith(PENDING_REFS) else f'`{name}`'
+        if ref.startswith(PENDING_REFS):
+            source = f'`{ref}` (from `{name}`)'
+        else:
+            # Only a lesson branch's bare name is what a reader merges or looks up; any other ref stays whole.
+            source = f'`{name}`' if name.startswith(LESSON_PREFIX) else f'`{ref}`'
         return f'- {source}: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}'
 
     lines = [

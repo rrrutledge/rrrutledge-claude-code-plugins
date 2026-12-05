@@ -359,12 +359,14 @@ def test_a_waiting_lesson_is_settled_by_a_lessons_prs_head(daily_env, monkeypatc
     assert daily_env.git.pending == {}
 
 
-def test_history_points_at_a_waiting_lessons_ref(env, monkeypatch):
-    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+@pytest.mark.parametrize('on_origin', [set(), None])
+def test_history_points_at_a_waiting_lessons_ref(env, monkeypatch, on_origin):
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: on_origin)
     monkeypatch.setattr(explain, 'pending_lessons', lambda repo: {kept('ccc'): sha_of('ccc')})
-    text = '\n'.join(explain.history_lines('repo', 'foo', [
-        {'status': 'allow-rule', 'reason': 'r', 'branch': 'safe-compounds-lesson/ccc'}]))
-    assert f'collected, waiting at `{kept("ccc")}`' in text
+    for status in ('allow-rule', 'launched'):
+        text = '\n'.join(explain.history_lines('repo', 'foo', [
+            {'status': status, 'reason': 'r', 'branch': 'safe-compounds-lesson/ccc'}]))
+        assert f'collected, waiting at `{kept("ccc")}`' in text
 
 
 def test_daily_writes_a_marker_with_the_sessions_id(daily_env):
