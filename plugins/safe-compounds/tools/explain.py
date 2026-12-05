@@ -3,8 +3,8 @@
 The hook writes each deferred call to a file of its own
 (safe_compounds/prompts.py) and starts `launch` on it in the background.
 Each other subcommand's entry below, or the prompt of the session that runs it
-(`investigate-prompt.md`, `daily-lessons-prompt.md` in plugins/safe-compounds),
-says when it runs.
+(`investigate-prompt.md`, `daily-lessons-prompt.md`, `to-main-prompt.md` in
+plugins/safe-compounds), says when it runs.
 
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
@@ -62,8 +62,6 @@ daily
     lesson branch, proposal, question, or verdict other than `covered`.
 
 delete-merged
-    The daily lessons session runs this after it merges the conflicting
-    branches and pushes.
     Deletes from origin every lesson branch origin's lessons branch holds,
     leaving out those going to main in a PR of their own (`to-main`).
 
