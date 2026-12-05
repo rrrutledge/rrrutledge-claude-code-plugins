@@ -220,5 +220,41 @@
   "tool": "Bash",
   "command": "mktemp ../outside-XXXXXX",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_go_allow_1",
+  "tool": "Bash",
+  "command": "go version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_go_allow_2",
+  "tool": "Bash",
+  "command": "go list ./...",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_go_allow_3",
+  "tool": "Bash",
+  "command": "go vet ./...",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_go_prompt_1",
+  "tool": "Bash",
+  "command": "go run main.go",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_go_prompt_2",
+  "tool": "Bash",
+  "command": "go env -w GOFLAGS=-mod=mod",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_go_prompt_3",
+  "tool": "Bash",
+  "command": "go install ./...",
+  "expect": "PROMPT"
  }
 ]
