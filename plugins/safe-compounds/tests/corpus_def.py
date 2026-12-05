@@ -688,6 +688,9 @@ CASES = [
     {"id": "wildcard_matches_nothing", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js", "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
+    {"id": "rm_wildcard_strays_ok", "tool": "Bash", "command": "rm -f tests/test_x.py.tmp.*; git status --short",
+     "expect": "ALLOW"},
+    {"id": "rm_wildcard_whole_folder_prompts", "tool": "Bash", "command": "rm -f build/*", "expect": "PROMPT"},
     {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},
     {"id": "rm_in_other_repo_ok", "tool": "Bash", "command": "rm ../other/scratch.diff",
      "files": {"../other/.git/HEAD": "x", "../other/scratch.diff": "x"}, "expect": "ALLOW"},

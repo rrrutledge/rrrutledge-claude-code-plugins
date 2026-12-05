@@ -23,6 +23,8 @@ def repo(tmp_path, monkeypatch):
 
 APPROVED = [
     'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
+    'rm -f tests/test_x.py.tmp.*', 'rm .tmp/*.png', 'rm -fv .tmp/shot-?.png', 'rm -f run.log*',
+    'rm --force -- ./*.log',
     'claude mcp list', 'claude doctor',
     'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
     'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
@@ -65,7 +67,10 @@ PROMPTED = [
     'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
     'rm *.log', 'rm', 'rm -rf ../granted/x',
-    'rm .tmp/*.png', 'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*',
+    'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*', 'rm -rf dist/app*',
+    'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
+    'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
+    'rm -f .git/ind*', 'rm -f x[ab]', 'rm -f x*{a,b}', 'tee out*',
     'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude',
     'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
