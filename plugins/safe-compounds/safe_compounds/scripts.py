@@ -217,10 +217,17 @@ def _pytest_stays_in_repo(args):
     """True when `python -m pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass, and neither does an
-    `@file` word, which pytest replaces with the arguments listed in that file."""
+    read of its contents. Any other test path doesn't pass. A doctest option
+    with no test path needs the working directory to pass the same test, since
+    pytest would then run code from every module or matching file under it.
+
+    Two words pytest reads its own way don't pass either: an `@file` word, which
+    it replaces with the arguments listed in that file, and a separate value
+    starting with `-`, since pytest loads a `-p<plugin>` word even where another
+    option's value goes."""
     if any(arg.startswith('@') for arg in args):
         return False
+    named = False
     i = 0
     while i < len(args):
         arg = args[i]
@@ -230,7 +237,7 @@ def _pytest_stays_in_repo(args):
                 continue
             name, has_value, value = arg.partition('=')
             if not has_value:
-                if i < len(args) and not (name in _PYTEST_OPTIONAL_VALUE and args[i].startswith('-')):
+                if i < len(args) and not args[i].startswith('-'):
                     value = args[i]
                     i += 1
                 elif name == '--debug':
@@ -240,9 +247,12 @@ def _pytest_stays_in_repo(args):
             if not _pytest_value_passes(name, value):
                 return False
             continue
+        named = True
         if not _is_pytest_code_path(arg.split('::', 1)[0]):
             return False
-    return True
+    if named or not any(arg.startswith('--doctest') for arg in args):
+        return True
+    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
 def _is_pytest_code_path(path):
@@ -256,8 +266,10 @@ def _pytest_value_passes(name, value):
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
         # pytest expands `$`, `%` and `~` itself, so such a name is not the file it writes.
-        return (bool(value) and not re.search(r'[$%]|^~', value)
-                and local_script_path(value) is not None and commands._dest_allowed(value))
+        # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
+        return value == '/dev/null' or (
+            bool(value) and not re.search(r'[$%]|^~', value)
+            and local_script_path(value) is not None and commands._dest_allowed(value))
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]
