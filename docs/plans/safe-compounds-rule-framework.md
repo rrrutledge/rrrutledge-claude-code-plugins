@@ -10,7 +10,7 @@ Each behavior has one home: the spec entry that sets it, or the docstring of the
 ## What the code holds today
 
 Most additions are data edits already: a subcommand, a flag that makes it unsafe, or a program safe in some forms each go in a table, per the README's "Adding a safe command".
-Six shapes exist, each with its own argument reading:
+Six formats exist, each with its own argument reading:
 
 - **`tool_rules.json` rules in `rules.py`:** `subcommands`, `unless_flags`, `paths_inside_repo`, with its own flag matcher.
 - **`SUBCOMMAND_SPECS` table in `commands.py`:** `trusted`, `conditional`, and four slots (`specials`, `segment_specials`, `segment_check`, `output_check`) that point at functions.
@@ -44,13 +44,23 @@ The repo is public, so the exact command lines stay in a local `.tmp/` file, and
 
 ## Design
 
-The design below assumes the recommended answer to each of the Open decisions at the end.
+The design below follows the Decisions at the end.
 
-### One spec shape for every program
+### One spec format, three shapes
 
-Each program gets `safe_compounds/specs/<program>.json`, in one format that covers what the six shapes above express between them.
-A spec states the program's subcommand tree and its options, and gives each risky option or positional a **role** from a closed vocabulary.
+Each program safe in only some forms gets `safe_compounds/specs/<program>.json`, in one format that covers what the six formats above express between them.
+A spec gives each risky option or positional a **role** from a closed vocabulary.
 JSON keeps the specs writable by `tools/sync_learned.py`, and each entry's `why` field holds what a code comment would.
+
+A program takes one of three shapes:
+
+- **A spec with a subcommand tree:** `subcommands`, nested to any depth, each with its own options and positionals.
+  Git, the package managers, the cloud CLIs, snyk, trivy and claude take this shape, as does a `tool_rules.json` program whose rule lists subcommands.
+- **A spec with options and operands:** top-level `options` and `positionals` with no subcommands.
+  The other `tool_rules.json` programs, the `WRITER_SPECS` programs, pandoc, decktape, yt-dlp and grype take this shape.
+- **A program safe in every form:** a name in `TRUSTED_COMMANDS`, with no spec file.
+
+Checks that judge something other than a command's words keep their own modules: curl's hosts, the content of Python and JavaScript scripts, gh and glab with their API bodies, `start` and `explorer` targets, and MCP and Write/Edit calls.
 
 A spec entry's shape, shown with a push option #1747 already refuses:
 
@@ -176,8 +186,6 @@ Each phase is one PR that adds the acceptance cases it closes and deletes the co
 3. **Cloud CLIs and program forms.**
    The `cloud.py` specs, `WRITER_SPECS`, and the pandoc, decktape, yt-dlp, snyk, trivy, grype and claude checkers become spec files.
    Each remaining checker either gets a standard spelling and a block, or becomes a named check when its safety turns on live state or program text: rm's repo-sized delete, awk's program text, and kill's process lookup.
-   gh and glab follow once their API-body judging has a role of its own.
-
 ## Acceptance cases
 
 Phase 1 ships with these corpus cases:
@@ -187,16 +195,24 @@ Phase 1 ships with these corpus cases:
 - **Standard-spelling blocks get cases:** an abbreviated long option and a `:branch` delete each expect a block naming the standard spelling.
 - **Every other corpus decision holds:** the PR lists each existing case whose decision moves to a block, and every other case passes unchanged.
 
-## Open decisions
+## Tests across the migration
 
-Four choices need your call:
+The corpus in `tests/corpus_def.py`, which `test_characterization.py` runs through `hook.py` as Claude Code does, is the check every phase runs against, alongside `test_unsafe_prompts.py`, which also calls the hook.
+A case whose decision moves is handled per Acceptance cases.
+The other suites call module functions, and each phase rewrites the tests that call code it deletes:
 
-1. **Closed options for git (recommended) or open.**
-   Closed means every git subcommand's options are listed, which `tools/spec_skeleton.py` generates from git's help output for each subcommand; an unlisted option prompts, matching the allowlist in the README's Philosophy section.
-   Open would keep today's behavior, where any option not marked risky passes, with a smaller first PR.
-2. **Config keys as an allowlist (recommended) or a list of program-naming keys.**
-   An allowlist seeded from the keys in this machine's AI-verdict journal (`~/.claude/safe-compounds-journal.jsonl`) and hook log prompts on any key git adds later.
-3. **Clustered short options parsed (recommended) or blocked.**
-   Clusters such as `commit -am` are everyday spellings, and the one parser reads them from the spec's option list; blocking them would make the standard spelling one flag per word.
-4. **Migrate in three phases (recommended) or git alone.**
-   Phases 2 and 3 delete the remaining per-program parsers (`rules.py`'s flag matcher, `cloud.py`'s flag reading, and the `program_forms.py` checkers); git alone fixes the gaps.
+- **Phase 1 rewrites the git unit tests.** The `test_units.py` cases that call the git functions become unit tests of the parser, the roles and the standard-spelling blocks.
+- **Phase 3 rewrites two suites' imports.** `test_cloud.py` keeps its cases, which call `approve.is_segment_trusted`, and drops its `CLOUD_SPECS` import; `test_program_forms.py` calls `is_segment_trusted` in place of the checkers it calls directly.
+- **`test_wrappers.py` runs unchanged.** The functions it imports stay.
+
+## Decisions
+
+Settled on 2026-12-05:
+
+1. **Every list is an allowlist.**
+   Each spec lists its program's subcommands and options, and an unlisted one goes to the spec's fallback.
+2. **Config keys are an allowlist.**
+   It is seeded from the keys in this machine's AI-verdict journal (`~/.claude/safe-compounds-journal.jsonl`) and hook log, and a key outside it prompts.
+3. **Clustered short options are parsed.**
+   The one parser reads a cluster such as `commit -am` from the spec's option list.
+4. **The migration runs in three phases,** as Migration lists them.
