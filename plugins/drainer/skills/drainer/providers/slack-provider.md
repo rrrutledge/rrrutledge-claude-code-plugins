@@ -146,8 +146,8 @@ python <skill>/scripts/slack_reaction.py propose --channel=<channel> --ts=<ts of
 ```
 
 - **`auto_sent` true:** the model's auto-send test passed, and the script already added the reaction.
+  The reaction answered the sender; do the item's follow-through per worker-core step 3, "Answering the sender is one half of an item", and list the reaction among what you did.
   When the reaction was the whole of what the item needed, close out per worker-core §6a with `disposition` `advanced`, recording the printed `draft_id` per `engine/auto-handle.md` step 4's `autoSent` list.
-  When the item changes a plan Russell acts on, follow worker-core step 3, "A change to a plan Russell acts on"; the reaction is one of the things you report doing.
 - **`auto_sent` false:** present the reaction to Russell like a staged draft, with the emoji and the message's permalink, and wait for his answer.
   When more than one emoji fits, propose the best one and name the others as alternatives he can pick.
   Record his answer with the printed `draft_id`:
