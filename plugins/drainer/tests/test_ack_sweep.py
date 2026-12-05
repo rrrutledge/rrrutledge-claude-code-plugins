@@ -503,10 +503,9 @@ check("send refuses a conversation a session now holds", (code, demo.sent), (3, 
 
 r, demo = review_for([], [])
 capture(r.runtime_dir, item("moved", "c-moved", OLD, _kind="reply"))
-demo.threads["c-moved"] = {"messages": [theirs(OLD), theirs(NEW)], "hasDraft": False, "listUnsubscribe": False,
-                           "link": ""}
-check("a newer message from someone else in the thread restarts a dispatched item's wait",
-      ack_sweep.daily_sweep(r, now=NOW), [])
+demo.threads["c-moved"] = {"messages": [theirs(OLD), mine(OLD + timedelta(hours=2)), theirs(OLD + timedelta(hours=3))],
+                           "hasDraft": False, "listUnsubscribe": False, "link": ""}
+check("a 'thanks' after Russell's reply doesn't reopen a conversation he answered", ack_sweep.daily_sweep(r, now=NOW), [])
 
 r, demo = review_for([], [])
 slack_rec = capture(r.runtime_dir, item("dm", "c-dm", OLD, _kind="reply"))

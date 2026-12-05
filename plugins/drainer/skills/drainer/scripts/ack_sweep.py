@@ -52,7 +52,8 @@ DUE_FILE = "ack-due.json"
 ANSWERED_FILE = "ack-answered.json"
 ACK_THRESHOLD_HOURS = 48
 # How far back the sweep looks for items a worker already took (by when the item was captured).
-DISPATCH_LOOKBACK = timedelta(days=14)
+# Long enough for 48 business hours to pass across the two holiday weeks around New Year's.
+DISPATCH_LOOKBACK = timedelta(days=30)
 # The triage kinds whose handling is a reply. A dispatched `work` item can be finished with no reply at
 # all, so only these are watched after dispatch.
 REPLY_KINDS = {"reply", "work-then-reply"}
@@ -169,22 +170,13 @@ def wait_clock(item, info):
     thread verdict rules the conversation out as already answered. A chaser with nothing before it in the
     thread keeps its own time. The step back is one message, since triage judges only the newest: after
     two chasers in a row the clock lands on the earlier chaser, so that ack comes later than it could,
-    never earlier.
-
-    A message from anyone else in the thread newer than `item` moves the clock to it, chaser or not: it is
-    one no waiting item carries (triage filed it fyi, or a worker already took the conversation), and a
-    newer message may have moved the conversation on. That too errs toward a later ack."""
+    never earlier."""
     start = wait_started(item)
-    if not start:
+    if not start or not item.get("_chaser"):
         return start
-    theirs = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
-                          if not m.get("fromMe") and not m.get("isDraft")) if t]
-    later = [t for t in theirs if t > start + CHASER_GRACE]
-    if later:
-        return max(later)
-    if not item.get("_chaser"):
-        return start
-    return max((t for t in theirs if t < start - CHASER_GRACE), default=start)
+    before = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
+                          if not m.get("fromMe") and not m.get("isDraft")) if t and t < start - CHASER_GRACE]
+    return max(before, default=start)
 
 
 def is_relay(provider, item):
@@ -395,11 +387,13 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         target, clock, corr = max(members, key=lambda m: m[1])  # the newest waiting message, per wait_started
         if _holder(holders, key, corr):
             continue  # a session Russell works through holds it
+        waited_from = _iso(clock)  # the memo's key: the newest waiting message, before any thread read
+        if answered.get(key) == waited_from:
+            continue  # Russell answered this wait; a newer waiting message would move the clock
         p = providers_by_name[target["_source"]]
         info = None
         if target.get("_chaser"):
-            # A chaser's clock can step back, so it reads the thread before the threshold; any other clock
-            # only moves later, so it reads the thread once past the threshold.
+            # Only a chaser's clock depends on the thread, so only it reads the thread before the threshold.
             info = read_thread(providers_by_name, p, target)
             if info is None:
                 continue  # couldn't read the thread: no ack on a guess
@@ -407,20 +401,12 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         hours = business_hours_between(clock, now)
         if hours < ACK_THRESHOLD_HOURS:
             continue
-        waited_from = _iso(clock)  # the memo's key: the clock as known before this run's thread read
-        if answered.get(key) == waited_from:
-            continue  # Russell answered this wait; a newer waiting message would move the clock
         entry_at = _parse((ledger.get(key) or {}).get("at"))
         if entry_at and entry_at >= clock:
             continue  # acked or skipped during this wait, so thread_verdict can only rule it out
+        info = info or read_thread(providers_by_name, p, target)
         if info is None:
-            info = read_thread(providers_by_name, p, target)
-            if info is None:
-                continue  # couldn't read the thread: no ack on a guess
-            clock = wait_clock(target, info)
-            hours = business_hours_between(clock, now)
-            if hours < ACK_THRESHOLD_HOURS:
-                continue  # a newer message in the thread restarted the wait
+            continue  # couldn't read the thread: no ack on a guess
         relay = is_relay(p, target)
         reason = thread_verdict(info, clock, ledger.get(key), relay=relay)
         if reason == "Russell already replied":
@@ -612,7 +598,8 @@ class Review:
         worker holds, or a live session it handed its work off to, read off the poller's own session
         signal; None when the session scan fails. The title is the session carrying the work now: the one
         furthest down the handoffs that is live, else the paused one. A named batch is held by its own
-        worker alone, as `open_conversations` in run-poller.py treats it."""
+        worker alone, and a paused session by its conversation alone, as `open_conversations` in
+        run-poller.py treats them."""
         if self._open is _SCAN_FAILED:
             return None
         if self._open is None:
@@ -638,7 +625,8 @@ class Review:
                 if not hits:
                     continue
                 carrier = next((i for i, _ in reversed(hits) if i in live), hits[-1][0])
-                for ident in (rec.get("conversationKey"), rec.get("correspondent")):
+                # A paused session holds its own conversation; only a live one holds the person's others too.
+                for ident in (rec.get("conversationKey"), rec.get("correspondent") if carrier in live else None):
                     if ident:
                         holders.setdefault(ident, title(carrier))
             self._open = holders
