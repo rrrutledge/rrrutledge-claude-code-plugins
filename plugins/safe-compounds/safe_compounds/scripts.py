@@ -400,10 +400,10 @@ def _cwd_shadows(*names):
 _MODULE_COMMANDS = {
     'docx2pdf': 'docx2pdf', 'pip': 'pip', 'pyflakes': 'pyflakes', 'pytest': 'pytest', 'yt_dlp': 'yt-dlp',
 }
-# Modules approved only with CWD off the module search path or trusted: they
-# import packages or plugin namespaces from outside the standard library, so CWD
-# can hand them code under names _cwd_shadows doesn't know. pytest does too, and
-# is left out because a run of it in CWD already runs CWD's conftest.py.
+# Modules that import packages or plugin namespaces from outside the standard
+# library, so CWD can hand them code under names _cwd_shadows doesn't know
+# (_module_command_ok). pytest does too, and is left out because a run of it in
+# CWD already runs CWD's conftest.py.
 _THIRD_PARTY_IMPORTERS = {'docx2pdf', 'yt_dlp'}
 
 
@@ -417,9 +417,10 @@ def _module_command_ok(seg, module, args):
     anyway."""
     from .approve import is_segment_trusted
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    # A `-P` right after `-W` or `-X` is that option's value, not the flag.
-    isolated = any(flag in ('-P', '-I') and previous not in ('-W', '-X')
-                   for previous, flag in zip([None, *interpreter_flags], interpreter_flags))
+    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
+    # option's value, not the flag.
+    isolated = any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+                   for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
     if not isolated:
         trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
         if not (module == 'pytest' and trusted_cwd) and (
