@@ -75,8 +75,7 @@ check("the wake note sits beside the seed", os.path.exists(seed + ".resume-note.
 
 print("\nspawn_worker with --resume-me: a worker that can't carry the resume instruction never launches")
 launches, marks = [], []
-poller.spawn_bg = lambda *a, **k: launches.append(a) or "bg-1"
-poller.write_receipt = lambda path, ident: ident
+poller.launch = lambda **k: launches.append(k) or ("bg-1", "bg-1")
 poller._append_resume_launcher = lambda *a: None
 poller._mark_launcher_resume = lambda *a: marks.append(a)
 item_json = os.path.join(rt, "items", "item-c.json")

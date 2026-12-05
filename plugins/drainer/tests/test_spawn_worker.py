@@ -1,5 +1,6 @@
-"""Regression test for spawn_worker: it writes the whole seed prompt (ending on the repo-tracked-config line)
-and the summary file, and hands the worker to spawn_bg as a headless `claude --bg` session, recording the
+"""Regression test for spawn_worker: it writes the whole seed prompt (the repo-tracked-config line, then the
+before-you-start section) and the summary file, and hands the worker to the shared launch as a headless
+`claude --bg` session, recording the
 session's id (the full guid when resolvable, else the short id) in the per-item receipt, without raising. A stray leading `+` on the last `f.write(`
 argument once made every worker spawn crash with a TypeError.
 
@@ -47,7 +48,7 @@ def spawn(triage, config_repo, bg_id="abc123ef", agents=(), kind=None):
         calls.append({"seed": seed, "model": model, "cwd": cwd, "name": name, "scratch_only": scratch_only})
         return bg_id
 
-    poller.spawn_bg = fake_spawn_bg
+    bg_session.spawn_bg = fake_spawn_bg  # what the shared launch calls
     bg_session.claude_agents = lambda: list(agents)
     with tempfile.TemporaryDirectory() as tmp:
         runtime = os.path.join(tmp, "runtime")
@@ -74,8 +75,10 @@ for triage in ("needs-you", "auto-handle"):
     print(f"\nspawn_worker ({triage}) writes the full seed, the summary, and spawns a headless worker")
     error, prompt, summary_exists, calls, receipt = spawn(triage, "C:/cfg/repo")
     check("does not raise", error, None)
-    check("prompt ends with the repo-tracked config line",
-          prompt.endswith("from the merged-main config repo `C:/cfg/repo`.\n"), True)
+    check("the repo-tracked config line comes right before the before-you-start section",
+          "from the merged-main config repo `C:/cfg/repo`.\n\n\n---\n\n" + bg_session.DUPLICATE_CHECK_HEADING in prompt,
+          True)
+    check("prompt ends with the before-you-start section", prompt.rstrip().endswith(bg_session.STATUS_CHECK), True)
     check("prompt names the repo-tracked config", "Read repo-tracked drainer config" in prompt, True)
     check("summary file exists", summary_exists, True)
     check("spawn_bg called once", len(calls), 1)
