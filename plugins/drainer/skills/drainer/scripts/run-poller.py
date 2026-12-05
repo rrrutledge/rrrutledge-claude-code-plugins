@@ -105,9 +105,9 @@ ENUMERATE_PAGE_SIZE = 500
 POLLER_KEY = "_poller"  # the poller's own heartbeat entry in the health file - not a provider; the digest skips it
 # Flags shared by the headless triage and screen calls. Both are pure text-in / JSON-out, so they run
 # with no settings sources and no built-in tools at all, since the tool definitions would otherwise
-# ride in every call's prompt (~14K tokens of an ~18.5K fixed prompt). The prompt arrives on stdin, so
-# no positional follows the variadic --tools; keep it last regardless, since a positional added
-# after it would be swallowed as another tool name.
+# ride in every call's prompt (~14K tokens of an ~18.5K fixed prompt). --tools is variadic: follow it
+# with options (a call site appends --system-prompt-file), since a positional there would be swallowed
+# as another tool name.
 HEADLESS_CLAUDE_FLAGS = ["--output-format", "json", "--setting-sources", "",
                          "--tools", ""]
 
@@ -620,13 +620,17 @@ def _brain_file(brain, kind, runtime_dir):
 
     Each per-item call takes the brain as its system prompt from this file (too long for an argv on
     Windows) and only the item on stdin. The CLI puts a prompt-cache breakpoint at the end of the system
-    prompt, so item 2+ reads the brain the first call wrote. A brain sharing the user message with the
-    item is never read back, because the breakpoint then lands after the item.
+    prompt, which holds the brain alone, so item 2+ reads it from the cache the first call wrote.
 
     The name is unique per cycle, so an overlapping run (an on-demand drain beside the poller) never
-    rewrites the file another run's calls are reading."""
+    rewrites the file another run's calls are reading. A force-killed cycle leaves its file behind, so
+    each call also removes brain files over a day old."""
     if runtime_dir:
         os.makedirs(runtime_dir, exist_ok=True)
+        for old in glob.glob(os.path.join(glob.escape(runtime_dir), "*-brain-*.md")):
+            with contextlib.suppress(OSError):
+                if time.time() - os.path.getmtime(old) > 86400:
+                    os.remove(old)
     fd, path = tempfile.mkstemp(prefix=f"{kind}-brain-", suffix=".md", dir=runtime_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -691,8 +695,8 @@ def _triage_payload_item(item, preview, signal):
 
 
 def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=None):
-    """Classify ONE item: the shared brain as the system prompt (`brain_file`), this item's payload as
-    the whole user message - so the model's full attention lands
+    """Classify ONE item against the cycle's shared brain (`brain_file`, see `_brain_file`) - so the
+    model's full attention lands
     on one item against the general rules, instead of splitting across a whole cycle's batch."""
     claude = shutil.which("claude") or "claude"
     p = providers_by_name.get(item["_source"])
@@ -713,7 +717,7 @@ def _triage_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=
     env = {**os.environ, "CLAUDE_CONFIG_DIR": bg_config_dir} if bg_config_dir else None
     try:
         res = run_subprocess_bounded(
-            # Triage is pure text-in / JSON-out (rubric + context are embedded above), so it needs no
+            # Triage is pure text-in / JSON-out (rubric + context arrive in `brain_file`), so it needs no
             # tools and no elevated permissions; HEADLESS_CLAUDE_FLAGS keeps the call lightweight.
             [claude, "-p", "--model", model, *HEADLESS_CLAUDE_FLAGS, "--system-prompt-file", brain_file],
             input=prompt,
@@ -833,8 +837,7 @@ def _self_authenticated(item, auth):
 
 
 def _screen_one(item, brain_file, repo, model, providers_by_name, bg_config_dir=None):
-    """Screen ONE item: the shared brain as the system prompt (`brain_file`), this item's content as the
-    whole user message - full attention on one question against the rubric. Returns
+    """Screen ONE item against the cycle's shared brain (`brain_file`, see `_brain_file`) - full attention on one question against the rubric. Returns
     the verdict dict (which always carries a boolean `flagged`); raises TriageUnavailable when no usable
     verdict comes back (timeout, launch failure, nonzero exit, unparseable output, or a verdict missing
     `flagged`), so the caller HOLDS the item rather than acting on one it couldn't screen (fail-closed)."""

@@ -202,6 +202,9 @@ poller._screen_brain = lambda items, local_dir: "SCREEN BRAIN"
 poller.run_subprocess_bounded = record_call
 try:
     with tempfile.TemporaryDirectory() as runtime_dir:
+        orphan = os.path.join(runtime_dir, "triage-brain-killed.md")
+        open(orphan, "w").close()
+        os.utime(orphan, (0, 0))
         for run, brain in ((poller.triage, "BRAIN"), (poller.screen_items, "SCREEN BRAIN")):
             calls.clear()
             run([item("a"), item("b")], "R", "L", "M", {}, runtime_dir=runtime_dir)
