@@ -153,10 +153,10 @@ Under `scripts/` (run with `node`):
 ## Answer before a new message
 
 Before a new message goes to a person, Russell answers what that person is already waiting on in the conversation the message joins.
-This covers a new message in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to a person's waiting message is itself that answer.
+This covers a message that starts something new in a DM or group DM, and a channel message addressed to named people, at the top level or in a thread; a reply to a person's waiting message is itself that answer.
 
 First find the conversation the new message joins.
-A post straight into a channel or DM joins its top level, the messages posted there before it.
+A post straight into a channel, DM, or group DM joins its top level, the messages posted there before it.
 A post in a thread joins that thread.
 The top level and each thread are separate conversations, so a message waiting in one leaves a new post in another free to go.
 
