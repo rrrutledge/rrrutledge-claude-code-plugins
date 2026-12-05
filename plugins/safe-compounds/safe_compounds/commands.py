@@ -628,8 +628,8 @@ _GIT_PROGRAM_OPTIONS = {
 
 def _git_names_no_program(segment, sub):
     """False when a subcommand in _GIT_PROGRAM_OPTIONS could be handed a program
-    to run: by one of those options (or clone's -u and -c), by a `-c`,
-    `--config-env` or `--exec-path` before the subcommand, or by words bash
+    to run: by one of those options (or clone's -u and -c), by a `-c` or
+    `--exec-path` before the subcommand, or by words bash
     would rewrite before git reads them (bash_words), such as a brace group
     that expands into an option, a `:branch` delete or a `+ref` force."""
     if sub not in _GIT_PROGRAM_OPTIONS:
@@ -639,7 +639,7 @@ def _git_names_no_program(segment, sub):
         return False
     _, args = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
     global_opts = words[1:len(words) - len(args) - 1]
-    if any(o == '-c' or o.startswith(('--config-env', '--exec-path')) for o in global_opts):
+    if any(o == '-c' or o.startswith('--exec-path') for o in global_opts):
         return False
     if any(_names_option(a, _GIT_PROGRAM_OPTIONS[sub]) for a in args):
         return False
