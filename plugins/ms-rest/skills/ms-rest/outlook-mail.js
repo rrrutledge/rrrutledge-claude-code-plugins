@@ -49,14 +49,26 @@ const { getToken, apiCall, enc } = require('./outlook-core');
 // Russell-typed addition with explicit Calibri while leaving the pre-existing paragraphs unstyled).
 // Match Outlook's own per-paragraph convention instead - the same margin + font style it stamps on
 // text as you type - so the styling reads as Outlook's own and survives that normalization pass.
-const DEFAULT_FONT_STYLE = 'margin-top:1em; margin-bottom:1em; font-family:Calibri,Helvetica,sans-serif; font-size:12pt; color:rgb(0,0,0)';
+// Lists, table cells and headings can carry text outside any <p>, so they are stamped too: lists and
+// cells get the font without paragraph margins, and headings get the family and color while keeping
+// their own size. The "already styled" check is per tag: HTML that wants its own font sets it on each
+// of these tags, since a container's is overridden.
+const HEADING_STYLE = 'font-family:Calibri,Helvetica,sans-serif; color:rgb(0,0,0)';
+const TEXT_STYLE = `${HEADING_STYLE}; font-size:12pt`;
+const DEFAULT_FONT_STYLE = `margin-top:1em; margin-bottom:1em; ${TEXT_STYLE}`;
 function withDefaultFont(html) {
-  let styled = html.replace(/<p(\s[^>]*)?>/gi, (m, attrs) => {
+  let styled = html.replace(/<(p|ul|ol|li|td|th|h[1-6])(\s[^>]*)?>/gi, (m, tag, attrs) => {
     attrs = attrs || '';
     if (/style\s*=/i.test(attrs)) return m; // already styled - leave it
-    return `<p${attrs} style="${DEFAULT_FONT_STYLE}">`;
+    const name = tag.toLowerCase();
+    const style = name === 'p' ? DEFAULT_FONT_STYLE : name.startsWith('h') ? HEADING_STYLE : TEXT_STYLE;
+    return `<${tag}${attrs} style="${style}">`;
   });
-  if (!/<p[\s>]/i.test(styled)) styled = `<p style="${DEFAULT_FONT_STYLE}">${styled}</p>`;
+  // A body with no paragraph gets a wrapping <p>, except one that opens on a list, table or heading:
+  // a <p> cannot contain those, and the wrapper would only add blank lines around them.
+  if (!/<p[\s>]/i.test(styled) && !/^\s*<(ul|ol|table|h[1-6])[\s>]/i.test(styled)) {
+    styled = `<p style="${DEFAULT_FONT_STYLE}">${styled}</p>`;
+  }
   return styled;
 }
 
@@ -187,8 +199,10 @@ async function cmdToken(force) {
   process.stdout.write(`Token OK ✅  aud=${meta.aud} exp=${meta.expISO}\n`);
 }
 
+module.exports = { withDefaultFont };
+
 // --- Main --------------------------------------------------------------------
-(async () => {
+if (require.main === module) (async () => {
   const [cmd, ...rest] = process.argv.slice(2);
   const has = (name) => rest.includes(name);
   const flagVal = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };

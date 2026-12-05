@@ -68,6 +68,39 @@ def test_wrapper_around_a_safe_command_is_approved(command):
     assert is_segment_trusted(command, TRUSTED) is True
 
 
+@pytest.mark.parametrize('command', [
+    'env -C .tmp node step.js --port=9222',
+    'env --chdir=.tmp python step.py a b',
+    'env --chdir .tmp python3 -u sub/step.py',
+    'env -C C:/Windows node {cwd}/.tmp/step.js',
+    'then env -C .tmp node step.js',
+])
+def test_env_chdir_running_a_trusted_script_is_approved(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'env -C /etc node step.js',
+    'env -C .tmp node /etc/step.js',
+    'env -C .tmp node ../../step.js',
+    'env -C .tmp/.. node step.js',
+    'env -C /etc python /tmp-not-mapped/../step.py',
+    'env -C .tmp git status',
+    'env -C .tmp ./step.py',
+    'env -C .tmp python -m http.server',
+    'env -C .tmp python -c "print(1)"',
+    'env -C .tmp node --test',
+    'env -C .tmp -C /etc node step.js',
+    'env -i -C .tmp node step.js',
+    'env -C .tmp FOO=1 node step.js',
+    'FOO=1 env -C .tmp node step.js',
+    'env -C node step.js',
+    'timeout 5 env -C .tmp node step.js',
+])
+def test_env_chdir_anything_else_prompts(command):
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
 @pytest.mark.parametrize('command, approved', [
     ('xargs', True),
     ('xargs grep foo', True),
