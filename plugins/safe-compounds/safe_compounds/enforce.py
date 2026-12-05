@@ -186,6 +186,35 @@ def detect_inline_script(command):
     return None, None
 
 
+def detect_xargs_python_script(command):
+    """True if `xargs` supplies the script a Python interpreter runs: the call
+    names no script (`xargs -n1 python`), or names it with the `-I` replace
+    string. The hook never sees those file names, while the same scripts named
+    on the command line are each judged. A fixed script or `-m` module that
+    xargs only feeds arguments to is left to the trust check, as are the help
+    and version flags."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) != 'xargs':
+            continue
+        replace = None
+        for i, word in enumerate(words):
+            if word.startswith('-') and not word.startswith('--') and 'I' in word:
+                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
+                break
+        for run in unwrap(words) or []:
+            if _program(run.tokens[0]) not in ('python', 'python3', 'py'):
+                continue
+            args = run.tokens[1:]
+            script = next((a for a in args if not a.startswith('-')), None)
+            flags = args if script is None else args[:args.index(script)]
+            if any(f in ('--version', '--help', '-V', '-h') or f.startswith(('-m', '-c')) for f in flags):
+                continue
+            if script is None or (replace and replace in script):
+                return True
+    return False
+
+
 def detect_shell_script(command):
     """Return the .sh file a segment runs directly or through bash/sh, else None."""
     for seg in command_segments(command):
@@ -981,6 +1010,12 @@ def enforce_bash(command):
     if inline_flag:
         return (f'BLOCKED: Inline script flag "{inline_flag}" can\'t be validated inline. '
                 f'{inline_alternative}')
+
+    if detect_xargs_python_script(command):
+        return ('BLOCKED: `xargs` is choosing which script Python runs, and the hook never sees those '
+                'file names. Name each script as its own command instead, listing the files first if '
+                'needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
+                'suite, run `python -m pytest <files or folder>`.')
 
     shell_script = detect_shell_script(command)
     if shell_script:
