@@ -900,8 +900,9 @@ def screen_items(items, repo, local_dir, model, providers_by_name, bg_config_dir
 
 
 def _apply_triage(it, v):
-    """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, and the
-    ack sweep reads `_sender` and `_chaser` from there, the one place a held item's verdicts last."""
+    """Stamp one item's triage verdict onto it. Every `_` field rides onto the item's pending entry, where
+    the ack sweep reads `_sender` and `_chaser` for a held item, and onto its captured record's `ackItem`
+    at dispatch (`_ack_item`), where the sweep reads them once a worker has taken it."""
     it["_bucket"], it["_kind"] = v.get("bucket", "needs-you"), v.get("kind")
     it["_complexity"] = v.get("complexity", "simple")
     it["_triageReason"] = (v.get("reason") or "").strip() or None
@@ -982,6 +983,16 @@ def _stamp_item_fields(json_file, **fields):
         write_json_atomic(json_file, rec)
     except (OSError, ValueError):
         pass
+
+
+def _ack_item(it):
+    """The item as the ack sweep reads it, stamped onto a needs-you item's captured record at dispatch
+    (`ackItem`): the item exactly as enumerated, with triage's `_bucket`, `_kind`, `_sender`, `_chaser`
+    and the `_screen` flag. Dispatch deletes the pending entry that held those verdicts, so this copy is
+    what lets the sweep still watch a conversation whose worker took the item but never replied
+    (ack_sweep.dispatched_items)."""
+    return {"ackItem": json.loads(json.dumps(
+        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder")}, default=str))}
 
 
 # ---------------------------------------------------------------------------- dispatch
@@ -1729,8 +1740,8 @@ def open_correspondents(runtime_dir, live):
     """The correspondent identities that currently have a LIVE worker session on a captured item.
 
     For a source that holds by correspondent (hold_identity), a second item sharing one of these is held
-    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked; the
-    ack sweep reads it too. Recomputed fresh every pass from
+    out of dispatch (see the needs loop in dispatch_pass) while the earlier one is still being worked.
+    Recomputed fresh every pass from
     the same live-session signal `reconcile_unhandled` trusts - never a persisted "waiting" flag - so a
     worker that dies without clearing releases the hold on the next pass, and reconcile re-queues its item
     within one feed cycle. Worst case is one feed cycle's delay, never indefinite starvation.
@@ -1857,7 +1868,7 @@ def route_to_live_worker(it, provider, key, holder, agents, runtime_dir, repo):
     it["_correspondent"] = provider.correspondent(it)
     json_file = provider.capture(it, iid, runtime_dir)
     # A screen-flagged item is never routed, so only the owner-directive stamp a launch writes applies.
-    _stamp_item_fields(json_file, conversationKey=key,
+    _stamp_item_fields(json_file, conversationKey=key, **_ack_item(it),
                        **({"selfAuthenticated": True} if it.get("_selfAuthenticated") else {}))
     if not send_note(address, forward_note(iid, json_file, it["_bucket"]), repo):
         print(f"{iid}: delivery to the live worker on its conversation failed; launching a worker instead.")
@@ -2984,7 +2995,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             continue
         it["_correspondent"] = provider.correspondent(it)
         json_file = provider.capture(it, iid, runtime_dir)
-        stamp = {}
+        stamp = _ack_item(it)
         if it.get("_screen"):
             stamp["screen"] = it["_screen"]  # so the worker leads with the injection warning
         if it.get("_selfAuthenticated"):
@@ -3037,7 +3048,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             batch_files = []
             for other in batch:
                 other_json = provider.capture(other, other["_id"], runtime_dir)
-                _stamp_item_fields(other_json, conversationKey=key, **named,
+                _stamp_item_fields(other_json, conversationKey=key, **named, **_ack_item(other),
                                    **({"selfAuthenticated": True} if other.get("_selfAuthenticated") else {}))
                 batch_files.append((other["_id"], other_json, other))
             if named:
