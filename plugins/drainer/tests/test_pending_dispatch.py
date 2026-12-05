@@ -174,15 +174,15 @@ check("the pass reports two", n, 2)
 check("both are recorded seen", sorted(seen.get("gmail", {})), ["a", "b"])
 check("the two held items stay pending", ids(pending.load_all(rt)), ["c", "d"])
 
-print("\ndispatch_pass: a worker still on its first turn covers half a waiting session")
+print("\ndispatch_pass: a working worker the drainer opened covers half a waiting session")
 rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
                  item("c", received="2026-11-11T03:00Z")])
 cfg["target_reviewable"] = 2
-poller.record_fresh_worker(rt, "w1-guid", poller.datetime.now(poller.timezone.utc))
+poller.record_opened_worker(rt, "w1-guid", poller.datetime.now(poller.timezone.utc))
 agents_scan.append({"pid": 2, "status": "busy", "kind": "background", "id": "w1", "sessionId": "w1-guid"})
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 agents_scan.pop()
-check("a gap of 1 less the first-turn worker's half takes one new worker", launched, ["a"])
+check("a gap of 1 less the working worker's half takes one new worker", launched, ["a"])
 
 print("\ndispatch_pass: an item already dispatched leaves the list without a worker")
 rt, cfg = setup([item("a"), item("b")])

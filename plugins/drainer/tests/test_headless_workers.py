@@ -142,11 +142,15 @@ check("2 already waiting -> a gap of 3 takes 6", poller.open_slots(2, 4, 0, cfg)
 check("already at target -> open 0", poller.open_slots(5, 8, 0, cfg), 0)
 check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
 
-print("\nopen_slots credits the workers still on their first turn as half a waiting session each")
-check("4 on first turn cover 2 of a gap of 3 -> open 2", poller.open_slots(2, 8, 0, cfg, 4), 2)
-check("5 on first turn cover 2.5 of a gap of 3 -> open 1", poller.open_slots(2, 8, 0, cfg, 5), 1)
-check("6 on first turn cover the whole gap -> open 0", poller.open_slots(2, 8, 0, cfg, 6), 0)
-check("more on first turn than the gap needs -> floored at 0", poller.open_slots(2, 8, 0, cfg, 9), 0)
+print("\nopen_slots credits the working workers as half a waiting session each")
+check("4 working cover 2 of a gap of 3 -> open 2", poller.open_slots(2, 8, 0, cfg, 4), 2)
+check("5 working cover 2.5 of a gap of 3 -> open 1", poller.open_slots(2, 8, 0, cfg, 5), 1)
+check("6 working cover the whole gap -> open 0", poller.open_slots(2, 8, 0, cfg, 6), 0)
+check("more working than the gap needs -> floored at 0", poller.open_slots(2, 8, 0, cfg, 9), 0)
+real_weight = poller.WORKING_WORKER_WEIGHT
+poller.WORKING_WORKER_WEIGHT = 0.3
+check("a weight with no exact binary form adds no worker (3 / 0.3 -> 10)", poller.open_slots(2, 0, 0, cfg), 10)
+poller.WORKING_WORKER_WEIGHT = real_weight
 
 print("\nopen_slots is bounded by the max_concurrent headroom")
 check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
@@ -157,34 +161,34 @@ print("\nopen_slots fails closed on an unreadable count")
 check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, 0, cfg), 0)
 
 
-# ------------------------------------------------------------- the first-turn record: fresh_workers
-print("\nfresh_workers keeps a worker until it first stops for Russell or has closed")
+# ------------------------------------------------------------- the opened-workers record: working_workers
+print("\nworking_workers counts the drainer's open workers that are busy, and drops the ones that exited")
 NOW = poller.datetime(2026, 12, 5, 18, 0, tzinfo=poller.timezone.utc)
 OLD = NOW - poller.timedelta(minutes=10)
 NEW = NOW - poller.timedelta(minutes=1)
 SCAN = [
-    {"id": "busy1", "sessionId": "busy1-guid", "pid": 1, "status": "busy"},    # still on its first turn
-    {"id": "idle1", "sessionId": "idle1-guid", "pid": 2, "status": "idle"},    # stopped for Russell
-    {"id": "gone1", "sessionId": "gone1-guid", "status": "idle"},              # exited: no pid
+    {"id": "busy1", "sessionId": "busy1-guid", "pid": 1, "status": "busy"},    # working
+    {"id": "idle1", "sessionId": "idle1-guid", "pid": 2, "status": "idle"},    # stopped, so counted waiting
+    {"id": "gone1", "sessionId": "gone1-guid", "status": "idle"},              # exited: listed with no pid
+    {"id": "other", "sessionId": "other-guid", "pid": 3, "status": "busy"},    # not one the drainer opened
 ]
 with tempfile.TemporaryDirectory() as tmp:
-    for sid, when in (("busy1-guid", OLD), ("idle1", OLD), ("gone1-guid", OLD), ("unlisted", NEW)):
-        poller.record_fresh_worker(tmp, sid, when)
-    check("unreadable scan returns the record unpruned",
-          sorted(poller.fresh_workers(tmp, None, NOW)), ["busy1-guid", "gone1-guid", "idle1", "unlisted"])
-    kept = poller.fresh_workers(tmp, SCAN, NOW, save=False)
-    check("keeps the busy one and the just-launched unlisted one; drops the idle and the exited",
-          sorted(kept), ["busy1-guid", "unlisted"])
-    check("save=False leaves the record as it was", len(poller._read_fresh(tmp)), 4)
-    poller.fresh_workers(tmp, SCAN, NOW)
-    check("save writes the pruned record", sorted(poller._read_fresh(tmp)), ["busy1-guid", "unlisted"])
+    for sid, when in (("busy1-guid", OLD), ("idle1", OLD), ("gone1-guid", NEW), ("unlisted", NEW),
+                      ("old-unlisted", OLD)):
+        poller.record_opened_worker(tmp, sid, when)
+    check("unreadable scan counts none", poller.working_workers(tmp, None, NOW), set())
+    check("counts the busy one and the just-launched unlisted one",
+          sorted(poller.working_workers(tmp, SCAN, NOW, save=False)), ["busy1-guid", "unlisted"])
+    check("save=False leaves the record as it was", len(poller._read_opened(tmp)), 5)
+    poller.working_workers(tmp, SCAN, NOW)
+    check("save drops the exited one at once, and the unlisted one past the launch hold",
+          sorted(poller._read_opened(tmp)), ["busy1-guid", "idle1", "unlisted"])
     SCAN[0]["status"] = "idle"
-    poller.fresh_workers(tmp, SCAN, NOW)
+    check("a worker that pauses stops counting as working (worker_counts counts it waiting)",
+          sorted(poller.working_workers(tmp, SCAN, NOW)), ["unlisted"])
     SCAN[0]["status"] = "busy"
-    check("once it has stopped, working again on Russell's reply does not bring it back",
-          sorted(poller.fresh_workers(tmp, SCAN, NOW)), ["unlisted"])
-    check("an unlisted one past the launch hold has closed",
-          poller.fresh_workers(tmp, [], NOW + poller.timedelta(minutes=10)), {})
+    check("and counts again once it is working again",
+          sorted(poller.working_workers(tmp, SCAN, NOW)), ["busy1-guid", "unlisted"])
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

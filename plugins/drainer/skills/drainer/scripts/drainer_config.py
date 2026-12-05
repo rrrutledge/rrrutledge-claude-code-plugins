@@ -131,8 +131,8 @@ def read_config(repo, runtime_root=None):
         # his attention there is always something waiting for his review, so he is never idle waiting on
         # the AI". So each dispatch pass tops the WAITING pile up toward target_reviewable (any live
         # session not actively busy - a parked background worker, or an idle interactive session Russell
-        # left open), counting each needs-you worker still on its first turn as half a waiting session
-        # (open_slots in run-poller has the rule). max_concurrent caps the TOTAL live-session load
+        # left open), counting each needs-you worker the drainer opened as half a waiting session while it
+        # is working (open_slots in run-poller has the rule). max_concurrent caps the TOTAL live-session load
         # as a load guard - every session in the Claude app, background drainer workers and interactive
         # sessions Russell started himself alike - so the drainer also backs off when he already has a lot
         # open. A new worker takes about 5 minutes to reach Russell, and at his fastest he answers about
