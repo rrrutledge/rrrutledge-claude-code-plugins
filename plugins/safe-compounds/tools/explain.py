@@ -60,6 +60,11 @@ daily
     other than `covered` after the last marker. Starts nothing when there is no
     lesson branch, proposal, question, or verdict other than `covered`.
 
+delete-merged
+    The daily lessons session runs this after it pushes the conflicts it merged.
+    Deletes from origin every lesson branch origin's lessons branch holds,
+    leaving out those going to main in a PR of their own (`to-main`).
+
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
 stay on this machine: the call files in ~/.claude and the briefs in the repo's
@@ -631,6 +636,21 @@ def daily():
     append(ledger_path(), marker)
 
 
+def delete_merged():
+    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
+    fetched = git(repo, 'fetch', 'origin', '--prune')
+    if fetched.returncode != 0:
+        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
+    taken = taken_to_main(read_lines(ledger_path()), open_pr_heads(repo), live_session_ids())
+    listed = git(repo, 'for-each-ref', f'--merged=origin/{LESSONS_BRANCH}',
+                 '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin/safe-compounds-lesson')
+    for sha, name in (line.split() for line in listed.stdout.splitlines()):
+        if name not in taken:
+            pushed = git(repo, 'push', f'--force-with-lease=refs/heads/{name}:{sha}',
+                         'origin', f':refs/heads/{name}')
+            print(f'Deleted {name}.' if pushed.returncode == 0 else f'Kept {name}: {pushed.stderr.strip()}')
+
+
 # ------------------------------------------------------------ record/trace ---
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
@@ -863,6 +883,7 @@ def main():
     tm.add_argument('--branch', required=True)
     tm.add_argument('--shape', required=True)
     sub.add_parser('daily')
+    sub.add_parser('delete-merged')
     args = parser.parse_args()
     if args.command == 'launch':
         try:
@@ -874,6 +895,8 @@ def main():
             daily()
         except Exception as e:
             log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
+    elif args.command == 'delete-merged':
+        delete_merged()
     elif args.command == 'record':
         record(args)
     elif args.command == 'trace-waiting':
