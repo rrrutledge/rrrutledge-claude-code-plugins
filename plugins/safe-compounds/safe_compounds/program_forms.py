@@ -656,7 +656,8 @@ def is_program_form_safe(name, seg):
     judges. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal. `find` also takes the wildcards its rule names."""
+    both read as literal. For `find`, the wildcards
+    `quote_fixed_start_wildcards` quotes read as literal too."""
     _, rest = split_leading_assignments(seg)
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)

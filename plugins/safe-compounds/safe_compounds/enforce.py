@@ -15,9 +15,11 @@ for the one Claude Code itself can never let this hook pre-approve.
 enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
+import fnmatch
 import os
 import re
 import shlex
+import string
 
 from .cloud import _program
 from .commands import (
@@ -720,32 +722,38 @@ def detect_global_claude_md_read(command):
     return False
 
 
-_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O'}
+_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O', '--'}
 
 
 def _is_wide_find_root(path):
     """True for `/`, a drive root (`/c`, `C:/`), /proc, /cygdrive, or home
-    (`~`, or its expanded Windows or MSYS spelling), and for a wildcard that
-    takes in everything under one of those (`/*`, `~/*`) or names top-level
-    folders (`/c*`)."""
+    (`~`, or its expanded Windows or MSYS spelling). A wildcard path is wide
+    when it takes everything in one of those (`~/*`), or can match one of them
+    or a folder above home (`/c*`, `/c/Users/*`)."""
     p = path.replace('\\', '/').rstrip('/').lower()
-    parts = p.split('/')
-    first = next((i for i, part in enumerate(parts) if '*' in part or '?' in part), None)
-    if first is not None:
-        parent = '/'.join(parts[:first])
-        # An empty parent after a leading `/` is the filesystem root.
-        if first and (not parent or (not parts[first].strip('.*?') and _is_wide_find_root(parent))):
-            return True
-    if p in ('', '~', '$home', '/proc', '/cygdrive') or re.fullmatch(r'/[a-z]|[a-z]:', p):
-        return True
     home = os.path.expanduser('~').replace('\\', '/').rstrip('/').lower()
-    msys_home = re.sub(r'^([a-z]):', r'/\1', home)
-    return p in (home, msys_home)
+    homes = (home, re.sub(r'^([a-z]):', r'/\1', home))
+    if '*' not in p and '?' not in p:
+        return (p in ('', '~', '$home', '/proc', '/cygdrive', *homes)
+                or bool(re.fullmatch(r'/[a-z]|[a-z]:', p)))
+    parts = p.split('/')
+    # A lone `*` is relative to the working directory, so it has no parent to judge.
+    takes_all = '*' in parts[-1] and not parts[-1].lstrip('.').strip('*?')
+    if len(parts) > 1 and takes_all and _is_wide_find_root('/'.join(parts[:-1])):
+        return True
+    if parts[0] == '~':
+        parts = homes[1].split('/') + parts[1:]
+    wide = ['/proc', '/cygdrive'] + [f'/{drive}' for drive in string.ascii_lowercase]
+    for spelled in homes:
+        above = spelled.split('/')
+        wide += ['/'.join(above[:n]) for n in range(2, len(above) + 1)]
+    return any(len(names) == len(parts) and all(map(fnmatch.fnmatchcase, names, parts))
+               for names in (folder.split('/') for folder in wide))
 
 
 def detect_unbounded_wide_find(command):
-    """True if a `find` segment starts at the filesystem root, a drive root,
-    or the home directory and carries no -maxdepth. In Git Bash `/` also
+    """True if a `find` segment starts at a wide root (`_is_wide_find_root`)
+    and carries no -maxdepth. In Git Bash `/` also
     holds /proc, which exposes the whole Windows registry (three times over)
     and loops back into every drive, so such a walk runs for hours -- and
     when the Bash tool times out or a downstream `head` exits, find.exe is
@@ -754,7 +762,7 @@ def detect_unbounded_wide_find(command):
     alone."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
-        if not tokens or tokens[0] != 'find' or '-maxdepth' in tokens:
+        if not tokens or _program(tokens[0]) != 'find' or '-maxdepth' in tokens:
             continue
         i = 1
         while i < len(tokens) and (tokens[i] in _FIND_LEADING_OPTS or tokens[i].startswith('-O')):
@@ -1148,8 +1156,9 @@ def enforce_bash(command, written=None):
                 'confirmation for ~/.claude paths that this hook can\'t suppress.')
 
     if detect_unbounded_wide_find(command):
-        return ('BLOCKED: This find walks the whole filesystem (/, a drive root, or home) with no '
-                '-maxdepth, which in Git Bash runs for hours and outlives the session. To locate a plugin '
+        return ('BLOCKED: This find has no -maxdepth and starts at /, a drive root, home, or a wildcard '
+                'that can take in one of them or a folder above home. Such a walk in Git Bash can run for '
+                'hours and outlive the session. To locate a plugin '
                 'script, take its path from the resolved skill-directory list in your drainer seed '
                 'prompt, or from the plugin\'s checked-out source under ~/Dev. Otherwise use the '
                 'Glob tool on a specific directory, or point find at that directory (or add '
