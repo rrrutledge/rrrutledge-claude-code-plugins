@@ -1026,7 +1026,7 @@ def add_duplicate_check(path, parent_id=None):
     try:
         with open(path, encoding="utf-8") as f:
             body = f.read()
-        if DUPLICATE_CHECK_HEADING in body:
+        if re.search("^" + re.escape(DUPLICATE_CHECK_HEADING) + "$", body, re.M):
             return
         section = duplicate_check_section(claude_agents(), parent_id)
         with open(path, "w", encoding="utf-8") as f:
@@ -1108,7 +1108,8 @@ def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="",
     """Seed and launch one session - the one launch path for spawn-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
-    session running this named as the parent), whichever of the two carries it. Returns
+    session running this named as the parent), whether the session's instructions come as `brief` or
+    `prompt_file`. Returns
     `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt file, or
     the new session's guid (short id if unlisted) when there is no file; `(None, None)` when nothing
     launched."""

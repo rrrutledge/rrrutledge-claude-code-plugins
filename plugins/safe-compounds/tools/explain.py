@@ -322,13 +322,12 @@ def start_session(repo, title, brief):
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
     # Without the prompting session's id, spawn-session's duplicate check lists that session as a live
-    # peer rather than as the parent that handed the work over. So an investigation that a running
-    # investigation of the same shape started finds it there and hands its call back to it.
+    # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     result = subprocess.run(
         [sys.executable, script, '--title', title,
          '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open'],
-        env=env, capture_output=True, text=True, timeout=180)
+        env=env, capture_output=True, text=True, timeout=300)
     if result.returncode != 0:
         log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
         return None
@@ -362,8 +361,8 @@ def launch(call_file):
     Each launch gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
     A repeat that arrives while an investigation of its shape is still live is
-    settled by session-mgr's duplicate check: the new session finds the live one
-    and hands its call to it. Also removes call files an earlier launcher left
+    settled by session-mgr's duplicate check (duplicate-sessions.md), which
+    lists the session whose call prompted as a live peer. Also removes call files an earlier launcher left
     behind when it was killed."""
     try:
         for name in os.listdir(calls_dir()):

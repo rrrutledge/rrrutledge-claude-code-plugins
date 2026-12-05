@@ -36,11 +36,11 @@ session id (its old id leaves the live-session registry) and queues the note as 
 a bare resume would wake it in place with nothing queued, so it would never learn why it woke.
 See resume-on-completion.md.
 
-Every fresh launch, whichever flag carries its instructions, ends its brief or prompt file with the
-before-you-start section (bg_session.add_duplicate_check): check where the work stands, then compare it
-against the sessions live at launch, minus the launching session (named as the parent), and settle any
-overlap by duplicate-sessions.md. It goes ahead of the --resume-me tail and, in a worker's copy, ahead
-of the worker contract. A failed `claude agents` scan adds the status check without a peer list and never blocks the launch.
+Every fresh launch, whichever flag carries its instructions, gets the before-you-start section in its
+brief or prompt file (bg_session.add_duplicate_check, which says where it sits relative to a resume
+instruction or worker contract): check where the work stands, then compare it against the sessions live
+at launch, minus the launching session (named as the parent), and settle any overlap by
+duplicate-sessions.md.
 
 What the launching session does next is the launch's third answer, and a fresh launch from inside a
 session records it (launch_marker.py) so the Stop hook can hold the session to it:
@@ -163,9 +163,9 @@ When the result file is written, run this without waiting for anyone:
 
 
 def _worker_seed_file(folder, slug, anchor, job):
-    """A copy of the brief or prompt file with the before-you-start section and then the worker
-    contract appended, written into the job folder beside the worker's result so the original stays
-    untouched for the coordinator's next worker. Returns the copy's path."""
+    """A copy of the brief or prompt file with the before-you-start section and the worker contract
+    appended, written into the job folder beside the worker's result so the original stays untouched
+    for the coordinator's next worker. Returns the copy's path."""
     with open(anchor, encoding="utf-8") as f:
         body = f.read()
     contract = WORKER_CONTRACT.format(job=job.get("job", os.path.basename(folder)),
@@ -270,8 +270,6 @@ def main(argv=None):
             print("spawn-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
-        # launch adds the before-you-start section itself; it goes in here first so the brief still
-        # ends on the resume instruction. A worker's copy gets it in _worker_seed_file, ahead of its contract.
         add_duplicate_check(brief, parent_id=launcher_id)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
