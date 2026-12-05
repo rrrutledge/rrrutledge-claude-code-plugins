@@ -88,6 +88,21 @@ def _written_out(word, deletes):
     return ' '.join(shlex.quote(path) for path in found)
 
 
+def quote_fixed_start_wildcards(segment):
+    """`segment` with each unquoted `*` or `?` word quoted when its first
+    character settles that no file it matches is `+` or starts with `-`, so a
+    program whose actions are words like that reads the same actions either way.
+    A word starting with a wildcard, `-`, or `+` stays unquoted, as does one
+    holding any other character in _NOT_PLAIN."""
+    pieces, last = [], 0
+    for start, end in _raw_words(segment):
+        word = segment[start:end]
+        if has_wildcard(word) and not _NOT_PLAIN & set(word) and not word.startswith(('-', '+', '#', '*', '?')):
+            pieces += [segment[last:start], shlex.quote(word)]
+            last = end
+    return ''.join(pieces) + segment[last:]
+
+
 def write_out_wildcards(segment):
     """`segment` with each unquoted `*` or `?` word whose matches are all in
     trusted locations (trusted_matches) replaced by those names. Every other

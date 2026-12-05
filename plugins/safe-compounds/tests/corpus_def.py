@@ -426,6 +426,10 @@ CASES = [
     {"id": "find_home_wide", "tool": "Bash", "command": 'find ~ -name trello_utils.py', "expect": "BLOCK"},
     {"id": "find_root_maxdepth", "tool": "Bash", "command": 'find / -maxdepth 1 -name "*.log"', "expect": "ALLOW"},
     {"id": "find_repo_dir", "tool": "Bash", "command": 'find plugins -name "*.py"', "expect": "ALLOW"},
+    {"id": "find_wildcard_roots", "tool": "Bash", "command": "find /srv/app*/logs*/ -maxdepth 1 -name '*.log' | sort", "expect": "ALLOW"},
+    {"id": "find_under_root_wildcard", "tool": "Bash", "command": "find /* -name x", "expect": "BLOCK"},
+    {"id": "find_under_home_wildcard", "tool": "Bash", "command": "find ~/* -name x", "expect": "BLOCK"},
+    {"id": "find_top_level_wildcard", "tool": "Bash", "command": "find /c* -name x", "expect": "BLOCK"},
 
     # --- enforcement (can't statically validate -> rewrite) -----------------
     {"id": "heredoc", "tool": "Bash", "command": "cat << EOF\nhi\nEOF", "expect": "BLOCK"},
