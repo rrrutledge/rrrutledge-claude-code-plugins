@@ -528,7 +528,9 @@ async function listUnread() {
 // channel timeline (conversations.history). A threaded reply is not reliably returned by history.
 async function fetchOne(channel, ts, threadTs) {
   if (threadTs && threadTs !== ts) {
-    const r = await call('conversations.replies', { channel, ts: threadTs, limit: '100' });
+    // Bounded to the one reply, so a reply past the first page of a long thread is still found.
+    const r = await call('conversations.replies',
+      { channel, ts: threadTs, oldest: ts, latest: ts, inclusive: 'true', limit: '2' });
     return (r.messages || []).find(m => m.ts === ts) || null;
   }
   const r = await call('conversations.history',

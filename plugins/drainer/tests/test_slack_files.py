@@ -1,5 +1,5 @@
 """Tests for files posted in Slack as part of the message: slack-adapter.py's triage_text naming each file
-the unread span carries (the `Attachments:` / `Inline images:` lines engine/triage.md reads), and capture
+the unread span carries (the `Attachments:` line engine/triage.md reads), and capture
 saving each message's files with `slack.js --save-files` and pointing the body at the saved copies.
 run_node is stubbed (the stub "downloads" by writing a file into --out-dir), so no network or credentials
 are needed.
@@ -78,12 +78,12 @@ def item(**kw):
 
 print("triage_text - names each file in the unread span")
 p = provider()
-check("an image becomes an Inline images: line under the preview",
+check("an image becomes an Attachments: line under the preview",
       p.triage_text(item(unread=[{"text": "Yes.", "files": [SHOT]}])),
-      "Yes.\nInline images: image.png (image/png)")
-check("a document becomes an Attachments: line, images listed after it",
+      "Yes.\nAttachments: image.png (image/png)")
+check("every file in the span shares the one line, in order",
       p.triage_text(item(unread=[{"files": [SHOT]}, {"files": [PDF]}])),
-      "Yes.\nAttachments: agenda.pdf (application/pdf)\nInline images: image.png (image/png)")
+      "Yes.\nAttachments: image.png (image/png) | agenda.pdf (application/pdf)")
 check("a span with no files is the preview alone",
       p.triage_text(item(unread=[{"text": "Yes."}])), "Yes.")
 

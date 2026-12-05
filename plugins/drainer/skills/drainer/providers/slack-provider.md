@@ -61,8 +61,7 @@ The adapter writes these two files for each dispatched item (`slack-adapter.py` 
   The capture holds the unread messages only; earlier messages are fetched on demand (see READ-IN-CONTEXT above).
   A bot post with empty `text` shows its attachment/block content instead, so judge it by that.
   A single-message item falls back to that one message's text.
-  A message carrying a file shows an `[Attachment: <name> (<mimetype>)]` line right after its text, naming the copy saved under `items/<id>.attachments/`, or why the file wasn't saved and the command that saves it.
-  The body ends with an `## Attachments` section listing each saved file, with any text extracted from it.
+  A message carrying a file shows an `[Attachment: <name> (<mimetype>)]` line right after its text, and its saved copy sits under `items/<id>.attachments/` and in the body's closing `## Attachments` section.
   Images are read by opening them, per worker-core §2 "Look at every image a message shows".
 - `items/<id>.json` - `{ "id","source":"slack","triage","kind","triageReason","from","subject","received","snippet",`
   `"url":"<permalink>","messageId":"<channel>:<ts>","channel","ts","threadTs","channelType",`
@@ -74,9 +73,6 @@ For a **thread** item, `threadTs` is also set and is required for both `--show` 
 `url` is the message permalink, openable in Slack.
 `teamId` is the workspace's `SLACK_TEAM_ID`, captured for workspace-identity use (e.g. differentiating workspaces if a second is ever added).
 `files`, when present, flattens every attachment across the captured span (`name`, `mimetype`, `permalink` each) - the `.slack.md` attachment lines above are what the worker actually reads; this is for other tooling.
-
-Triage and the security screen read the preview followed by the same `Attachments:` and `Inline images:` lines an email's header carries, naming each file in the unread span, so `../engine/triage.md`'s rule on unseen pictures applies to Slack as written.
-
 ## CLEAR
 Advance the read cursor (the Slack "gone") - reversible and non-destructive (nothing is deleted; re-reading or a newer message re-surfaces it).
 Narrate it.

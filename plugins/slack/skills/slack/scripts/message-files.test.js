@@ -1,7 +1,7 @@
 // Run: node --test message-files.test.js
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { isImage, unsavable, savedName } = require('./message-files');
+const { unsavable, savedName } = require('./message-files');
 
 const hosted = (name, mimetype, size = 1000) =>
   ({ name, mimetype, size, mode: 'hosted', url_private_download: 'https://files.slack.com/x' });
@@ -14,13 +14,7 @@ test('deleted, external, linkless, and oversized files are named with the reason
   assert.strictEqual(unsavable({ mode: 'tombstone' }), 'deleted');
   assert.strictEqual(unsavable({ ...hosted('doc', 'application/pdf'), is_external: true }), 'stored outside Slack');
   assert.strictEqual(unsavable({ name: 'a.png', mode: 'hosted' }), 'no download link');
-  assert.match(unsavable(hosted('clip.mp4', 'video/mp4', 200 * 1024 * 1024)), /^larger than 25 MB$/);
-});
-
-test('an image is known by its type or its name', () => {
-  assert.ok(isImage({ mimetype: 'image/jpeg' }));
-  assert.ok(isImage({ name: 'photo.HEIC' }));
-  assert.ok(!isImage({ name: 'notes.pdf', mimetype: 'application/pdf' }));
+  assert.match(unsavable(hosted('scan.pdf', 'application/pdf', 200 * 1024 * 1024)), /^larger than 25 MB$/);
 });
 
 test('repeated and unnamed files get distinct names, also against files already saved', () => {
@@ -36,6 +30,13 @@ test('a sender-supplied path or forbidden character never leaves the save folder
   assert.strictEqual(savedName(hosted('..\\..\\evil.png', 'image/png'), 0, taken), 'evil.png');
   assert.strictEqual(savedName(hosted('a:b?.pdf', 'application/pdf'), 1, taken), 'a_b_.pdf');
   assert.strictEqual(savedName(hosted('..', 'application/pdf'), 2, taken), 'file-3');
+  assert.strictEqual(savedName(hosted('NUL', 'application/pdf'), 3, taken), 'NUL_');
+  assert.strictEqual(savedName(hosted('com1.pdf', 'application/pdf'), 4, taken), 'com1_.pdf');
+  assert.strictEqual(savedName(hosted('shot.png. ', 'image/png'), 5, taken), 'shot.png');
+});
+
+test('a video or audio clip is left for the permalink', () => {
+  assert.strictEqual(unsavable(hosted('clip.mov', 'video/quicktime')), 'a video or audio clip');
 });
 
 test('an image named without an image extension gets one', () => {

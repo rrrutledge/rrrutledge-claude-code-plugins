@@ -26,6 +26,8 @@ run-poller.py's `AUTH_FAILURE_ALERT_THRESHOLD` / `AUTH_FAILURE_ALERT_COOLDOWN_SE
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 import textwrap
 from datetime import datetime, timezone
@@ -52,29 +54,11 @@ def _indented(text):
     return textwrap.indent(text, "  ", lambda _: True)
 
 
-def _is_image(f):
-    return (f.get("mimetype") or "").lower().startswith("image/")
-
-
-def _file_header_lines(files):
-    """The `Attachments:` and `Inline images:` lines the email helpers print, for a Slack span's files, so
-    triage and the security screen see the same signal for a posted screenshot as for an emailed one (the
-    rule in engine/triage.md reads these two lines)."""
-    entry = lambda f: f"{f.get('name') or '(unnamed)'} ({f.get('mimetype') or 'unknown type'})"  # noqa: E731
-    lines = []
-    others = [entry(f) for f in files if not _is_image(f)]
-    images = [entry(f) for f in files if _is_image(f)]
-    if others:
-        lines.append("Attachments: " + " | ".join(others))
-    if images:
-        lines.append("Inline images: " + " | ".join(images))
-    return lines
-
-
 def _attachment_lines(files, saved, save_cmd):
     """One body line per file a message carried, right after its text, so a worker sees which message
-    posted it. A saved file points at its local copy (also listed under `## Attachments`); a file that
-    wasn't saved names why and the command that saves it, with the permalink as a fallback. `saved` is
+    posted it. A saved file points at its local copy (also listed under `## Attachments`). A file whose
+    download failed names the command that retries it, with the permalink as a fallback; a file slack.js
+    can never save (deleted, external, a clip, too large) names why and the permalink. `saved` is
     slack.js --save-files' per-file result for this message, None when that run failed outright."""
     if not files:
         return ""
@@ -82,12 +66,14 @@ def _attachment_lines(files, saved, save_cmd):
     for i, f in enumerate(files):
         label = f"[Attachment: {f.get('name') or '(unnamed)'} ({f.get('mimetype') or ''})]"
         result = saved[i] if saved is not None and i < len(saved) else {}
+        why = result.get("error") or "saving failed"
         if result.get("saved"):
             lines.append(f"{label} saved: {result['saved']}")
-        else:
-            why = result.get("error") or "saving failed"
+        elif why == "saving failed" or why.startswith("download"):
             lines.append(f"{label} not saved ({why}) - save it with `{save_cmd}` and open it before judging or "
                          f"answering, or open {f.get('permalink', '')}")
+        else:
+            lines.append(f"{label} not saved ({why}) - open {f.get('permalink', '')}")
     return "\n" + "\n".join(lines)
 
 
@@ -122,11 +108,13 @@ class Provider(ProviderBase):
         return signal or None
 
     def triage_text(self, item):
-        """The preview, plus a line naming each file the unread span carries. A screenshot sent as the
-        whole answer otherwise reaches triage and the screen as its few words of text with no sign of the
-        picture."""
+        """The preview, plus the `Attachments:` line an email's header carries, naming each file the unread
+        span carries (engine/triage.md reads an image there as a picture that is part of the message). A
+        screenshot sent as the whole answer otherwise reaches triage and the screen as its few words of text
+        with no sign of the picture."""
         files = [f for m in (item.get("unread") or []) for f in (m.get("files") or [])]
-        return "\n".join([item.get("preview") or ""] + _file_header_lines(files))
+        names = " | ".join(f"{f.get('name') or '(unnamed)'} ({f.get('mimetype') or 'unknown type'})" for f in files)
+        return (item.get("preview") or "") + (f"\nAttachments: {names}" if files else "")
 
     def _save_files(self, channel, ts, thread_ts, att_dir):
         """Download one message's files into att_dir via slack.js --save-files. Returns its per-file results
@@ -291,13 +279,17 @@ class Provider(ProviderBase):
         unread = item.get("unread") or []
         # Each message's files are saved beside the body, so a posted screenshot is opened from disk like an
         # emailed one, and listed under `## Attachments` with any text extracted from it.
+        # A re-capture of the same item starts from an empty folder, so its files are listed once.
         att_dir = os.path.join(items_dir, f"{iid}.attachments")
+        shutil.rmtree(att_dir, ignore_errors=True)
+        if not shown_files and len(unread) == 1:
+            shown_files = unread[0].get("files") or []
 
         def file_lines(msg_ts, files):
             if not files:
                 return ""
             saved = self._save_files(channel, msg_ts, thread_ts, att_dir)
-            save_cmd = " ".join(["node"] + self._save_cmd(channel, msg_ts, thread_ts, att_dir))
+            save_cmd = subprocess.list2cmdline(["node"] + self._save_cmd(channel, msg_ts, thread_ts, att_dir))
             return _attachment_lines(files, saved, save_cmd)
 
         if len(unread) > 1:

@@ -7,24 +7,26 @@ const path = require('path');
 const MAX_SAVE_BYTES = 25 * 1024 * 1024;
 
 const IMAGE_NAME = /\.(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff?)$/i;
-const isImage = (f) => /^image\//i.test(f.mimetype || '') || IMAGE_NAME.test(f.name || '');
 
-// Why a file can't be saved, or '' when it can: a deleted file, a link to another service (Google Drive
-// and the like), and a file too large to look at have no bytes worth fetching.
+// Why a file can't be saved, or '' when it can: a deleted file, a link to another service, a video or
+// audio clip, and a file too large to look at have no bytes a reader can look at from disk.
 function unsavable(f) {
   if (!f || f.mode === 'tombstone') return 'deleted';
   if (f.is_external || f.mode === 'external') return 'stored outside Slack';
   if (!f.url_private_download) return 'no download link';
+  if (/^(video|audio)\//i.test(f.mimetype || '')) return 'a video or audio clip';
   if (f.size > MAX_SAVE_BYTES) return `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
   return '';
 }
 
 // The name one file is saved under, unique against the names already `taken` (lowercased, and updated
 // here). A sender controls the name, so any directory part and the characters Windows forbids are
-// stripped; an image whose name lacks an image extension gets one, so a reader can open it.
+// stripped, as are the trailing dots and spaces Windows drops, and a device name (CON, NUL, COM1) gets a
+// `_`; an image whose name lacks an image extension gets one, so a reader can open it.
 function savedName(f, index, taken) {
   let name = path.posix.basename(String(f.name || f.title || '').replace(/\\/g, '/'))
-    .replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^\.+$/, '') || `file-${index + 1}`;
+    .replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '') || `file-${index + 1}`;
+  name = name.replace(/^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i, '$1_$2');
   const type = (String(f.mimetype || '').match(/^image\/(?:x-)?(png|jpe?g|gif|webp|bmp|heic|heif|avif|tiff)/i) || [])[1];
   if (type && !IMAGE_NAME.test(name)) name = `${name}.${type.toLowerCase().replace('jpeg', 'jpg')}`;
   const dot = name.lastIndexOf('.');
@@ -35,4 +37,4 @@ function savedName(f, index, taken) {
   return candidate;
 }
 
-module.exports = { MAX_SAVE_BYTES, isImage, unsavable, savedName };
+module.exports = { unsavable, savedName };
