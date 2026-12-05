@@ -184,7 +184,7 @@ finally:
     poller.run_subprocess_bounded = real_run_subprocess_bounded
 
 # --- the brain travels as the system-prompt file, stdin carries only the item ---------------------
-# The prompt cache only serves the brain to later calls when it sits apart from the per-item text.
+# Keeping the brain apart from the per-item text is what makes it cacheable (see `_brain_file`).
 print("\nbrain as system prompt, item on stdin")
 
 calls = []

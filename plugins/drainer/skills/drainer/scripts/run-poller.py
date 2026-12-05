@@ -624,7 +624,7 @@ def _brain_file(brain, kind, runtime_dir):
 
     The name is unique per cycle, so an overlapping run (an on-demand drain beside the poller) never
     rewrites the file another run's calls are reading. A force-killed cycle leaves its file behind, so
-    each call also removes brain files over a day old."""
+    writing a new one under `runtime_dir` also removes brain files there that are over a day old."""
     if runtime_dir:
         os.makedirs(runtime_dir, exist_ok=True)
         for old in glob.glob(os.path.join(glob.escape(runtime_dir), "*-brain-*.md")):
