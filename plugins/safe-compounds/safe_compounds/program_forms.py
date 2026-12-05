@@ -20,7 +20,7 @@ from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
     path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
-from .shell import bash_words, split_leading_assignments, split_options
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
 
 
 def _writable(path):
@@ -97,16 +97,46 @@ def _holds_protected_root(target):
     return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
 
 
+_RM_WILDCARD_FLAGS = {'-f', '-v', '--force', '--verbose'}
+_WILDCARD_MARKS = ''.join(WILDCARDS.values())
+
+
+def _one_match(target):
+    """A stand-in for one file a wildcard target could match: a plain name in
+    the same folder, or None when the pattern could reach further than files
+    there that someone named. The wildcard must sit in the last part, beside
+    some literal text. That part can't start with `.`, which would match dot
+    files and folders. With no folder in front it must start with literal text
+    other than `-`, so no matched file name is read as an option."""
+    folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
+    if any(mark in folder for mark in _WILDCARD_MARKS):
+        return None
+    if not name.strip(_WILDCARD_MARKS) or name.startswith('.'):
+        return None
+    if not folder and name.startswith(('-', *_WILDCARD_MARKS)):
+        return None
+    return folder + 'wildcard-match'
+
+
 def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. Folder
-    names are matched without case, as Windows matches them. A glob or brace
-    never reaches here (is_program_form_safe)."""
-    _, targets = split_options(args, set())
+    names are matched without case, as Windows matches them.
+    A wildcard (`*`, `?`) is approved with no flag but -f and -v, since without
+    -r rm removes no folder, and in the pattern _one_match reads; the folder is
+    then judged as for one file in it. A brace or `[...]` never reaches here
+    (is_program_form_safe)."""
+    opts, targets = split_options(args, set())
     if not targets:
         return False
     for target in targets:
+        if any(mark in target for mark in _WILDCARD_MARKS):
+            if any(name not in _RM_WILDCARD_FLAGS for name, _ in opts):
+                return False
+            target = _one_match(target)
+            if target is None:
+                return False
         if _holds_protected_root(target) or not _deletable(target):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
@@ -538,11 +568,12 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm alone is handed `*` and `?`, which _rm_ok
+    judges. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
     both read as literal."""
     _, rest = split_leading_assignments(seg)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest))
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name == 'rm')
     return words is not None and CHECKERS[name](words[1:])

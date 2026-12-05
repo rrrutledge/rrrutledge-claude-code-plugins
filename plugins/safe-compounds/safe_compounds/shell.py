@@ -151,6 +151,9 @@ _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
+# What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
+# caller can tell it from a quoted one.
+WILDCARDS = {'*': '', '?': ''}
 
 # Commands that change the working directory.
 CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
@@ -223,7 +226,7 @@ def _variable_value(name):
     return value
 
 
-def bash_words(segment):
+def bash_words(segment, wildcards=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -236,6 +239,8 @@ def bash_words(segment):
     variable or `~` after set_variables_may_change(True), a value that word
     splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
+    With `wildcards`, an unquoted `*` or `?` is kept as its WILDCARDS mark
+    instead, for a caller that judges every name it could match.
     """
     words, current, in_word, quote = [], [], False, None
     i, n = 0, len(segment)
@@ -290,6 +295,9 @@ def bash_words(segment):
             if in_word:
                 words.append(''.join(current))
                 current, in_word = [], False
+        elif wildcards and c in WILDCARDS:
+            current.append(WILDCARDS[c])
+            in_word = True
         elif c in _UNSURE_UNQUOTED:
             return None
         elif c == '~' and not in_word:
