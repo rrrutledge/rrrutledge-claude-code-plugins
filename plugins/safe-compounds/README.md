@@ -84,7 +84,7 @@ For each tool call the hook produces one of:
 
 ## What it does
 
-- **Remote branch delete** - the `_git_push_ok` and `_git_branch_delete_ok` docstrings say which pushes that delete branches are approved.
+- **Remote branch delete** - the `_git_push_ok` and `_git_branch_delete_ok` docstrings in `commands.py` say which pushes that delete branches are approved.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: read-only/
   reversible `git` (allowlist of subcommands), read-only/reversible `gh`,

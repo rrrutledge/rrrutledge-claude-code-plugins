@@ -444,11 +444,16 @@ class TestGit:
         git(work, "branch", "-D", "gone")
         git(work, "push", "-q", "origin", "remote-only:second-copy")
         git(work, "branch", "-D", "remote-only")
+        # `landed` is on the remote's default branch and in no local branch.
+        commit_on("landed")
+        git(work, "push", "-q", "origin", "landed:trunky")
+        git(work, "branch", "-D", "landed")
         subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
         monkeypatch.chdir(work)
 
         for cmd in ("git push origin --delete kept", "git push origin -d kept renamed merged",
-                    "git push origin :kept", "git push -q origin --delete refs/heads/merged"):
+                    "git push origin :kept", "git push -q origin --delete refs/heads/merged",
+                    "git push origin --delete landed"):
             assert is_git_command_safe(cmd) is True, cmd
         for cmd in ("git push origin --delete behind", "git push origin --delete gone",
                     "git push origin --delete remote-only", "git push origin --delete kept gone",
