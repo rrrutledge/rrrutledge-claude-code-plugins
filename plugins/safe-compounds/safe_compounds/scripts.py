@@ -233,7 +233,7 @@ def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the form is_env_chdir_script_safe describes, else None."""
     words = command_words(seg)
-    if not words:
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
         return None
     option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
     rest = words[2:]

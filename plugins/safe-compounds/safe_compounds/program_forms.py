@@ -145,11 +145,10 @@ WRITER_SPECS = {
 }
 
 
-def writer_outputs(command, args, valued=()):
-    """(options, output files) of a WRITER_SPECS program's args. `valued` adds
-    options to read as taking a value."""
+def writer_outputs(command, args):
+    """(options, output files) of a WRITER_SPECS program's args."""
     spec = WRITER_SPECS[command]
-    opts, positionals = split_options(args, spec.get('valued', set()) | set(valued))
+    opts, positionals = split_options(args, spec.get('valued', set()))
     outputs = [value for name, value in opts if name in spec.get('outputs', ())]
     first = spec.get('positional_outputs')
     if first is not None:

@@ -541,10 +541,9 @@ def _expand_home_spelling(token):
 
 _WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
 _WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
-# xxd's options that take the next word as a value. It spells long options with
-# one dash, so each is matched as a whole word. WRITER_SPECS reads none of them
-# as valued, which over-reports output files: harmless for an approval and wrong
-# for a block.
+# xxd's options that take the next word as a value, each matched as a whole
+# word. The block needs them; the comment on xxd in program_forms.WRITER_SPECS
+# says why the approval reads none.
 _XXD_VALUED = {
     '-c', '-cols', '-g', '-groupsize', '-l', '-len', '-n', '-name', '-o', '-s', '-seek', '-R',
 }
@@ -563,6 +562,8 @@ def _written_paths(command):
     WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on their own."""
     for seg in command_segments(command):
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
+        while tokens and re.match(r'\w+\+?=', tokens[0]):  # `time VAR=value cp ...`
+            tokens = tokens[1:]
         if not tokens:
             continue
         word = first_word(shlex.join(tokens))
