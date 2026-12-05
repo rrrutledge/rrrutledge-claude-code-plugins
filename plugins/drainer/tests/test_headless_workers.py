@@ -136,11 +136,17 @@ poller.claude_agents = real
 # ---------------------------------------------------------------------------- dispatch rule: open_slots
 cfg = {"target_reviewable": 5, "max_concurrent": 18}
 
-print("\nopen_slots tops the waiting pile up toward target_reviewable")
-check("empty buffer opens the full target", poller.open_slots(0, 0, 0, cfg), 5)
-check("2 already waiting -> open 3 more", poller.open_slots(2, 4, 0, cfg), 3)
+print("\nopen_slots tops the waiting pile up toward target_reviewable, each new worker counting as half")
+check("empty buffer opens twice the target", poller.open_slots(0, 0, 0, cfg), 10)
+check("2 already waiting -> a gap of 3 takes 6", poller.open_slots(2, 4, 0, cfg), 6)
 check("already at target -> open 0", poller.open_slots(5, 8, 0, cfg), 0)
 check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
+
+print("\nopen_slots credits the workers still on their first turn as half a waiting session each")
+check("4 on first turn cover 2 of a gap of 3 -> open 2", poller.open_slots(2, 8, 0, cfg, 4), 2)
+check("5 on first turn cover 2.5 of a gap of 3 -> open 1", poller.open_slots(2, 8, 0, cfg, 5), 1)
+check("6 on first turn cover the whole gap -> open 0", poller.open_slots(2, 8, 0, cfg, 6), 0)
+check("more on first turn than the gap needs -> floored at 0", poller.open_slots(2, 8, 0, cfg, 9), 0)
 
 print("\nopen_slots is bounded by the max_concurrent headroom")
 check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
@@ -149,6 +155,36 @@ check("auto workers opened this pass consume headroom", poller.open_slots(0, 15,
 
 print("\nopen_slots fails closed on an unreadable count")
 check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, 0, cfg), 0)
+
+
+# ------------------------------------------------------------- the first-turn record: fresh_workers
+print("\nfresh_workers keeps a worker until it first stops for Russell or has closed")
+NOW = poller.datetime(2026, 12, 5, 18, 0, tzinfo=poller.timezone.utc)
+OLD = NOW - poller.timedelta(minutes=10)
+NEW = NOW - poller.timedelta(minutes=1)
+SCAN = [
+    {"id": "busy1", "sessionId": "busy1-guid", "pid": 1, "status": "busy"},    # still on its first turn
+    {"id": "idle1", "sessionId": "idle1-guid", "pid": 2, "status": "idle"},    # stopped for Russell
+    {"id": "gone1", "sessionId": "gone1-guid", "status": "idle"},              # exited: no pid
+]
+with tempfile.TemporaryDirectory() as tmp:
+    for sid, when in (("busy1-guid", OLD), ("idle1", OLD), ("gone1-guid", OLD), ("unlisted", NEW)):
+        poller.record_fresh_worker(tmp, sid, when)
+    check("unreadable scan returns the record unpruned",
+          sorted(poller.fresh_workers(tmp, None, NOW)), ["busy1-guid", "gone1-guid", "idle1", "unlisted"])
+    kept = poller.fresh_workers(tmp, SCAN, NOW, save=False)
+    check("keeps the busy one and the just-launched unlisted one; drops the idle and the exited",
+          sorted(kept), ["busy1-guid", "unlisted"])
+    check("save=False leaves the record as it was", len(poller._read_fresh(tmp)), 4)
+    poller.fresh_workers(tmp, SCAN, NOW)
+    check("save writes the pruned record", sorted(poller._read_fresh(tmp)), ["busy1-guid", "unlisted"])
+    SCAN[0]["status"] = "idle"
+    poller.fresh_workers(tmp, SCAN, NOW)
+    SCAN[0]["status"] = "busy"
+    check("once it has stopped, working again on Russell's reply does not bring it back",
+          sorted(poller.fresh_workers(tmp, SCAN, NOW)), ["unlisted"])
+    check("an unlisted one past the launch hold has closed",
+          poller.fresh_workers(tmp, [], NOW + poller.timedelta(minutes=10)), {})
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

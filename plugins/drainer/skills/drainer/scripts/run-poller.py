@@ -57,6 +57,7 @@ import glob
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -2018,18 +2019,84 @@ def worker_counts(agents=_LIVE_UNSET):
     return waiting, total
 
 
-def open_slots(waiting, total, auto_count, cfg):
+def open_slots(waiting, total, auto_count, cfg, first_turn=0):
     """How many fresh needs-you workers this pass may open, per the dynamic-concurrency rule: top the
-    waiting pile up toward target_reviewable, bounded by the max_concurrent headroom. Each opened worker
-    starts out working (not yet waiting) but consumes one of both budgets - it will mature into a waiting
-    reviewable, and it counts against the concurrency cap now - so the loop decrements this per dispatch.
+    waiting pile up toward target_reviewable, bounded by the max_concurrent headroom.
+
+    A worker still on its first turn is not waiting yet, but it will be in a few minutes (about 5 at the
+    median) unless it finds nothing for Russell and closes on its own, which about half do. So each such
+    worker counts as FRESH_WORKER_WEIGHT of a waiting session: `first_turn` (fresh_workers) of them already
+    cover part of the gap, and each worker this pass opens covers the same part, so the gap takes
+    gap / FRESH_WORKER_WEIGHT new workers. Without that credit every pass would reopen the whole gap while
+    the last pass's workers are still on their first turn, piling up a new batch each minute until they
+    mature. The loop decrements the result per dispatch, since each opened worker also counts against the
+    concurrency cap at once.
+
     `auto_count` is the auto-handle workers already opened this pass (unconditional, but still live
     background sessions), subtracted from the concurrency headroom so the cap holds. `waiting`/`total`
     are None when the session scan failed - then this is 0, fail-closed: open nothing this pass."""
     if waiting is None or total is None:
         return 0
-    return max(0, min(cfg["target_reviewable"] - waiting,
-                      cfg["max_concurrent"] - total - auto_count))
+    wanted = math.ceil((cfg["target_reviewable"] - waiting) / FRESH_WORKER_WEIGHT - first_turn)
+    return max(0, min(wanted, cfg["max_concurrent"] - total - auto_count))
+
+
+# The share of a waiting session that a worker still on its first turn counts for in open_slots: about
+# half the workers the drainer opens find nothing for Russell and close on their own (47% in the week
+# ending 2026-12-05), so a fresh worker is worth half a reviewable.
+FRESH_WORKER_WEIGHT = 0.5
+# The needs-you workers launched that have not yet stopped for Russell, by session id -> launch time.
+FRESH_WORKERS_FILE = "fresh-workers.json"
+
+
+def fresh_workers(runtime_dir, agents, now, save=True):
+    """The needs-you workers still on their first turn, as `{session id: launch time}`.
+
+    A worker joins at launch (record_fresh_worker) and leaves the first time the scan shows it live and not
+    busy - it has stopped for Russell, so it counts as waiting from then on, and stays out even when his
+    reply sets it working again. One the scan doesn't list stays while it is younger than LAUNCH_HOLD
+    (the scan may not show it yet, and the cap already counts it the same way); after that it has closed,
+    which is how a worker that needed nothing from Russell leaves. An unreadable scan (`agents` None)
+    returns the record unpruned. `save` writes the pruned record back; the dry run leaves it."""
+    data = _read_fresh(runtime_dir)
+    if agents is None:
+        return data
+    status = {}
+    for a in agents:
+        if a.get("pid"):
+            for k in (a.get("id"), a.get("sessionId")):
+                if k:
+                    status[k] = a.get("status")
+    keep = {}
+    for sid, when in data.items():
+        if sid in status:
+            if status[sid] == "busy":
+                keep[sid] = when
+            continue
+        try:
+            if now - datetime.fromisoformat(when) < LAUNCH_HOLD:
+                keep[sid] = when
+        except (TypeError, ValueError):
+            continue
+    if save and keep != data:
+        write_json_atomic(os.path.join(runtime_dir, FRESH_WORKERS_FILE), keep)
+    return keep
+
+
+def record_fresh_worker(runtime_dir, sid, now):
+    """Add a just-launched needs-you worker to the fresh-workers record."""
+    data = _read_fresh(runtime_dir)
+    data[sid] = now.isoformat()
+    write_json_atomic(os.path.join(runtime_dir, FRESH_WORKERS_FILE), data)
+
+
+def _read_fresh(runtime_dir):
+    try:
+        with open(os.path.join(runtime_dir, FRESH_WORKERS_FILE), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def _session_guid(runtime_dir, iid):
@@ -2519,6 +2586,7 @@ def main():
     if args.dry_run:
         wcounts = worker_counts(agents)
         waiting, total = wcounts or (None, None)
+        first_turn = len(fresh_workers(cfg["runtime_dir"], agents, datetime.now(timezone.utc), save=False))
         active_correspondents = open_correspondents(cfg["runtime_dir"], live)
         open_convs = open_conversations(cfg["runtime_dir"], live, paused_ids(agents))
         claimed_convs = set()
@@ -2540,7 +2608,8 @@ def main():
                   for b in ("needs-you", "auto-handle", "fyi", "junk")}
         total_all = sum(totals.values())
         buf = ("scan failed" if wcounts is None
-               else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
+               else f"{waiting}/{cfg['target_reviewable']} waiting, {first_turn} on first turn, "
+                    f"{total}/{cfg['max_concurrent']} total")
         print(f"DRY-RUN - {len(all_new)} new of {total_all} across {len(providers)} source(s) | "
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
               f"{counts['fyi']} fyi, {counts['junk']} junk ({len(correctly_junked)} correctly-filed junk) | "
@@ -2561,7 +2630,7 @@ def main():
                       f"        {it.get('from')} | {it.get('subject')}")
         print("  needs-you (recent orphan-sessions first, then priority band, then level band, then referral band, "
               "then newest-first, then older orphan-sessions):")
-        slots = open_slots(waiting, total, len(auto), cfg)
+        slots = open_slots(waiting, total, len(auto), cfg, first_turn)
         for it in needs:
             key = prov[it["_source"]].conversation_key(it)
             if print_route(it, key):
@@ -2993,10 +3062,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             active_correspondents.add(corr)
             claim("corrs", corr)
         auto_dispatched += 1
-    # This pass's needs-you budget: top the waiting pile up toward target_reviewable, capped by the
-    # max_concurrent headroom left after the auto workers just opened. Decremented per dispatch below;
-    # 0 when the session scan failed, so a failed scan holds every needs-you item (fail-closed).
-    slots = open_slots(waiting, total, auto_dispatched, cfg)
+    # This pass's needs-you budget: top the waiting pile up toward target_reviewable, counting each worker
+    # still on its first turn as part of a waiting session, capped by the max_concurrent headroom left
+    # after the auto workers just opened. Decremented per dispatch below; 0 when the session scan failed,
+    # so a failed scan holds every needs-you item (fail-closed).
+    first_turn = len(fresh_workers(runtime_dir, agents, started))
+    slots = open_slots(waiting, total, auto_dispatched, cfg, first_turn)
     # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
     running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
     swept = set()  # items an earlier launch this pass took into its batch
@@ -3098,6 +3169,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 on_demand.append(f"launched worker for {iid}" + (f" with {len(batch)} more in its batch"
                                                                   if batch else ""))
                 claim("launches", iid)
+                if sid := _session_guid(runtime_dir, iid)[0]:
+                    record_fresh_worker(runtime_dir, sid, started)
                 if not it.get("_screen") and peers is not None:  # a flagged item's subject-built title stays out of other seeds
                     peers.append(launched_peer(title))
                 if "conversationKey" in stamp:
@@ -3128,7 +3201,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         dispatched += 1
 
     buf = ("scan failed" if wcounts is None
-           else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
+           else f"{waiting}/{cfg['target_reviewable']} waiting, {first_turn} on first turn before this pass, "
+                f"{total}/{cfg['max_concurrent']} total")
     print(f"dispatched {dispatched} worker(s) ({spawn_archived} source mail archived at spawn), "
           f"{batched} more item(s) launched in those workers' batches, "
           f"{auto_dispatched} auto-handle worker(s), "
