@@ -10,6 +10,7 @@ import importlib.util
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PLUGIN_ROOT = os.path.abspath(os.path.join(HERE, ".."))
@@ -179,6 +180,40 @@ try:
     poller._triage_one(demo_item, "BRAIN", "R", "M", {})
     check("no bg_config_dir leaves the triage env unset, so the call inherits the ambient account",
           captured["env"], None)
+finally:
+    poller.run_subprocess_bounded = real_run_subprocess_bounded
+
+# --- the brain travels as the system-prompt file, stdin carries only the item ---------------------
+# The prompt cache only serves the brain to later calls when it sits apart from the per-item text.
+print("\nbrain as system prompt, item on stdin")
+
+calls = []
+
+
+def record_call(cmd, **k):
+    path = cmd[cmd.index("--system-prompt-file") + 1]
+    with open(path, encoding="utf-8") as f:
+        calls.append({"path": path, "brain": f.read(), "stdin": k["input"]})
+    reply = '[{"id": "x", "bucket": "junk", "flagged": false}]' if "triage" in path else '{"flagged": false}'
+    return FakeCompleted(0, json.dumps({"result": reply}), "")
+
+
+poller._screen_brain = lambda items, local_dir: "SCREEN BRAIN"
+poller.run_subprocess_bounded = record_call
+try:
+    with tempfile.TemporaryDirectory() as runtime_dir:
+        for run, brain in ((poller.triage, "BRAIN"), (poller.screen_items, "SCREEN BRAIN")):
+            calls.clear()
+            run([item("a"), item("b")], "R", "L", "M", {}, runtime_dir=runtime_dir)
+            name = run.__name__
+            check(f"{name}: every call reads the brain from the system-prompt file",
+                  [c["brain"] for c in calls], [brain, brain])
+            check(f"{name}: the whole cycle shares one file", len({c["path"] for c in calls}), 1)
+            check(f"{name}: the file sits under the runtime dir",
+                  os.path.dirname(calls[0]["path"]), os.path.abspath(runtime_dir))
+            check(f"{name}: stdin starts at the item and leaves the brain out",
+                  [c["stdin"].startswith("## ") and brain not in c["stdin"] for c in calls], [True, True])
+            check(f"{name}: the file is removed after the cycle", os.listdir(runtime_dir), [])
 finally:
     poller.run_subprocess_bounded = real_run_subprocess_bounded
 
