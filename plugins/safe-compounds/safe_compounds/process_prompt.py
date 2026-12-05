@@ -2,16 +2,29 @@
 bare PID tells the person approving it nothing.
 
 Each PID gets its program name, how long it has run, whether it is proven to be
-this session's own, its command, and with `/T` the processes under it. Anything
-that can't be read is left out or said to be unreadable. The description changes
-no decision: the caller has already decided to prompt.
+this session's own, the title of the Claude session behind it, its command, and
+with `/T` the processes under it. Anything that can't be read is left out or
+said to be unreadable. The description changes no decision: the caller has
+already decided to prompt.
+
+The session behind a process is the one named by CLAUDE_CODE_SESSION_ID in its
+environment, which Claude Code gives every shell and which a child keeps after
+its parent exits. Reading another process's environment takes psutil; without it
+only a session's own claude.exe is named.
 """
 import ctypes
+import glob
+import json
 import os
 import re
 import shlex
 import time
 from ctypes import wintypes
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 from . import procs
 
@@ -69,6 +82,66 @@ def readable_command(command_line):
     return text if len(text) <= COMMAND_WIDTH else text[:COMMAND_WIDTH - 3] + '...'
 
 
+def _claude_dir():
+    return os.environ.get('CLAUDE_CONFIG_DIR') or os.path.expanduser('~/.claude')
+
+
+def _running_sessions(snap):
+    """{claude.exe PID: the record Claude Code keeps for that running session}."""
+    sessions = {}
+    for path in glob.glob(os.path.join(glob.escape(_claude_dir()), 'sessions', '*.json')):
+        try:
+            with open(path, encoding='utf-8') as handle:
+                info = json.load(handle)
+            if snap.get(info['pid'], (0, ''))[1] == procs.CLAUDE_PROCESS_NAME:
+                sessions[info['pid']] = info
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return sessions
+
+
+def _session_id_of(pid):
+    if psutil is None:
+        return None
+    try:
+        return psutil.Process(pid).environ().get('CLAUDE_CODE_SESSION_ID')
+    except (psutil.Error, OSError):
+        return None
+
+
+def _transcript_title(session_id):
+    """The title in an ended session's transcript, or None."""
+    if not re.fullmatch(r'[0-9a-fA-F-]+', session_id):
+        return None
+    titles = {}
+    pattern = os.path.join(glob.escape(_claude_dir()), 'projects', '*', f'{session_id}.jsonl')
+    for path in glob.glob(pattern):
+        try:
+            with open(path, encoding='utf-8', errors='replace') as handle:
+                for line in handle:
+                    if line.startswith(('{"type":"custom-title"', '{"type":"ai-title"')):
+                        record = json.loads(line)
+                        titles.update({k: record[k] for k in ('customTitle', 'aiTitle') if record.get(k)})
+        except (OSError, ValueError):
+            continue
+    return titles.get('customTitle') or titles.get('aiTitle')
+
+
+def _session_line(pid, sessions):
+    """What `pid` has to do with a Claude session, or None for nothing known."""
+    if pid in sessions:
+        title = readable_command(sessions[pid].get('name') or 'untitled')
+        return f'IS the Claude session "{title}" - killing it ends that session'
+    session_id = _session_id_of(pid)
+    if not session_id:
+        return None
+    running = next((s for s in sessions.values() if s.get('sessionId') == session_id), None)
+    title = running.get('name') if running else _transcript_title(session_id)
+    state = 'still running' if running else 'no longer running'
+    named = f'"{readable_command(title)}"' if title else f'{readable_command(session_id)[:8]} (untitled)'
+    return f'Started by the session {named}, {state}'
+
+
 def _age(created, now):
     if created is None:
         return 'unknown age'
@@ -105,6 +178,7 @@ def describe(pids, tree):
         return None
     now = time.time()
     host_pid = procs.self_tab_host_pid()
+    sessions = _running_sessions(snap)
     lines = ['What this taskkill would stop:']
     for pid in pids:
         if pid not in snap:
@@ -113,6 +187,9 @@ def describe(pids, tree):
         gap = None if pid == host_pid else procs.ownership_gap(pid)
         owner = "this session's own" if gap is None else f"NOT proven to be this session's own ({gap})"
         lines.append(f'PID {pid}: {snap[pid][1]}, {_age(procs._process_creation_time(pid), now)} - {owner}')
+        session = _session_line(pid, sessions)
+        if session:
+            lines.append(f'  {session}')
         command = _command_line(pid)
         lines.append(f'  Command: {readable_command(command) if command else "could not be read"}')
         children = _descendants(pid, snap, procs._process_creation_time) if tree else []
@@ -120,7 +197,13 @@ def describe(pids, tree):
             lines.append(f'  Also stops {len(children)} child process(es):')
             for child in children[:MAX_CHILDREN]:
                 command = _command_line(child)
-                lines.append(f'    {child} {snap[child][1]}' + (f': {readable_command(command)}' if command else ''))
+                detail = _session_line(child, sessions) if child in sessions else (
+                    readable_command(command) if command else None)
+                lines.append(f'    {child} {snap[child][1]}' + (f': {detail}' if detail else ''))
+            # A session further down the list still gets named.
+            for child in children[MAX_CHILDREN:]:
+                if child in sessions:
+                    lines.append(f'    {child} {snap[child][1]}: {_session_line(child, sessions)}')
             if len(children) > MAX_CHILDREN:
                 lines.append(f'    and {len(children) - MAX_CHILDREN} more')
     return '\n'.join(lines)

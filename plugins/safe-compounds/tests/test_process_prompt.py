@@ -18,6 +18,32 @@ def processes(monkeypatch):
     monkeypatch.setattr(procs, 'self_tab_host_pid', lambda: 1)
     monkeypatch.setattr(procs, 'ownership_gap', lambda pid, *a, **k: 'the parent has exited')
     monkeypatch.setattr(process_prompt, '_command_line', COMMANDS.get)
+    monkeypatch.setattr(process_prompt, '_running_sessions', lambda snap: {})
+    monkeypatch.setattr(process_prompt, '_session_id_of', lambda pid: None)
+
+
+SESSION_ID = 'abcdef12-0000-0000-0000-000000000000'
+
+
+@pytest.mark.parametrize('running, line', [
+    ({100: {'sessionId': SESSION_ID, 'name': 'Fix the report'}},
+     'Started by the session "Fix the report", still running'),
+    ({}, 'Started by the session "Old work", no longer running'),
+])
+def test_prompt_names_the_session_that_started_it(processes, monkeypatch, tmp_path, capsys, running, line):
+    monkeypatch.setenv('CLAUDE_CONFIG_DIR', str(tmp_path))
+    transcript = tmp_path / 'projects' / 'repo' / f'{SESSION_ID}.jsonl'
+    transcript.parent.mkdir(parents=True)
+    transcript.write_text('{"type":"custom-title","customTitle":"Old work"}\n', encoding='utf-8')
+    monkeypatch.setattr(process_prompt, '_running_sessions', lambda snap: running)
+    monkeypatch.setattr(process_prompt, '_session_id_of', lambda pid: SESSION_ID)
+    assert line in run_hook('taskkill //F //PID 300', capsys)['permissionDecisionReason']
+
+
+def test_killing_a_session_says_so(processes, monkeypatch, capsys):
+    monkeypatch.setattr(process_prompt, '_running_sessions', lambda snap: {301: {'name': 'Nightly digest'}})
+    text = run_hook('taskkill //F //T //PID 300', capsys)['permissionDecisionReason']
+    assert '301 node.exe: IS the Claude session "Nightly digest" - killing it ends that session' in text
 
 
 def run_hook(command, capsys):
