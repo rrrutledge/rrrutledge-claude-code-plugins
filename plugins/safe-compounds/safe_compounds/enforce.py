@@ -21,7 +21,8 @@ import shlex
 
 from .cloud import _program
 from .commands import (
-    GIT_GLOBAL_OPTS_WITH_ARG, _extract_subcommand, is_force_push_args, parse_gh_api, sed_has_inplace_flag,
+    GIT_GLOBAL_OPTS_WITH_ARG, _dest_allowed, _extract_subcommand, is_force_push_args, parse_gh_api,
+    sed_has_inplace_flag,
 )
 from .log import log_debug
 from .paths import (
@@ -855,6 +856,40 @@ def detect_git_gh(command):
     return False
 
 
+_NODE_REPORT_FLAG = '--test-reporter-destination'
+
+
+def detect_node_report_outside(command):
+    """Return the path if a segment gives `node` a test report destination
+    outside the places a command may write (commands._dest_allowed), else None.
+    Node overwrites that file. A relative path under `env -C DIR` is judged
+    from DIR."""
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
+        folder = ''
+        if len(tokens) > 2 and _program(tokens[0]) == 'env':
+            if tokens[1] in ('-C', '--chdir'):
+                folder, tokens = tokens[2], tokens[3:]
+            elif tokens[1].startswith('--chdir='):
+                folder, tokens = tokens[1].partition('=')[2], tokens[2:]
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [tokens]:
+            if not words or _program(words[0]) != 'node':
+                continue
+            for i, word in enumerate(words[1:], 1):
+                flag, has_value, value = word.partition('=')
+                if flag != _NODE_REPORT_FLAG:
+                    continue
+                if not has_value:
+                    value = words[i + 1] if i + 1 < len(words) else ''
+                value = _expand_home_spelling(value)
+                if value in ('', 'stdout', 'stderr'):
+                    continue
+                if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
+                    return value
+    return None
+
+
 _CLAUDE_LAUNCH_FLAGS = {
     '-p', '--print', '--bg', '--background', '--allowedTools', '--allowed-tools',
     '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
@@ -1109,6 +1144,11 @@ def enforce_bash(command, written=None):
                 return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
                         'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
                         'script to make API calls directly with urllib.request or requests, then re-run it.')
+
+    report = detect_node_report_outside(command)
+    if report:
+        return (f'BLOCKED: node would write its test report to "{report}", outside the folders a command may '
+                'write. Write the report to a file in the working directory or .tmp/ instead.')
 
     inline_flag, inline_alternative = detect_inline_script(command)
     if inline_flag:
