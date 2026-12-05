@@ -163,7 +163,7 @@ The top level and each thread are separate conversations, so a message waiting i
 Then the test is the same for either: whether an addressee has a message in that conversation that Russell has yet to answer, read or unread.
 Run the check below before authoring the new message.
 
-**A new top-level message in a DM or group DM** starts by draining the DM's top level now:
+**A new top-level message in a DM or group DM** starts by draining that conversation's top level now:
 
     python ~/.claude/drainer/launch-drainer.py --mode poller --repo <drainer project> --channel=<C> --now --resume-me
 
