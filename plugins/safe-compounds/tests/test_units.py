@@ -1998,6 +1998,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ('-m yt_dlp --skip-download https://example.com/v', 'json.py'),
         ('-m pyflakes app/__main__.py', 'pyflakes/__init__.py'),
         ('-m pyflakes app/__main__.py', 'ast.py'),
+        ('-m pip list', 'pip.py'),
+        ('-m docx2pdf --version', 'docx2pdf.py'),
     ])
     def test_module_command_prompts_when_cwd_would_shadow_it(self, cwd, call, planted):
         assert is_segment_trusted(f'python {call}', set()) is True

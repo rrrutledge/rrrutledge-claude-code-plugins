@@ -180,7 +180,7 @@ def command_words(segment):
 
 
 def _pytest_stays_in_repo(args):
-    """True when `python -m pytest args` uses only the options above and names
+    """True when `pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
     read of its contents. Any other test path doesn't pass."""
@@ -229,8 +229,13 @@ def _cwd_shadows(*names):
     return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
 
 
-# Modules that are a command's other spelling, as {module: command}.
-_MODULE_COMMANDS = {'pyflakes': 'pyflakes', 'yt_dlp': 'yt-dlp'}
+# Modules that are a command's other spelling, as {module: command}. A module
+# whose command the hook has a verdict for belongs here, so that verdict is
+# written once. The table is explicit because a module can share a command's
+# name and be a different program (`python -m test` runs CPython's test suite).
+_MODULE_COMMANDS = {
+    'docx2pdf': 'docx2pdf', 'pip': 'pip', 'pyflakes': 'pyflakes', 'pytest': 'pytest', 'yt_dlp': 'yt-dlp',
+}
 
 
 def _module_command_ok(seg, module, args):
@@ -238,12 +243,20 @@ def _module_command_ok(seg, module, args):
     run directly with `args`, so both spellings share one approval path. CWD
     must also hold nothing that would load in place of the module or the
     standard library (_cwd_shadows), unless -P or -I keeps CWD off the module
-    search path."""
+    search path. pytest skips that check in a trusted script folder, since it
+    runs that folder's code unread anyway."""
     from .approve import is_segment_trusted
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    if not {'-P', '-I'} & set(interpreter_flags) and _cwd_shadows(module):
+    cwd_runs_anyway = module == 'pytest' and is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not (cwd_runs_anyway or {'-P', '-I'} & set(interpreter_flags)) and _cwd_shadows(module):
         return False
     return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
+
+
+def check_pytest_segment(seg):
+    """Approve a `pytest` call in the form _pytest_stays_in_repo allows."""
+    words = command_words(seg)
+    return bool(words) and _pytest_stays_in_repo(words[1:])
 
 
 def _py_compile_stays_in_repo(args):
@@ -501,14 +514,9 @@ def _check_segment(seg, command, language):
         return _node_tests_stay_in_repo(value)
     if kind == 'module':
         name, args = value
-        if name == 'pip':
-            from . import commands
-            return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
-        if name in _MODULE_COMMANDS:
-            return _module_command_ok(seg, name, args)
-        return name == 'pytest' and _pytest_stays_in_repo(args)
+        return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:
