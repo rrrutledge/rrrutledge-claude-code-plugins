@@ -872,16 +872,17 @@ _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 
 
 def _has_quick_action(text):
-    """True when a line starts with `/`, which GitLab runs as a quick action."""
+    """GitLab runs a line starting `/` in a description or comment as a quick
+    action, such as `/merge`."""
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _read_tmp_file(path):
-    """The text of a `.tmp` file, or None. `.tmp` has to be written in the path:
-    a working directory under a `.tmp` folder would otherwise pass every file in
-    it."""
-    scratch = '.tmp' in os.path.normpath(path).split(os.sep)
-    return read_script_file(path) if scratch else None
+def _glab_scratch_text(path):
+    """The text of a `.tmp` file glab is to send to the server, or None for any
+    other file, whose content could be anything on disk. `.tmp` has to be written
+    in the path: a working directory under a `.tmp` folder would otherwise pass
+    every file in it."""
+    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
 
 
 def _glab_field_ok(flag, field):
@@ -893,47 +894,10 @@ def _glab_field_ok(flag, field):
         return False
     if flag != '--field' or not value.startswith('@'):
         return name != 'description'
-    text = _read_tmp_file(value[1:])
+    text = _glab_scratch_text(value[1:])
     if text is None:
         return False
     return name != 'description' or not _has_quick_action(text)
-
-
-# `glab mr update` flags. The rest stay unlisted, so they prompt: `--attach`
-# uploads a file, and `--fill` (with `--fill-commit-body`) takes the title and
-# description from commit messages, which nothing here reads for quick actions.
-_GLAB_UPDATE_VALUE_FLAGS = {
-    '-a', '--assignee', '--reviewer', '-l', '--label', '-u', '--unlabel', '-m', '--milestone',
-    '-t', '--title', '-d', '--description', '--description-file', '--target-branch',
-    '--state', '-R', '--repo',
-}
-_GLAB_UPDATE_SWITCHES = {
-    '--draft', '--wip', '-r', '--ready', '--unassign', '--lock-discussion', '--unlock-discussion',
-    '--remove-source-branch', '--squash-before-merge', '-y', '--yes', '-h', '--help',
-}
-
-
-def _glab_mr_update_safe(args):
-    """True for `glab mr update [<id|branch>] [flags]` with listed flags, the
-    counterpart of `gh pr edit`, assignees and reviewers included. A new
-    description is read for quick actions, inline or from a `.tmp` file; one
-    from stdin or an editor prompts. A URL as the repo or the merge request
-    prompts, since it could name another server."""
-    options, positionals = split_options(args, _GLAB_UPDATE_VALUE_FLAGS)
-    if len(positionals) > 1 or any('://' in word for word in positionals):
-        return False
-    for name, value in options:
-        if name not in _GLAB_UPDATE_VALUE_FLAGS | _GLAB_UPDATE_SWITCHES:
-            return False
-        if name in ('-R', '--repo') and (':' in value or '@' in value):
-            return False
-        if name in ('-d', '--description') and (value == '-' or _has_quick_action(value)):
-            return False
-        if name == '--description-file':
-            text = _read_tmp_file(value)
-            if text is None or _has_quick_action(text):
-                return False
-    return True
 
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
@@ -970,6 +934,46 @@ def _glab_draft_note_safe(words):
     return positionals <= 1
 
 
+# `glab mr update` flags. Three of its flags stay unlisted, so they prompt:
+# --attach uploads a file at once, and -f/--fill and --fill-commit-body take the
+# text from commit messages, which nothing here reads for a quick action.
+_GLAB_MR_UPDATE_VALUE_FLAGS = {
+    '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '--reviewer',
+    '-l', '--label', '-u', '--unlabel', '-m', '--milestone', '--target-branch', '--state', '-R', '--repo',
+}
+_GLAB_MR_UPDATE_SWITCHES = {
+    '--draft', '--wip', '-r', '--ready', '--unassign', '--lock-discussion', '--unlock-discussion',
+    '--remove-source-branch', '--squash-before-merge', '-y', '--yes', '-h', '--help',
+}
+# OWNER/REPO or GROUP/NAMESPACE/REPO. A URL, or a first part with a dot (a host
+# name), could send the request to another server.
+_GLAB_REPO_PATH = re.compile(r'[\w-]+(/[\w.-]+)+')
+
+
+def _glab_mr_update_safe(args):
+    """True for a `glab mr update` that can be undone: each change it names can
+    be set back, and GitLab keeps a description's history (comparing versions
+    needs Premium or Ultimate). A new description is read for a quick action, so
+    it has to be written in the command or in a `.tmp` file; one from stdin
+    prompts, and so does `-d -`, which opens an editor."""
+    options, positionals = split_options(args, _GLAB_MR_UPDATE_VALUE_FLAGS)
+    # A URL in place of the id or branch names its own server.
+    if len(positionals) > 1 or any(':' in word for word in positionals):
+        return False
+    for name, value in options:
+        if name not in _GLAB_MR_UPDATE_VALUE_FLAGS | _GLAB_MR_UPDATE_SWITCHES:
+            return False
+        if name in ('-R', '--repo') and not _GLAB_REPO_PATH.fullmatch(value):
+            return False
+        if name in ('-d', '--description') and (value == '-' or _has_quick_action(value)):
+            return False
+        if name == '--description-file':
+            text = _glab_scratch_text(value)
+            if text is None or _has_quick_action(text):
+                return False
+    return True
+
+
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
     closed. Its other writes prompt, and the AI judges every other glab command,
@@ -993,9 +997,7 @@ def is_glab_command_safe(seg):
         return True
     if tokens[1:3] == ['mr', 'update']:
         words = bash_words(seg)
-        if words and not any('$' in word for word in words):
-            return _glab_mr_update_safe(words[3:])
-        return False
+        return bool(words) and not any('$' in word for word in words) and _glab_mr_update_safe(words[3:])
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
