@@ -716,7 +716,12 @@ CASES = [
      "command": "python -m pytest tests -q -p no:cacheprovider --ignore=tests/test_slow.py --ignore-glob '*_e2e.py'"
                 " --deselect tests/test_a.py::test_b",
      "files": {"tests/test_a.py": "def test_b():\n    pass\n", "tests/test_slow.py": ""}, "expect": "ALLOW"},
-    {"id": "py_compile_stdin_prompts", "tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
+    {"id": "pytest_parallel_workers", "tool": "Bash", "command": "python -m pytest tests -q -n auto",
+     "files": {"tests/test_a.py": "def test_b():\n    pass\n"}, "expect": "ALLOW"},
+    {"id": "pytest_remote_workers_prompt", "tool": "Bash",
+     "command": "python -m pytest tests --dist=load --tx ssh=host//python=python3",
+     "files": {"tests/test_a.py": "def test_b():\n    pass\n"}, "expect": "PROMPT"},
+    {"id": "py_compile_stdin_prompts","tool": "Bash", "command": "python -m py_compile -", "expect": "PROMPT"},
     {"id": "jsfile_tmp_dollar_before_quote", "tool": "Bash", "command": "node .tmp/run.js \"^Next$\"",
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
     {"id": "jsfile_url_unquoted_glob", "tool": "Bash",

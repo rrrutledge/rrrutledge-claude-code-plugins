@@ -152,20 +152,52 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# pytest options that only pick tests, shape terminal output, or stop early.
-# Any other option prompts: some load code, and some write or delete files
-# (--basetemp, --junitxml) or upload results (--pastebin).
+# pytest and pytest-xdist options that list, select or order tests, shape
+# output or logging, set how the named tests run (fixtures, doctests, local
+# worker processes), show help, or clear pytest's cache, which the next run
+# rebuilds. Any other option prompts:
+#   --tx, --px, --rsyncdir, --rsyncignore, --pastebin send code or results elsewhere
+#   --basetemp, --junitxml, --log-file, --log-file-mode, --debug write or delete at a named path
+#   -p <plugin>, -W <dotted category>, --pyargs, --pdbcls, -c, -o, --rootdir,
+#     --confcutdir change which code or config loads
+#   --noconftest drops the fixtures a suite uses to keep its tests isolated
+#   -f/--looponfail, --pdb, --trace wait forever or for typed input
 _PYTEST_FLAGS = {
     '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
     '--last-failed', '--failed-first', '--exitfirst', '--showlocals', '--quiet', '--verbose',
-    '--no-header', '--no-summary', '--disable-warnings', '--strict-markers', '--capture=no',
+    '--no-header', '--no-summary', '--disable-warnings', '--strict-markers',
+    '--new-first', '--stepwise', '--sw-skip', '--stepwise-skip', '--sw-reset', '--stepwise-reset',
+    '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
+    '--strict', '--strict-config', '--runxfail', '--disable-plugin-autoload', '--disable-pytest-warnings',
+    '--no-showlocals', '--no-fold-skipped', '--force-short-summary', '--xfail-tb', '--full-trace',
+    '--doctest-modules', '--doctest-ignore-import-errors', '--doctest-continue-on-failure',
+    '--setup-only', '--setup-show', '--setup-plan', '--trace-config',
+    '--markers', '--fixtures', '--funcargs', '--fixtures-per-test', '-h', '--help', '-V', '-VV', '--version',
+    '--cache-clear', '--cache-show',
+    '-d', '--loadscope-reorder', '--no-loadscope-reorder',
 }
+
+
+def _is_worker_count(value):
+    return re.fullmatch(r'\d+|auto|logical', value) is not None
+
+
 _PYTEST_VALUED = {
     '-k': None, '-m': None, '--tb': None, '--maxfail': None, '--durations': None, '--color': None,
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
     # These only drop tests from collection, so any value is safe: pytest never runs or writes what they name.
     '--ignore': None, '--ignore-glob': None, '--deselect': None,
+    '-r': None, '--report-chars': None, '--durations-min': None, '--verbosity': None, '--show-capture': None,
+    '--code-highlight': None, '--capture': None, '--max-warnings': None, '--cache-show': None,
+    '--lfnf': None, '--last-failed-no-failures': None, '--import-mode': None, '--assert': None,
+    '--doctest-report': None, '--doctest-glob': None,
+    '--log-level': None, '--log-format': None, '--log-date-format': None, '--log-cli-level': None,
+    '--log-cli-format': None, '--log-cli-date-format': None, '--log-file-level': None,
+    '--log-file-format': None, '--log-file-date-format': None, '--log-auto-indent': None, '--log-disable': None,
+    '-n': _is_worker_count, '--numprocesses': _is_worker_count,
+    '--maxprocesses': None, '--dist': None, '--max-worker-restart': None, '--maxschedchunk': None,
+    '--testrunuid': None,
 }
 
 
@@ -190,7 +222,8 @@ def _pytest_stays_in_repo(args):
         i += 1
         if arg.startswith('-'):
             name, has_value, value = arg.partition('=')
-            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+', arg):
+            # -r and -n also take their value attached: -rfE, -n4, -nauto.
+            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+|-n(\d+|auto|logical)', arg):
                 continue
             if name not in _PYTEST_VALUED or (not has_value and i >= len(args)):
                 return False
