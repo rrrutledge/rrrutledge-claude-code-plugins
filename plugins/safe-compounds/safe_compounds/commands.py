@@ -871,24 +871,69 @@ _GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 
 
+def _has_quick_action(text):
+    """True when a line starts with `/`, which GitLab runs as a quick action."""
+    return any(line.lstrip().startswith('/') for line in text.splitlines())
+
+
+def _read_tmp_file(path):
+    """The text of a `.tmp` file, or None. `.tmp` has to be written in the path:
+    a working directory under a `.tmp` folder would otherwise pass every file in
+    it."""
+    scratch = '.tmp' in os.path.normpath(path).split(os.sep)
+    return read_script_file(path) if scratch else None
+
+
 def _glab_field_ok(flag, field):
     """True for a field whose text can be checked. A description passes only from
-    a file, where it can be read for a quick action, which GitLab runs from a
-    line starting `/`. A `--field` value `@file` sends that file's content, so
-    only a `.tmp` file passes."""
+    a file, where it can be read for a quick action. A `--field` value `@file`
+    sends that file's content, so only a `.tmp` file passes."""
     name, _, value = field.partition('=')
     if not _GLAB_FIELD_NAME.fullmatch(name):
         return False
     if flag != '--field' or not value.startswith('@'):
         return name != 'description'
-    path = value[1:]
-    # `.tmp` has to be written in the path: a working directory under a `.tmp`
-    # folder would otherwise pass every file in it.
-    scratch = '.tmp' in os.path.normpath(path).split(os.sep)
-    text = read_script_file(path) if scratch else None
+    text = _read_tmp_file(value[1:])
     if text is None:
         return False
-    return name != 'description' or not any(line.lstrip().startswith('/') for line in text.splitlines())
+    return name != 'description' or not _has_quick_action(text)
+
+
+# `glab mr update` flags. The rest stay unlisted, so they prompt: `--attach`
+# uploads a file, and `--fill` (with `--fill-commit-body`) takes the title and
+# description from commit messages, which nothing here reads for quick actions.
+_GLAB_UPDATE_VALUE_FLAGS = {
+    '-a', '--assignee', '--reviewer', '-l', '--label', '-u', '--unlabel', '-m', '--milestone',
+    '-t', '--title', '-d', '--description', '--description-file', '--target-branch',
+    '--state', '-R', '--repo',
+}
+_GLAB_UPDATE_SWITCHES = {
+    '--draft', '--wip', '-r', '--ready', '--unassign', '--lock-discussion', '--unlock-discussion',
+    '--remove-source-branch', '--squash-before-merge', '-y', '--yes', '-h', '--help',
+}
+
+
+def _glab_mr_update_safe(args):
+    """True for `glab mr update [<id|branch>] [flags]` with listed flags, the
+    counterpart of `gh pr edit`, assignees and reviewers included. A new
+    description is read for quick actions, inline or from a `.tmp` file; one
+    from stdin or an editor prompts. A URL as the repo or the merge request
+    prompts, since it could name another server."""
+    options, positionals = split_options(args, _GLAB_UPDATE_VALUE_FLAGS)
+    if len(positionals) > 1 or any('://' in word for word in positionals):
+        return False
+    for name, value in options:
+        if name not in _GLAB_UPDATE_VALUE_FLAGS | _GLAB_UPDATE_SWITCHES:
+            return False
+        if name in ('-R', '--repo') and (':' in value or '@' in value):
+            return False
+        if name in ('-d', '--description') and (value == '-' or _has_quick_action(value)):
+            return False
+        if name == '--description-file':
+            text = _read_tmp_file(value)
+            if text is None or _has_quick_action(text):
+                return False
+    return True
 
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
@@ -914,7 +959,7 @@ def _glab_draft_note_safe(words):
             if i + 1 >= len(rest):
                 return False
             value = rest[i + 1]
-            if word in ('-m', '--message') and any(line.lstrip().startswith('/') for line in value.splitlines()):
+            if word in ('-m', '--message') and _has_quick_action(value):
                 return False
             i += 2
         elif word.startswith('-'):
@@ -931,7 +976,8 @@ def is_glab_command_safe(seg):
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
-    reverted.
+    reverted. Editing one with `mr update` matches `gh pr edit`
+    (`_glab_mr_update_safe`).
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
@@ -945,6 +991,11 @@ def is_glab_command_safe(seg):
         return False
     if tokens[1:3] in (['mr', 'merge'], ['mr', 'accept']):
         return True
+    if tokens[1:3] == ['mr', 'update']:
+        words = bash_words(seg)
+        if words and not any('$' in word for word in words):
+            return _glab_mr_update_safe(words[3:])
+        return False
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False

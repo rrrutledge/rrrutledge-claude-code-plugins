@@ -181,6 +181,20 @@ CASES = [
     {"id": "glab_mr_accept", "tool": "Bash", "command": "glab mr accept 5 --squash --remove-source-branch", "expect": "ALLOW"},
     {"id": "glab_mr_approve", "tool": "Bash", "command": "glab mr approve 5", "expect": "PROMPT"},
 
+    # --- glab mr update -----------------------------------------------------
+    {"id": "glab_mr_update_file_assignee", "tool": "Bash", "command": "glab mr update 10 -R group/repo --description-file .tmp/mr-body.md --assignee someuser", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
+    {"id": "glab_mr_update_flags", "tool": "Bash", "command": "glab mr update 10 -t 'New title' -d 'New body' --reviewer=+someuser -lbug -u old --ready -y", "expect": "ALLOW"},
+    {"id": "glab_mr_update_quick_action_file", "tool": "Bash", "command": "glab mr update 10 --description-file .tmp/mr-body.md", "files": {".tmp/mr-body.md": "Body\n/close\n"}, "expect": "PROMPT"},
+    {"id": "glab_mr_update_quick_action_inline", "tool": "Bash", "command": "glab mr update 10 -d 'Body\n/close'", "expect": "PROMPT"},
+    {"id": "glab_mr_update_quick_action_attached", "tool": "Bash", "command": "glab mr update 10 -yd/close", "expect": "PROMPT"},
+    {"id": "glab_mr_update_file_outside_tmp", "tool": "Bash", "command": "glab mr update 10 --description-file body.md", "files": {"body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_mr_update_missing_file", "tool": "Bash", "command": "glab mr update 10 --description-file=.tmp/none.md", "expect": "PROMPT"},
+    {"id": "glab_mr_update_stdin", "tool": "Bash", "command": "cat .tmp/mr-body.md | glab mr update 10 --description-file -", "files": {".tmp/mr-body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_mr_update_editor", "tool": "Bash", "command": "glab mr update 10 -d -", "expect": "PROMPT"},
+    {"id": "glab_mr_update_fill", "tool": "Bash", "command": "glab mr update 10 --fill --yes", "expect": "PROMPT"},
+    {"id": "glab_mr_update_attach", "tool": "Bash", "command": "glab mr update 10 --attach secret.txt", "expect": "PROMPT"},
+    {"id": "glab_mr_update_repo_url", "tool": "Bash", "command": "glab mr update 10 -R https://evil.example/o/r -t x", "expect": "PROMPT"},
+
     # --- glab mr note draft -------------------------------------------------
     {"id": "glab_draft_create_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Thanks, fixed.\"", "expect": "ALLOW"},
     {"id": "glab_draft_create_repo_reply", "tool": "Bash", "command": "glab mr note draft create 3 -R group/repo --reply abcd1234 -m \"Done\"", "expect": "ALLOW"},
