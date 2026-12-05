@@ -21,8 +21,9 @@ The log names the check that refused the call, and the AI judge's reason when th
 The trace shows one of three results:
 
 - **Timing**: the refusal turned on a path an earlier command in the same turn created.
-- **Main covers it**: a rule on main says allow or deny. An AI judge's allow is no rule.
-- **Main refuses it**: any other result. Run `explain.py trace-waiting <call file>` to replay the call against the rules waiting to reach main.
+- **Main covers it**: a rule on main says allow or deny.
+- **Main refuses it**: any other result, including an allow from the AI judge.
+  Run `explain.py trace-waiting <call file>` to replay the call against the rules waiting to reach main.
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
@@ -37,9 +38,13 @@ A call is handled when either of these holds:
   A branch from another command shape counts.
   `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
 
-An earlier investigation with no recorded verdict leaves the call unhandled.
+Each of these leaves the call unhandled, whatever a replay says:
 
-When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, with no `--branch`, and close on your own with the `session-mgr:close` skill, keeping the result to the ledger.
+- **The refusal turned on timing**: the path exists by now, so a replay can allow a call that will prompt again.
+- **The brief marks the input cut short**: a replay sees only its start.
+- **An earlier investigation is the only cover**, with no recorded verdict.
+
+When every call in the brief is handled, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, then close on your own with the `session-mgr:close` skill.
 
 ## 4. Judge the call yourself
 
@@ -55,7 +60,7 @@ The outcome is one of:
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so neither an allow rule nor a block that redirects to an approved form can work; give the reason each of those two fails.
-- **Timing**: the refusal turned on a path an earlier command in the same turn created.
+- **Timing**: step 2's first result.
 
 Talk it through with him in this session and stay open until he decides or says to leave a question open.
 

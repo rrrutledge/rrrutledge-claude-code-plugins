@@ -626,17 +626,25 @@ def trace(args):
 
 
 def waiting_branches(repo, ledger):
-    """The unmerged origin branches that can hold a rule on its way to main."""
+    """The unmerged origin branches that can hold a rule on its way to main.
+    A branch the lessons branch already holds is left to that branch, where
+    its rule may since have been changed or dropped."""
     names = {e['branch'] for e in ledger if e.get('status') in RULE_VERDICTS and e.get('branch')}
-    return [name for name in sorted(names | {LESSONS_BRANCH}) if unmerged(repo, f'origin/{name}')]
+    lessons = f'origin/{LESSONS_BRANCH}'
+    return [name for name in sorted(names | {LESSONS_BRANCH})
+            if unmerged(repo, f'origin/{name}')
+            and (name == LESSONS_BRANCH
+                 or git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', lessons).returncode != 0)]
 
 
 def trace_branch(repo, name, call_file):
     """What `trace` prints for the call when run from this plugin as origin/main
     would hold it with origin/`name` merged."""
     merged = git(repo, 'merge-tree', '--write-tree', 'origin/main', f'origin/{name}')
-    if merged.returncode != 0:
+    if merged.returncode == 1:
         return 'Trace failed: the branch does not merge cleanly onto main.'
+    if merged.returncode != 0:
+        return f'Trace failed: {merged.stderr.strip()}'
     tree = merged.stdout.split()[0]
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch:
         archive = os.path.join(scratch, 'plugin.tar')
@@ -665,7 +673,10 @@ def trace_waiting(args):
     if not names:
         print('No branch is waiting to reach main.')
     for name in names:
-        output = trace_branch(repo, name, os.path.abspath(args.call_file))
+        try:
+            output = trace_branch(repo, name, os.path.abspath(args.call_file))
+        except (subprocess.TimeoutExpired, tarfile.TarError, OSError) as e:
+            output = f'Trace failed: {type(e).__name__}'
         print(f'## {name}')
         if not output.startswith(('Decision: allow', 'Decision: deny')):
             print(output.split('\n', 1)[0])
