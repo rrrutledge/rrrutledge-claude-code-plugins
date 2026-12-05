@@ -34,7 +34,7 @@ For an unhandled call, read each earlier verdict's reason and lesson branch agai
 A call is handled when either of these holds:
 
 - **Main already covers it**: step 2's second result.
-- **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under it intends.
+- **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under that branch intends.
   A branch from another command shape counts.
   `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
 
@@ -76,7 +76,7 @@ When he picks an allow or block rule:
 ## 7. Record the verdict
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `stays-prompt`, or `timing`.
+The verdict is `allow-rule`, `block-rule`, `stays-prompt`, or `timing`; step 3 records `covered`.
 When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.

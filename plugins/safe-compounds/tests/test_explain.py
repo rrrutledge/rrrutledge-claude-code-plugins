@@ -402,4 +402,6 @@ def test_waiting_branches_are_the_unmerged_ones_with_a_chosen_rule(monkeypatch):
               for name, status in (('rule', 'allow-rule'), ('merged', 'block-rule'),
                                    ('prompt', 'stays-prompt'), ('gone', 'allow-rule'),
                                    ('gathered', 'allow-rule'))]
-    assert explain.waiting_branches('repo', ledger) == ['safe-compounds-lesson/rule', 'safe-compounds-lessons']
+    before_daily = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/prompt'}, {'status': 'daily'}]
+    assert explain.waiting_branches('repo', before_daily + ledger) == [
+        'safe-compounds-lesson/rule', 'safe-compounds-lessons']

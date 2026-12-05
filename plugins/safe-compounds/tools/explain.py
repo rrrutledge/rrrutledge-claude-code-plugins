@@ -26,12 +26,11 @@ trace CALL_FILE
     journal, so a trace proposes no rules.
 
 trace-waiting CALL_FILE
-    Traces the call through the rules waiting to reach main: every origin
-    branch the ledger holds an allow or block rule verdict for, and
-    `safe-compounds-lessons`, each unmerged one by this plugin as origin/main
-    would hold it with the branch merged, with the AI off, so only code can
-    decide. Prints each branch's decision, and for a branch that decides, its
-    hook log and the rule verdicts that could stand behind the decision.
+    Traces the call through the rules waiting to reach main: on each branch
+    `waiting_branches` picks, it runs this plugin as origin/main would hold it
+    with that branch merged, with the AI off, so only code can decide. Prints
+    each branch's decision, and for a branch that decides, its hook log and the
+    rule verdicts that could stand behind the decision.
 
 daily
     Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
@@ -627,9 +626,11 @@ def trace(args):
 
 def waiting_branches(repo, ledger):
     """The unmerged origin branches that can hold a rule on its way to main.
-    A branch the lessons branch already holds is left to that branch, where
-    its rule may since have been changed or dropped."""
-    names = {e['branch'] for e in ledger if e.get('status') in RULE_VERDICTS and e.get('branch')}
+    A branch the daily run has had its turn at, or the lessons branch already
+    holds, is left to the lessons branch, since review may have changed or
+    dropped its rule: so only verdicts after the last daily marker count."""
+    names = {e['branch'] for e in since_last_marker(ledger)
+             if e.get('status') in RULE_VERDICTS and e.get('branch')}
     lessons = f'origin/{LESSONS_BRANCH}'
     return [name for name in sorted(names | {LESSONS_BRANCH})
             if unmerged(repo, f'origin/{name}')
