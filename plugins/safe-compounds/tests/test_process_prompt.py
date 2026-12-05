@@ -100,6 +100,10 @@ def test_tool_shell_command_is_extracted():
     'tool --pat s3cr3t',
     'git clone https://me:s3cr3t@example.com/r.git',
     'curl -u me:s3cr3t example.com',
+    'curl -ume:s3cr3t example.com',
+    'curl -u "me:two s3cr3t" example.com',
+    'tool -d "{\\"api_key\\":\\"s3cr3t\\"}"',
+    'tool --password \\"s3cr3t\\"',
 ])
 def test_secret_values_are_masked(command):
     assert 's3cr3t' not in process_prompt.readable_command(command)
@@ -115,8 +119,18 @@ def test_session_title_is_not_masked(processes, monkeypatch, capsys):
     assert '"Fix password reset"' in run_hook('taskkill //F //PID 300', capsys)['permissionDecisionReason']
 
 
-def test_remote_kill_is_not_described(processes, capsys):
-    assert run_hook('taskkill //S otherhost //F //PID 300', capsys) is None
+@pytest.mark.parametrize('command', [
+    'taskkill //S otherhost //F //PID 300',
+    'taskkill -S otherhost //PID 300',
+    'taskkill //F //PID 300 && taskkill //F //IM chrome.exe',
+])
+def test_targets_a_pid_list_would_misstate_are_not_described(processes, capsys, command):
+    assert run_hook(command, capsys) is None
+
+
+@pytest.mark.parametrize('command', ['taskkill //PID 300 -T -F', 'taskkill.exe //T //PID 300'])
+def test_other_spellings_are_described_with_the_tree(processes, capsys, command):
+    assert 'node.exe' in run_hook(command, capsys)['permissionDecisionReason']
 
 
 def test_tree_flag_stays_with_its_own_call(processes, capsys):

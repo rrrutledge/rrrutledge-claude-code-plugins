@@ -4,9 +4,8 @@ bare PID tells the person approving it nothing.
 Each PID gets its program name, how long it has run, whether it is proven to be
 this session's own, the title of the Claude session behind it, its command, and
 with `/T` the processes under it. Anything that can't be read is left out or
-said to be unreadable. The caller has already declined to approve the call.
-When there is text to show, the hook sends it with an `ask` decision, which
-prompts even when an allow rule matches; otherwise it adds no decision.
+said to be unreadable. The caller has already declined to approve the call;
+the README's "Three decisions" says what decision the hook sends with this text.
 Secret-looking values are masked by pattern, so an unusual spelling can slip by.
 
 The session behind a process is the one named by CLAUDE_CODE_SESSION_ID in its
@@ -44,7 +43,8 @@ SECRET_PATTERNS = tuple(re.compile(pattern, re.IGNORECASE) for pattern in (
     # A named value: flag, variable, or JSON key.
     r'((?:token|secret|password|passwd|api[-_]?key|--pat(?![\w-]))[\w-]*["\']?(?:\s*[=:]\s*|\s+))' + _VALUE,
     # user:password after -u/--user, and inside a URL.
-    r'((?<!\S)(?:-u|--user)(?:\s+|=)["\']?[^\s:"\']+:)[^\s"\']+',
+    r'((?<!\S)(?:-u|--user)[\s=]*["\'][^"\':]*:)[^"\']+',
+    r'((?<!\S)(?:-u|--user)[\s=]*[^\s:"\'\\/]{2,}:)[^\s"\']+',
     r'(://)[^/\s"\']+(?=@)',
 ))
 
@@ -92,6 +92,8 @@ def readable_command(command_line):
             text = 'Claude Code shell running: ' + inner[inner.index('eval') + 1]
         except (ValueError, IndexError):
             pass
+    # An escaped quote would otherwise hide a value from the patterns.
+    text = text.replace('\\"', '"')
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(r'\1***', text)
     return _one_line(text)
@@ -135,9 +137,12 @@ def _transcript_title(session_id):
             with open(path, encoding='utf-8', errors='replace') as handle:
                 for line in handle:
                     if line.startswith(('{"type":"custom-title"', '{"type":"ai-title"')):
-                        record = json.loads(line)
+                        try:
+                            record = json.loads(line)
+                        except ValueError:
+                            continue
                         titles.update({k: record[k] for k in ('customTitle', 'aiTitle') if record.get(k)})
-        except (OSError, ValueError):
+        except OSError:
             continue
     return titles.get('customTitle') or titles.get('aiTitle')
 

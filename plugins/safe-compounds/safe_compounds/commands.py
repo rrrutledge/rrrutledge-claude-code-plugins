@@ -1241,19 +1241,25 @@ def is_taskkill_safe(seg):
 
 def describe_taskkill(segments):
     """Text naming what the `taskkill /PID` calls among `segments` that
-    `is_taskkill_safe` refuses would stop, or None when there is nothing to
-    name or it can't be read. Only a segment that starts with `taskkill` is
-    read, and one naming another machine (`/S`) is left out, since its PIDs
-    aren't this machine's."""
+    weren't approved would stop, or None when there is nothing to name or it
+    can't be read. Only a segment that starts with `taskkill` or `taskkill.exe`
+    is read, its options spelled with `/` or `-`. One naming another machine
+    (`/S`) is left out, since its PIDs aren't this machine's. A call that also
+    picks targets by name or filter (`/IM`, `/FI`) gets None, since a list of
+    PIDs would understate it."""
     try:
         targets = {}
         for seg in segments:
             tokens = shell_tokenize(strip_redirections(seg.strip()))
             if not tokens or tokens[0].lower().removesuffix('.exe') != 'taskkill':
                 continue
-            flags = [_normalize_taskkill_flag(t) for t in tokens]
+            flags = [_normalize_taskkill_flag(re.sub(r'^-', '/', t)) for t in tokens]
+            if '/im' in flags or '/fi' in flags:
+                return None
             named = [int(value) for flag, value in zip(flags, tokens[1:]) if flag == '/pid' and value.isdigit()]
-            if named and '/s' not in flags and not is_taskkill_safe(strip_redirections(seg.strip())):
+            # approve.py sends only the bare name to is_taskkill_safe.
+            approved = tokens[0].lower() == 'taskkill' and is_taskkill_safe(strip_redirections(seg.strip()))
+            if named and '/s' not in flags and not approved:
                 for pid in named:
                     targets[pid] = targets.get(pid, False) or '/t' in flags
         if not targets:
