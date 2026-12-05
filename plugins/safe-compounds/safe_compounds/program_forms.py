@@ -102,7 +102,8 @@ def _rm_ok(args):
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. Folder
     names are matched without case, as Windows matches them. A glob or brace
-    never reaches here (is_program_form_safe)."""
+    never reaches here (is_program_form_safe); a wildcard over trusted files
+    arrives written out (wildcards.py)."""
     _, targets = split_options(args, set())
     if not targets:
         return False

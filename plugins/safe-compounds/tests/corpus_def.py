@@ -622,7 +622,7 @@ CASES = [
     {"id": "node_report_in_tmp", "tool": "Bash",
      "command": "node --test-reporter-destination=.tmp/report.txt .tmp/step.js",
      "files": {".tmp/step.js": "console.log(1)\n"}, "expect": "ALLOW"},
-    {"id": "git_exe_gh", "tool": "Bash","command": "git.exe gh pr list", "expect": "BLOCK"},
+    {"id": "git_exe_gh", "tool": "Bash", "command": "git.exe gh pr list", "expect": "BLOCK"},
     # A new file directly in a Claude project folder is a stray; subfolders and existing files are not.
     {"id": "cp_new_loose_project_file", "tool": "Bash", "command": "cp a.txt ~/.claude/projects/p/note",
      "files": {"a.txt": "x"}, "expect": "BLOCK"},
@@ -636,6 +636,10 @@ CASES = [
      "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "PROMPT"},
     {"id": "touch_project_memory_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/memory/n.md",
      "expect": "PROMPT"},
+    # A wildcard over files in a trusted location is judged written out.
+    {"id": "node_test_wildcard", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js 2>&1 | tail -8", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
+    {"id": "rm_wildcard_in_tmp", "tool": "Bash", "command": "rm -f .tmp/out/*.log", "files": {".tmp/out/a.log": ""}, "expect": "ALLOW"},
+    {"id": "wildcard_matches_nothing", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js", "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_home_prompts", "tool": "Bash", "command": "rm -rf ~/Documents", "expect": "PROMPT"},

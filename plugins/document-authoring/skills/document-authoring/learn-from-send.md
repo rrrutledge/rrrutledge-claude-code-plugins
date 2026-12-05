@@ -7,7 +7,7 @@ The drafting session's part is short and mechanical; the learning session, spawn
 
 ## The drafting session's part
 
-This part covers a draft the stage gate scored - every draft that went through a stage command, per `send-confidence.md`.
+This part covers every draft that went through a stage command, per `send-confidence.md`, an unscored one included.
 A proposed Slack reaction records its outcome through the script that proposed it instead (`send-confidence.md`, Reactions), and never spawns a learning session, since it has no wording to learn from.
 After Russell sends such a draft (he edited it in the app and clicked Send, or said "sent" or "learn from that") or discards it outright:
 
@@ -24,7 +24,7 @@ After Russell sends such a draft (he edited it in the app and clicked Send, or s
    `--body-file` finds the draft's scored row by rehashing the staged body against the log.
    `--recipient` names who the sent item went to, read from the same sent item as the text; a reply's stage command carries no addressee, so without it the learning session's title reads "to unknown".
    A Slack recipient given as an id appears in the title as the person's or channel's name, looked up by the command itself.
-   The command labels each change itself, as `factual-correction`, `tone-voice`, or `structural-rewrite` (defined in its labelling prompt), logs whether the estimate was over- or under-confident, and decides whether the send has anything to teach.
+   The command labels each change itself, as `factual-correction`, `tone-voice`, or `structural-rewrite` (defined in its labelling prompt), logs, for a scored draft, whether the estimate was over- or under-confident, and decides whether the send has anything to teach.
    If it prints that labelling failed, rerun it with `--edit-nature` naming the labels yourself.
 3. **Run the spawn command it prints**, exactly as printed, and name the new session by its title in your reply so Russell can find it.
    No printed command means nothing to learn from this send.
@@ -48,19 +48,22 @@ python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confi
 
 It reads Russell's sent Gmail, personal Outlook, and Slack history and matches each pending written draft by thread or recipient, send time, and text similarity.
 A match is logged as sent-as-is or edited with its measured edit distance, an earlier revision whose send went to a later one is logged as superseded, and a draft with no match seven days after it was scored is logged as discarded with no reason.
+A draft that held a slot for Russell to fill is logged as `unscored` whether it matched a send or aged out with none.
 The command prints its match rate: the share of settled drafts that matched a send.
 
 ## When a learning session spawns
 
 The outcome command decides this in code: a session spawns when Russell made a voice edit (`tone-voice` or `structural-rewrite`).
-Nothing spawns for a draft sent as-is, a factual correction, or a discard.
+Nothing spawns for a draft sent as-is, a factual correction, a discard, or a send whose only changes fill the slots the draft left for Russell.
 
 ## The learning session
 
 The session runs rooted in the plugins repo clone, from the brief the outcome command wrote: why it spawned, each labelled change, what the estimate thought (every factor, the judge's rationales and claims, and the reviewer's rule coverage with the spots it found the rules didn't settle), the draft and the sent text in full, and the diff.
+An unscored draft's brief carries the reviewer's coverage and spots as its whole estimate.
 
 1. **Read the brief, the draft, and the sent text.**
-2. **Diagnose each change by asking which rule governed that choice:**
+2. **Diagnose each change by asking which rule governed that choice.**
+   What Russell wrote into a slot the draft left for him is his to write and teaches nothing.
    - **A clear rule the draft broke** - the reviewer missed it, so the lesson is sharper rule wording a reviewer can't read past.
      A removed sentence the brief's claims list marks UNSUPPORTED is this case exactly: the drafter invented it, against the Write step's evidence rule, and the estimate had already flagged it.
    - **The rules were silent or ambiguous on it** - a rule gap to fill.
@@ -89,8 +92,9 @@ The session runs rooted in the plugins repo clone, from the brief the outcome co
    A session that finds the process itself at fault fixes the process instead.
 5. **Report in one line** what was learned and changed, with the PR link.
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
+   When every change is a slot fill, it closes that way with no report.
    The terminal session is where Russell sees the draft and sent text side by side, so quote them here when the change needs them to make sense.
-   Always include the brief's Redline section in this reply: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
+   Every report includes the brief's Redline section: one merged text with removed words struck through and added words in bold italics, so Russell reads what changed in one pass and judges the PR against it.
    The redline carries real correspondence, so it stays in the reply and out of the PR.
 
 ## Convergence

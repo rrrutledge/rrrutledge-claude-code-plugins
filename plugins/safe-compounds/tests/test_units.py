@@ -1929,9 +1929,36 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+            assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test "lib/*.test.js"', 'node --test ../x.test.js',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
+        ):
+            assert is_segment_trusted(seg, set()) is False, seg
+
+    def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
+        import subprocess
+        repo = tmp_path / "gitrepo"
+        (repo / "lib").mkdir(parents=True)
+        (repo / ".tmp").mkdir()
+        (repo / "lib" / "sub").mkdir()
+        for name in ('lib/a.py', 'lib/b.py', 'lib/test_a.py', 'lib/sub/c.log', '.tmp/x.json', '-dash.py'):
+            (repo / name).write_text("", encoding="utf-8")
+        subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
+        set_config()
+        monkeypatch.setenv('CLAUDE_CWD', str(repo))
+        monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
+        for seg in ('python lib/*.py', 'python */a.py', 'python -m pytest lib/test_*.py',
+                    'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
+                    'rm -rf lib/sub/*'):
+            assert is_segment_trusted(seg, set()) is True, seg
+        for seg in (
+            'python *.py',          # a match starting with `-` would be an option
+            'python "lib/*.py"',    # quoted, so python gets the pattern itself
+            'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
+            # Emptying a folder is judged as deleting it too.
+            'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
