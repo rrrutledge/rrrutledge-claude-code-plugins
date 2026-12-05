@@ -40,6 +40,10 @@ test('table cells carry the font and headings keep their own size', async () => 
   assert.deepStrictEqual(styles(html, 'thead'), [undefined]);
 });
 
+test('a list-only body is not wrapped in a paragraph', async () => {
+  assert.deepStrictEqual(styles(await render('- one'), 'p'), []);
+});
+
 test('an already-styled tag is left as written', async () => {
   const html = await render('<ul style="color:red"><li style="color:blue">x</li></ul>');
   assert.deepStrictEqual([...styles(html, 'ul'), ...styles(html, 'li')], ['color:red', 'color:blue']);

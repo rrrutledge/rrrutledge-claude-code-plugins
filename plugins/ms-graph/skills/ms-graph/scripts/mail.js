@@ -128,14 +128,16 @@ function withDefaultFont(html) {
     const style = name === 'p' ? DEFAULT_FONT_STYLE : name.startsWith('h') ? HEADING_STYLE : TEXT_STYLE;
     return `<${tag}${attrs} style="${style}">`;
   });
-  if (!/<p[\s>]/i.test(styled)) styled = `<p style="${DEFAULT_FONT_STYLE}">${styled}</p>`;
+  // A bare fragment gets a wrapping <p>; a <p> cannot contain a list, table or heading, so those stand alone.
+  if (!/<(p|ul|ol|table|h[1-6])[\s>]/i.test(styled)) styled = `<p style="${DEFAULT_FONT_STYLE}">${styled}</p>`;
   return styled;
 }
 
 // A --body-file is authored as Markdown (matching the gmail skill), so blank-line-separated
 // paragraphs, `1.`/`-` lists, **bold**, and [links](url) render as structured HTML with their line
-// breaks intact instead of collapsing into one run-on block. Raw HTML in the file passes through
-// untouched. `--text` (draft-new) bypasses this to send the file as literal plain text.
+// breaks intact instead of collapsing into one run-on block. Raw HTML in the file passes through,
+// with the default font stamped on its unstyled tags (see withDefaultFont). `--text` (draft-new)
+// bypasses this to send the file as literal plain text.
 // Returns { html, inline }: inline is the inline-image attachments the html references (see inlineImages).
 // A Markdown image path's backslashes become forward slashes first: Markdown reads a backslash before
 // punctuation as an escape and drops it, so a Windows path like `C:\repo\.tmp\a.jpg` would otherwise
