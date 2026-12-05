@@ -419,7 +419,7 @@ CASES = [
     {"id": "ls_from_plugin_cache",
      "command": 'ls "{HOME}/.claude/plugins/cache/repo/drainer/1.45.2/skills/drainer/providers"',
      "tool": "Bash", "expect": "BLOCK"},
-    # A find from /, a drive root, or home with no -maxdepth is blocked (see
+    # A find from a wide root with no -maxdepth is blocked (see
     # detect_unbounded_wide_find for why). Bounded finds still go through.
     {"id": "find_root_wide", "tool": "Bash",
      "command": 'find / -iname "mail.js" -path "*ms-graph*" 2>/dev/null | head -5', "expect": "BLOCK"},

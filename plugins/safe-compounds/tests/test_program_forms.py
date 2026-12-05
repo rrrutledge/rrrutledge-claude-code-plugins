@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import paths, procs, program_forms, trust
+from safe_compounds import enforce, paths, procs, program_forms, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -138,6 +138,17 @@ def test_safe_form_approved(cmd):
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
     assert is_segment_trusted(cmd, trust.get_trusted()) is False
+
+
+@pytest.mark.parametrize('root, wide', [
+    ('/*', True), ('/c*', True), ('C:/*', True), ('~/*', True), ('/c/Use*', True), ('/c/Users/*', True),
+    ('C:/Users/som*', True), ('/c/*/someone', True),
+    ('~/*/src', False), ('/c/*/project/logs', False), ('~/notes*/', False), ('c*', False), ('src/*', False),
+    ('/srv/app*', False),
+])
+def test_wildcard_find_roots(monkeypatch, root, wide):
+    monkeypatch.setattr(enforce.os.path, 'expanduser', lambda path: 'C:/Users/someone')
+    assert enforce.detect_unbounded_wide_find(f'find {root} -name x') is wide
 
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):

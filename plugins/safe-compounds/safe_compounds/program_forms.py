@@ -300,9 +300,7 @@ _FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` and the actions that write a file prompt.
-    An unquoted wildcard is read as written where no match of it can be an
-    action (wildcards.quote_fixed_start_wildcards)."""
+    """Search freely; `-delete` and the actions that write a file prompt."""
     return not any(a in _FIND_WRITES for a in args)
 
 
@@ -558,7 +556,8 @@ def is_program_form_safe(name, seg):
     expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal. `find` also takes the wildcards its rule names."""
+    both read as literal. For `find`, the wildcards
+    `quote_fixed_start_wildcards` quotes read as literal too."""
     _, rest = split_leading_assignments(seg)
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)

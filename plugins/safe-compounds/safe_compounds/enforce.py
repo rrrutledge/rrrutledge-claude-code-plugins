@@ -15,9 +15,11 @@ for the one Claude Code itself can never let this hook pre-approve.
 enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
+import fnmatch
 import os
 import re
 import shlex
+import string
 
 from .cloud import _program
 from .commands import (
@@ -668,27 +670,34 @@ _FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O'}
 
 def _is_wide_find_root(path):
     """True for `/`, a drive root (`/c`, `C:/`), /proc, /cygdrive, or home
-    (`~`, or its expanded Windows or MSYS spelling), and for a wildcard that
-    takes in everything under one of those (`/*`, `~/*`) or names top-level
-    folders (`/c*`)."""
+    (`~`, or its expanded Windows or MSYS spelling). A wildcard path is wide
+    when it takes everything in one of those (`~/*`), or can match one of them
+    or a folder above home (`/c*`, `/c/Users/*`)."""
     p = path.replace('\\', '/').rstrip('/').lower()
-    parts = p.split('/')
-    first = next((i for i, part in enumerate(parts) if '*' in part or '?' in part), None)
-    if first is not None:
-        parent = '/'.join(parts[:first])
-        # An empty parent after a leading `/` is the filesystem root.
-        if first and (not parent or (not parts[first].strip('.*?') and _is_wide_find_root(parent))):
-            return True
-    if p in ('', '~', '$home', '/proc', '/cygdrive') or re.fullmatch(r'/[a-z]|[a-z]:', p):
-        return True
     home = os.path.expanduser('~').replace('\\', '/').rstrip('/').lower()
-    msys_home = re.sub(r'^([a-z]):', r'/\1', home)
-    return p in (home, msys_home)
+    homes = (home, re.sub(r'^([a-z]):', r'/\1', home))
+    if '*' not in p and '?' not in p:
+        return (p in ('', '~', '$home', '/proc', '/cygdrive', *homes)
+                or bool(re.fullmatch(r'/[a-z]|[a-z]:', p)))
+    parts = p.split('/')
+    # A lone word (`c*`) is relative to the working directory.
+    if len(parts) == 1:
+        return False
+    if parts[-1] in ('*', '**', '.*') and _is_wide_find_root('/'.join(parts[:-1])):
+        return True
+    if parts[0] == '~':
+        parts = homes[1].split('/') + parts[1:]
+    wide = ['/proc', '/cygdrive'] + [f'/{drive}' for drive in string.ascii_lowercase]
+    for spelled in homes:
+        above = spelled.split('/')
+        wide += ['/'.join(above[:n]) for n in range(2, len(above) + 1)]
+    return any(len(names) == len(parts) and all(map(fnmatch.fnmatchcase, names, parts))
+               for names in (folder.split('/') for folder in wide))
 
 
 def detect_unbounded_wide_find(command):
-    """True if a `find` segment starts at the filesystem root, a drive root,
-    or the home directory and carries no -maxdepth. In Git Bash `/` also
+    """True if a `find` segment starts at a wide root (`_is_wide_find_root`)
+    and carries no -maxdepth. In Git Bash `/` also
     holds /proc, which exposes the whole Windows registry (three times over)
     and loops back into every drive, so such a walk runs for hours -- and
     when the Bash tool times out or a downstream `head` exits, find.exe is
