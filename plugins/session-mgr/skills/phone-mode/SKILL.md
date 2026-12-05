@@ -20,10 +20,11 @@ Run the command that matches what Russell says.
 
 ## What phone mode parks
 
-This list is the one definition: phone mode parks a step on it, and every other step goes ahead as usual.
+This test is the one definition: phone mode parks a step that needs Russell at his computer, and every other step goes ahead as usual.
+Ask it of each step the session waits on him for: can he do this from his phone?
 
-- **A browser sign-in for Russell:** a page asking him to sign in, in the browser this session drives.
-  Work on a page that needs no sign-in, or is already signed in, goes ahead.
+- **At his computer, so it parks:** any step that takes his hands on that machine, such as signing in on a page in the browser this session drives, taking screenshots there, or working in a desktop app or his own browser session.
+- **From his phone, so it goes ahead:** any step he can finish there, such as answering a question, approving a draft, or picking from a list.
 
 ## Park the work
 
@@ -31,7 +32,7 @@ Phone mode being on is Russell's say-so to park and close, so run these steps wi
 
 1. **Check the switch** with `phone_mode.py status`.
    When it prints `off`, handle the step as usual.
-2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and its URL, how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
+2. **Write the card text** to a `.tmp/` file: what the work is and its source link, the parked step and where he does it (a URL, an app, a window), how far it got, and the next step with everything that waits on it, an item CLEAR the parked step blocks included.
    Add what the session that finishes the card needs from this one: a resume instruction this session was handed, copied whole with absolute paths, and a `Recurs:` card's current Start, which its next occurrence counts from.
    Copy each file that session needs into the main checkout's `.tmp/`, which outlives this session's worktree, and name it in the text.
 3. **Put it on the card.**
