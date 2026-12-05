@@ -307,7 +307,9 @@ def daily_env(env, monkeypatch, tmp_path):
     state.sessions = []
     state.git = FakeGit()
     state.heads = set()
+    state.live = set()
     monkeypatch.setattr(explain, 'open_pr_heads', lambda repo: state.heads)
+    monkeypatch.setattr(explain, 'live_session_ids', lambda: state.live)
     monkeypatch.setattr(explain, 'run_sync', lambda branch: state.sync)
     monkeypatch.setattr(explain, 'git', lambda repo, *a: state.git(repo, *a))
     monkeypatch.setattr(explain, 'fresh_worktree', lambda repo, branch, date: str(tmp_path / 'wt'))
@@ -405,23 +407,33 @@ def test_waiting_branches_are_the_unmerged_ones_with_a_chosen_rule(monkeypatch):
                                    ('prompt', 'stays-prompt'), ('gone', 'allow-rule'),
                                    ('gathered', 'allow-rule'))]
     before_daily = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/prompt'}, {'status': 'daily'}]
-    assert explain.waiting_branches('repo', before_daily + ledger, set()) == [
+    assert explain.waiting_branches('repo', before_daily + ledger, set(), set()) == [
         'safe-compounds-lesson/rule', 'safe-compounds-lessons']
 
 
 def test_a_branch_taken_to_main_keeps_waiting_past_the_daily_run(monkeypatch):
-    on_origin = {'origin/safe-compounds-lesson/own-pr', 'origin/safe-compounds-lesson/opening',
-                 'origin/safe-compounds-lessons'}
+    names = ('own-pr', 'opening', 'still-open', 'ended')
+    on_origin = {f'origin/safe-compounds-lesson/{n}' for n in names} | {'origin/safe-compounds-lessons'}
 
     def git(repo, *args):
         code = (0 if args[-1] in on_origin else 1) if args[0] == 'rev-parse' else 1
         return type('R', (), {'returncode': code})()
     monkeypatch.setattr(explain, 'git', git)
-    ledger = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/own-pr'}, {'status': 'daily'},
+    ledger = [{'status': 'allow-rule', 'branch': 'safe-compounds-lesson/own-pr'},
+              {'status': 'to-main', 'branch': 'safe-compounds-lesson/still-open', 'session_id': 'live-sid'},
+              {'status': 'to-main', 'branch': 'safe-compounds-lesson/ended', 'session_id': 'gone-sid'},
+              {'status': 'daily'},
               {'status': 'to-main', 'branch': 'safe-compounds-lesson/opening'}]
     heads = {'safe-compounds-lesson/own-pr', 'some-feature'}
-    assert explain.waiting_branches('repo', ledger, heads) == [
-        'safe-compounds-lesson/opening', 'safe-compounds-lesson/own-pr', 'safe-compounds-lessons']
+    assert explain.waiting_branches('repo', ledger, heads, {'live-sid'}) == [
+        'safe-compounds-lesson/opening', 'safe-compounds-lesson/own-pr',
+        'safe-compounds-lesson/still-open', 'safe-compounds-lessons']
+
+
+def test_unreadable_open_prs_count_every_branch_ever_taken_to_main():
+    ledger = [{'status': 'to-main', 'branch': 'safe-compounds-lesson/old', 'session_id': 'gone-sid'},
+              {'status': 'daily'}]
+    assert explain.taken_to_main(ledger, None, set()) == {'safe-compounds-lesson/old'}
 
 
 def test_daily_leaves_out_and_keeps_a_branch_taken_to_main(daily_env):
@@ -433,6 +445,16 @@ def test_daily_leaves_out_and_keeps_a_branch_taken_to_main(daily_env):
     assert merges == ['origin/safe-compounds-lesson/aaa']
     deleted = [c[-1] for c in daily_env.git.calls if c[:3] == ('push', 'origin', '--delete')]
     assert deleted == ['safe-compounds-lesson/aaa']
+
+
+def test_a_to_main_session_starts_no_investigation(tmp_path):
+    path = tmp_path / 's.jsonl'
+    seed = "Your task instructions are in 'C:\\r\\.tmp\\safe-compounds-to-main\\node-test-1a2b3c-04ab12.md'"
+    path.write_text(json.dumps({'type': 'user', 'message': {'role': 'user', 'content': seed}}) + '\n',
+                    encoding='utf-8')
+    assert explain.session_depth(str(path), 's', []) == explain.MAX_DEPTH
+    ledger = [{'status': 'to-main', 'session_id': 's', 'depth': explain.MAX_DEPTH}]
+    assert explain.session_depth(str(tmp_path / 'missing.jsonl'), 's', ledger) == explain.MAX_DEPTH
 
 
 # ----------------------------------------------------------------- to-main ---
@@ -479,10 +501,30 @@ def test_to_main_starts_a_session_and_records_it(to_main_env, capsys):
     with open(brief, encoding='utf-8') as f:
         text = f.read()
     assert f'Branch: `{BRANCH}`' in text and 'runs tests only' in text and 'to-main-prompt.md' in text
-    last = prompts.read_lines(prompts.ledger_path())[-1]
-    assert {k: v for k, v in last.items() if k != 'time'} == {
-        'shape': 'node --test', 'status': 'to-main', 'branch': BRANCH, 'session_id': 'new-sid'}
+    entries = [{k: v for k, v in e.items() if k != 'time'} for e in prompts.read_lines(prompts.ledger_path())]
+    pending = {'shape': 'node --test', 'status': 'to-main', 'branch': BRANCH, 'depth': explain.MAX_DEPTH}
+    assert entries[1:] == [pending, dict(pending, session_id='new-sid')]
     assert 'Started session new-sid' in capsys.readouterr().out
+
+
+def test_a_launch_still_starting_blocks_a_second_one(to_main_env, capsys):
+    explain.append(prompts.ledger_path(), {'time': int(time.time()), 'status': 'to-main', 'branch': BRANCH})
+    run_to_main()
+    assert to_main_env.sessions == []
+    assert 'still starting' in capsys.readouterr().out
+
+
+def test_a_launch_that_never_returned_stops_blocking(to_main_env):
+    explain.append(prompts.ledger_path(), {'time': int(time.time()) - explain.PENDING_SECONDS - 1,
+                                           'status': 'to-main', 'branch': BRANCH})
+    run_to_main()
+    assert len(to_main_env.sessions) == 1
+
+
+def test_unreadable_open_prs_still_start_a_session(to_main_env):
+    to_main_env.heads = None
+    run_to_main()
+    assert len(to_main_env.sessions) == 1
 
 
 @pytest.mark.parametrize('setup, who', [
@@ -490,7 +532,7 @@ def test_to_main_starts_a_session_and_records_it(to_main_env, capsys):
     (lambda s: s.holders.add('origin/safe-compounds-lessons'), 'daily lessons session'),
     (lambda s: (s.heads.add('other-pr'), s.holders.add('origin/other-pr')), 'open PR from `other-pr`'),
     (lambda s: s.on_origin.clear(), 'gone from origin'),
-    (lambda s: s.live.add('old-sid'), 'live session old-sid'),
+    (lambda s: s.live.add('old-sid'), 'session old-sid'),
 ])
 def test_to_main_starts_nothing_when_someone_already_takes_it(to_main_env, capsys, setup, who):
     explain.append(prompts.ledger_path(), {'status': 'to-main', 'branch': BRANCH, 'session_id': 'old-sid'})
@@ -514,7 +556,7 @@ def test_to_main_leaves_the_lessons_branch_to_its_session(to_main_env, capsys):
     assert 'daily lessons session' in capsys.readouterr().out
 
 
-def test_to_main_records_nothing_when_the_launch_fails(to_main_env):
+def test_a_failed_launch_records_only_the_pending_entry(to_main_env):
     to_main_env.session_id = None
     run_to_main()
-    assert prompts.read_lines(prompts.ledger_path()) == []
+    assert [e.get('session_id') for e in prompts.read_lines(prompts.ledger_path())] == [None]
