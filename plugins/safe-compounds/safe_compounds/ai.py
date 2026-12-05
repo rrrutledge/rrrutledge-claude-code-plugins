@@ -6,6 +6,7 @@ Set SAFE_COMPOUNDS_DISABLE_AI=1 to make every AI call return None (used by the
 test suite and as a runtime kill-switch). Without credentials the call also
 returns None, so callers must treat None as "could not decide".
 """
+import contextlib
 import json
 import os
 import re
@@ -25,8 +26,23 @@ _MIN_MAX_TOKENS = {'low': 1024, 'medium': 4096}
 _TIMEOUT = {'low': 15, 'medium': 25}
 
 
+_held = False
+
+
 def _ai_disabled():
-    return os.environ.get('SAFE_COMPOUNDS_DISABLE_AI') == '1'
+    return _held or os.environ.get('SAFE_COMPOUNDS_DISABLE_AI') == '1'
+
+
+@contextlib.contextmanager
+def no_calls():
+    """Make every AI call inside the block return None, for a second look at a
+    call that has already had its one AI verdict."""
+    global _held
+    before, _held = _held, True
+    try:
+        yield
+    finally:
+        _held = before
 
 
 def enabled():

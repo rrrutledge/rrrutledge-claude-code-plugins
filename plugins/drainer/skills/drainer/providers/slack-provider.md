@@ -96,7 +96,8 @@ A reaction is reversible, and every one goes through REACTION-PROPOSAL below, wh
 
 **React only to a message a 👍 actually fits** - a genuinely positive or acknowledgeable note (a "thanks", a "sounds good", a shared win, a closing agreement aimed at Russell).
 A question, a lament, or a "where is everyone?" is **not** one of these: a 👍 there reads as tone-deaf, and others see it before it comes off.
-When no reaction clearly fits, propose none and just clear (mark read); when the message actually warrants a written reply, that's `needs-you`, not a reaction.
+When no reaction clearly fits, propose none and just clear (mark read).
+Whether the answer is a reaction or a written reply follows worker-core step 3's "Do the work a message implies first".
 
 ## AUTO-HANDLE
 Standing rules where Russell has decided the answer in advance, so the poller triages the item **`auto-handle`** (per `../engine/triage.md`) and the worker executes it autonomously - no wait for Russell - then records it in the digest's "Auto-handled" section.
@@ -146,8 +147,8 @@ python <skill>/scripts/slack_reaction.py propose --channel=<channel> --ts=<ts of
 ```
 
 - **`auto_sent` true:** the model's auto-send test passed, and the script already added the reaction.
+  List the reaction among what you did.
   When the reaction was the whole of what the item needed, close out per worker-core §6a with `disposition` `advanced`, recording the printed `draft_id` per `engine/auto-handle.md` step 4's `autoSent` list.
-  When the item changes a plan Russell acts on, follow worker-core step 3, "A change to a plan Russell acts on"; the reaction is one of the things you report doing.
 - **`auto_sent` false:** present the reaction to Russell like a staged draft, with the emoji and the message's permalink, and wait for his answer.
   When more than one emoji fits, propose the best one and name the others as alternatives he can pick.
   Record his answer with the printed `draft_id`:
