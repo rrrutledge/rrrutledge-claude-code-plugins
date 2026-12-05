@@ -229,16 +229,21 @@ def _cwd_shadows(*names):
     return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
 
 
-def _yt_dlp_module_ok(seg, args):
-    """Judge `python -m yt_dlp args` by the `yt-dlp` command's own rule
-    (program_forms.CHECKERS). CWD must also hold nothing that would load in
-    place of yt_dlp or the standard library (_cwd_shadows), unless -P or -I
-    keeps CWD off the module search path."""
-    from . import program_forms
+# Modules that are a command's other spelling, as {module: command}.
+_MODULE_COMMANDS = {'pyflakes': 'pyflakes', 'yt_dlp': 'yt-dlp'}
+
+
+def _module_command_ok(seg, module, args):
+    """Judge `python -m module args` exactly as the command in _MODULE_COMMANDS
+    run directly with `args`, so both spellings share one approval path. CWD
+    must also hold nothing that would load in place of the module or the
+    standard library (_cwd_shadows), unless -P or -I keeps CWD off the module
+    search path."""
+    from .approve import is_segment_trusted
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    if not {'-P', '-I'} & set(interpreter_flags) and _cwd_shadows('yt_dlp'):
+    if not {'-P', '-I'} & set(interpreter_flags) and _cwd_shadows(module):
         return False
-    return program_forms.CHECKERS['yt-dlp'](args)
+    return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
 
 
 def _py_compile_stays_in_repo(args):
@@ -501,8 +506,8 @@ def _check_segment(seg, command, language):
             return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
-        if name == 'yt_dlp':
-            return _yt_dlp_module_ok(seg, args)
+        if name in _MODULE_COMMANDS:
+            return _module_command_ok(seg, name, args)
         return name == 'pytest' and _pytest_stays_in_repo(args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)

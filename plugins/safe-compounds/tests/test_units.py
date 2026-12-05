@@ -1993,10 +1993,15 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m py_compile app/__main__.py', set()) is False
 
-    @pytest.mark.parametrize('planted', ['yt_dlp.py', 'json.py'])
-    def test_yt_dlp_module_prompts_when_cwd_would_shadow_it(self, cwd, planted):
-        call = '-m yt_dlp --skip-download https://example.com/v'
+    @pytest.mark.parametrize('call, planted', [
+        ('-m yt_dlp --skip-download https://example.com/v', 'yt_dlp.py'),
+        ('-m yt_dlp --skip-download https://example.com/v', 'json.py'),
+        ('-m pyflakes app/__main__.py', 'pyflakes/__init__.py'),
+        ('-m pyflakes app/__main__.py', 'ast.py'),
+    ])
+    def test_module_command_prompts_when_cwd_would_shadow_it(self, cwd, call, planted):
         assert is_segment_trusted(f'python {call}', set()) is True
+        (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted(f'python {call}', set()) is False
         assert is_segment_trusted(f'python -P {call}', set()) is True
