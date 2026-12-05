@@ -20,7 +20,7 @@ The investigation sessions wrote this code unreviewed, so read each lesson again
 
 ## 3. Open the PR
 
-When the branch holds no change from main (the brief lists only verdicts), open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
+When the branch holds no change from main and the brief lists no `refs/safe-compounds-pending/` ref, open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
 
 Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
 When one is open, the lessons your brief lists are already pushed to it: add a comment with the body parts below, covering those lessons, and skip the rest of this step.
