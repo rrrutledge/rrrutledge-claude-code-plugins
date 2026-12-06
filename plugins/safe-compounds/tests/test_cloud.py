@@ -233,6 +233,16 @@ def no_ai(monkeypatch):
     monkeypatch.setattr(ai, 'call_ai', lambda *a, **k: pytest.fail('cloud rules must not ask the AI'))
 
 
+@pytest.fixture(autouse=True)
+def project_outside_any_repo(tmp_path, monkeypatch):
+    """Any Git work tree is a trusted location, so from a checkout under
+    .claude/worktrees/ a path like ../sibling lands in the main checkout and is
+    approved. A project folder with no repo around it keeps `..` untrusted."""
+    project = tmp_path / 'project'
+    project.mkdir()
+    monkeypatch.setenv('CLAUDE_CWD', str(project))
+
+
 @pytest.mark.parametrize('command', APPROVED)
 def test_looking_is_approved(command):
     assert is_segment_trusted(command, TRUSTED) is True
