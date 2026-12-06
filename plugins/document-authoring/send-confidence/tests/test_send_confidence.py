@@ -1336,6 +1336,40 @@ def test_outcome_counts_no_edit_for_the_signature_appended_at_send(monkeypatch, 
         assert fh.read() == body
 
 
+PHONE_APPENDED = ('<br><br>-- <br><div dir="ltr">Russ Rutledge<div>Executive Director<div>'
+                  '<a href="https://example.org/">https://example.org/</a></div></div></div>')
+
+
+PLAIN_SIG = "Russ Rutledge\nExecutive Director\nhttps://example.org/\n"
+
+
+@pytest.mark.parametrize("sent,twice", [
+    ("<p>Hi Ana.</p><br><br>" + SIG_HTML, False),
+    ("<p>Hi Ana.</p><br><br>" + SIG_HTML + PHONE_APPENDED, True),
+    ("<p>Hi Ana.</p><br><br>" + SIG_HTML + "<br><br>On Tue, Ana wrote:<br><blockquote>Hi<br><br>"
+     + SIG_HTML + "</blockquote>" + PHONE_APPENDED, True),
+    ("<p>Hi Ana.</p>" + PHONE_APPENDED, False),
+    ("<p>Hi Ana.</p><br><br>" + SIG_HTML + "<br><br>On Tue, Ana wrote:<br><blockquote>Hi<br><br>" + SIG_HTML
+     + PHONE_APPENDED + "</blockquote>", False),
+    ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG, True),
+    ("Hi Ana.\n\n" + PLAIN_SIG + "\nOn Tue, Russ Rutledge wrote:\n\nEarlier.\n\n" + PLAIN_SIG
+     + "\nOn Mon, Ana wrote:\n\nHi\n", False),
+    ("Hi Ana.", False),
+])
+def test_signed_twice_spots_the_signature_the_phone_app_appends(sent, twice):
+    assert sc.signed_twice(sent, sc.comparable_text(SIG_HTML)) is twice
+
+
+def test_outcome_and_sweep_report_a_send_signed_twice(monkeypatch, capsys):
+    monkeypatch.setenv("GMAIL_SIGNATURE_HTML", SIG_HTML)
+    draft_id, _, body = _seed_pending("d-twice", "Hi Ana,\n\nThe listing is live.")
+    sent = body + "\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert result["signed_twice"] is True
+    sc._warn_double_signed([draft_id])
+    assert "SIGNED TWICE" in capsys.readouterr().out
+
+
 @pytest.mark.parametrize("body,appended", [
     ("Thanks, Russ", "\n\nRuss"), ("Thanks, Russ", ""), ("Russell will look.", ""),
 ])
