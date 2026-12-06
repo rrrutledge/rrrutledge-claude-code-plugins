@@ -117,7 +117,8 @@ def handle_bash(command):
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     paths.record_assigned_vars(non_empty)
 
-    untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
+    with scripts.stdin_empty(len(segments) == 1):
+        untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
     if untrusted is not None:
         block = scripts.get_block_reason() or find_unquoted_url_block(non_empty)
         if block:

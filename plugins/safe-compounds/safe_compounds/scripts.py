@@ -7,7 +7,8 @@ through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
-runs, or the call runs none (help, version, a syntax check). Code it can't read,
+runs, or the call runs none (help, version, a syntax check, or reading code from
+a stdin nothing feeds). Code it can't read,
 such as code piped in on stdin, prompts, except where
 `approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
@@ -21,6 +22,7 @@ inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
 against a different question, since that script has no filesystem/network
 access of its own - see its docstring.
 """
+import contextlib
 import glob
 import json
 import os
@@ -111,6 +113,24 @@ def _record_mangled_path_block(filename, seg):
         'program ever sees it (C:\\Users\\... becomes C:Users...). Quote the path '
         '("C:\\Users\\...\\script.js") or use forward slashes (C:/Users/.../script.js) and retry.'
     )
+
+
+_stdin_empty = False
+
+
+@contextlib.contextmanager
+def stdin_empty(empty):
+    """While judging one command, record whether it leaves its program's stdin
+    empty. The Bash tool hands a command no input, so an interpreter that reads
+    its code from stdin runs none unless the command feeds it. A pipe splits a
+    command into several segments, so only a one-segment command counts as
+    empty; input redirections are refused before any checker runs (approve.py)."""
+    global _stdin_empty
+    _stdin_empty = empty
+    try:
+        yield
+    finally:
+        _stdin_empty = False
 
 
 _PYTHON_X_OPTIONS = {
@@ -331,11 +351,14 @@ def classify_interpreter_call(segment, command):
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
       ('test-files', paths)   `node --test file...`: the named files run, with no
                               option that writes a report file.
+      ('stdin', None)         no script is named, or it is `-`, so the code is
+                              whatever arrives on stdin; words after `-` go to
+                              that code.
       ('unknown', None)       code runs that the hook can't name or read, such as
-                              code piped in on stdin, an unrecognized option, a
-                              command bash may read differently, or a command
-                              where another segment can set NODE_OPTIONS,
-                              PYTHONPATH, or another variable that loads code.
+                              an unrecognized option, a command bash may read
+                              differently, or a command where another segment can
+                              set NODE_OPTIONS, PYTHONPATH, or another variable
+                              that loads code.
     """
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
@@ -380,14 +403,14 @@ def classify_interpreter_call(segment, command):
     if not positional:
         if test_runner:
             return 'test-runner', None
-        return 'unknown', None
+        return 'stdin', None
     script = positional[0]
     if test_runner and not syntax_only:
         if '-' in positional or any(w.partition('=')[0] == '--test-reporter-destination' for w in rest[:i]):
             return 'unknown', None
         return 'test-files', positional
     if script == '-':
-        return 'unknown', None
+        return 'stdin', None
     if syntax_only:
         return 'no-code', None
     return 'file', script
@@ -557,7 +580,7 @@ def _check_segment(seg, command, language):
     log_debug(f"Checking {language} segment: {seg[:100]}")
     seg = _pin_plugin_cache_glob(seg)
     kind, value = classify_interpreter_call(seg, command)
-    if kind in ('no-code', 'test-runner'):
+    if kind in ('no-code', 'test-runner') or (kind == 'stdin' and _stdin_empty):
         return True
     if kind == 'test-files':
         return _node_tests_stay_in_repo(value)
