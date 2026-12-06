@@ -1,6 +1,8 @@
+import tempfile
+
 import pytest
 
-from safe_compounds import ai
+from safe_compounds import ai, paths
 from safe_compounds.approve import is_segment_trusted
 from safe_compounds.cloud import CLOUD_SPECS
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
@@ -234,13 +236,13 @@ def no_ai(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def project_outside_any_repo(tmp_path, monkeypatch):
+def project_outside_trusted_locations(tmp_path, monkeypatch):
     """Any Git work tree is a trusted location, so from a checkout under
     .claude/worktrees/ a path like ../sibling lands in the main checkout and is
-    approved. A project folder with no repo around it keeps `..` untrusted."""
-    project = tmp_path / 'project'
-    project.mkdir()
-    monkeypatch.setenv('CLAUDE_CWD', str(project))
+    approved. Working from tmp_path keeps `..` untrusted: conftest moves the
+    OS temp dir aside, and /tmp, where tmp_path sits on Linux, stops counting."""
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [(tempfile.gettempdir(), True)])
 
 
 @pytest.mark.parametrize('command', APPROVED)
