@@ -1,5 +1,3 @@
-import tempfile
-
 import pytest
 
 from safe_compounds import ai, paths
@@ -242,7 +240,8 @@ def project_outside_trusted_locations(tmp_path, monkeypatch):
     approved. Working from tmp_path keeps `..` untrusted: conftest moves the
     OS temp dir aside, and /tmp, where tmp_path sits on Linux, stops counting."""
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
-    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [(tempfile.gettempdir(), True)])
+    roots = paths.system_temp_roots
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [r for r in roots() if r[0] != '/tmp'])
 
 
 @pytest.mark.parametrize('command', APPROVED)
