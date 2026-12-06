@@ -21,6 +21,7 @@ from .paths import (
     path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
 from .shell import bash_words, split_leading_assignments, split_options
+from .wildcards import quote_fixed_start_wildcards
 
 
 def _writable(path):
@@ -555,8 +556,11 @@ def is_program_form_safe(name, seg):
     expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal."""
+    both read as literal. For `find`, the wildcards
+    `quote_fixed_start_wildcards` quotes read as literal too."""
     _, rest = split_leading_assignments(seg)
+    if name == 'find':
+        rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest))
     return words is not None and CHECKERS[name](words[1:])

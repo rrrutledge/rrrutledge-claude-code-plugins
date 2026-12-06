@@ -25,6 +25,9 @@
 //                 and `fromBot`: true when the newest unread message came from a bot user or an app)
 // Show one:      node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]
 //                (the message text + a chat.getPermalink url; pass --thread-ts for a threaded reply)
+// Save files:    node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]
+//                (downloads every file the message carries into <dir>, so a posted screenshot can be
+//                 opened and looked at; prints each saved path, or why a file wasn't saved. Read-only on Slack)
 // History:       node slack.js --history --channel=<C> [--thread-ts=<tts> | --with-threads] [--limit=50] [--json]
 //                (recent messages, oldest first — a whole thread when --thread-ts is given, else the
 //                 channel/DM/group-DM timeline; use this before deciding a move so you see anything
@@ -216,12 +219,13 @@ const newer = (a, b) => parseFloat(a) > parseFloat(b || '0');
 
 // Slack drops an image/file's metadata into a `files` array on the message object — a screenshot or
 // document attached alongside (or instead of) text. Surface just enough that a caller knows one exists
-// and where to look: name, a mime/file type, and the permalink a human can open. Never fetch the bytes
-// here — that's a deliberate non-goal (see the handoff this closes).
+// and where to look: name, a mime/file type, and the permalink a human can open. The bytes are fetched
+// only by --save-files, when a reader is about to look at them.
 // Slack builds a file's permalink as /files/<viewer id>/<file id>/..., so as served it carries the
 // signed-in user's own id whoever posted the file. The link resolves by file id, so the owner's id goes
 // in that segment, and every id this script prints names the person it belongs to.
 const fileMeta = (files) => (files || []).map(f => ({
+  id: f.id || '',
   name: f.name || f.title || '(unnamed)',
   mimetype: f.mimetype || f.filetype || '',
   permalink: f.user ? (f.permalink || '').replace(/\/files\/[UW][A-Z0-9]+\//, `/files/${f.user}/`) : f.permalink || '',
@@ -526,7 +530,9 @@ async function listUnread() {
 // channel timeline (conversations.history). A threaded reply is not reliably returned by history.
 async function fetchOne(channel, ts, threadTs) {
   if (threadTs && threadTs !== ts) {
-    const r = await call('conversations.replies', { channel, ts: threadTs, limit: '100' });
+    // Bounded to the one reply, so a reply past the first page of a long thread is still found.
+    const r = await call('conversations.replies',
+      { channel, ts: threadTs, oldest: ts, latest: ts, inclusive: 'true', limit: '2' });
     return (r.messages || []).find(m => m.ts === ts) || null;
   }
   const r = await call('conversations.history',
@@ -557,6 +563,65 @@ async function show() {
   if (permalink) console.log(`Link: ${permalink}`);
   console.log(`\n${text || '(no text)'}`);
   for (const f of files) console.log(`\n[Attachment: ${f.name} (${f.mimetype})] ${f.permalink}`);
+  if (files.length) {
+    const thread = args['thread-ts'] ? ` --thread-ts=${args['thread-ts']}` : '';
+    console.log('\nThe files are part of the message: open each image before judging or answering it. Save them with '
+      + `\`node slack.js --save-files --channel=${args.channel} --ts=${args.ts}${thread} --out-dir=<dir>\``);
+  }
+}
+
+// Save the files one message carries into --out-dir, so a reader can open a posted screenshot rather
+// than judge the message by its words alone. The bytes come from each file's url_private_download with the
+// same token and cookie as every API call. Prints one line per file (saved path, or why it wasn't saved);
+// --json prints [{id, name, mimetype, saved}] or [{id, name, mimetype, error}]. Each download gets 30s. Exits non-zero when a download or
+// write failed; a file that can't be saved by its nature (see message-files.js) is reported, not failed. Names already in --out-dir are left alone, so the files of several messages can share it.
+async function saveFiles() {
+  if (!args.channel || !args.ts || !args['out-dir'] || args['out-dir'] === true) {
+    throw new Error('--save-files requires --channel, --ts, and --out-dir');
+  }
+  const fs = require('fs');
+  const path = require('path');
+  const { MAX_SAVE_BYTES, unsavable, savedName } = require('./message-files');
+  const m = await fetchOne(args.channel, args.ts, args['thread-ts']);
+  if (!m) throw new Error('Message not found.');
+  const outDir = path.resolve(String(args['out-dir']));
+  fs.mkdirSync(outDir, { recursive: true });
+  const taken = new Set(fs.readdirSync(outDir).map(n => n.toLowerCase()));
+  const out = [];
+  for (const [i, f] of (m.files || []).entries()) {
+    const { id, name, mimetype } = fileMeta([f])[0];
+    let error = unsavable(f);
+    if (!error) {
+      try {
+        const res = await fetch(f.url_private_download, { headers: { Authorization: `Bearer ${TOKEN}`, Cookie: `d=${COOKIE}` },
+          signal: AbortSignal.timeout(30000) });
+        const type = res.headers.get('content-type') || '';
+        // A sign-in page comes back as HTML with a 200, so a file that isn't HTML itself never accepts one.
+        if (!res.ok) error = `download failed: HTTP ${res.status}`;
+        else if (/text\/html/i.test(type) && !/html/i.test(`${mimetype} ${f.filetype || ''}`)) error = 'download returned a sign-in page';
+        else if (Number(res.headers.get('content-length')) > MAX_SAVE_BYTES) error = `larger than ${MAX_SAVE_BYTES / 1024 / 1024} MB`;
+        else {
+          const bytes = Buffer.from(await res.arrayBuffer());
+          const saved = path.join(outDir, savedName(f, i, taken));
+          try {
+            fs.writeFileSync(saved, bytes);
+            out.push({ id, name, mimetype, saved });
+            continue;
+          } catch (e) {
+            error = `could not write the file: ${e.message}`;
+          }
+        }
+      } catch (e) {
+        error = `download failed: ${e.message}`;
+      }
+      // A file unsavable() turns away is a fact about the file; a failed download or write is a failure.
+      process.exitCode = 1;
+    }
+    out.push({ id, name, mimetype, error });
+  }
+  if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
+  if (!out.length) { console.log('The message carries no files.'); return; }
+  for (const r of out) console.log(r.saved ? `saved: ${r.saved}` : `not saved: ${r.name} (${r.mimetype}) - ${r.error}`);
 }
 
 // Recent messages, oldest first: a whole thread (conversations.replies) when --thread-ts is given,
@@ -1164,6 +1229,7 @@ async function findByDomain() {
   if (args.check) return await check();
   if (args['list-unread']) return await listUnread();
   if (args.show) return await show();
+  if (args['save-files']) return await saveFiles();
   if (args.history) return await history();
   if (args['sent-since']) return await sentSince();
   if ('search' in args) return await search();

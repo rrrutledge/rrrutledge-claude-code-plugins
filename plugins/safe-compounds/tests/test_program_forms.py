@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import paths, procs, program_forms, trust
+from safe_compounds import enforce, paths, procs, program_forms, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -33,6 +33,8 @@ APPROVED = [
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     'find . -name "*.py"', 'find . -type f -newer x',
+    'find /srv/app*/logs/ -maxdepth 1', 'find src/app* -type f', 'find ~/notes*/ -name "*.md"',
+    'find src/v? -name x',
     'kill %1', 'kill -9 %2', 'kill -s TERM %%', 'kill -l',
     'fsutil fsinfo drives', 'fsutil reparsepoint query x', 'fsutil volume diskfree c:', 'fsutil',
     'snyk test', 'snyk code test', 'snyk container test alpine',
@@ -56,6 +58,8 @@ APPROVED = [
 ]
 
 PROMPTED = [
+    'find * -name x', 'find ?x -type f', 'find . -del*', 'find src* -delete', 'find src* -fprint out',
+    'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
     'rm *.log', 'rm', 'rm -rf ../granted/x',
     'rm .tmp/*.png', 'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*',
@@ -134,6 +138,17 @@ def test_safe_form_approved(cmd):
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
     assert is_segment_trusted(cmd, trust.get_trusted()) is False
+
+
+@pytest.mark.parametrize('root, wide', [
+    ('/*', True), ('/c*', True), ('C:/*', True), ('~/*', True), ('/c/Use*', True), ('/c/Users/*', True),
+    ('C:/Users/som*', True), ('/c/*/someone', True), ('~/?*', True), ('~/***', True), ('-- ~/*', True),
+    ('~/*/src', False), ('/c/*/project/logs', False), ('~/notes*/', False), ('c*', False), ('src/*', False),
+    ('/srv/app*', False),
+])
+def test_wildcard_find_roots(monkeypatch, root, wide):
+    monkeypatch.setattr(enforce.os.path, 'expanduser', lambda path: 'C:/Users/someone')
+    assert enforce.detect_unbounded_wide_find(f'find {root} -name x') is wide
 
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):

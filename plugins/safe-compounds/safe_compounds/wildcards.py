@@ -1,5 +1,7 @@
-"""Write a segment's filename wildcards out as the files they match, so a call
-over files in trusted locations is judged as the call that names each one."""
+"""Ready a segment's filename wildcards for judging: write them out as the files
+they match, so a call over files in trusted locations is judged as the call that
+names each one, or quote those whose first character already settles how a
+program reads them."""
 import glob
 import os
 import shlex
@@ -88,19 +90,37 @@ def _written_out(word, deletes):
     return ' '.join(shlex.quote(path) for path in found)
 
 
+def _rewrite_words(segment, rewrite):
+    """`segment` with each word replaced by `rewrite(word)`, where that isn't None."""
+    pieces, last = [], 0
+    for start, end in _raw_words(segment):
+        new = rewrite(segment[start:end])
+        if new is not None:
+            pieces += [segment[last:start], new]
+            last = end
+    return ''.join(pieces) + segment[last:]
+
+
+def quote_fixed_start_wildcards(segment):
+    """`segment` with each unquoted `*` or `?` word quoted when its first
+    character settles that no file it matches is `+` or starts with `-`, so a
+    program that spells its actions that way, as `find` does, reads the same
+    actions whether or not bash expands the word. A word starting with a
+    wildcard, `-`, `+`, or `#`, or holding a character in _NOT_PLAIN, stays
+    unquoted."""
+    def quoted(word):
+        if has_wildcard(word) and not _NOT_PLAIN & set(word) and not word.startswith(('-', '+', '#', '*', '?')):
+            return shlex.quote(word)
+        return None
+    return _rewrite_words(segment, quoted)
+
+
 def write_out_wildcards(segment):
     """`segment` with each unquoted `*` or `?` word whose matches are all in
     trusted locations (trusted_matches) replaced by those names. Every other
     word stays as written."""
-    pieces, last = [], 0
-    spans = list(_raw_words(segment))
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
     # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
     deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
-                  for start, end in spans for word in shell_tokenize(segment[start:end]))
-    for start, end in spans:
-        names = _written_out(segment[start:end], deletes)
-        if names is not None:
-            pieces += [segment[last:start], names]
-            last = end
-    return ''.join(pieces) + segment[last:]
+                  for start, end in _raw_words(segment) for word in shell_tokenize(segment[start:end]))
+    return _rewrite_words(segment, lambda word: _written_out(word, deletes))
