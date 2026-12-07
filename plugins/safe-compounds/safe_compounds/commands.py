@@ -299,6 +299,9 @@ GIT_TRUSTED_SUBCOMMANDS = {
 }
 
 GIT_CONDITIONAL_SUBCOMMANDS = {
+    # `hash-object -w` adds an unreferenced blob to the object store, which gc prunes;
+    # it touches no ref, index or working file.  --literally lets a malformed object in.
+    'hash-object': {'--literally'},
     'tag':    {'-d', '--delete'},
     'switch': {'--discard-changes', '-f', '--force'},
 }
