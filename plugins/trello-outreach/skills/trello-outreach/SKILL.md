@@ -92,7 +92,7 @@ instructions: |-
 
   **Outreach for a role lives on the contact's person card, linked to the application card, while the contact is a primary follow-up.** When a
   warm intro for a role goes to a contact, open or update that contact's person card (search first, per
-  above), set its Start to the follow-up cadence (day 5 after the ask for a role-specific referral ask, per
+  above), set its Start to the follow-up cadence (day 5 after the last interaction with that contact, the ask itself until they reply or Russell sends more, for a role-specific referral ask, per
   the job-search initiative's 0 / 5 / 7 day schedule), and link the two by URL - the application card names the
   contacts helping it, the person card names the role(s) it's helping. Bundling several primary contacts' threads
   onto one application card is what drops follow-ups: four primary contacts are four clocks, and a card's one Start

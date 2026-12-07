@@ -221,6 +221,9 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
+Every interval below counts in calendar days from the last interaction on that wait, the last written message from either side (the last-written-message rule at the end of this section), never from the first ask.
+A contact's reply or Russell's later send restarts the count.
+
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
 - **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
@@ -256,7 +259,7 @@ Before drafting a follow-up on a card whose follow-up rides email, search the ma
 When one turns up, read its return date and bump Start to that return date plus the card's cadence interval, with a dated comment naming the absence and its return date - DUE-CARD outcome 4, with nothing sent.
 An auto-reply with no return date gets the full interval counted from the auto-reply's own date.
 
-**The cadence counts from the last written message, so an emoji reaction leaves the clock running.**
+**The cadence counts from the last written message, whoever sent it, so an emoji reaction leaves the clock running.**
 A reaction counts as "seen" on any channel and from either side.
 A contact's reaction to Russell's ask leaves the clock running, and so does Russell's reaction to a contact's "I'll check and get back to you".
 After his own reaction, Russell's next written reply is still his first follow-up, with the card's full cadence behind it.
