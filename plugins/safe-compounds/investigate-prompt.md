@@ -69,6 +69,17 @@ When every call in the brief is handled by main or a waiting branch:
 2. Run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`.
 3. Close on your own with the `session-mgr:close` skill.
 
+### Close when an earlier stays-prompt verdict still applies
+
+A repeat of a shape Russell already settled as `stays-prompt` closes without bringing him anything when all of these hold:
+
+- The brief's earlier investigations list a `stays-prompt` verdict for this shape.
+- Step 2's trace gave "Main refuses it", and no rule on main or waiting has changed that.
+- That verdict's reason still describes this call, since its input has no form the reason leaves out (a call the reason did not cover, such as a form that carries no guests or no irreversible effect, goes on to step 4).
+
+Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "repeat: <the earlier reason>"`, then close on your own with the `session-mgr:close` skill.
+Any doubt that the reason covers this call sends it on to step 4, where Russell decides.
+
 ## 4. Judge the call yourself
 
 Decide whether the call meets the Philosophy, apart from what the hook or its AI judge decided.
