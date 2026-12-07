@@ -229,10 +229,12 @@ def test_a_repeat_goes_to_the_running_investigation_of_its_shape(env, monkeypatc
     launched = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
-    notes = fake_sessions(monkeypatch, live={'running'})
-    for session in ('gone', 'running'):
+    notes = fake_sessions(monkeypatch, live={'running', 'finished'})
+    for session in ('running', 'gone', 'finished'):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
-                                               'session_id': session})
+                                               'session_id': session, 'branch': f'b-{session}'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
+                                           'session_id': 'finished', 'branch': ''})
     explain.launch(write_call(bash_entry('foo')))
     assert launched == []
     [(address, message)] = notes
@@ -243,7 +245,7 @@ def test_a_repeat_goes_to_the_running_investigation_of_its_shape(env, monkeypatc
     explain.launch(write_call(bash_entry('foo')))
     assert len(notes) == 2 and launched == []
     with open(brief, encoding='utf-8') as f:
-        assert 'investigation launched (session `running`) - **still running**' in f.read()
+        assert 'still running' not in f.read()
 
 
 def test_a_repeat_the_running_investigation_cannot_take_starts_a_session_told_it_is_running(env, monkeypatch):
@@ -254,8 +256,27 @@ def test_a_repeat_the_running_investigation_cannot_take_starts_a_session_told_it
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched', 'session_id': 'running'})
     explain.launch(write_call(bash_entry('foo')))
     with open(launched[0], encoding='utf-8') as f:
-        assert '**still running**' in f.read()
+        assert 'investigation launched (session `running`) - **still running**' in f.read()
     assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'launched'
+
+
+def test_a_repeat_skips_a_live_investigation_whose_verdict_is_recorded(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    notes = fake_sessions(monkeypatch, live={'running'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                           'session_id': 'running', 'branch': 'b-rule'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'allow-rule', 'branch': 'b-rule'})
+    explain.launch(write_call(bash_entry('foo')))
+    assert notes == [] and len(launched) == 1
+
+
+def test_record_stamps_the_recording_session(env, monkeypatch):
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'inv-1')
+    explain.record(type('A', (), {'shape': 'foo', 'verdict': 'timing', 'reason': 'r', 'branch': None,
+                                  'question': None}))
+    assert prompts.read_lines(prompts.ledger_path())[-1]['session_id'] == 'inv-1'
 
 
 def test_an_investigations_own_call_of_its_shape_starts_a_session(env, monkeypatch):

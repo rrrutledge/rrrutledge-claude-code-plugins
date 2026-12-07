@@ -285,13 +285,14 @@ def branches_on_origin(repo, shape):
     return {line.split('refs/heads/', 1)[1] for line in listed.stdout.splitlines() if 'refs/heads/' in line}
 
 
-def history_lines(repo, shape, history, running=None):
+def history_lines(repo, shape, history, running):
     """The brief's account of the shape's last HISTORY_LINES launches and
     verdicts, with whether each verdict's lesson branch is still on origin,
     waiting for the daily job. A launch's planned branch shows only while
     origin holds it, since an investigation pushes one only for a rule.
     The launch whose session is `running` (`running_investigation`) is marked
-    still running, for `investigate-prompt.md`'s first step to settle with."""
+    still running, for `investigate-prompt.md`'s "Settle with a running
+    investigation first" to settle with."""
     if not history:
         return ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
@@ -334,7 +335,7 @@ def command_block(call):
     return [fence, text, fence]
 
 
-def write_brief(repo, shape, call, launch_id, history, running=None):
+def write_brief(repo, shape, call, launch_id, history, running):
     """Write the call file and the brief, both named for this launch.
 
     The brief carries the call's whole command text under "Command" so the investigation session
@@ -410,21 +411,32 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
                  'says under "A call handed to you".')
 
 
+def open_launches(history, caller):
+    """The session ids of the shape's launches still open, newest first: a
+    launch closes once an entry after it carries its session (`record` stamps
+    the recording session's id) or its lesson branch. The session whose own
+    call prompted is left out, so an investigation's call never comes back to it."""
+    done_sessions = {e.get('session_id') for e in history if e.get('status') not in ('launched', HANDED_OVER)}
+    done_branches = {e.get('branch') for e in history if e.get('status') != 'launched'}
+    return [e['session_id'] for e in reversed(history)
+            if e.get('status') == 'launched' and e.get('session_id') and e['session_id'] != caller
+            and e['session_id'] not in done_sessions and e.get('branch') not in done_branches]
+
+
 def running_investigation(history, caller):
-    """`(session id, bg_session module, address)` for the newest launch of the
-    shape whose session is still running and reachable by a note
-    (bg_session.session_address), or None. The session whose own call prompted
-    is left out, so an investigation's call never comes back to it. Any
-    failure to look counts as none running, so the launch goes ahead."""
+    """`(session id, bg_session module, address)` for the newest open launch of
+    the shape (`open_launches`) whose session is still running and reachable by
+    a note (bg_session.session_address), or None. Any failure to look counts as
+    none running, so the launch goes ahead."""
+    candidates = open_launches(history, caller)
+    if not candidates:
+        return None
     try:
         bg = session_mgr.load_module('bg_session')
         agents = bg.claude_agents() if bg else None
         if not agents:
             return None
-        for e in reversed(history):
-            session = e.get('session_id')
-            if e.get('status') != 'launched' or not session or session == caller:
-                continue
+        for session in candidates:
             address = bg.session_address(session, agents)
             if address:
                 return session, bg, address
@@ -447,11 +459,13 @@ def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
     running = running_investigation(history, call.get('session_id'))
     try:
-        brief = write_brief(repo, shape, call, launch_id, history, running and running[0])
-        if running and hand_over(repo, shape, brief, running):
-            append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
-                                   'session_id': running[0]})
-            return
+        brief = write_brief(repo, shape, call, launch_id, history, None)
+        if running:
+            if hand_over(repo, shape, brief, running):
+                append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
+                                       'session_id': running[0]})
+                return
+            brief = write_brief(repo, shape, call, launch_id, history, running[0])
         session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
@@ -477,7 +491,10 @@ def launch(call_file):
     (`hand_over`), and the ledger records `handed-over` in place of a launch.
     When the note can't be delivered, a new session starts on the brief, which
     marks the running launch still running for that session to settle with
-    first. Also removes call files an earlier launcher left behind when it was
+    first. A repeat that arrives while the first call's spawn-session is still
+    starting finds no launch in the ledger yet, so it starts a session of its
+    own, and session-mgr's duplicate check in its brief is what settles the
+    pair. Also removes call files an earlier launcher left behind when it was
     killed."""
     try:
         for name in os.listdir(calls_dir()):
@@ -734,7 +751,8 @@ def delete_merged():
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
                            'reason': args.reason, 'branch': args.branch or '',
-                           'question': args.question or ''})
+                           'question': args.question or '',
+                           'session_id': os.environ.get('CLAUDE_CODE_SESSION_ID', '')})
     print(f'Recorded {args.verdict} for {args.shape}.')
 
 

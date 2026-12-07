@@ -10,7 +10,7 @@ The daily lessons session gathers the day's branches into one PR for Russell to 
 ## Settle with a running investigation first
 
 When the brief's "Earlier investigations of this shape" marks a launch **still running**, that session holds this shape.
-Before your first reply, `SendMessage` it your brief's path and settle which session keeps the call by the rule in `duplicate-sessions.md`, which your brief's closing section names.
+Before your first reply, `SendMessage` it your brief's path and settle which session keeps the call by the rule in session-mgr's `resume-sessions/duplicate-sessions.md`, whose full path your brief's closing section gives.
 
 ## Open by showing the command
 
@@ -44,7 +44,7 @@ For an unhandled call, read each earlier verdict's reason and lesson branch agai
 
 A note can hand you another call of your shape while you work, pointing at that call's own brief.
 Trace its call file the way this step says, on your own branch, and carry its result into what you bring Russell, quoting its command as "Open by showing the command" gives.
-Your branch and your verdict cover both calls.
+From here on, every step treats a handed call as one of your brief's calls, so your branch and your verdict cover it too.
 
 ## 3. Close when the call is already handled
 

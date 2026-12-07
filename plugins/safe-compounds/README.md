@@ -246,7 +246,7 @@ Otherwise it judges the call's command shape against [Philosophy](#philosophy), 
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
 A repeat of a shape starts an investigation too, and the session's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
-A repeat that arrives while an investigation of its shape is still running goes to that session as a note, and no new session starts; the `explain.py launch` docstring says how.
+A repeat that arrives while an investigation of its shape is still running goes to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
