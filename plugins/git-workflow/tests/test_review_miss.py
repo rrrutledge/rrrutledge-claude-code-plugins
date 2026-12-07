@@ -1,13 +1,13 @@
 import importlib.util
 import json
 import os
-import subprocess
-import types
 
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "..", "skills", "pr-code-review", "scripts", "review_miss.py")
+PR = {"number": 7, "title": "Do x", "url": "https://github.com/owner/repo/pull/7", "body": "Body.",
+      "additions": 300, "deletions": 4, "headRefName": "feature/x", "commits": [{}, {}]}
 
 
 @pytest.fixture
@@ -18,45 +18,31 @@ def rm(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "HOME", str(tmp_path))
     monkeypatch.setattr(mod, "LOG_DIR", str(tmp_path / "review-log"))
     monkeypatch.setattr(mod, "BRIEF_DIR", str(tmp_path / "review-miss"))
+
+    def fake_run(cmd):
+        if cmd[:2] == ["gh", "repo"]:
+            return "owner/repo"
+        if cmd[0] == "git":
+            return "feature/x"
+        return json.dumps(PR)
+
+    monkeypatch.setattr(mod, "run", fake_run)
     return mod
 
 
-@pytest.mark.parametrize("url", [
-    "https://github.com/owner/repo.git",
-    "https://github.com/owner/repo",
-    "git@github.com:owner/repo.git",
-])
-def test_repo_slug(rm, url):
-    assert rm.repo_slug(url) == "owner/repo"
+def write(path, text):
+    path.write_text(text, encoding="utf-8")
+    return str(path)
 
 
 def test_transcript_dir_mangles_cwd(rm):
     assert rm.transcript_dir(r"C:\Users\x\Dev\a.b").endswith(os.path.join("projects", "C--Users-x-Dev-a-b"))
 
 
-def test_log_then_record_builds_brief(rm, tmp_path, monkeypatch):
-    def fake_git(args, cwd=None):
-        return {"remote": "https://github.com/owner/repo.git", "rev-parse": "feature/x"}[args[0]]
-
-    monkeypatch.setattr(rm, "git", fake_git)
-    note = tmp_path / "note.md"
-    note.write_text("Russell said: delete it after merge.\nDesign: one call, ~10 lines.", encoding="utf-8")
-    rm.main(["log", "--kind", "design-note", "--file", str(note)])
-    reply = tmp_path / "reply.md"
-    reply.write_text("CLEAN", encoding="utf-8")
-    rm.main(["log", "--kind", "lean", "--file", str(reply)])
-
-    pr = {"number": 7, "title": "Do x", "url": "https://github.com/owner/repo/pull/7", "body": "Body.",
-          "additions": 300, "deletions": 4, "headRefName": "feature/x", "commits": [{}, {}]}
-
-    def fake_run(cmd, **kw):
-        assert cmd[:3] == ["gh", "pr", "view"]
-        return types.SimpleNamespace(stdout=json.dumps(pr))
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    feedback = tmp_path / "fb.md"
-    feedback.write_text("Should be a couple lines.", encoding="utf-8")
-    rm.main(["record", "--pr", "7", "--feedback-file", str(feedback)])
+def test_log_then_record_builds_brief(rm, tmp_path):
+    rm.main(["log", "--kind", "design-note", "--file", write(tmp_path / "note.md", "Design: one call.")])
+    rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "reply.md", "CLEAN")])
+    rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "Should be a couple lines.")])
 
     brief = (tmp_path / "review-miss" / "owner_repo-pr7.md").read_text(encoding="utf-8")
     assert "Should be a couple lines." in brief
@@ -66,12 +52,7 @@ def test_log_then_record_builds_brief(rm, tmp_path, monkeypatch):
     assert "## Transcript folders" in brief
 
 
-def test_record_with_no_log(rm, tmp_path, monkeypatch):
-    pr = {"number": 3, "title": "t", "url": "u", "body": None, "additions": 1, "deletions": 0,
-          "headRefName": "b", "commits": []}
-    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: types.SimpleNamespace(stdout=json.dumps(pr)))
-    fb = tmp_path / "fb.md"
-    fb.write_text("x", encoding="utf-8")
-    rm.main(["record", "--pr", "3", "--feedback-file", str(fb), "--repo", "o/r"])
-    brief = (tmp_path / "review-miss" / "o_r-pr3.md").read_text(encoding="utf-8")
+def test_record_with_no_log(rm, tmp_path):
+    rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "x")])
+    brief = (tmp_path / "review-miss" / "owner_repo-pr7.md").read_text(encoding="utf-8")
     assert "Nothing was logged for this branch." in brief
