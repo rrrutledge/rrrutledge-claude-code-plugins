@@ -460,6 +460,11 @@ _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 # The merge request collection, with no query string to carry more parameters.
 _GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
+# The bare project endpoint, with no query string. A PUT here edits project
+# settings, which can be set back, like a `gh api` PATCH to the bare repo
+# endpoint (`GH_REPO_SETTINGS_PATTERN`). DELETE destroys the project, so it
+# keeps prompting.
+_GLAB_PROJECT_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/?')
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 
 
@@ -568,7 +573,8 @@ def _glab_mr_update_safe(args):
 
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
-    closed. Its other writes prompt, and the AI judges every other glab command,
+    closed, and so is a PUT to the bare project endpoint (project settings can be
+    set back, as with `gh api`). Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
@@ -605,7 +611,9 @@ def is_glab_command_safe(seg):
     if endpoint.strip('/') == 'graphql':
         allowed = _graphql_reads_only(flags)
     else:
-        allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+        allowed = (method in ('GET', 'HEAD')
+                   or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+                   or (method == 'PUT' and bool(_GLAB_PROJECT_ENDPOINT.fullmatch(endpoint))))
     return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 

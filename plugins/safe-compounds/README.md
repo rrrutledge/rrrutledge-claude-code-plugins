@@ -130,6 +130,8 @@ For each tool call the hook produces one of:
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
+- **`glab` project settings** - a `glab api` PUT to the bare `projects/<id or encoded path>` endpoint is approved like a `gh api` write to the bare repo endpoint, since a setting can be set back (`_GLAB_PROJECT_ENDPOINT` in `commands.py`).
+  Its fields pass the same check as any `glab api` write; a query string, `--input`, PATCH and DELETE prompt.
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
