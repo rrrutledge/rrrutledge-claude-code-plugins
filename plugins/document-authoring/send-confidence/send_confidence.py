@@ -1465,9 +1465,10 @@ def _unsigned(scored, text):
 def signed_twice(text, signature):
     """Whether a sent message reached its recipient carrying `signature` (reduced by
     `_signature_text`) twice.
-    The Gmail phone app appends the account's own signature under a `-- ` line at send, after
-    the copy gmail.js staged and after any quoted original, so a twice-signed message carries
-    the signature at least twice and ends on `-- ` plus the signature.
+    Gmail's mobile site and phone app append the account's own signature under a `-- ` line at
+    send, after the copy gmail.js staged and after any quoted original, when that signature is
+    set (the gmail skill's Setup step 4 keeps it empty), so a twice-signed message carries the
+    signature at least twice and ends on `-- ` plus the signature.
     Copies inside an HTML `<blockquote>` or on `>` lines are left out, and links drop away
     the way the reduction drops them.
     Every other reading cuts the text at that `-- ` line, which is why this one reads past it.
@@ -1832,7 +1833,7 @@ def cmd_sweep(argv):
 def _warn_double_signed(refs):
     if refs:
         print(f"SIGNED TWICE: {len(refs)} send(s) reached the recipient with the signature twice "
-              f"({', '.join(map(str, refs))}). Tell Russell; the gmail skill's Signature section says why.")
+              f"({', '.join(map(str, refs))}). Tell Russell; the gmail skill's Setup step 4 says why.")
 
 
 def judge_past(*, dry_run=False):
