@@ -251,10 +251,12 @@ def detect_wrapper_picks_script(command):
             args = run.tokens[1:]
             script = next((a for a in args if not a.startswith('-')), None)
             flags = args if script is None else args[:args.index(script)]
-            if any(f in ('--version', '--help', '-V', '-v', '-h', '--check') or f.startswith(('-m', '-c'))
-                   for f in flags):
+            node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
+            if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
+                                   for f in flags):
                 continue
-            if script is None or (replace and replace in script):
+            # The placeholder anywhere in the arguments counts: a valued option (`-W ignore`) can hide the script.
+            if script is None or (replace and any(replace in arg for arg in args)):
                 return True
     return False
 

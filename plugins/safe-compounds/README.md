@@ -186,7 +186,7 @@ blanket-approved, etc.).
 
 A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
 Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check; `pytest` also needs its working directory in one of them.
+`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check; both pytest forms also need their working directory in one of them.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 
