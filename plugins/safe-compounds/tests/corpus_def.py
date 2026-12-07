@@ -80,6 +80,8 @@ CASES = [
     {"id": "git_branch_delete", "tool": "Bash", "command": "git branch -D old", "expect": "ALLOW"},
     {"id": "git_hash_object_write", "tool": "Bash", "command": "git hash-object -w notes.md", "expect": "ALLOW"},
     {"id": "git_hash_object_literally", "tool": "Bash", "command": "git hash-object -w --literally notes.md", "expect": "PROMPT"},
+    {"id": "git_hash_object_literally_abbrev", "tool": "Bash", "command": "git hash-object -w --lit notes.md", "expect": "PROMPT"},
+    {"id": "git_hash_object_stdin", "tool": "Bash", "command": "git hash-object --stdin", "expect": "ALLOW"},
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
     {"id": "git_clean_dry", "tool": "Bash", "command": "git clean -n", "expect": "ALLOW"},

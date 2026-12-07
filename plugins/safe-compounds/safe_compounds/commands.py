@@ -299,9 +299,6 @@ GIT_TRUSTED_SUBCOMMANDS = {
 }
 
 GIT_CONDITIONAL_SUBCOMMANDS = {
-    # `hash-object -w` adds an unreferenced blob to the object store, which gc prunes;
-    # it touches no ref, index or working file.  --literally lets a malformed object in.
-    'hash-object': {'--literally'},
     'tag':    {'-d', '--delete'},
     'switch': {'--discard-changes', '-f', '--force'},
 }
@@ -464,6 +461,13 @@ def _git_read_tree_ok(args):
     # every spelling of it is refused.
     return not any(a.split('=', 1)[0].startswith('--i') and '--index-output'.startswith(a.split('=', 1)[0])
                    for a in args)
+
+
+def _git_hash_object_ok(args):
+    # `-w` adds an unreferenced blob to the object store, which gc prunes; it
+    # touches no ref, index or working file.  --literally lets a malformed
+    # object in, and git accepts it abbreviated, so every spelling is refused.
+    return not any(_names_option(a, ('--literally',)) for a in args)
 
 
 _GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
@@ -659,7 +663,7 @@ GIT_SPEC = {
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
-                 'read-tree': _git_read_tree_ok},
+                 'read-tree': _git_read_tree_ok, 'hash-object': _git_hash_object_ok},
     'segment_specials': {'apply': _git_apply_ok, 'push': _git_push_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
