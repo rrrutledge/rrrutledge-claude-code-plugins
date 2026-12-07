@@ -30,6 +30,7 @@ APPROVED = [
     'pandoc in.md -o .tmp/o.docx', 'pandoc in.md --pdf-engine=xelatex -o .tmp/o.pdf',
     'decktape reveal --size 1920x1080 http://localhost:8000 .tmp/out.pdf',
     'yt-dlp https://example.com/v', 'yt-dlp -o "%(title)s.%(ext)s" https://example.com/v',
+    'yt-dlp --no-playlist --skip-download --print "%(channel)s,%(id)s" https://example.com/v',
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     'find . -name "*.py"', 'find . -type f -newer x',

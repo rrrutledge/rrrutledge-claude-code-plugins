@@ -231,7 +231,9 @@ _YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-arc
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
 # refused names sit in the valued set too: split_options maps a prefix only onto
 # a valued name.
-_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
+# `--print TEMPLATE` only writes to stdout; it is listed so it reads as itself
+# and not as a prefix of the refused `--print-to-file`.
+_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file', '--print'} | _YTDLP_REFUSE | _YTDLP_WRITES
 
 
 def _ytdlp_ok(args):
