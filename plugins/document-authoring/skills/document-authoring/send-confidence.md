@@ -43,7 +43,7 @@ A reaction the model sent on its own stays out of the fit until Russell undoes i
 
 A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens, reading the ask from the session transcript, so a code review's mint takes no `--rule-coverage`.
 `send-confidence/code_confidence.py`'s docstring holds what it measures and where its log lives, and `send-confidence/code-aspects.md` holds the judge's scales.
-A PR's outcome is whether Russell asked for any change before it merged; `ship-plugin` records it at merge and the outcome sweep records the rest, so no session step records it, and the same docstring holds how it is decided.
+A PR's outcome is recorded by `ship.py` and the outcome sweep, with no session step; the same docstring holds what each outcome means and how it is decided.
 
 ## The model and its weekly refit
 

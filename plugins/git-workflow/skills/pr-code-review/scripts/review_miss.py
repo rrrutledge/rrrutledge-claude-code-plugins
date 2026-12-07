@@ -31,7 +31,6 @@ CLONE = os.path.join(HOME, "Dev", "rrrutledge", "rrrutledge-claude-code-plugins"
 LOG_DIR = os.path.join(HOME, ".claude", "review-log")
 BRIEF_DIR = os.path.join(CLONE, ".tmp")
 KINDS = ("design-note", "design-review", "correctness", "lean")
-MISS = "miss"  # written by `record` alone, never by `log`
 
 
 def run(cmd):
@@ -129,14 +128,14 @@ def cmd_record(args):
                          "number,title,url,body,additions,deletions,headRefName,commits"]))
     with open(args.feedback_file, encoding="utf-8") as fh:
         feedback = fh.read()
-    entries = read_log(log_path(slug, pr["headRefName"]))
+    entries = [e for e in read_log(log_path(slug, pr["headRefName"])) if e["kind"] != "miss"]
     os.makedirs(BRIEF_DIR, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
     brief = os.path.join(BRIEF_DIR, name + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, slug, feedback, entries))
-    append_entry(slug, pr["headRefName"], MISS, feedback, url=pr["url"])
+    append_entry(slug, pr["headRefName"], "miss", feedback, url=pr["url"])
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "spawn-session.py")
     print(f"brief: {brief}")
     print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[1]} PR {pr["number"]}" '

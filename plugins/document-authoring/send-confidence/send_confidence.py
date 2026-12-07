@@ -1797,7 +1797,10 @@ def cmd_sweep(argv):
     import code_confidence
     dry_run = "--dry-run" in argv
     result = sweep_outcomes(dry_run=dry_run)
-    code = code_confidence.sweep(dry_run=dry_run)
+    try:
+        code = code_confidence.sweep(dry_run=dry_run)
+    except Exception as e:
+        code = {"errors": {"the code log": f"{type(e).__name__}: {e}"}}
     if "--json" in argv:
         result["code"] = code
         print(json.dumps(result, indent=2, default=str))

@@ -39,7 +39,7 @@ def checkout(slug, **urls):
 
 
 def pr_data(state='OPEN', draft=False, merge_sha=None):
-    return {'number': 7, 'title': 'fix a thing', 'state': state, 'isDraft': draft,
+    return {'number': 7, 'url': 'https://github.com/o/r/pull/7', 'title': 'fix a thing', 'state': state, 'isDraft': draft,
             'headRefName': 'feature', 'headRefOid': 'headsha', 'baseRefName': 'main',
             'mergeCommit': {'oid': merge_sha} if merge_sha else None,
             'files': [{'path': 'plugins/drainer/x.md'}]}
@@ -53,7 +53,7 @@ class FakeRun:
         self.script = script
         self.calls = []
 
-    def __call__(self, cmd, cwd=None):
+    def __call__(self, cmd, cwd=None, timeout=None):
         self.calls.append((cmd, cwd))
         for prefix, result in self.script:
             if cmd[:len(prefix)] == prefix:
@@ -399,31 +399,42 @@ class WholeChain(Base):
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
         self.assertIn('live: after a restart', out)
 
-    def test_merged_pr_records_its_outcome_once_it_merges(self):
+    def cached_outcome_script(self):
         ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
-        script = ship.CACHE / 'document-authoring' / '1.0.0' / ship.OUTCOME_SCRIPT
+        script = ship.CACHE / 'document-authoring' / '1.0.0' / 'send-confidence' / 'code_confidence.py'
         script.parent.mkdir(parents=True)
         script.write_text('')
-        url = 'https://github.com/rrrutledge/rrrutledge-claude-code-plugins/pull/7'
-        fake = self.chain([done(json.dumps(dict(pr_data('MERGED', merge_sha='m1'), url=url)))], in_worktree=False)
+        return script
+
+    def test_merged_pr_records_its_outcome_once_it_merges(self):
+        script = self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
         fake.script.insert(0, ([sys.executable, str(script)], done('outcome: changed (judge)\n')))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
-        self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', url, '--source', 'ship'])
+        self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', pr_data()['url']])
         self.assertIn('outcome: changed (judge)', out)
 
     def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
-        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
-        script = ship.CACHE / 'document-authoring' / '1.0.0' / ship.OUTCOME_SCRIPT
-        script.parent.mkdir(parents=True)
-        script.write_text('')
-        merged = dict(pr_data('MERGED', merge_sha='m1'), url='https://github.com/o/r/pull/7')
-        fake = self.chain([done(json.dumps(merged))], in_worktree=False)
+        self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
         fake.script.insert(0, ([sys.executable], done(stderr='Traceback\nImportError: x', returncode=1)))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertIn('note: outcome not recorded (ImportError: x)', out)
         self.assertIn('live: after a restart', out)
+
+    def test_a_hung_outcome_times_out_into_a_note(self):
+        self.cached_outcome_script()
+        fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+
+        def hang(cmd):
+            raise subprocess.TimeoutExpired(cmd, ship.OUTCOME_TIMEOUT)
+
+        fake.script.insert(0, ([sys.executable], hang))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: outcome not recorded (timed out', out)
 
     def rollout_output(self, *scopes):
         records = [{'scope': s} for s in scopes]

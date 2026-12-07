@@ -15,8 +15,8 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
      and delete the remote branch. Then record the PR's ship-confidence outcome - whether Russell
      asked for any change before it merged - with document-authoring's `code_confidence.py outcome`
-     from the plugin cache, and print its `outcome:` line. A PR that already has one, or no score,
-     records nothing; a failure prints a `note:` and never stops the ship.
+     from the plugin cache, and print the `outcome:` line it gives, or a `note:` when it prints none;
+     recording the outcome never stops the ship.
   5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
      sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
      The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
@@ -70,18 +70,19 @@ POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
+OUTCOME_TIMEOUT = 3 * 60
 EXIT_WORKTREE = 3
 PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
-OUTCOME_SCRIPT = 'send-confidence/code_confidence.py'
 
 
 class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, timeout=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          timeout=timeout)
 
 
 def last_line(r):
@@ -293,16 +294,14 @@ def merged_pr(number):
 
 
 def record_outcome(url):
-    """Record the merged PR's ship-confidence outcome (docstring step 4). Never raises."""
-    script = newest_cached_file('document-authoring', OUTCOME_SCRIPT)
-    if not script or not url:
+    """Record the merged PR's ship-confidence outcome (docstring step 4)."""
+    script = newest_cached_file('document-authoring', 'send-confidence/code_confidence.py')
+    if not script:
         return
     try:
-        r = run([sys.executable, str(script), 'outcome', '--url', url, '--source', 'ship'])
-    except OSError as e:
-        print(f'note: outcome not recorded ({e})')
-        return
-    line = last_line(r)
+        line = last_line(run([sys.executable, str(script), 'outcome', '--url', url], timeout=OUTCOME_TIMEOUT))
+    except subprocess.TimeoutExpired:
+        line = f'timed out after {OUTCOME_TIMEOUT}s'
     print(line if line.startswith('outcome:') else f'note: outcome not recorded ({line})')
 
 
@@ -545,7 +544,7 @@ def ship(number, repo_arg, admin):
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
     print(f'merged: as {pr["mergeCommit"]["oid"][:7]}')
-    record_outcome(pr.get('url'))
+    record_outcome(pr['url'])
     if own_branch:
         delete_remote_branch(pr['headRefName'])
 

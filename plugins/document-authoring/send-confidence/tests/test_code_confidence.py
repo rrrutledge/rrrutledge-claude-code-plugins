@@ -269,7 +269,7 @@ def _view(monkeypatch, state="MERGED", commits=(), closed_at=None):
 
     def fake_gh(args):
         calls.append(args)
-        return json.dumps({"state": state, "title": "T", "closedAt": closed_at,
+        return json.dumps({"state": state, "title": "T", "createdAt": OPENED, "closedAt": closed_at,
                            "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
 
     monkeypatch.setattr(cc, "_gh", fake_gh)
@@ -337,6 +337,17 @@ def test_a_message_before_a_later_commit_goes_to_the_judge(tmp_path, monkeypatch
     ((system, user),) = seen
     assert "however small" in system and user["later_commits"] == ["Rename the flag"]
     assert "rename the flag" in user["messages"] and "looks off" not in user["messages"]
+
+
+def test_a_commit_after_the_open_counts_even_when_the_scored_head_holds_it(tmp_path, monkeypatch):
+    _scored(head="h2")
+    _view(monkeypatch, commits=[LATER])
+    _transcript(tmp_path, "s1", _said("[Request interrupted by user]", "2026-12-01T16:05:00Z"),
+                _said("fix the typo", "2026-12-01T16:10:00Z"))
+    seen = _judge(monkeypatch, ({"yes": True, "evidence": "fix the typo"}, None))
+    assert cc.settle(URL, source="sweep", dry_run=True) == ("would-judge", None) and not seen
+    assert cc.settle(URL, source="sweep")[1]["disposition"] == "changed"
+    assert "interrupted" not in seen[0][1]["messages"]
 
 
 def test_judge_no_on_a_merge_is_as_is(tmp_path, monkeypatch):
