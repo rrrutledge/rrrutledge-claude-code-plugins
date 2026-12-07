@@ -517,6 +517,7 @@ CASES = [
     {"id": "tofu_init_without_backend", "tool": "Bash",
      "command": "tofu -chdir=infra init -backend=false -input=false; echo \"init exit $?\"; tofu -chdir=infra validate",
      "expect": "ALLOW"},
+    # A plain `init` reads the backend and writes only local files.
     {"id": "tofu_init_with_backend", "tool": "Bash",
      "command": "tofu -chdir=infra init -input=false", "expect": "ALLOW"},
     {"id": "tofu_init_migrate_state_prompts", "tool": "Bash",
@@ -532,6 +533,8 @@ CASES = [
      "command": "terraform show -json plan.tfplan | jq .", "expect": "BLOCK"},
     {"id": "tofu_show_plain_allows", "tool": "Bash",
      "command": "tofu show users.tfplan", "expect": "ALLOW"},
+    {"id": "tofu_init_no_color_piped", "tool": "Bash",
+     "command": "tofu -chdir=.tmp/schema init -no-color | tail -3", "expect": "ALLOW"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",

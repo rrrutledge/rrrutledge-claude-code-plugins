@@ -71,6 +71,7 @@ APPROVED = [
     'tofu init -backend=false',
     'tofu init',
     'tofu init -input=false',
+    'tofu -chdir=.tmp/schema init -no-color',
     'tofu -chdir=infra init -backend=false -input=false',
     'terraform init -backend=false -no-color -json -compact-warnings -get=false -lockfile=readonly',
     'tofu init -help',
