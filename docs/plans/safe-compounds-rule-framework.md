@@ -83,9 +83,12 @@ A spec entry's shape, shown with a push option #1747 already refuses:
       "positionals": [{"name": "remote"}, {"name": "refspec", "repeat": true}]
     }
   },
-  "config_keys": {"settable": ["user.name", "user.email"]}
+  "config_keys": {"settable": {"user.name": "*", "core.pager": ["cat", "less", ""]}}
 }
 ```
+
+Option groups that several subcommands share live once in a top-level `option_sets` map, and a subcommand lists the sets it takes, so a role given on a shared option holds for every subcommand that takes it.
+Git's diff, revision-walk, decoration and fetch options are sets.
 
 ### Normalize or block
 
@@ -94,11 +97,13 @@ The message is built from the spec, so it names the full option or the rewritten
 For git that means:
 
 - **Abbreviated long options block.**
-  A prefix of a listed long option (`--rec` for `--receive-pack`) blocks with the full name.
+  A prefix of exactly one listed long option (`--recei` for `--receive-pack`) blocks with the full name.
+  A prefix of two or more listed options is ambiguous to git as well, so it goes to the fallback.
 - **A `:branch` refspec delete blocks.**
   It blocks with the `--delete <branch>` spelling, which the delete role reads.
 - **Words bash would rewrite block.**
-  A brace group, glob, or other expansion among a spec program's options and subcommand blocks with a request to write the words out (closes G4).
+  A brace group with a comma or `..`, or an unquoted wildcard, anywhere among a spec program's words blocks with a request to write the words out or quote the pattern (closes G4).
+  Bash expands a wildcard into file names the roles never see, and a file named `+main` turns `git push origin *` into a force push.
 - **A live-checked call runs alone.**
   A call whose approval reads live state, inside a compound command or a wrapper, blocks with a request to run it as its own command (closes G5).
 - **`git apply` reads as a normal subcommand.**
@@ -112,10 +117,16 @@ One engine reads any spec, so these hold for every program with no per-program c
 
 - **Judge the words bash hands over.**
   The engine judges the words bash hands the program (`shell.bash_words`).
-  A wrapper hands the engine the words of the command it runs, so `wrappers.join` goes away (closes G6).
+  A wrapper hands the engine the words of the command it runs (`wrappers.unwrap`), so a spec program under `timeout`, `env` or `xargs` gets the same decision it gets alone (closes G6).
+  `wrappers.join` stays for the programs without a spec until phase 3 moves the last of them.
 - **One parser reads every option.**
   It reads clustered short options, a value attached to a short option, `--name=value`, and `--name value`, and everything after `--` is positional.
   An option the spec gives a value consumes the next word as that value, which closes the two false prompts.
+  A separate value that itself starts with `-` is also read as options in its place, and each listed option that reading finds is judged too, so a value kind the spec gets wrong can't hide a risky option.
+  Those options can only refuse a call: `requires_any` counts the options the call carries as written.
+- **A subcommand can name its default.**
+  `default_subcommand` names the nested subcommand a call naming none runs, as git runs `stash push` for `git stash -m x` and `reflog show` for `git reflog HEAD`.
+  Any other unlisted word where a nested subcommand goes falls back.
 - **Unlisted options go to the fallback.**
   An option the spec doesn't list goes to the spec's `fallback`.
 - **Every risky option gets a role.**
@@ -125,21 +136,30 @@ One engine reads any spec, so these hold for every program with no per-program c
   |---|---|
   | `runs_program` | prompts |
   | `loads_code` | prompts (the value names a file the program reads as code or configuration) |
+  | `prompts` | prompts, for a form that is risky without running code itself (pointing git at another repository's internals, reading config from the environment) |
   | `writes` | the value must be a place a command may write (`_dest_allowed`) |
   | `new_repo` | the folder must be in the working directory or a trusted location |
   | `deletes`, `forces` | prompt, unless the entry names a `check` that passes; `"on_use": "block"` with a `message` blocks instead |
   | `sets_config` | the `key=value` goes to the config-key rule below |
   | `chdir` | later relative paths and live checks are read from this folder |
 
+- **A role can be scoped to some uses.**
+  `when` and `match` limit an entry to values matching a pattern (`--exec-path` runs a program only when given a value), `unless_first_positional` lifts a role when the first positional matches (`reset --hard origin/<branch>`), and `forms` lists several such field groups on one entry, each applied on its own.
+  A positional's `default` is the value its role judges when the call leaves it out, so `git init` with no folder judges `.`.
 - **One rule judges every config key.**
   Every route that sets a config value (`-c`, a clone's `--config`, a write by `git config`) resolves to a key and a value, and the key must be in the spec's `config_keys.settable` allowlist.
+  A key's entry is `"*"` for any value, a list of the values it may take, or a role its value carries (`format.outputdirectory` writes).
+  `changes_config` marks the `git config` modes that write, so a `git config` read passes without a key check.
   This closes G2 and G3 for every subcommand at once.
 - **A subcommand can require an option.**
   `requires_any` on a subcommand lists options of which one must be present, which expresses `clean` (dry run only) and `apply` (a report option only).
 - **A value can be held to a pattern.**
   `match` and `refuse_match` on an option or positional hold its value to a pattern, which expresses `reset --hard` to a remote branch, `checkout` refusing `.`, and pandoc's Lua formats.
 - **Live checks read where the command acts.**
-  A check that reads live state reads it from the place the command acts on (closes G7).
+  A check that reads live state reads it from the working directory moved by each `-C` the call gives (closes G7), and only when that folder is in the working directory or a trusted location, since git runs the programs a repository's own config names while it reads.
+  The entry naming the check lists in `with_only` the options the call may carry beside it, so an option that points the call elsewhere (`--git-dir`, `--namespace`) prompts.
+- **A block form blocks whatever else the call carries.**
+  The engine reads the words a second time past anything unlisted to find an `on_use: block` form, and a segment whose words turn on a substitution or variable is split as written and searched the same way.
 
 ### Named checks hold only live state and program text
 
@@ -169,9 +189,9 @@ The README describes the engine, the standard spellings, and the role table once
 Each common addition is one data edit:
 
 - **An option that runs a program:** one entry with `"role": "runs_program"` and its `why`.
-- **A config key safe to set:** one string in `config_keys.settable`.
+- **A config key safe to set:** one entry in `config_keys.settable`.
 - **A subcommand safe as listed:** one entry under `subcommands` with its options.
-- **A program with no spec yet:** one new spec file, its skeleton generated by `tools/spec_skeleton.py` from the program's help output for each subcommand, with a person or session assigning roles.
+- **A program with no spec yet:** one new spec file, its skeleton generated by `tools/spec_skeleton.py` from the program's `-h` output for each subcommand and, where it has them, its HTML manual pages, with a person or session assigning roles.
 
 ## Migration
 
@@ -186,6 +206,19 @@ Each phase is one PR that adds the acceptance cases it closes and deletes the co
 3. **Cloud CLIs and program forms.**
    The `cloud.py` specs, `WRITER_SPECS`, and the pandoc, decktape, yt-dlp, snyk, trivy, grype and claude checkers become spec files.
    Each remaining checker either gets a standard spelling and a block, or becomes a named check when its safety turns on live state or program text: rm's repo-sized delete, awk's program text, and kill's process lookup.
+
+### Forms the later phases carry
+
+The forms main gained in #1758 keep their decisions in phase 1, which leaves their code in place.
+Held against the three shapes for the later phases:
+
+- **yt-dlp's options and `glab mr update`** fit the option-and-operand and subcommand-tree shapes as they stand.
+- **rm's wildcard arguments** turn on which files a wildcard matches on disk, so they become a named check in phase 3.
+- **pytest's working folder** turns on the folder the tests run from and the files there, so it stays with the script checks in `scripts.py`.
+- **The `python -m` module table** needs a shape the format lacks: a value that selects another program's spec (`python -m yt_dlp` takes yt-dlp's options, `python -m docx2pdf` docx2pdf's).
+  Phase 3 adds a `runs_spec` role whose value names the spec that judges the remaining words.
+- **The xargs and `find -exec` block covering node** is a wrapper rule in `enforce.py`, outside any program's spec.
+
 ## Acceptance cases
 
 Phase 1 ships with these corpus cases:
@@ -216,3 +249,17 @@ Settled on 2026-12-05:
 3. **Clustered short options are parsed.**
    The one parser reads a cluster such as `commit -am` from the spec's option list.
 4. **The migration runs in three phases,** as Migration lists them.
+
+Open in the phase 1 PR:
+
+5. **`safe.directory` takes only a path where a command may write.**
+   The journal seed set it to `*`, which tells git to run any repository's own config whoever owns it; the spec allows a path in the working directory or a trusted location, and `*` prompts.
+6. **An unquoted wildcard in a git call blocks.**
+   `git add *.py` blocks with a request to quote the pattern (`git add '*.py'`), which git matches itself; main approves it.
+7. **`git checkout .` prompts.**
+   The spec's `refuse_match` on checkout's pathspec sends it to a prompt, where main approves it.
+8. **`read-tree --index-output` writes where a command may write.**
+   Its `writes` role approves a path in the working directory or a trusted location, where main prompts on every use.
+9. **Some forms that discard history or work stay approved, as on main.**
+   Expiring or deleting reflog entries, dropping or clearing stashes, `update-ref -d`, `restore .`, and a checkout of a quoted wildcard pathspec or a `--pathspec-from-file` carry no role in the spec, so they keep main's approval.
+   Giving them a `deletes` role makes each prompt, and is one data edit per form.
