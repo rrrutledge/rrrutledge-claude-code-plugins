@@ -493,6 +493,29 @@ def test_a_branch_taken_to_main_keeps_waiting_past_the_daily_run(monkeypatch):
         'safe-compounds-lesson/still-open', 'safe-compounds-lessons']
 
 
+def test_earlier_branches_are_same_shape_launches_with_no_verdict(monkeypatch):
+    held = {'origin/safe-compounds-lesson/live', 'origin/safe-compounds-lesson/dead',
+            'origin/safe-compounds-lesson/judged', 'origin/safe-compounds-lesson/other',
+            'origin/safe-compounds-lesson/noid'}
+
+    def git(repo, *args):
+        code = (0 if args[-1] in held else 1) if args[0] == 'rev-parse' else 1
+        return type('R', (), {'returncode': code})()
+    monkeypatch.setattr(explain, 'git', git)
+    ledger = [{'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/live', 'session_id': 'aaaa'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/dead', 'session_id': 'bbbb'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/judged', 'session_id': 'cccc'},
+              {'status': 'allow-rule', 'shape': 'S', 'branch': 'safe-compounds-lesson/judged'},
+              {'status': 'launched', 'shape': 'T', 'branch': 'safe-compounds-lesson/other', 'session_id': 'dddd'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/noid'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/pushed-never', 'session_id': 'eeee'}]
+    assert explain.earlier_branches('repo', ledger, 'S', {'aaaa-full-id'}) == [
+        ('safe-compounds-lesson/dead', 'bbbb', 'gone'),
+        ('safe-compounds-lesson/live', 'aaaa', 'live'),
+        ('safe-compounds-lesson/noid', '', 'unknown')]
+    assert explain.earlier_branches('repo', ledger, 'S', None)[0] == ('safe-compounds-lesson/dead', 'bbbb', 'unknown')
+
+
 def test_unreadable_open_prs_count_every_branch_ever_taken_to_main():
     ledger = [{'status': 'to-main', 'branch': 'safe-compounds-lesson/old', 'session_id': 'gone-sid'},
               {'status': 'daily'}]
