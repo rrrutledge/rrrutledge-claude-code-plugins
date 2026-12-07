@@ -63,14 +63,16 @@ This mirrors the send-confidence loop (`learn-from-send.md`), where every messag
 The brief needs each review round's output, which nothing keeps today.
 So `design-review` and `pr-code-review` each gain one step: after each review, the session saves the reviewer's reply with `review_miss.py log`, keyed by branch, and `design-review` saves the note the same way.
 
-A lesson lands in one of two homes:
+A lesson lands in one of three homes:
 
 - **A check a reviewer should apply** goes into that reviewer's prompt: `design-reviewer-prompt.md` for a design miss, and `lean-reviewer-prompt.md` for anything in the code, correctness lessons included, since the built-in `code-review` skill takes no edits.
 - **A gap in the process** (what the reviewer is handed, when a round reruns) goes into the `design-review` or `pr-code-review` `SKILL.md`, whichever runs the step.
+- **A brief that hardened Russell's words into constraints** gets its fix in the handoff-writing guidance, `handoffs.md`, through a PR on its mirror in personal-ai-pod's `global/` folder.
 
 The success signal matches that loop's: over time, Russell's PR comments stop finding things the review passed.
 
-## Open question
+## Decided
 
-Should the learning session also fix the handoff-writing guidance in `handoffs.md` when the root cause is a brief that hardened Russell's words into constraints, as here?
-That file lives in OneDrive, outside this repo, so its fix would be a direct edit rather than a PR.
+- **Russell reviews no designs.** The design review is a cold reviewer; Russell hears only a constraint he never stated.
+- **A brief at fault gets fixed too**, in `handoffs.md` as above.
+- **Moving `handoffs.md` into a plugin skill** is a separate change: a plugin reaches every machine with the marketplace installed, the work computer included.
