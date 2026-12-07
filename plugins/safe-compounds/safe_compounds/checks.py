@@ -1,14 +1,16 @@
 """The named checks a spec entry's `check` calls (engine.py reads the specs).
-
-A check holds only what no spelling of a command can show in its words: live
-state read from the machine. Each takes the parsed call (engine.Call) and
-returns (passed, reason).
+Each takes the parsed call (engine.Call) and returns (passed, reason).
 
 Each check reads state where the command acts: the folder the command runs in
-(CLAUDE_CWD), moved by any `-C` the call gives (Call.folder).
+(CLAUDE_CWD), moved by any `-C` the call gives (Call.folder). It reads only a
+folder in the working directory or a trusted location, since git runs the
+programs a repository's own config names (an ssh command, a transport) while
+it reads.
 """
 import os
 import subprocess
+
+from .paths import is_in_trusted_location, is_path_within_cwd
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -69,6 +71,8 @@ def remote_branch_held(call):
     folder = call.folder()
     if not os.path.isdir(folder):
         return False, f'{folder} is not a folder'
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False, f'{folder} is outside the working directory and the trusted locations'
     listed = _remote_refs(folder, remote)
     if listed is None:
         return False, f'the branches of {remote} could not be read'

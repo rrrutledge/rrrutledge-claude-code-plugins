@@ -31,7 +31,8 @@
   "--config-env": {"value": "required", "role": "prompts", "why": "takes a config value from an environment variable the hook does not read"},
   "--exec-path": {"value": "optional", "role": "runs_program", "when": ".", "why": "git runs its subcommands from this folder"},
   "--git-dir": {"value": "required", "role": "writes", "why": "git writes the repository here"},
-  "--work-tree": {"value": "required", "role": "writes", "why": "git writes the working files here"}
+  "--work-tree": {"value": "required", "role": "writes", "why": "git writes the working files here"},
+  "--super-prefix": {"value": "required"}
  },
  "option_sets": {
   "remote": {
@@ -139,8 +140,6 @@
    "--default": {"value": "required"},
    "-l": {"value": "none"},
    "--list": {"value": "none"},
-   "-e": {"value": "none"},
-   "--edit": {"value": "none"},
    "--add": {"value": "none", "changes_config": true},
    "--unset": {"value": "none", "changes_config": true},
    "--unset-all": {"value": "none", "changes_config": true},
@@ -153,7 +152,8 @@
    "--get-urlmatch": {"value": "none"},
    "--get-color": {"value": "none"},
    "--get-colorbool": {"value": "none"},
-   "-f --file": {"value": "required", "role": "writes", "why": "git reads and writes config in this file"}
+   "-f --file": {"value": "required", "role": "writes", "why": "git reads and writes config in this file"},
+   "-e --edit": {"value": "none", "role": "prompts", "why": "opens an editor where any key can be set"}
   },
   "sparse-checkout": {},
   "revisions": {
@@ -211,6 +211,7 @@
    "--rename-empty": {"value": "none"},
    "--no-rename-empty": {"value": "none"},
    "--full-index": {"value": "none"},
+   "-B": {"value": "optional"},
    "--break-rewrites": {"value": "optional"},
    "--find-renames": {"value": "optional"},
    "--find-copies": {"value": "optional"},
@@ -238,6 +239,7 @@
    "--patience": {"value": "none"},
    "--histogram": {"value": "none"},
    "--anchored": {"value": "required"},
+   "--stat": {"value": "optional"},
    "--numstat": {"value": "none"},
    "--shortstat": {"value": "none"},
    "--cumulative": {"value": "none"},
@@ -303,6 +305,18 @@
    "--no-negotiation-tip": {"value": "none"},
    "--show-forced-updates --no-show-forced-updates": {"value": "none"}
   },
+  "shortlog'": {
+   "--since": {"value": "required"},
+   "--after": {"value": "required"},
+   "--until": {"value": "required"},
+   "--before": {"value": "required"},
+   "--all": {"value": "none"},
+   "--branches": {"value": "optional"},
+   "--tags": {"value": "optional"},
+   "--remotes": {"value": "optional"},
+   "--glob": {"value": "required"},
+   "--exclude-hidden": {"value": "required"}
+  },
   "decorate": {
    "--source --no-source": {"value": "none"},
    "--clear-decorations": {"value": "none"},
@@ -359,21 +373,11 @@
     "--full-diff": {"value": "none"},
     "--log-size": {"value": "none"},
     "-<number>": {"value": "none"},
-    "--since": {"value": "required"},
-    "--after": {"value": "required"},
-    "--until": {"value": "required"},
-    "--before": {"value": "required"},
     "--author": {"value": "required"},
     "-i": {"value": "none"},
     "--first-parent": {"value": "none"},
     "--not": {"value": "none"},
-    "--all": {"value": "none"},
-    "--branches": {"value": "optional"},
-    "--tags": {"value": "optional"},
-    "--remotes": {"value": "optional"},
-    "--glob": {"value": "required"},
     "--exclude": {"value": "required"},
-    "--exclude-hidden": {"value": "required"},
     "--stdin": {"value": "none"},
     "--merge": {"value": "none"},
     "--date-order": {"value": "none"},
@@ -409,7 +413,6 @@
     "--combined-all-paths": {"value": "none"},
     "-t": {"value": "none"},
     "--diff-algorithm": {"value": "required"},
-    "--stat": {"value": "optional"},
     "-X": {"value": "none"},
     "--summary": {"value": "none"},
     "-z": {"value": "none"},
@@ -420,7 +423,6 @@
     "--no-renames": {"value": "none"},
     "--binary": {"value": "none"},
     "--abbrev": {"value": "optional"},
-    "-B": {"value": "optional"},
     "-M": {"value": "optional"},
     "-C": {"value": "optional"},
     "-D": {"value": "none"},
@@ -434,20 +436,18 @@
     "--no-prefix": {"value": "none"},
     "--max-depth": {"value": "required"}
    },
-   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "decorate"]
+   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "shortlog'", "decorate"]
   },
   "diff": {
    "options": {
     "-z": {"value": "none"},
     "-p": {"value": "none"},
     "-u": {"value": "none"},
-    "--stat": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
     "--abbrev": {"value": "required"},
-    "-B": {"value": "none"},
-    "-M": {"value": "none"},
-    "-C": {"value": "none"},
+    "-M": {"value": "optional"},
+    "-C": {"value": "optional"},
     "-S": {"value": "optional"},
     "--patch": {"value": "none"},
     "-s": {"value": "none"},
@@ -476,7 +476,10 @@
     "--ours": {"value": "none"},
     "-3": {"value": "none"},
     "--theirs": {"value": "none"},
-    "-0": {"value": "none"}
+    "-0": {"value": "none"},
+    "--cached --staged": {"value": "none"},
+    "--merge-base": {"value": "none"},
+    "--no-index": {"value": "none"}
    },
    "option_sets": ["diff", "diff-output", "diff-filter"]
   },
@@ -516,7 +519,6 @@
     "--combined-all-paths": {"value": "none"},
     "-t": {"value": "none"},
     "--diff-algorithm": {"value": "required"},
-    "--stat": {"value": "optional"},
     "-X": {"value": "none"},
     "--summary": {"value": "none"},
     "-z": {"value": "none"},
@@ -527,7 +529,6 @@
     "--no-renames": {"value": "none"},
     "--binary": {"value": "none"},
     "--abbrev": {"value": "optional"},
-    "-B": {"value": "optional"},
     "-M": {"value": "optional"},
     "-C": {"value": "optional"},
     "-D": {"value": "none"},
@@ -663,13 +664,7 @@
     "--symbolic": {"value": "none"},
     "--symbolic-full-name": {"value": "none"},
     "--output-object-format": {"value": "required"},
-    "--all": {"value": "none"},
-    "--branches": {"value": "optional"},
-    "--tags": {"value": "optional"},
-    "--remotes": {"value": "optional"},
-    "--glob": {"value": "required"},
     "--exclude": {"value": "required"},
-    "--exclude-hidden": {"value": "required"},
     "--disambiguate": {"value": "required"},
     "--local-env-vars": {"value": "none"},
     "--path-format": {"value": "required"},
@@ -688,23 +683,15 @@
     "--show-cdup": {"value": "none"},
     "--show-prefix": {"value": "none"},
     "--show-object-format": {"value": "optional"},
-    "--show-ref-format": {"value": "none"},
-    "--since": {"value": "required"},
-    "--after": {"value": "required"},
-    "--until": {"value": "required"},
-    "--before": {"value": "required"}
-   }
+    "--show-ref-format": {"value": "none"}
+   },
+   "option_sets": ["shortlog'"]
   },
   "rev-list": {
    "options": {
     "--max-age": {"value": "required"},
     "--min-age": {"value": "required"},
-    "--all": {"value": "none"},
-    "--branches": {"value": "none"},
-    "--tags": {"value": "none"},
-    "--remotes": {"value": "none"},
     "--stdin": {"value": "none"},
-    "--exclude-hidden": {"value": "required"},
     "--quiet": {"value": "none"},
     "--topo-order": {"value": "none"},
     "--date-order": {"value": "none"},
@@ -720,15 +707,10 @@
     "--bisect-vars": {"value": "none"},
     "--bisect-all": {"value": "none"},
     "-<number>": {"value": "none"},
-    "--since": {"value": "required"},
-    "--after": {"value": "required"},
-    "--until": {"value": "required"},
-    "--before": {"value": "required"},
     "--author": {"value": "required"},
     "-i": {"value": "none"},
     "--first-parent": {"value": "none"},
     "--not": {"value": "none"},
-    "--glob": {"value": "required"},
     "--exclude": {"value": "required"},
     "--merge": {"value": "none"},
     "--use-bitmap-index": {"value": "none"},
@@ -756,7 +738,7 @@
     "--commit-header": {"value": "none"},
     "--timestamp": {"value": "none"}
    },
-   "option_sets": ["revisions", "rev-list"]
+   "option_sets": ["revisions", "rev-list", "shortlog'"]
   },
   "ls-files": {
    "options": {
@@ -831,7 +813,8 @@
   "shortlog": {
    "options": {
     "-c --committer --no-committer": {"value": "none"},
-    "-n --numbered --no-numbered": {"value": "none"},
+    "-n --numbered": {"value": "optional"},
+    "--no-numbered": {"value": "none"},
     "-s --summary --no-summary": {"value": "none"},
     "-e --email --no-email": {"value": "none"},
     "-w": {"value": "optional"},
@@ -840,25 +823,15 @@
     "--format": {"value": "optional"},
     "--date": {"value": "required"},
     "-<number>": {"value": "none"},
-    "--since": {"value": "required"},
-    "--after": {"value": "required"},
-    "--until": {"value": "required"},
-    "--before": {"value": "required"},
     "--author": {"value": "required"},
     "-i": {"value": "none"},
     "--first-parent": {"value": "none"},
     "--not": {"value": "none"},
-    "--all": {"value": "none"},
-    "--branches": {"value": "optional"},
-    "--tags": {"value": "optional"},
-    "--remotes": {"value": "optional"},
-    "--glob": {"value": "required"},
     "--exclude": {"value": "required"},
-    "--exclude-hidden": {"value": "required"},
     "--stdin": {"value": "none"},
     "--merge": {"value": "none"}
    },
-   "option_sets": ["revisions"]
+   "option_sets": ["revisions", "shortlog'"]
   },
   "blame": {
    "options": {
@@ -945,7 +918,8 @@
      },
      "option_sets": ["reflog"]
     }
-   }
+   },
+   "default_subcommand": "show"
   },
   "cat-file": {
    "options": {
@@ -965,7 +939,8 @@
     "--unordered --no-unordered": {"value": "none"},
     "--textconv": {"value": "none"},
     "--filters": {"value": "none"},
-    "--path --no-path": {"value": "none"},
+    "--path": {"value": "required"},
+    "--no-path": {"value": "none"},
     "--filter": {"value": "required"},
     "--no-filter": {"value": "none"},
     "-z": {"value": "none"}
@@ -1200,13 +1175,11 @@
     "-z": {"value": "none"},
     "-p": {"value": "none"},
     "-u": {"value": "none"},
-    "--stat": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
     "--abbrev": {"value": "required"},
-    "-B": {"value": "none"},
-    "-M": {"value": "none"},
-    "-C": {"value": "none"},
+    "-M": {"value": "optional"},
+    "-C": {"value": "optional"},
     "-S": {"value": "optional"},
     "--patch": {"value": "none"},
     "-s": {"value": "none"},
@@ -1259,13 +1232,11 @@
     "-z": {"value": "none"},
     "-p": {"value": "none"},
     "-u": {"value": "none"},
-    "--stat": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
     "--abbrev": {"value": "required"},
-    "-B": {"value": "none"},
-    "-M": {"value": "none"},
-    "-C": {"value": "none"},
+    "-M": {"value": "optional"},
+    "-C": {"value": "optional"},
     "-S": {"value": "optional"},
     "--patch": {"value": "none"},
     "-s": {"value": "none"},
@@ -1299,13 +1270,11 @@
     "-z": {"value": "none"},
     "-p": {"value": "none"},
     "-u": {"value": "none"},
-    "--stat": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
     "--abbrev": {"value": "required"},
-    "-B": {"value": "none"},
-    "-M": {"value": "none"},
-    "-C": {"value": "none"},
+    "-M": {"value": "optional"},
+    "-C": {"value": "optional"},
     "-S": {"value": "optional"},
     "--patch": {"value": "none"},
     "-s": {"value": "none"},
@@ -1398,12 +1367,10 @@
     "--no-creation-factor": {"value": "none"},
     "--force-in-body-from --no-force-in-body-from": {"value": "none"},
     "--diff-algorithm": {"value": "required"},
-    "--stat": {"value": "optional"},
     "-X": {"value": "none"},
     "--summary": {"value": "none"},
     "--no-renames": {"value": "none"},
     "--abbrev": {"value": "optional"},
-    "-B": {"value": "optional"},
     "-M": {"value": "optional"},
     "-C": {"value": "optional"},
     "-D": {"value": "none"},
@@ -1584,7 +1551,6 @@
     "--summary": {"value": "none"},
     "--name-only": {"value": "none"},
     "--name-status": {"value": "none"},
-    "--stat": {"value": "optional"},
     "--stat-width": {"value": "required"},
     "--stat-name-width": {"value": "required"},
     "--stat-graph-width": {"value": "required"},
@@ -1946,7 +1912,8 @@
     "import": {
      "option_sets": ["stash"]
     }
-   }
+   },
+   "default_subcommand": "push"
   },
   "fetch": {
    "options": {
@@ -2427,7 +2394,9 @@
       "--no-blob": {"value": "none"},
       "-f --file": {"value": "required", "role": "writes", "why": "git writes config in this file"}
      },
-     "option_sets": ["config"]
+     "option_sets": ["config"],
+     "role": "prompts",
+     "why": "opens an editor where any key can be set"
     }
    },
    "positionals": [
@@ -2709,13 +2678,14 @@
   "clean": {
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
-    "-n --dry-run --no-dry-run": {"value": "none"},
     "-f --force --no-force": {"value": "none"},
     "-i --interactive --no-interactive": {"value": "none"},
     "-d": {"value": "none"},
     "-e --exclude": {"value": "required"},
     "-x": {"value": "none"},
-    "-X": {"value": "none"}
+    "-X": {"value": "none"},
+    "-n --dry-run": {"value": "none"},
+    "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"}
    },
    "requires_any": ["-n", "--dry-run"],
    "why": "only a dry run deletes nothing"
@@ -2892,7 +2862,8 @@
    "http.sslverify": ["true"],
    "safe.directory": "*",
    "init.defaultbranch": "*",
-   "color.ui": "*",
+   "color.*": "*",
+   "log.showsignature": "*",
    "advice.*": "*",
    "pull.rebase": "*",
    "pull.ff": "*",

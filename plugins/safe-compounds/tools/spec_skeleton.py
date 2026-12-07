@@ -11,7 +11,8 @@ down. `--doc` names an HTML manual page per subcommand (`{sub}` is the
 subcommand, `{program}` the program, and `{program}` alone with no
 subcommand gives the global options); every option its definition lists
 adds the options a short `-h` leaves out, such as the diff and revision
-options `git log` takes. Where both name an option, `-h` sets its value kind.
+options `git log` takes. Where both name an option, `-h` sets its value kind,
+unless `-h` shows no value and the manual page shows one.
 
 Each option comes out with its value kind (the engine docstring in
 safe_compounds/engine.py defines them) and no role. The skeleton approves
@@ -222,7 +223,11 @@ def skeleton(program, words, doc, sets):
     text = _run_help([program, *words])
     page = doc.format(program=program, sub=words[0]) if doc and len(words) == 1 else None
     entry = {}
-    options = _entries(help_spellings(text) + doc_spellings(page))
+    from_doc = doc_spellings(page)
+    doc_kinds = {n: kind for names, kind in from_doc for n in _expand(names[0])}
+    from_help = [(names, next((doc_kinds[n] for name in names for n in _expand(name) if n in doc_kinds
+                               and kind == 'none'), kind)) for names, kind in help_spellings(text)]
+    options = _entries(from_help + from_doc)
     named = positionals(text, [program, *words])
     nested = nested_subcommands(text, [program, *words]) if len(words) == 1 else []
     if nested:

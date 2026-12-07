@@ -20,9 +20,11 @@ The spec format
 A subcommand entry holds `options` (a key of one or more spellings, such as
 "-o --push-option", maps to an option entry), `option_sets` (the names of
 the sets it also takes), `positionals` (a list of positional entries, the
-last one `"repeat": true` to take the rest), `subcommands`, `requires_any`
-(options of which the call must carry one), and the role fields below, which
-apply to every call of that subcommand.
+last one `"repeat": true` to take the rest), `subcommands`,
+`default_subcommand` (the nested one a call naming none runs, as `git stash
+-m x` runs `stash push`), `requires_any` (options of which the call must
+carry one), and the role fields below, which apply to every call of that
+subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
 `-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
@@ -86,7 +88,9 @@ Where a call lands, in this order:
 
 A value read from the next word that itself starts with `-` is also read as
 options in its place, and each listed option that reading finds is judged
-too, so a value kind the spec gets wrong can't hide a risky option.
+too, so a value kind the spec gets wrong can't hide a risky option. Those
+options can only refuse a call: `requires_any` counts the options the call
+carries as written.
 """
 import collections
 import fnmatch
@@ -134,12 +138,15 @@ class _Stop(Exception):
 
 
 class _Table:
-    """The options an entry takes: its own, then its option sets'."""
+    """The options an entry takes: its own, its option sets', then those of
+    its default subcommand, which a call naming no nested one runs."""
 
     def __init__(self, spec, entry):
         self.options = {}
-        groups = [entry.get('options', {})] + [spec.get('option_sets', {}).get(name, {})
-                                                 for name in entry.get('option_sets', [])]
+        default = entry.get('subcommands', {}).get(entry.get('default_subcommand'), {})
+        groups = [group.get('options', {}) for group in (entry, default)]
+        groups += [spec.get('option_sets', {}).get(name, {})
+                   for name in entry.get('option_sets', []) + default.get('option_sets', [])]
         for group in groups:
             for key, option in group.items():
                 for name in key.split():
@@ -157,6 +164,7 @@ class Call:
 
     def __init__(self):
         self.uses = []          # (Use, owner entry) in call order
+        self.shadow_uses = []   # options read from a value that starts with `-`
         self.positionals = []   # (word, positional entry or None, after `--`)
         self.entries = []       # the subcommand entries the call passed through
         self.chdirs = []
@@ -269,6 +277,11 @@ def _parse(spec, marked, lenient=False):
             raise _Stop('block', f'BLOCKED: `{word}` stands where {spec["program"]} reads its '
                         'subcommand, and bash would expand its wildcard into file names. Write the '
                         'subcommand out, and re-run.')
+        if word not in group and entry.get('default_subcommand') and not first:
+            entry = group[entry['default_subcommand']]
+            call.entries.append(entry)
+            i = _read_options(spec, _Table(spec, entry), words, i, False, call, entry, lenient)
+            break
         if word not in group:
             if first and lenient:
                 return call
@@ -296,7 +309,7 @@ def _parse(spec, marked, lenient=False):
             _read_options(spec, _Table(spec, owner if owner is not spec else
                                        {'options': spec.get('global_options', {})}),
                           [use.value], 0, False, shadow, owner, lenient=True)
-            call.uses += shadow.uses
+            call.shadow_uses += shadow.uses
     return call
 
 
@@ -368,13 +381,13 @@ def _judge_form(spec, form, value, call, pending, kind):
 
 
 def _config_changed(call):
-    return (any(use.entry.get('changes_config') for use, _ in call.uses)
+    return (any(use.entry.get('changes_config') for use, _ in call.uses + call.shadow_uses)
             or any(entry.get('changes_config') for entry in call.entries))
 
 
 def _judge(spec, call, alone, run_checks):
     pending = []
-    for use, _ in call.uses:
+    for use, _ in call.uses + call.shadow_uses:
         for form in _forms(use.entry):
             _judge_form(spec, form, use.value, call, pending, 'option')
     for entry in call.entries:
@@ -405,7 +418,7 @@ def _judge(spec, call, alone, run_checks):
     if pending:
         names = [form['check'] for form in pending]
         allowed = set().union(*(form.get('with_only', []) for form in pending))
-        extra = [use.name for use, _ in call.uses if allowed and use.name not in allowed]
+        extra = [use.name for use, _ in call.uses + call.shadow_uses if allowed and use.name not in allowed]
         if extra:
             raise _Stop('prompt', f'{", ".join(names)} reads the call without {", ".join(extra)}')
         if not alone:
@@ -426,9 +439,9 @@ def _block_form(spec, words):
     the words read past anything unlisted, or None."""
     try:
         call = _parse(spec, words, lenient=True)
-    except _Stop as stop:
-        return stop.verdict.reason if stop.verdict.decision == 'block' else None
-    found = [(form, use.value) for use, _ in call.uses for form in _forms(use.entry)]
+    except _Stop:
+        return None
+    found = [(form, use.value) for use, _ in call.uses + call.shadow_uses for form in _forms(use.entry)]
     found += [(form, None) for entry in call.entries for form in _forms(entry)]
     found += [(form, word) for word, slot, _ in call.positionals if slot for form in _forms(slot)]
     for form, value in found:
@@ -467,13 +480,12 @@ def segment_words(segment):
     return bash_words(segment, expansions=True)
 
 
-def spelling_block(words, alone, readable=True):
+def spelling_block(words, alone, readable):
     """The block message for one call, or None. Words bash may hand over
     differently (`readable` False, read by shell_tokenize) are searched
     only for a block form."""
     if not readable:
-        spec = load(_program(words[0]))
-        return _block_form(spec, words) if spec else None
+        return _block_form(load(_program(words[0])), words)
     verdict = judge(words, alone=alone, run_checks=False)
     return verdict.reason if verdict.decision == 'block' else None
 

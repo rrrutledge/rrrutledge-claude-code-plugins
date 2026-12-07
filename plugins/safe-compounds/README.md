@@ -92,7 +92,7 @@ For each tool call the hook produces one of:
 ## What it does
 
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
-  A remote branch delete (`git push <remote> --delete <branch>`) is approved when it runs as its own command and the `remote_branch_held` check in `checks.py` passes.
+  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
@@ -167,14 +167,8 @@ For each tool call the hook produces one of:
 
 ## Programs with a spec
 
-A program with a file in `safe_compounds/specs/` (git) is judged by the shape engine in `engine.py`, whose docstring defines the spec format and the roles.
-The spec lists every subcommand and option the program may take, and an unlisted one goes to the spec's `fallback`.
-Each option or positional that runs a program, loads code, writes a file, makes a repo, deletes, forces, or sets config carries a role, and its `why` is the reason the hook logs when the role refuses a call.
-
-The engine reads the words bash hands the program, a wrapped command's included, and parses them as the program's own option parser does.
-The engine docstring's "Where a call lands" lists which spellings it BLOCKs with the standard spelling, and why a call approved by a live check (`checks.py`) must run as its own command.
-
-Every route that sets git config, `-c` and a clone's `--config` and a `git config` write alike, goes to one allowlist, `config_keys.settable` in `specs/git.json`.
+A program with a file in `safe_compounds/specs/` (git) is judged by the shape engine in `engine.py`, whose docstring defines the spec format, the roles and the config rule, and gives the order of decisions under "Where a call lands".
+The named checks a spec entry calls live in `checks.py`.
 
 `tools/spec_skeleton.py` generates a new spec's skeleton from the program's help output; its docstring gives the steps.
 

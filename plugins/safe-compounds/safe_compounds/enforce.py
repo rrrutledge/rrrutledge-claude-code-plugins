@@ -888,10 +888,9 @@ def detect_spec_block(command):
     """The block message the shape engine gives a call to a program with a
     spec (engine.py), or None. Each segment is read as the words bash hands
     over, and a wrapper's command (`timeout 5 git ...`) is read from those
-    same words. A call whose approval needs a live check counts as alone
-    only when it is the whole command, unwrapped. A segment whose words
-    turn on a substitution or variable is split as written and searched
-    for a block form, so `git push --force origin "$B"` still blocks."""
+    same words. A call counts as alone only when it is the whole command,
+    unwrapped. A segment whose words turn on a substitution or variable is
+    split as written, for engine.spelling_block."""
     segments = command_segments(command)
     for seg in segments:
         text = strip_redirections(split_leading_assignments(seg)[1]).strip()

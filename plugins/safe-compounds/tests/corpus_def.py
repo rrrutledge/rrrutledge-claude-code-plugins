@@ -131,8 +131,22 @@ CASES = [
     # The delete check reads only the folder -C names, so another repository option prompts.
     {"id": "git_push_delete_other_git_dir_prompts", "tool": "Bash", "command": "git --git-dir=.tmp/other/.git push origin --delete feature", "expect": "PROMPT"},
     {"id": "git_push_delete_namespace_prompts", "tool": "Bash", "command": "git --namespace=foo push origin --delete feature", "expect": "PROMPT"},
-    # An unlisted nested subcommand goes to the fallback.
-    {"id": "git_stash_unknown_nested_prompts", "tool": "Bash", "command": "git stash frob", "expect": "PROMPT"},
+    # A call naming no nested subcommand runs the default one; an unlisted word there is its positional.
+    {"id": "git_stash_message_runs_push", "tool": "Bash", "command": "git stash -m wip", "expect": "ALLOW"},
+    {"id": "git_reflog_ref_runs_show", "tool": "Bash", "command": "git reflog HEAD", "expect": "ALLOW"},
+    {"id": "git_reflog_count_runs_show", "tool": "Bash", "command": "git reflog -n 10", "expect": "ALLOW"},
+    {"id": "git_remote_unknown_nested_prompts", "tool": "Bash", "command": "git remote frob", "expect": "PROMPT"},
+    # Options read from a value can refuse a call but never satisfy requires_any.
+    {"id": "git_apply_check_as_exclude_value_prompts", "tool": "Bash", "command": "git apply --exclude --check p.diff", "expect": "PROMPT"},
+    {"id": "git_clean_dry_run_as_exclude_value_prompts", "tool": "Bash", "command": "git clean -e -n -fd", "expect": "PROMPT"},
+    {"id": "git_clean_dry_run_turned_off_prompts", "tool": "Bash", "command": "git clean -n --no-dry-run -fd", "expect": "PROMPT"},
+    # Common read-only forms.
+    {"id": "git_diff_cached_stat", "tool": "Bash", "command": "git diff --cached --stat", "expect": "ALLOW"},
+    {"id": "git_diff_stat_width", "tool": "Bash", "command": "git diff --stat=200", "expect": "ALLOW"},
+    {"id": "git_diff_merge_base", "tool": "Bash", "command": "git diff --merge-base main", "expect": "ALLOW"},
+    {"id": "git_dash_c_color_status", "tool": "Bash", "command": "git -c color.status=always status", "expect": "ALLOW"},
+    {"id": "git_config_edit_prompts", "tool": "Bash", "command": "git config --global --edit", "expect": "PROMPT"},
+    {"id": "git_super_prefix_force_push_blocks", "tool": "Bash", "command": "git --super-prefix x push --force", "expect": "BLOCK"},
     # A value that starts with a dash is not read as unlisted options.
     {"id": "git_commit_message_with_leading_dash", "tool": "Bash", "command": "git commit -m \"-fix the thing\"", "expect": "ALLOW"},
     {"id": "git_commit_fixup_amend", "tool": "Bash", "command": "git commit --fixup=amend:HEAD", "expect": "ALLOW"},
