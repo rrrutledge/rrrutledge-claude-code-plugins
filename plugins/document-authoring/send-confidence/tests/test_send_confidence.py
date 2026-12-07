@@ -1352,6 +1352,8 @@ PLAIN_SIG = "Russ Rutledge\nExecutive Director\nhttps://example.org/\n"
     ("<p>Hi Ana.</p><br><br>" + SIG_HTML + "<br><br>On Tue, Ana wrote:<br><blockquote>Hi<br><br>" + SIG_HTML
      + PHONE_APPENDED + "</blockquote>", False),
     ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG, True),
+    ("Hi Ana.\n\n*Russ Rutledge*\nExecutive Director\n\n-- \n*Russ Rutledge*\nExecutive Director\n", True),
+    ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG + "\nOn Tue, Ana <a@x.org> wrote:\n> Hi\n", True),
     ("Hi Ana.\n\n" + PLAIN_SIG + "\nOn Tue, Russ Rutledge wrote:\n\nEarlier.\n\n" + PLAIN_SIG
      + "\nOn Mon, Ana wrote:\n\nHi\n", False),
     ("Hi Ana.", False),
@@ -1360,14 +1362,32 @@ def test_signed_twice_spots_the_signature_the_phone_app_appends(sent, twice):
     assert sc.signed_twice(sent, sc.comparable_text(SIG_HTML)) is twice
 
 
-def test_outcome_and_sweep_report_a_send_signed_twice(monkeypatch, capsys):
+def test_outcome_reports_a_send_signed_twice(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv("GMAIL_SIGNATURE_HTML", SIG_HTML)
     draft_id, _, body = _seed_pending("d-twice", "Hi Ana,\n\nThe listing is live.")
-    sent = body + "\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG
-    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
-    assert result["signed_twice"] is True
-    sc._warn_double_signed([draft_id])
-    assert "SIGNED TWICE" in capsys.readouterr().out
+    sent_file = tmp_path / "sent.txt"
+    sent_file.write_text(body + "\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG, encoding="utf-8")
+    assert sc.cmd_outcome(["--draft-id", draft_id, "--sent-file", str(sent_file)]) == 0
+    assert "SIGNED TWICE: 1 send(s)" in capsys.readouterr().out
+
+
+def test_sweep_names_a_twice_signed_gmail_send_once_and_skips_other_channels(monkeypatch, capsys):
+    monkeypatch.setenv("GMAIL_SIGNATURE_HTML", SIG_HTML)
+    body = "Hi Ana - the listing is live."
+    _seed_pending("twin-a", body, sha="s1", recipient="ana@example.org")
+    _seed_pending("twin-b", body, sha="s1", recipient="ana@example.org", ts="2026-10-20T10:00:05+00:00")
+    _seed_pending("chat", body, channel="slack", recipient="C0123ABCD")
+    twice = body + "\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG
+
+    def fetch(channel, since):
+        if channel == "slack":
+            return [_slack(twice)]
+        return [_mail(twice, to=("ana@example.org",))]
+    sweep = sc.sweep_outcomes
+    monkeypatch.setattr(sc, "sweep_outcomes", lambda dry_run=False: sweep(fetch=fetch, now=NOW, dry_run=dry_run))
+    assert sc.cmd_sweep(["--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert "SIGNED TWICE: 1 send(s)" in out and out.count("<sent-1@x>") == 3
 
 
 @pytest.mark.parametrize("body,appended", [

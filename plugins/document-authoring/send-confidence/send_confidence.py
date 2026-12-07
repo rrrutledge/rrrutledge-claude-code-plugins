@@ -1128,7 +1128,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     decide whether the send has something to teach, append the outcome event, and when it
     does, write the learning-session brief. Returns the outcome event plus "dispatch" (the
     spawn command string, or None), "label_error", and "signed_twice" (see `signed_twice`;
-    False off Gmail).
+    False off Gmail, and on a sweep, whose own match carries it).
 
     A sent, scored written draft with any change gets one labelling call; its labels give `edit_nature`
     unless the caller's `edit_nature` overrides them, and its judgment gives `material`, which
@@ -1159,7 +1159,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
     scored = d["scored"]
     if recipient and not scored.get("recipient"):
         scored = {**scored, "recipient": recipient}
-    twice = scored.get("channel") == "gmail" and signed_twice(sent_text, _signature_text(scored.get("account")))
+    twice = sweep is None and scored.get("channel") == "gmail" and signed_twice(sent_text, _signature_text(scored.get("account")))
 
     thresholds ={**DEFAULT_WEIGHTS["thresholds"], **_load_weights().get("thresholds", {})}
     factor_high = thresholds["factor_high"]
@@ -1467,13 +1467,13 @@ def signed_twice(text, signature):
     `_signature_text`) twice.
     Gmail's mobile site and phone app append the account's own signature under a `-- ` line at
     send, after the copy gmail.js staged and after any quoted original, when that signature is
-    set (the gmail skill's Setup step 4 keeps it empty), so a twice-signed message carries the
-    signature at least twice and ends on `-- ` plus the signature.
-    Copies inside an HTML `<blockquote>` or on `>` lines are left out, and links drop away
-    the way the reduction drops them.
-    Every other reading cuts the text at that `-- ` line, which is why this one reads past it.
-    A plain-text reply whose unmarked quoted thread ends on an earlier twice-signed send also
-    reads True; the thread still carries a real doubled send, so the flag stays worth reading."""
+    set (the gmail skill's Setup step 4 keeps it empty).
+    So a twice-signed message reads, through the same reduction the signature got, as the
+    signature both above its first `-- ` line and alone after its last one.
+    Every other reading cuts the text at the first `-- ` line, which is why this one reads past it.
+    Copies inside an HTML `<blockquote>` or on `>` lines are left out.
+    A plain-text reply whose unmarked quoted thread ends on an earlier send of Russell's that
+    carried the account signature also reads True."""
     if not signature:
         return False
     text = text or ""
@@ -1484,9 +1484,9 @@ def signed_twice(text, signature):
     # Gmail's signature nests each line in an opening <div>, which has to break the line too.
     text = re.sub(r"(?i)<div\b", "\n<div", text)
     lines = [ln for ln in _plain_text(text).splitlines() if not ln.lstrip().startswith(">")]
-    body = re.sub(r"\((?:https?|mailto):[^)]*\)|(?:https?|mailto):\S+", " ", "\n".join(lines))
-    body = " ".join(body.split())
-    return body.count(signature) >= 2 and body.endswith("-- " + signature)
+    parts = re.split(r"(?m)^--[ \t]*$", "\n".join(lines))
+    return (len(parts) > 1 and comparable_text(parts[-1]) == signature
+            and signature in comparable_text(parts[0]))
 
 
 def rendered_text(text):
@@ -1603,7 +1603,7 @@ def match_pending(pending, items_by_source, now, signature=""):
         out["matched"].append({"draft_id": draft_id, "edit_distance": distance, "sent_ref": item["ref"],
                                "sent_ts": item["sent"].isoformat(), "sent_text": sent_cmp,
                                "confirmed": bool(same),
-                               "signed_twice": signed_twice(item["text"], signature)})
+                               "signed_twice": item_key[0] == "gmail" and signed_twice(item["text"], signature)})
     # The same body scored twice (two stages of one draft) is one draft: a send settles both rows.
     by_sha = {}
     for draft_id, scored in checked:
@@ -1826,7 +1826,8 @@ def cmd_sweep(argv):
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
-    _warn_double_signed([m["sent_ref"] for m in result["matched"] if m["signed_twice"]])
+    # Twin drafts share one send's match, so each send is named once.
+    _warn_double_signed(sorted({m["sent_ref"] for m in result["matched"] if m["signed_twice"]}))
     return 0
 
 
