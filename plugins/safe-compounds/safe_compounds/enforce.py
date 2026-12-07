@@ -22,10 +22,8 @@ import shlex
 import string
 
 from .cloud import _program
-from .commands import (
-    GIT_GLOBAL_OPTS_WITH_ARG, _dest_allowed, _extract_subcommand, is_force_push_args, parse_gh_api,
-    sed_has_inplace_flag,
-)
+from . import engine
+from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_new_loose_project_file, is_within_claude_jobs_dir,
@@ -900,52 +898,31 @@ def detect_raw_trello_write(command):
     return False
 
 
-def detect_git_worktree_force_remove(command):
-    """True if a segment is `git worktree remove` with --force or -f, which
-    deletes uncommitted and untracked files that no reflog can bring back.
-    Finishing the merge makes a plain remove succeed, so it is blocked outright
-    with a pointer to that path rather than left to a manual prompt."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if not tokens or tokens[0] != 'git':
+def detect_spec_block(command):
+    """The block message the shape engine gives a call to a program with a
+    spec (engine.py), or None. Each segment is read as the words bash hands
+    over, and a wrapper's command (`timeout 5 git ...`) is read from those
+    same words. A call counts as alone only when it is the whole command,
+    unwrapped. A segment whose words turn on a substitution or variable is
+    split as written, for engine.spelling_block."""
+    segments = command_segments(command)
+    for seg in segments:
+        text = (strip_redirections(split_leading_assignments(seg)[1]) or seg).strip()
+        words = engine.segment_words(text)
+        readable = words is not None
+        words = strip_command_prefixes(words if readable else shell_tokenize(text))
+        if not words:
             continue
-        sub, args = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-        if sub != 'worktree' or not args or args[0] != 'remove':
-            continue
-        if any((a.startswith('--f') and '--force'.startswith(a))
-               or (a.startswith('-') and not a.startswith('--') and 'f' in a[1:]) for a in args[1:]):
-            return True
-    return False
-
-
-def detect_git_force_push(command):
-    """True if a segment is a force `git push`. Rewriting pushed history is
-    never needed here: a new commit on top fixes the same problem and keeps
-    the branch's published history intact, so it is blocked outright with a
-    pointer to that path rather than left to a manual prompt."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if not tokens or tokens[0] != 'git':
-            continue
-        sub, args = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-        if sub == 'push' and is_force_push_args(args):
-            return True
-    return False
-
-
-def detect_git_gh(command):
-    """True if a segment runs `git gh`. Git has no `gh` subcommand: it would run
-    whatever alias or `git-gh` program the machine happens to have, which the
-    hook can't read from the text. The GitHub CLI is `gh` on its own, so the
-    call is blocked with a pointer to that form."""
-    for seg in command_segments(command):
-        words = strip_command_prefixes(shell_tokenize(seg.strip()))
-        if not words or _program(words[0]) != 'git':
-            continue
-        sub, _ = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-        if sub == 'gh':
-            return True
-    return False
+        if _program(words[0]) in engine.PROGRAMS:
+            runs, alone = [words], len(split_segments(command, process_substitution=True)) == 1
+        else:
+            runs, alone = [run.tokens for run in unwrap(words) or []], False
+        for run in runs:
+            if run and _program(run[0]) in engine.PROGRAMS:
+                message = engine.spelling_block(run, alone, readable)
+                if message:
+                    return message
+    return None
 
 
 _NODE_REPORT_FLAG = '--test-reporter-destination'
@@ -1094,28 +1071,9 @@ def enforce_bash(command, written=None):
                 'run it with `python .tmp/script.py`. See the `trello` skill\'s SKILL.md for the '
                 'import pattern.')
 
-    if detect_git_worktree_force_remove(command):
-        return ('BLOCKED: `git worktree remove --force` deletes uncommitted and untracked files that '
-                'nothing can bring back. Skip the force: commit and push the work, finish the merge '
-                '(the ship-plugin skill merges the PR and removes the worktree), and a plain '
-                '`git worktree remove "<path>"` then succeeds. When the work is no longer needed, '
-                'revert it with `git -C "<path>" restore .`, delete the leftover untracked files that '
-                '`git -C "<path>" status` lists, and run the same plain remove.')
-
-    if detect_git_force_push(command):
-        return ('BLOCKED: Force push (--force, -f, --force-with-lease, or a +ref refspec) rewrites '
-                'history that is already pushed. Skip the rewrite: fix the problem with a new commit '
-                'on top of the branch (a revert or a corrective commit) and push it normally with '
-                '`git push`. History cleanliness does not matter here, and a plain push needs no '
-                'approval. To clean up an abandoned branch, delete it with '
-                '`git push origin --delete <branch>` (allowed for an unprotected branch whose commits a local '
-                'branch or the default branch contains) or close its PR with `gh pr close <n> --delete-branch`.')
-
-    if detect_git_gh(command):
-        return ('BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: '
-                '`gh <command> ...`, with `-R <owner>/<repo>` to name another repository in place '
-                'of `git -C <path>`. If the `git gh` part was a stray fragment with nothing to run, '
-                'drop it and re-run the rest.')
+    spec_block = detect_spec_block(command)
+    if spec_block:
+        return spec_block
 
     launch_flag = detect_claude_launch(command)
     if launch_flag:

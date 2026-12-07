@@ -22,7 +22,7 @@ from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
 from safe_compounds.commands import (  # noqa: E402
-    is_git_command_safe, is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
+    is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
@@ -38,6 +38,7 @@ from safe_compounds.enforce import (  # noqa: E402
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
+from safe_compounds import engine  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
@@ -274,7 +275,7 @@ class TestProgramByPath:
         'then /usr/bin/ls',
         'if git status',
         'export FOO=1',
-        '"git" status it\'s',
+        '"grep" status it\'s',
         '"/c/Program Files/Git/usr/bin/ls.exe" it\'s',
         'time git status',
     ])
@@ -391,34 +392,128 @@ class TestExtractSubstitutions:
         assert extract_substitutions("echo '$(date)'") == []
 
 
-class TestGit:
-    # allowlist: known read-only / reversible subcommands pass
-    def test_status_ok(self):
-        assert is_git_command_safe("git status") is True
+def git_decision(command, alone=True):
+    """The shape engine's decision for one git call: allow, prompt, block or
+    fallback."""
+    return engine.judge(engine.segment_words(strip_redirections(command)), alone=alone).decision
 
-    def test_commit_ok(self):
-        assert is_git_command_safe("git commit -m x") is True
 
-    def test_push_plain_ok(self):
-        assert is_git_command_safe("git push") is True
+class TestGitEngine:
+    """git as specs/git.json and the shape engine (engine.py) judge it."""
 
-    def test_reset_soft_ok(self):
-        assert is_git_command_safe("git reset --soft HEAD~1") is True
+    @pytest.mark.parametrize("cmd", [
+        "git status", "git commit -m x", "git commit -am x", "git push", "git reset --soft HEAD~1",
+        "git checkout -b feature", "git clean -n", "git branch -D old", "git rebase main",
+        "git -C .tmp/repo sparse-checkout set board/meeting", "git log -5 --oneline", "git",
+        "git --version", "git -C dir", "git -C dir 2>/dev/null", "git status 2>/dev/null",
+        "git reset --hard origin/main", "git -c core.pager=cat log", "git config user.name 'A B'",
+        "git config --get core.pager", "git stash show -p", "git worktree list",
+    ])
+    def test_allowed(self, cmd):
+        assert git_decision(cmd) == 'allow', cmd
 
-    def test_checkout_branch_ok(self):
-        assert is_git_command_safe("git checkout -b feature") is True
+    @pytest.mark.parametrize("cmd", [
+        "git clean -fd", "git reset --hard", "git reset --hard origin/main -- x", "git checkout .",
+        "git checkout -f main", "git push --mirror origin", "git push --prune origin",
+        "git tag -d v1", "git switch -f main",
+    ])
+    def test_role_prompts(self, cmd):
+        assert git_decision(cmd) in ('prompt', 'fallback'), cmd
 
-    def test_clean_dry_ok(self):
-        assert is_git_command_safe("git clean -n") is True
+    @pytest.mark.parametrize("cmd", [
+        "git rebase -x 'echo hi' main", "git rebase --exec='echo hi' main", "git grep -Oecho foo",
+        "git grep --open-files-in-pager=echo foo", "git bisect run echo hi", "git push --receive-pack=x origin",
+        "git fetch --upload-pack=x", "git clone -u x https://example.com/r.git", "git archive --exec=x HEAD",
+        "git --exec-path=.tmp status", "git merge -s evil main",
+    ])
+    def test_runs_program_prompts(self, cmd):
+        assert git_decision(cmd) in ('prompt', 'fallback'), cmd
 
-    # destructive flags / unlisted subcommands fall through
-    def test_push_force_blocked(self):
-        assert is_git_command_safe("git push --force") is False
+    @pytest.mark.parametrize("cmd", [
+        "git config core.pager 'echo hi'", "git config alias.zz '!echo hi'", "git config core.hooksPath .tmp",
+        "git -c core.sshCommand='echo hi' remote update", "git -c core.fsmonitor=x status",
+        "git -c diff.external=x diff", "git clone -c core.hooksPath=x https://example.com/r.git",
+        "git config set core.pager less-evil", "git config --unset alias.x",
+    ])
+    def test_config_keys_outside_the_allowlist_prompt(self, cmd):
+        assert git_decision(cmd) == 'prompt', cmd
 
-    def test_push_force_variants_not_safe(self):
-        for cmd in ("git push -f", "git push --force-with-lease", "git push -uf origin x",
-                    "git push origin +x", "git push --force-if-includes"):
-            assert is_git_command_safe(cmd) is False, cmd
+    @pytest.mark.parametrize("cmd", [
+        "git push -o ad origin main", "git push -oad origin main",
+        "git clone -b cu https://example.com/r.git .tmp/r", "git clone --branch=uc https://example.com/r.git",
+    ])
+    def test_option_values_are_not_read_as_options(self, cmd):
+        assert git_decision(cmd) == 'allow', cmd
+
+    @pytest.mark.parametrize("cmd, spelling", [
+        ("git push --recei=x origin main", "--receive-pack"), ("git push origin :old", "--delete old"),
+        ("git -C {.,clean} -n status", "Write each word out"), ("git push --force-w", "--force-with-lease"),
+    ])
+    def test_standard_spelling_blocks(self, cmd, spelling):
+        verdict = engine.judge(engine.segment_words(cmd))
+        assert verdict.decision == 'block' and spelling in verdict.reason, cmd
+
+    def test_a_value_that_looks_like_an_option_is_read_as_one_too(self):
+        assert git_decision("git log --author --output=/etc/x") == 'prompt'
+
+    @pytest.mark.parametrize("cmd", [
+        "git push -f", "git push --force-with-lease", "git push -uf origin x", "git push origin +x",
+        "git push --force-if-includes", "git -C /repo push --force",
+    ])
+    def test_force_push_blocks(self, cmd):
+        reason = enforce_bash(cmd)
+        assert reason and "new commit" in reason, cmd
+
+    def test_force_push_block_leaves_plain_pushes(self):
+        assert enforce_bash("git push origin feature") is None
+        assert enforce_bash("git push origin --delete feature") is None
+
+    def test_worktree_force_remove_blocked_with_finish_the_merge_message(self):
+        for cmd in ("git worktree remove --force /w", "git worktree remove -f /w",
+                    "git -C /repo worktree remove /w --force", "git worktree remove -ff /w"):
+            reason = enforce_bash(cmd)
+            assert reason and "finish the merge" in reason, cmd
+        assert "`--force` in full" in enforce_bash("git worktree remove --forc /w")
+        assert enforce_bash("git worktree remove /w") is None
+        assert enforce_bash("git worktree add -f /w branch") is None
+        assert enforce_bash("git worktree list") is None
+
+    def test_git_gh_blocks(self):
+        assert "not a git command" in enforce_bash("git gh pr list")
+
+    def test_live_check_runs_alone(self):
+        reason = enforce_bash("git branch -D x && git push origin --delete x")
+        assert reason and "own command" in reason
+        assert "own command" in enforce_bash("timeout 5 git push origin --delete x")
+
+    def test_global_opt_not_blocked_by_enforce(self):
+        assert enforce_bash("git -C /repo push -u origin feature") is None
+        assert enforce_bash("git -C /repo add file.txt") is None
+        assert enforce_bash("git -C /repo commit -m x") is None
+
+    def test_outputs_land_where_a_command_may_write(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git diff --output=.tmp/x.diff") == 'allow'
+        assert git_decision("git format-patch -o out -1") == 'allow'
+        assert git_decision("git -c format.outputDirectory=out format-patch -1") == 'allow'
+        for cmd in ("git diff --output=/etc/x", "git format-patch -o ~/Documents -1",
+                    "git -c format.outputDirectory=~/Documents format-patch -1", "git archive -o /etc/a.zip HEAD",
+                    "git read-tree --index-output=/etc/i HEAD", "git --work-tree=/etc checkout main"):
+            assert git_decision(cmd) == 'prompt', cmd
+
+    def test_new_repos_sit_in_a_trusted_place(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git init sub") == 'allow'
+        assert git_decision("git clone https://example.com/r.git") == 'allow'
+        for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
+                    "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
+            assert git_decision(cmd) == 'prompt', cmd
+
+    def test_apply_needs_a_report_option(self):
+        assert git_decision("git apply --check p.diff") == 'allow'
+        for cmd in ("git apply p.diff", "git apply --check --apply p.diff", "git apply --stat --no-stat p.diff",
+                    "git apply --check --build-fake-ancestor=/etc/x p.diff"):
+            assert git_decision(cmd) != 'allow', cmd
 
     def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
         def git(repo, *args):
@@ -449,82 +544,27 @@ class TestGit:
         git(work, "push", "-q", "origin", "landed:trunky")
         git(work, "branch", "-D", "landed")
         subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
-        monkeypatch.chdir(work)
+        # The check reads the folder the command runs in, not the hook's own.
+        monkeypatch.setenv('CLAUDE_CWD', str(work))
+        monkeypatch.chdir(tmp_path)
 
         for cmd in ("git push origin --delete kept", "git push origin -d kept renamed merged",
-                    "git push origin :kept", "git push -q origin --delete refs/heads/merged",
-                    "git push origin --delete landed"):
-            assert is_git_command_safe(cmd) is True, cmd
+                    "git push -q origin --delete refs/heads/merged", "git push origin --delete landed"):
+            assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete behind", "git push origin --delete gone",
                     "git push origin --delete remote-only", "git push origin --delete kept gone",
                     "git push origin --delete no-such-branch", "git push origin --delete main",
-                    "git push origin :trunky", "git push --delete origin",
-                    "git push elsewhere --delete kept", "git push --mirror origin",
-                    "git push --prune origin", "git push origin --del gone",
+                    "git push --delete origin", "git push elsewhere --delete kept",
                     "git push -qd origin gone", "git -c a.b=c push origin --delete kept"):
-            assert is_git_command_safe(cmd) is False, cmd
+            assert git_decision(cmd) == 'prompt', cmd
+        assert git_decision("git push origin :kept") == 'block'
+        assert git_decision("git push origin --delete kept", alone=False) == 'block'
 
         # -C decides which repo holds the commits: the clone has no local `kept`.
-        assert is_git_command_safe(f"git -C '{other.as_posix()}' push origin --delete kept") is False
-        monkeypatch.chdir(other)
-        assert is_git_command_safe(f"git -C '{work.as_posix()}' push origin --delete kept") is True
-
-    def test_push_force_prefixes_not_safe(self):
-        for cmd in ("git push --force-w", "git push --force-i origin x"):
-            assert is_git_command_safe(cmd) is False, cmd
-
-    def test_force_push_blocked_with_new_commit_message(self):
-        reason = enforce_bash("git -C /repo push --force origin x")
-        assert reason and "new commit" in reason
-        assert enforce_bash("git push origin feature") is None
-        assert enforce_bash("git push origin --delete feature") is None
-
-    def test_worktree_force_remove_blocked_with_finish_the_merge_message(self):
-        for cmd in ("git worktree remove --force /w", "git worktree remove -f /w",
-                    "git -C /repo worktree remove /w --force", "git worktree remove -ff /w",
-                    "git worktree remove --forc /w"):
-            reason = enforce_bash(cmd)
-            assert reason and "finish the merge" in reason, cmd
-        assert enforce_bash("git worktree remove /w") is None
-        assert enforce_bash("git worktree add -f /w branch") is None
-        assert enforce_bash("git worktree list") is None
-
-    def test_reset_hard_blocked(self):
-        assert is_git_command_safe("git reset --hard") is False
-
-    def test_checkout_dot_allowed(self):
-        assert is_git_command_safe("git checkout .") is True
-
-    def test_branch_delete_allowed(self):
-        assert is_git_command_safe("git branch -D old") is True
-
-    def test_clean_force_blocked(self):
-        assert is_git_command_safe("git clean -fd") is False
-
-    def test_rebase_allowed(self):
-        assert is_git_command_safe("git rebase main") is True
-
-    def test_sparse_checkout_allowed(self):
-        assert is_git_command_safe("git -C .tmp/repo sparse-checkout set board/meeting") is True
-
-    def test_global_opt_before_subcommand(self):
-        assert is_git_command_safe("git -C /repo push --force") is False
-
-    def test_redirect_not_mistaken_for_subcommand(self):
-        # A redirect after global opts must not be read as the subcommand;
-        # a subcommand-less git invocation is harmless (allow_empty).
-        assert is_git_command_safe("git -C dir 2>/dev/null") is True
-        assert is_git_command_safe("git -C dir 2> /dev/null") is True
-        assert is_git_command_safe("git status 2>/dev/null") is True
-
-    # "git -C <dir>" is not a special form to block: its safety is decided by the
-    # subcommand + flags exactly as without -C. enforce_bash must let it through so
-    # the subcommand checker can validate it (the shell CWD resets between Bash
-    # calls, so "cd <dir> && git ..." is not a usable alternative).
-    def test_global_opt_not_blocked_by_enforce(self):
-        assert enforce_bash("git -C /repo push -u origin feature") is None
-        assert enforce_bash("git -C /repo add file.txt") is None
-        assert enforce_bash("git -C /repo commit -m x") is None
+        assert git_decision(f"git -C '{other.as_posix()}' push origin --delete kept") == 'prompt'
+        monkeypatch.setenv('CLAUDE_CWD', str(other))
+        assert git_decision(f"git -C '{work.as_posix()}' push origin --delete kept") == 'allow'
+        assert git_decision("git -C ../work push origin --delete kept") == 'allow'
 
 
 class TestCurl:
