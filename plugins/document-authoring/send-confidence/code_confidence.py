@@ -84,7 +84,8 @@ MESSAGE_CHAR_CAP = 1000
 MESSAGES_CHAR_CAP = 40000
 
 OUTCOME_SYSTEM = """You read Russell's chat messages from the Claude Code sessions around one pull \
-request, in time order, and answer one yes-or-no question about them.
+request, in time order, and answer one yes-or-no question about them. A message marked \
+[other session] comes from a session that named the pull request but may be about other work.
 
 {question}
 
@@ -140,8 +141,7 @@ def scored_prs(events=None):
     send-confidence's own fold."""
     prs = {}
     for d in sc.fold_drafts(events if events is not None else load_events()).values():
-        if (d["scored"] or {}).get("url"):
-            prs.setdefault(d["scored"]["url"], d)
+        prs.setdefault(d["scored"]["url"], d)
     return prs
 
 
@@ -372,15 +372,17 @@ def later_commits(commits, head, opened, base):
     return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
 
 
-def transcripts_for(session_id, url, opened):
-    """(the opening session's transcript or None, every transcript to read): that one plus each
-    other local transcript written since the PR opened that names its url."""
+def opening_transcript(session_id):
+    found = glob.glob(os.path.join(PROJECTS_DIR, "*", f"{session_id}.jsonl")) if session_id else []
+    return found[0] if found else None
+
+
+def other_transcripts(own, url, opened):
+    """Every other local transcript written since the PR opened that names its url."""
     mention = re.compile(re.escape(url.encode("utf-8")) + rb"(?!\d)")
-    own, paths = None, []
+    paths = []
     for path in glob.glob(os.path.join(PROJECTS_DIR, "*", "*.jsonl")):
-        if session_id and os.path.basename(path)[:-len(".jsonl")] == session_id:
-            own = path
-            paths.append(path)
+        if path == own:
             continue
         try:
             if os.path.getmtime(path) < opened.timestamp():
@@ -390,14 +392,15 @@ def transcripts_for(session_id, url, opened):
                     paths.append(path)
         except OSError:
             continue
-    return own, paths
+    return paths
 
 
-def russell_messages(paths, start, end):
-    """[(time, text)] of every human message in `paths` after `start` and up to `end` (no bound
-    when None), in time order, a message a resumed transcript repeats counted once."""
-    found = set()
-    for path in paths:
+def russell_messages(own, others, start, end):
+    """[(time, text, from another session)] of every human message in the opening transcript
+    `own` and the `others` after `start` and up to `end` (no bound when None), in time order; a
+    message a resumed transcript repeats counts once."""
+    found = {}
+    for path, other in ([(own, False)] if own else []) + [(p, True) for p in others]:
         for raw in sc._transcript_lines(path, None):
             try:
                 e = json.loads(raw.decode("utf-8", errors="replace"))
@@ -405,24 +408,25 @@ def russell_messages(paths, start, end):
                 continue
             if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
                 continue
-            ts = sc._parse_ts(e.get("timestamp"))
-            if not ts or ts <= start or (end is not None and ts > end):
-                continue
             content = (e.get("message") or {}).get("content")
             if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result"
                                                  for b in content):
                 continue
             text = sc._TAG_BLOCK.sub("", sc._block_text(content)).strip()
-            if text and not text.startswith("[Request interrupted"):
-                found.add((ts, text[:MESSAGE_CHAR_CAP]))
-    return sorted(found)
+            ts = sc._parse_ts(e.get("timestamp"))
+            if (not text or text.startswith("[Request interrupted") or not ts or ts <= start
+                    or (end is not None and ts > end)):
+                continue
+            found.setdefault((ts, text[:MESSAGE_CHAR_CAP]), other)
+    return sorted((ts, text, other) for (ts, text), other in found.items())
 
 
 def judge_outcome(pr, merged, later, messages):
     """One Haiku call: did Russell ask for a change (merged) or close it for its content
     (closed)? Returns (yes, evidence, error)."""
     system = OUTCOME_SYSTEM.format(question=MERGED_QUESTION if merged else CLOSED_QUESTION)
-    text = "\n\n".join(f"[{ts.isoformat()}] {m}" for ts, m in messages)[:MESSAGES_CHAR_CAP]
+    text = "\n\n".join(f"[{ts.isoformat()}]{' [other session]' if other else ''} {m}"
+                       for ts, m, other in messages)[-MESSAGES_CHAR_CAP:]
     user = json.dumps({"pr_title": pr.get("title") or "",
                        "later_commits": [c.get("messageHeadline") or "" for c in later],
                        "messages": text})
@@ -438,7 +442,7 @@ def settle(url, *, source, dry_run=False, events=None):
     """Settle one PR's outcome by the steps in the module docstring and append it unless
     `dry_run`, which also skips the judge call. Returns (status, event): status is `recorded`, or
     why nothing was - `unscored`, `settled` (an outcome exists; the event is that one), `open`,
-    `no-transcript`, `judge-failed`, or `would-judge` (a dry run)."""
+    `no-transcript`, `judge-failed`, or, in a dry run, `would-record` or `would-judge`."""
     found = scored_prs(events).get(url)
     if not found:
         return "unscored", None
@@ -449,7 +453,7 @@ def settle(url, *, source, dry_run=False, events=None):
     merged = pr.get("state") == "MERGED"
     if not merged and pr.get("state") != "CLOSED":
         return "open", None
-    opened = sc._parse_ts(pr.get("createdAt")) or sc._parse_ts(scored.get("ts"))
+    opened = sc._parse_ts(pr["createdAt"])
     later = later_commits(pr.get("commits") or [], scored.get("head"), opened, scored.get("base"))
     evidence = None
     if review_miss_logged(url, scored.get("branch")):
@@ -457,12 +461,12 @@ def settle(url, *, source, dry_run=False, events=None):
     elif merged and not later:
         disposition, signal = MERGED_AS_IS, "head-unchanged"
     else:
-        own, paths = transcripts_for(scored.get("session_id"), url, opened)
+        own = opening_transcript(scored.get("session_id"))
         if scored.get("session_id") and not own:
             return "no-transcript", None
         times = [t for t in (sc._parse_ts(c.get("committedDate")) for c in later) if t]
         end = (max(times) if times else None) if merged else sc._parse_ts(pr.get("closedAt"))
-        messages = russell_messages(paths, opened, end)
+        messages = russell_messages(own, other_transcripts(own, url, opened), opened, end)
         if not messages:
             disposition, signal = (MERGED_AS_IS if merged else CLOSED_OTHER), "no-message"
         elif dry_run:
@@ -478,8 +482,9 @@ def settle(url, *, source, dry_run=False, events=None):
              "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url,
              "disposition": disposition, "signal": signal, "evidence": evidence,
              "later_commits": len(later), "source": source}
-    if not dry_run:
-        sc._append_event(event, log_path())
+    if dry_run:
+        return "would-record", event
+    sc._append_event(event, log_path())
     return "recorded", event
 
 

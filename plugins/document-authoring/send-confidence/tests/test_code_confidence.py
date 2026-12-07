@@ -336,7 +336,7 @@ def test_a_message_before_a_later_commit_goes_to_the_judge(tmp_path, monkeypatch
     assert (event["disposition"], event["signal"], event["evidence"]) == ("changed", "judge", "rename the flag")
     ((system, user),) = seen
     assert "however small" in system and user["later_commits"] == ["Rename the flag"]
-    assert "rename the flag" in user["messages"] and "looks off" not in user["messages"]
+    assert "[other session] on " in user["messages"] and "looks off" not in user["messages"]
 
 
 def test_a_commit_after_the_open_counts_even_when_the_scored_head_holds_it(tmp_path, monkeypatch):
@@ -421,10 +421,10 @@ def test_sweep_settles_pending_prs_and_reports_errors(monkeypatch):
     def fake_gh(args):
         if args[2] == OTHER:
             raise RuntimeError("gh is down")
-        return json.dumps({"state": "MERGED", "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
+        return json.dumps({"state": "MERGED", "createdAt": OPENED, "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
 
     monkeypatch.setattr(cc, "_gh", fake_gh)
-    assert cc.sweep(dry_run=True)["recorded"] == [URL] and _outcomes() == []
+    assert cc.sweep(dry_run=True)["would-record"] == [URL] and _outcomes() == []
     result = cc.sweep()
     assert result["recorded"] == [URL] and "gh is down" in result["errors"][OTHER]
     assert cc.sweep() == {"errors": {OTHER: "RuntimeError: gh is down"}}

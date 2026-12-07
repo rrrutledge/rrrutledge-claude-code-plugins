@@ -12,7 +12,7 @@ folder. It refuses a detached HEAD, which names no branch a PR could later look 
 a handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
 for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
 alongside the one that recorded the miss, which still has Russell's comment to act on. The brief
-carries the PR link, size, and body, Russell's words, every logged entry in order, and the
+carries the PR link, size, and body, Russell's words, every review entry logged with `log`, in order, and the
 transcript folder of each session that logged one; a log line that isn't a whole entry is skipped.
 It then appends a `miss` entry carrying the PR's `url` to the branch's record, which
 document-authoring's `code_confidence.py` reads to count the PR as a miss in ship confidence.

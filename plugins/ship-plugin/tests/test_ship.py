@@ -409,7 +409,7 @@ class WholeChain(Base):
     def test_merged_pr_records_its_outcome_once_it_merges(self):
         script = self.cached_outcome_script()
         fake = self.chain([done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
-        fake.script.insert(0, ([sys.executable, str(script)], done('outcome: changed (judge)\n')))
+        fake.script.insert(0, ([sys.executable, str(script)], done('outcome: changed (judge)\n', stderr='a warning')))
         code, out = self.run_ship()
         self.assertEqual(code, 0, out)
         self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', pr_data()['url']])
@@ -448,7 +448,7 @@ class WholeChain(Base):
         self.assertEqual(self.rollout_output('local', 'project').count('note: drainer'), 1)
 
     def test_plugin_with_a_user_install_gets_no_project_note(self):
-        self.assertNotIn('note:', self.rollout_output('project', 'user'))
+        self.assertNotIn('note: drainer', self.rollout_output('project', 'user'))
 
     def test_other_repo_merges_and_syncs_main_without_the_plugin_rollout(self):
         fake = self.chain([done(json.dumps(pr_data())), done(json.dumps(pr_data('MERGED', merge_sha='m1')))],

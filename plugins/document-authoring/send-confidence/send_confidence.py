@@ -1794,10 +1794,10 @@ def cmd_outcome(argv):
 def cmd_sweep(argv):
     """The message sweep, then the code sweep (`code_confidence.sweep`), so the weekly run that
     settles drafts settles PRs too. A PR the code sweep can't read prints as `could not read`."""
-    import code_confidence
     dry_run = "--dry-run" in argv
     result = sweep_outcomes(dry_run=dry_run)
     try:
+        import code_confidence
         code = code_confidence.sweep(dry_run=dry_run)
     except Exception as e:
         code = {"errors": {"the code log": f"{type(e).__name__}: {e}"}}
