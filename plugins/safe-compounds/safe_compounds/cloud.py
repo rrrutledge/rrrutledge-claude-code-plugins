@@ -3,7 +3,7 @@
 These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
-directory or .tmp/) and one local setup step that validation needs,
+directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
 `init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
@@ -203,11 +203,16 @@ def _writable_target(target, chdir):
 
 
 def _terraform_guard(words, args):
-    """Veto `fmt` that rewrites files, `providers mirror` (it writes provider
-    binaries to any folder), a `providers lock` that fails `_providers_lock_is_safe`,
-    `show -json` (which prints sensitive values), output files outside the working
-    directory and .tmp/, and any `init` that neither asks for `-help` nor passes
-    `_init_is_safe`."""
+    """Veto `providers mirror` (it writes provider binaries to any folder), a
+    `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
+    prints sensitive values), output files outside the working directory and
+    .tmp/, and any `init` that neither asks for `-help` nor passes
+    `_init_is_safe`.
+
+    `fmt` rewrites whitespace in the .tf files of the folders or files it names,
+    so it passes when each one (the `-chdir` folder when none is named) is in the
+    working directory or a trusted location, where Git keeps the original. A dash
+    word after the first file or folder is unreviewed and prompts."""
     if words[0] == 'init':
         return '-help' in args or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
@@ -216,14 +221,17 @@ def _terraform_guard(words, args):
         return False
     if words[0] == 'providers' and 'lock' in words:
         return _providers_lock_is_safe(args)
-    if words[0] == 'fmt':
-        # Flag parsing stops at the first directory or file argument.
-        after = args[args.index('fmt') + 1:]
-        leading = set(itertools.takewhile(lambda a: a.startswith('-'), after))
-        if not {'-check', '-write=false'} & leading:
-            return False
     chdir = ''
     targets = []
+    if words[0] == 'fmt':
+        # Flag parsing stops at the first directory or file argument, so a dash
+        # word after it names a file and is unreviewed.
+        after = args[args.index('fmt') + 1:]
+        leading = list(itertools.takewhile(lambda a: a.startswith('-'), after))
+        files = after[len(leading):]
+        if any(a.startswith('-') for a in files):
+            return False
+        targets = [] if {'-check', '-write=false'} & set(leading) else (files or ['.'])
     for i, arg in enumerate(args):
         name, eq, value = arg.partition('=')
         if name == '-chdir':
