@@ -76,7 +76,7 @@ It launches as a background session whose cwd is the relevant repo, pre-loaded w
 
 ## Handoff launcher (background session)
 
-Every handoff launches as a headless background session through this plugin's `spawn-session.py`.
+Every handoff launches as a headless background session through this plugin's `ensure-session.py`.
 The session runs with Remote Control on, so Russell reaches it from the Claude app on his phone, from claude.ai/code, or from any terminal here with `claude attach <short id>`.
 **Handoff documents live in `.tmp/`** - never commit them or open a PR for them.
 They are temporary session seeds.
@@ -92,7 +92,7 @@ Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
    Name the outcome Russell wants and leave the implementation open, since the new session builds the design the brief shows it.
 2. Run via the Bash tool:
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/spawn-session.py" --title "<SHORT TITLE>" --cwd "<REPO_DIR>" --brief "<REPO_DIR>/.tmp/handoff-<slug>.md" --model opus
+python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/ensure-session.py" --title "<SHORT TITLE>" --cwd "<REPO_DIR>" --brief "<REPO_DIR>/.tmp/handoff-<slug>.md" --model opus
 ```
 `--title` names the session in `claude agents`, the `/resume` picker, and the Claude app's session list.
 The launcher seeds the session with "Resume from the handoff at `<brief>`", prints the new session's short id and full guid, and writes the guid to `<brief>.session` as a record of the launched session's id.

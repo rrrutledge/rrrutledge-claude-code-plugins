@@ -1,7 +1,7 @@
 """The record that a session launched another session and has not yet said what it does next.
 
 It is a `launch` field on the launching session's entry in the live-session registry
-(hooks/session_registry.py). spawn-session.py writes it after a fresh launch from inside a session.
+(hooks/session_registry.py). ensure-session.py writes it after a fresh launch from inside a session.
 The user-level Stop hook (session-lifecycle.py) reads it and blocks the launching session's turn from
 ending until the session has resolved it: closed (the registry's SessionEnd removal drops the whole
 entry, field included), or declared it is carrying on with its own work (`keep-open`). Without it, a

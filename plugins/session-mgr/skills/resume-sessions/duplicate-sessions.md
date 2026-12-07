@@ -21,7 +21,7 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
 1. `SendMessage` the peer what your work is and ask whether it is the same work.
    Address it by the name its `ListAgents` row prints, adding the row's ` [ref]` only when two rows share the name.
    A peer marked paused is stopped, so the same message reaches it as the note it resumes with.
-   Write the note to a file in your working directory's `.tmp/`, adding your own session's title for its reply, then run the `scripts/spawn-session.py` beside this doc: `python "<spawn-session.py>" --resume <resume id> --prompt-file "<note>"`.
+   Write the note to a file in your working directory's `.tmp/`, adding your own session's title for its reply, then run the `scripts/ensure-session.py` beside this doc: `python "<ensure-session.py>" --resume <resume id> --prompt-file "<note>"`.
    Its reply arrives as a message like any peer's, and the steps below run the same way.
 2. If it is the same work, the session that started earlier keeps it (`ListAgents` shows each row's start).
    The rule settles it the same way from both sides, so neither session waits on Russell to pick.

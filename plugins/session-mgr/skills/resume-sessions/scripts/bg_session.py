@@ -1,7 +1,7 @@
 """The one place a Claude session is launched: a headless `claude --bg` background session, reachable
 from claude.ai/code and the phone over Remote Control. Every automated fresh launch goes through launch -
 drainer workers, handoffs, diagnostics, the daily digest, safe-compounds' investigations - either by
-importing this module or by running spawn-session.py, its command-line front end, so every one gets the
+importing this module or by running ensure-session.py, its command-line front end, so every one gets the
 before-you-start section (add_duplicate_check). Crash resumes and resume-on-completion continue an
 existing session through spawn_bg. Nothing opens a Windows Terminal tab.
 
@@ -766,7 +766,7 @@ def record_wake(session_guid):
 # the session is resumed. `successors`: resumed guid -> the guid it continued under, since a resume
 # with a follow-up starts a new session id, and a later resume of the old guid would fork the history
 # from before that continuation's work. `handoffs`: launching guid -> the sessions it handed its work
-# to (spawn-session.py), so a drainer item stays held by the session now working it after its worker
+# to (ensure-session.py), so a drainer item stays held by the session now working it after its worker
 # closes. `unguarded`: guid -> when it was launched with the worktree guard off, so a resume keeps the
 # guard off after the session's job record, which holds its launch flags, has been removed. `work`: a
 # work key a caller named at launch -> the sessions launched on it, oldest first (record_work, read by
@@ -1012,7 +1012,7 @@ def forget_session(session_guid):
 
 
 # ------------------------------------------------------------------------------- before-you-start check
-# Every fresh launch gets this section in its brief or prompt file (launch, through
+# Every fresh launch gets this section in its brief or prompt file (ensure_session, through
 # add_duplicate_check), and a woken orphan gets it in its wake note (orphan_wake_note): check where the work
 # stands at its source, then compare it against the live sessions and settle any overlap by
 # duplicate-sessions.md. Built here once so births and wakes say the same thing.
@@ -1079,7 +1079,7 @@ def add_duplicate_check(path, parent_id=None):
     """Append the before-you-start section to the brief or prompt file at `path`, from a fresh `claude
     agents` scan, with `parent_id` (the launching session) named as the parent.
     A file that already holds the section keeps it, so a launcher that placed it ahead of a tail that must
-    stay last (spawn-session.py's resume instruction or worker contract, the drainer's resume instruction)
+    stay last (ensure-session.py's resume instruction or worker contract, the drainer's resume instruction)
     keeps that order. A failed scan still adds STATUS_CHECK; any other failure adds nothing and never
     blocks the launch."""
     try:
@@ -1181,9 +1181,9 @@ def hand_over(key, note, cwd, anchor=None):
     return ident
 
 
-def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
+def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
            scratch_only=False, work=None, note=None, own_only=False):
-    """Seed and launch one session - the one launch path for spawn-session.py and every in-process
+    """Seed and launch one session - the one launch path for ensure-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
     session running this named as the parent), whether the session's instructions come as `brief` or

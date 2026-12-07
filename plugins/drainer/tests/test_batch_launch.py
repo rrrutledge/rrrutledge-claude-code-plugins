@@ -305,7 +305,7 @@ def read(path):
         return f.read()
 
 
-real.launch = fake_launch
+real.ensure_session = fake_launch
 with tempfile.TemporaryDirectory() as tmp:
     rt = os.path.join(tmp, "rt")
     files = [Provider().capture(item(i), i, rt) for i in ("r1", "r2", "r3")]

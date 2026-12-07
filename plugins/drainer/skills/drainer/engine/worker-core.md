@@ -296,7 +296,7 @@ Route each piece of work by where it belongs - which is also where Russell can r
   A handoff is a full interactive session Russell can talk to, so it also fits iterable work that simply doesn't belong in this session.
   Launch it as a background session, the way the poller launched you:
   `python <skill>/scripts/spawn-handoff.py --title "<short title>" --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model <model alias>`
-  This script forwards every argument to session-mgr's `spawn-session.py`, the one launcher every background session goes through.
+  This script forwards every argument to session-mgr's `ensure-session.py`, the one launcher every background session goes through.
   **Before launching, ask whether this item's next step can start before the handoff finishes; if not, launch with `--resume-me` and close paused in that same turn, per §6, "Blocked on another in-flight session".**
   A session that launches a handoff and closes plain (no `--resume-me`, no `--pause`) is gone for good: nothing revives it.
   Write the full brief to the `.tmp/` handoff doc (the new session opens it with the Read tool, so it may hold anything); pick the model by residual work (`sonnet` for a bounded task, `opus` for open investigation or design), per the `session-mgr:handoffs` skill, "Choosing the model when creating or launching a handoff".

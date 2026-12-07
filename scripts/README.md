@@ -15,15 +15,15 @@ inside any one plugin - so several callers can reuse them without depending on a
 Launching a session, `wait-done.py`, and `peek.py` compose into one pattern: spawn a Claude session in the background, wait for it to finish, and watch its progress while you wait.
 An orchestrator (the handoff launcher, a drainer worker delegating to another repo, or any agent) uses all three together.
 
-### 1. Launch - session-mgr's `spawn-session.py`
+### 1. Launch - session-mgr's `ensure-session.py`
 
-The launcher lives in the session-mgr plugin at `plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py`.
+The launcher lives in the session-mgr plugin at `plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py`.
 It starts a background session (`claude --bg`) with Remote Control on, so the session is reachable from claude.ai/code and the phone.
 The drainer's `spawn-handoff.py` is a thin shim over the same launcher.
 
 ```
-python "<session-mgr>/skills/resume-sessions/scripts/spawn-session.py" --title "<short title>" --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model <model id>
-python "<session-mgr>/skills/resume-sessions/scripts/spawn-session.py" --resume <session guid> --cwd "<its cwd>"
+python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --title "<short title>" --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model <model id>
+python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --resume <session guid> --cwd "<its cwd>"
 ```
 
 It seeds the session one of three ways:
@@ -56,7 +56,7 @@ python peek.py <prompt>.session --tail 8
 python peek.py <short id> --tail 8
 ```
 
-It takes a `.session` receipt, a full session guid, the short-id prefix `spawn-session.py` prints, or a `.jsonl` path.
+It takes a `.session` receipt, a full session guid, the short-id prefix `ensure-session.py` prints, or a `.jsonl` path.
 It finds the transcript under every account's `projects` dir: `~/.claude`, each account session-mgr has seen a session run on, and the current `CLAUDE_CONFIG_DIR`, each when it exists.
 When a prefix matches several sessions, it shows the newest and names the others.
 It prints a compact timeline of assistant text, tool calls, and short tool results, skipping base64 image blobs, so you can see what the spawned session is doing.
@@ -80,4 +80,4 @@ the handoff to a single file the orchestrator polls - no extra monitoring machin
 These are generic, but the **drainer** is the main user: a drainer worker handling a SkyStage/IDP item
 launches a full session in the internal-developer-portal repo, waits on its `.done`, and peeks its
 progress meanwhile (see `drainer-local/skystage-idp-session.md` in the russ-ai-pod repo).
-The **handoff launcher** (documented in the `session-mgr:handoffs` skill) launches through `spawn-session.py --brief`.
+The **handoff launcher** (documented in the `session-mgr:handoffs` skill) launches through `ensure-session.py --brief`.

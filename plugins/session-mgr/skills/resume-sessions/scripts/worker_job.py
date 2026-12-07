@@ -2,12 +2,12 @@
 
     job.json        written by the coordinator: {"job": name, "card_id": Trello card or "",
                     "resume_command": the schedule-resume.py line that brings the coordinator back,
-                    "sealed": false, "workers": []}; spawn-session.py --worker-of appends each worker
+                    "sealed": false, "workers": []}; ensure-session.py --worker-of appends each worker
                     to "workers" as {"short_id", "slug", "result"}
     <slug>.md       one result file per worker, led by a `status: done | failed` front-matter line
     .resume.lock    created exclusively by whichever worker resumes the coordinator
 
-Used by spawn-session.py (register a worker) and worker-done.py (check results, resume once).
+Used by ensure-session.py (register a worker) and worker-done.py (check results, resume once).
 """
 import json
 import os
