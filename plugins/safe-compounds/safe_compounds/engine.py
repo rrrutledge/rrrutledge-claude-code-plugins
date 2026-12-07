@@ -11,6 +11,7 @@ The spec format
 ---------------
     program            the program's name
     fallback           where an unlisted subcommand or option goes: "prompt"
+                       (an `any_options` subcommand passes its options)
     bare               "allow" when the program with no subcommand is safe
     global_options     the options read before the subcommand
     option_sets        named groups of options that several subcommands take
@@ -23,9 +24,9 @@ the sets it also takes), `positionals` (a list of positional entries, the
 last one `"repeat": true` to take the rest), `subcommands`,
 `default_subcommand` (the nested one a call naming none runs, as `git stash
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
-any option, where an unlisted option passes and a listed one keeps its
-role), `requires_any` (options of which the call must carry one), and the role fields below, which apply to every call of that
-subcommand.
+any option, whose options pass unread), `requires_any` (options of which
+the call must carry one), and the role fields below, which apply to every
+call of that subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
 `-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
@@ -208,15 +209,13 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
         if word.startswith('--') and len(word) > 2:
             name, eq, value = word.partition('=')
             option = table.options.get(name)
-            if option is None and lenient:
+            if option is None and (lenient or table.any_options):
                 continue
             if option is None:
                 full = table.abbreviated(name)
                 if full:
                     raise _Stop('block', f'BLOCKED: `{name}` abbreviates `{full}`. Write `{full}` in full, '
                                 'so the hook reads the option the program will, and re-run.')
-                if table.any_options:
-                    continue
                 raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')
             kind = option.get('value', 'none')
             separate = False
@@ -437,7 +436,7 @@ def _judge(spec, call, alone, run_checks):
             passed, reason = checks.CHECKS[name](call)
             if not passed:
                 return Verdict('prompt', f'{name}: {reason}')
-    return Verdict('allow', 'every word is listed and no role refuses')
+    return Verdict('allow', 'the spec takes every word and no role refuses')
 
 
 def _block_form(spec, words):
