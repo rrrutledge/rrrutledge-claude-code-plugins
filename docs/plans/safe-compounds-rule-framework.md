@@ -242,8 +242,10 @@ The other suites call module functions, and each phase rewrites the tests that c
 
 Settled on 2026-12-05:
 
-1. **Every list is an allowlist.**
+1. **Every list is an allowlist, except where a whole level is safe.**
    Each spec lists its program's subcommands and options, and an unlisted one goes to the spec's fallback.
+   A subcommand safe with any option sets `any_options` and lists none, so an option the spec misses or a later release adds passes; the options before the subcommand (git's `-c` and `-C`) are still judged.
+   Git's read-only subcommands take it (revised 2026-12-07).
 2. **Config keys are an allowlist.**
    It is seeded from the keys in this machine's AI-verdict journal (`~/.claude/safe-compounds-journal.jsonl`) and hook log, and a key outside it prompts.
 3. **Clustered short options are parsed.**
