@@ -38,6 +38,10 @@ Role fields, on an option, positional or subcommand entry:
     when               a pattern the value must match for the role to apply
     match              a pattern the value must fully match, else a prompt
     refuse_match       a pattern no value may match, else a prompt
+    allowed_in_temp    beside `refuse_match`: a pattern of refused values that
+                       pass when the folder the call acts in (`Call.folder`,
+                       moved by `-C`) is in a temp location, since a path
+                       relative to that folder reaches only throwaway files
     on_use             "block" to block, with `message`, where the role
                        would otherwise prompt
     check              a named check (checks.py) that lifts a deletes or
@@ -109,7 +113,7 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd
+from .paths import convert_msys_path_to_windows, is_in_temp_location, is_in_trusted_location, is_path_within_cwd
 from .shell import EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -351,7 +355,9 @@ def _judge_form(spec, form, value, call, pending, kind):
     if value is not None:
         if form.get('match') and not re.fullmatch(form['match'], value):
             raise _Stop('fallback', f'{value} is outside the values the spec allows. {why}'.strip())
-        if form.get('refuse_match') and re.search(form['refuse_match'], value):
+        if (form.get('refuse_match') and re.search(form['refuse_match'], value)
+                and not (form.get('allowed_in_temp') and re.fullmatch(form['allowed_in_temp'], value)
+                         and is_in_temp_location(call.folder()))):
             raise _Stop('fallback', f'{value} is a value the spec refuses. {why}'.strip())
     role = form.get('role')
     if role is None or role in _ROLES_THAT_PROMPT:
