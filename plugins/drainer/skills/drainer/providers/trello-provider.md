@@ -221,7 +221,7 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
-Every fixed tier below counts in calendar days from the last written message on that wait, from either side, never from the first ask.
+Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
 A contact's reply or Russell's later send restarts the count.
 
 **A date that governs the wait beats the fixed tiers below.**
