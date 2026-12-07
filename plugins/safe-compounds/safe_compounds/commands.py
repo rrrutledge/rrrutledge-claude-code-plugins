@@ -296,9 +296,7 @@ GIT_TRUSTED_SUBCOMMANDS = {
     # reversible writes (the effect can be undone)
     'add', 'branch', 'commit', 'mv', 'rm', 'stash', 'fetch', 'pull', 'merge', 'rebase', 'revert', 'cherry-pick',
     'worktree', 'config', 'init', 'clone', 'update-ref', 'restore', 'sparse-checkout',
-    # commit-tree only adds an unreferenced commit object (gc prunes it); it
-    # touches no ref, index or working file and runs no hooks, so every form is
-    # safe, -S signing included, as for `git commit -S`.
+    # commit-tree writes only an unreferenced object: no ref, index, worktree or hooks
     'commit-tree',
 }
 
@@ -636,6 +634,8 @@ _GIT_PROGRAM_OPTIONS = {
     'ls-remote': ('--upload-pack', '--exec'),
     'clone': ('--upload-pack', '--config'),
     'archive': ('--exec',),
+    # no program option of its own, but `-c gpg.program=<prog>` makes -S run one
+    'commit-tree': (),
 }
 
 
