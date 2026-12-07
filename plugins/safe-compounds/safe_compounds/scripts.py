@@ -7,14 +7,14 @@ through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
-runs, or the call runs none (help, version, a syntax check). Code it can't read,
-such as code piped in on stdin, prompts, except where
-`approve.find_unquoted_url_block` BLOCKs the call with a request to quote a URL.
+runs, or the call runs none (help, version, a syntax check). Code it can't read
+prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
 
-(Enforcement blocks `python -c` and `node -e` and asks for a .tmp/ file instead,
-which can be read and checked; other inline forms such as `node -p` are judged.)
+(Enforcement blocks `python -c`, `node -e`, and code read from stdin, and asks for
+a .tmp/ file instead, which can be read and checked; other inline forms such as
+`node -p` are judged.)
 
 `ask_ai_about_workflow_script` is the odd one out: it judges a Workflow tool's
 inline `script` payload (consumed by `workflow.py`, not `hook.py`'s Bash path)
@@ -152,12 +152,16 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
-# pytest's own options, judged from `pytest --help` (9.1). These pick, order, or
-# set up tests, stop early, shape output, list what exists, or clear pytest's
-# own cache. An option in none of the tables below, a combined `-r<chars>` word
-# aside, prompts:
+# pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
+# These pick, order, or set up tests, stop early, shape output, list what
+# exists, run local worker processes, or clear pytest's own cache. An option in
+# none of the tables below, an attached `-r<chars>` or `-n<count>` word aside,
+# prompts:
 #   --basetemp deletes the folder it names.
 #   --pastebin uploads the results.
+#   --tx, --px, --rsyncdir, and --rsyncignore send code elsewhere.
+#   --noconftest drops the fixtures a suite uses to keep its tests isolated.
+#   -f/--looponfail waits forever.
 #   --pdb and --trace start a debugger that runs whatever arrives on stdin.
 #   --pdbcls, --pyargs, and -p (except `no:`) load code from anywhere Python
 #   can import it.
@@ -173,10 +177,17 @@ _PYTEST_FLAGS = {
     '--stepwise', '--sw-skip', '--stepwise-skip', '--sw-reset', '--stepwise-reset', '--cache-clear',
     '--markers', '--fixtures', '--funcargs', '--fixtures-per-test',
     '--setup-only', '--setup-show', '--setup-plan',
-    '--noconftest', '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
+    '--keep-duplicates', '--collect-in-virtualenv', '--continue-on-collection-errors',
     '--doctest-modules', '--doctest-ignore-import-errors', '--doctest-continue-on-failure',
-    '--disable-plugin-autoload', '--trace-config', '-V', '--version', '-h', '--help',
+    '--disable-plugin-autoload', '--trace-config', '-V', '-VV', '--version', '-h', '--help',
+    '-d', '--loadscope-reorder', '--no-loadscope-reorder',
 }
+
+
+def _is_worker_count(value):
+    return re.fullmatch(r'\d+|auto|logical', value) is not None
+
+
 _PYTEST_VALUED = {
     **dict.fromkeys({
         '-k', '-m', '-r', '--report-chars', '--tb', '--maxfail', '--max-warnings', '--durations',
@@ -190,7 +201,10 @@ _PYTEST_VALUED = {
         '--ignore', '--ignore-glob', '--deselect',
         # A glob over the names in pytest's cache.
         '--cache-show',
+        '--maxprocesses', '--dist', '--max-worker-restart', '--maxschedchunk', '--testrunuid',
     }),
+    '-n': _is_worker_count,
+    '--numprocesses': _is_worker_count,
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
 }
@@ -215,13 +229,13 @@ def command_words(segment):
 
 
 def _pytest_stays_in_repo(args):
-    """True when `python -m pytest args` uses only the options above and names
+    """True when `pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass. A `--doctest*` option
-    with no test path needs the working directory to pass the same test, since
-    --doctest-modules and --doctest-glob make pytest run code from every module
-    or matching file under it.
+    read of its contents. Any other test path doesn't pass, and neither does a
+    working directory outside such a folder: pytest runs the `conftest.py` and
+    plugin modules it finds from there, and --doctest-modules and --doctest-glob
+    run code from every module or matching file under it.
 
     Two words pytest reads its own way don't pass either: an `@file` word, which
     it replaces with the arguments listed in that file, and a separate value
@@ -229,13 +243,13 @@ def _pytest_stays_in_repo(args):
     option's value goes."""
     if any(arg.startswith('@') for arg in args):
         return False
-    named = False
     i = 0
     while i < len(args):
         arg = args[i]
         i += 1
         if arg.startswith('-'):
-            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+', arg):
+            # -r and -n also take their value attached: -rfE, -n4, -nauto.
+            if arg in _PYTEST_FLAGS or re.fullmatch(r'-r[a-zA-Z]+|-n(\d+|auto|logical)', arg):
                 continue
             name, has_value, value = arg.partition('=')
             if not has_value:
@@ -249,11 +263,9 @@ def _pytest_stays_in_repo(args):
             if not _pytest_value_passes(name, value):
                 return False
             continue
-        named = True
         if not _is_pytest_code_path(arg.split('::', 1)[0]):
             return False
-    return (named or not any(arg.startswith('--doctest') for arg in args)
-            or _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd())))
+    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
 def _is_pytest_code_path(path):
@@ -343,14 +355,6 @@ def _node_tests_stay_in_repo(files):
         for target in files)
 
 
-def _cwd_shadows_stdlib():
-    """True when a module or package in CWD has a standard library module's name:
-    `python -m` searches CWD first, so it would run in place of the standard
-    library's."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return any(m.name in sys.stdlib_module_names for m in pkgutil.iter_modules([cwd]))
-
-
 # json.tool options that only change how the JSON is parsed or printed.
 _JSON_TOOL_FLAGS = {
     '--sort-keys', '--no-ensure-ascii', '--json-lines', '--tab', '--no-indent', '--compact', '-h', '--help',
@@ -368,7 +372,7 @@ def _json_tool_writes_only_scratch(args):
     if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
            for name, value in opts):
         return False
-    if len(files) > 2 or _cwd_shadows_stdlib():
+    if len(files) > 2 or _cwd_shadows():
         return False
     if len(files) < 2:
         return True
@@ -378,13 +382,62 @@ def _json_tool_writes_only_scratch(args):
     return is_within_any_tmp_dir(output) and not overlaps_sensitive_read_path(source)
 
 
+def _cwd_shadows(*names):
+    """True when a module or package in CWD has a standard library module's
+    name, or one of `names`: `python -m` searches CWD first, so it would run in
+    place of the installed one."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
+
+
+# Modules that are a command's other spelling, as {module: command}. A module
+# whose command the hook has a verdict for belongs here, so that verdict is
+# written once. The table is explicit because a module can share a command's
+# name and be a different program (`python -m test` runs CPython's test suite).
+_MODULE_COMMANDS = {
+    'docx2pdf': 'docx2pdf', 'pip': 'pip', 'pyflakes': 'pyflakes', 'pytest': 'pytest', 'yt_dlp': 'yt-dlp',
+}
+# Modules that import packages or plugin namespaces from outside the standard
+# library, so CWD can hand them code under names _cwd_shadows doesn't know
+# (_module_command_ok). pytest does too, and is left out because a run of it in
+# CWD already runs CWD's conftest.py.
+_THIRD_PARTY_IMPORTERS = {'docx2pdf', 'yt_dlp'}
+
+
+def _module_command_ok(seg, module, args):
+    """After the CWD check, judge `python -m module args` as the command in
+    _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
+    search path. Without them, CWD must hold nothing that would load in place of
+    the module or the standard library (_cwd_shadows), and a module in
+    _THIRD_PARTY_IMPORTERS needs CWD to be a trusted script folder. pytest skips
+    both checks in such a folder, since it runs that folder's code unread
+    anyway."""
+    from .approve import is_segment_trusted
+    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
+    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
+    # option's value, not the flag.
+    isolated = any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+                   for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
+    if not isolated:
+        trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+        if not (module == 'pytest' and trusted_cwd) and (
+                _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
+            return False
+    return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
+
+
+def check_pytest_segment(seg):
+    """Approve a `pytest` call in the form _pytest_stays_in_repo allows."""
+    words = command_words(seg)
+    return bool(words) and _pytest_stays_in_repo(words[1:])
+
+
 def _py_compile_stays_in_repo(args):
     """True when `python -m py_compile args` names only .py files under CWD or
     in a trusted location, with -q or --quiet the only options, and nothing in
-    CWD shadows the standard library (`_cwd_shadows_stdlib`). py_compile
-    compiles each file without running it and writes the file's __pycache__
-    entry."""
-    if _cwd_shadows_stdlib():
+    CWD shadows the standard library (_cwd_shadows). py_compile compiles each
+    file without running it and writes the file's __pycache__ entry."""
+    if _cwd_shadows():
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
@@ -402,8 +455,10 @@ def classify_interpreter_call(segment, command):
       ('test-runner', None)   `node --test` with no files: the repo's own tests.
       ('test-files', paths)   `node --test file...`: the named files run, with no
                               option that writes a report file.
+      ('stdin', None)         the interpreter reads its code from stdin: `-` for
+                              the script, or no script at all.
       ('unknown', None)       code runs that the hook can't name or read, such as
-                              code piped in on stdin, an unrecognized option, a
+                              an unrecognized option, a
                               command bash may read differently, or a command
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
@@ -451,14 +506,14 @@ def classify_interpreter_call(segment, command):
     if not positional:
         if test_runner:
             return 'test-runner', None
-        return 'unknown', None
+        return ('unknown' if syntax_only else 'stdin'), None
     script = positional[0]
     if test_runner and not syntax_only:
         if '-' in positional or any(w.partition('=')[0] == '--test-reporter-destination' for w in rest[:i]):
             return 'unknown', None
         return 'test-files', positional
     if script == '-':
-        return 'unknown', None
+        return ('unknown' if syntax_only else 'stdin'), None
     if syntax_only:
         return 'no-code', None
     return 'file', script
@@ -634,14 +689,11 @@ def _check_segment(seg, command, language):
         return _node_tests_stay_in_repo(value)
     if kind == 'module':
         name, args = value
-        if name == 'pip':
-            from . import commands
-            return commands.check_subcommand_tool('pip', shlex.join(['pip', *args]))
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
         if name == 'json.tool':
             return _json_tool_writes_only_scratch(args)
-        return name == 'pytest' and _pytest_stays_in_repo(args)
+        return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
         if verdict is False:

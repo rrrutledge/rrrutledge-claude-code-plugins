@@ -61,6 +61,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
+  A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
 - **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
   `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` still prompts.
@@ -121,6 +122,7 @@ For each tool call the hook produces one of:
   A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
   A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
+  `python -m` on a module in `_MODULE_COMMANDS` (`scripts.py`) is checked for a working directory that would load something else in its place, then judged as its command run directly (the `_module_command_ok` docstring).
   A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
@@ -128,19 +130,20 @@ For each tool call the hook produces one of:
 - **`git gh`** - BLOCKed with a redirect to `gh` on its own (the `detect_git_gh` docstring in `enforce.py` gives the reason).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
-- **`glab` merge request edits** - a `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
+- **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
+  A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e`, PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
+  `python -c` / `node -e`, `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
-  Also BLOCKed: `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
+  Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
@@ -183,7 +186,7 @@ blanket-approved, etc.).
 
 A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
 Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-`python -m pytest` and `node --test` on test files and folders in those places also run without the AI check.
+`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check; both pytest forms also need their working directory in one of them.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 

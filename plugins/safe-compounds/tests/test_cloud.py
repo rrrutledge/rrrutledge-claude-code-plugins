@@ -8,6 +8,11 @@ from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
 # Config or settings.json on a real machine can trust these names; the rules must win.
 TRUSTED = SHELL_BUILTINS | TRUSTED_COMMANDS | set(CLOUD_SPECS) | {'time'}
 
+# Enough `..` to climb to the drive root from any checkout. A shorter climb can
+# land inside an enclosing repo, as from a worktree nested in one, which is a
+# trusted location.
+ABOVE_ANY_REPO = '../' * 20
+
 APPROVED = [
     'gcloud',
     'gcloud --version',
@@ -140,7 +145,7 @@ PROMPTED = [
     'tofu init -backend=false -json-into=out.json',
     'tofu init -backend=false other-dir',
     'tofu -chdir=/etc/infra init -backend=false',
-    'tofu -chdir=../sibling init -backend=false',
+    f'tofu -chdir={ABOVE_ANY_REPO}sibling init -backend=false',
     'tofu fmt',
     'tofu output -raw password',
     'tofu show -json tfplan',
@@ -183,7 +188,7 @@ PROMPTED = [
     'tofu fmt -write=false -write=true',
     'terraform -chdir=/c/Users/me/other plan -out=main.tf',
     'tofu plan -json-into=/etc/x',
-    'tofu plan -out=.tmp/../../../somewhere/file',
+    f'tofu plan -out=.tmp/{ABOVE_ANY_REPO}somewhere/file',
     'env AWS_ENDPOINT_URL=https://other.example aws sts get-caller-identity',
     'env DOCKER_HOST=tcp://other:2375 docker ps',
     'KUBECONFIG=x.yaml kubectl get pods',
