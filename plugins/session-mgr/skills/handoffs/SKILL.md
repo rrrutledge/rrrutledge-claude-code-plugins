@@ -1,11 +1,9 @@
 ---
 name: handoffs
-description: "Handoffs and session resets: the cost lens, model choice, and the launcher. Use before writing or launching a handoff, resetting a session, or choosing a reset lever."
+description: "Use before writing or launching a handoff, resetting a session, or choosing a reset lever."
 ---
 
 # Handoffs and the session-reset cost lens
-
-Read this before writing or launching a handoff, resetting a session, or choosing a reset lever at a phase boundary.
 
 ## The cost lens: four levers for resetting a session
 
@@ -89,7 +87,7 @@ The launcher seeds the session with "Resume from the handoff at `<brief>`", prin
 Those ids are for commands; when you tell Russell about the session, name it by its `--title`, since the title is all he sees in the Claude UI.
 A drainer worker that already resolves the drainer plugin can call the drainer's `spawn-handoff.py` with the same flags instead; it forwards to the same launcher.
 
-A background session inherits the environment of Russell's `claude daemon`, not the launching shell's, so a value a session needs goes in the User environment in the registry, which the launcher reads; set it per the Secrets rule in the global `CLAUDE.md`.
+A background session inherits the environment of Russell's `claude daemon`, not the launching shell's, so a value a session needs goes in the User environment in the registry (`HKCU\Environment`), which the launcher reads.
 The daemon starts on demand and copies the env of whichever `claude --bg` call started it, often a background session holding the previous daemon's values, so the launcher re-reads the User variables from the registry for that call.
 A daemon already running keeps its old copy of a changed value until it restarts (`claude daemon stop --any --keep-workers`; the next launch starts a fresh one).
 
