@@ -1142,6 +1142,25 @@ CASES = [
     {"id": "env_chdir_other_command_prompts", "tool": "Bash",
      "command": "env -C .tmp git push", "expect": "PROMPT"},
 
+    # --- env NAME=value before a script run unread -----------------------------
+    {"id": "env_inert_variable_node_script", "tool": "Bash",
+     "command": "env APP_DATA_ROOT=.tmp/data node .tmp/job.js --dry-run", "files": {".tmp/job.js": "1\n"},
+     "expect": "ALLOW"},
+    {"id": "env_inert_variable_python_script", "tool": "Bash",
+     "command": "env APP_DATA_ROOT=.tmp/data python .tmp/job.py", "files": {".tmp/job.py": "1\n"},
+     "expect": "ALLOW"},
+    {"id": "env_inert_variable_node_script_piped", "tool": "Bash",
+     "command": "env APP_DATA_ROOT=.tmp/data node .tmp/job.js --ingest=.tmp/in.json 2>&1 | grep -E ok | head",
+     "files": {".tmp/job.js": "1\n"}, "expect": "ALLOW"},
+    {"id": "env_node_options_prompts", "tool": "Bash",
+     "command": "env NODE_OPTIONS=--require=./x.js node .tmp/job.js", "files": {".tmp/job.js": "1\n"},
+     "expect": "PROMPT"},
+    {"id": "env_inert_and_loader_variable_prompts", "tool": "Bash",
+     "command": "env APP_DATA_ROOT=x PYTHONPATH=y python .tmp/job.py", "files": {".tmp/job.py": "1\n"},
+     "expect": "PROMPT"},
+    {"id": "env_inert_variable_plain_program_prompts", "tool": "Bash",
+     "command": "env APP_DATA_ROOT=x ls", "expect": "PROMPT"},
+
     # --- TaskStop -------------------------------------------------------------
     {"id": "taskstop_by_id", "tool": "TaskStop", "tool_input": {"task_id": "abc123"}, "expect": "ALLOW"},
     {"id": "taskstop_no_id", "tool": "TaskStop", "expect": "PROMPT"},
