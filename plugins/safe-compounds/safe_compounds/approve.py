@@ -3,7 +3,7 @@ operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
 
-from . import ai, archives, commands, program_forms, rules, wrappers
+from . import ai, archives, commands, engine, program_forms, rules, wrappers
 from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
@@ -97,23 +97,31 @@ def has_own_checker(word):
     name = word.lower().removesuffix('.exe')
     return bool(
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
-        or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
+        or name in engine.PROGRAMS or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or name in program_forms.CHECKERS
         or archives.tool_name(word) or cloud_tool_name(word))
 
 
-def is_run_trusted(run, trusted):
+def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
     LD_PRELOAD can each run another program). Given arguments the hook can't
     see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any
     program run by its path in a trusted location, whatever its name says it
-    reads (`find -execdir` also resolves its path in another folder)."""
+    reads (`find -execdir` also resolves its path in another folder).
+
+    A program with a spec is judged by the shape engine on `words`, the same
+    run read from the words bash hands over, so its quoting holds; any other
+    program is judged on its rebuilt text (`wrappers.join`)."""
+    if run.env_set:
+        return False
+    if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
+        return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)
-    if run.env_set or enforce_bash(text):
+    if enforce_bash(text):
         return False
     if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_trusted_location_program(text)):
         return False
@@ -202,7 +210,13 @@ def _is_written_segment_trusted(seg, trusted):
         return True
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
-        if runs is False or not all(is_run_trusted(run, trusted) for run in runs):
+        if runs is False:
+            return False
+        words = engine.segment_words(seg)
+        word_runs = wrappers.unwrap(words) if words else None
+        if not word_runs or len(word_runs) != len(runs):
+            word_runs = [None] * len(runs)
+        if not all(is_run_trusted(run, trusted, words) for run, words in zip(runs, word_runs)):
             return False
         # find's own actions still go to its rule in program_forms.py.
         if program != 'find':
@@ -224,6 +238,9 @@ def _is_written_segment_trusted(seg, trusted):
         return True
     if word == 'sed':
         return commands.is_sed_command_safe(seg)
+    if word in engine.PROGRAMS:
+        words = engine.segment_words(seg)
+        return bool(words) and engine.allows(words)
     if word in commands.SUBCOMMAND_TOOLS:
         return commands.check_subcommand_tool(word, seg)
     if word in commands.CWD_FILE_COMMAND_CONFIG:
