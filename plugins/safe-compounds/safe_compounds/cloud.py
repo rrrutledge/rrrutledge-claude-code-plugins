@@ -4,7 +4,7 @@ These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/) and one local setup step that validation needs,
-`init -backend=false` (`_init_is_safe` says which forms). Everything else
+`init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
@@ -148,20 +148,24 @@ _INIT_FLAGS = {
 
 
 def _init_is_safe(args):
-    """`init -backend=false` installs the providers and modules the configuration
-    names, writing `.terraform/` and the lock file, so its folder must be the
-    working directory, one inside it, or .tmp/. The providers it installs run
-    under `validate` and `plan`, the same trade as a package install.
+    """`init` installs the providers and modules the configuration names, writing
+    `.terraform/` and the lock file, and connects to the backend the configuration
+    declares, with or without `-backend=false`. Its folder must be the working
+    directory, one inside it, or a trusted location (a `.tmp/` folder or any Git
+    work tree, as `-chdir` names it): the configuration there is code the
+    session or its repo already holds, so what it declares is as trusted as the
+    folder. The providers it installs run under `validate` and `plan`, the
+    same trade as a package install.
 
-    The other forms prompt: without `-backend=false`, or with `-migrate-state`,
-    `-reconfigure`, `-force-copy` or `-backend-config`, init can change the backend
-    or move state; `-upgrade` moves the pinned versions; `-from-module` copies
-    outside files in; `-plugin-dir` loads providers from any folder; `-var` and
-    `-var-file` can change which module OpenTofu downloads; `-json-into` writes a
-    file anywhere. Any other flag is unreviewed."""
+    The other forms prompt: `-migrate-state`, `-reconfigure`, `-force-copy` and
+    `-backend-config` change the backend or move state; `-upgrade` moves the
+    pinned versions; `-from-module` copies outside files in; `-plugin-dir` loads
+    providers from any folder; `-var` and `-var-file` can change which module
+    OpenTofu downloads; `-json-into` writes a file anywhere. Any other flag is
+    unreviewed."""
     chdirs = [a.partition('=')[2] for a in args if a.startswith('-chdir=')]
     rest = [a for a in args if not a.startswith('-chdir=')]
-    return ('-backend=false' in rest and set(rest) <= _INIT_FLAGS
+    return (set(rest) <= _INIT_FLAGS
             and _writable_target('.', chdirs[-1] if chdirs else ''))
 
 
