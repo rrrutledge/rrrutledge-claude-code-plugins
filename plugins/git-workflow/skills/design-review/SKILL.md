@@ -5,7 +5,7 @@ description: "Cold review of a code change's design before any code. Use when cu
 
 # Design review
 
-A cold reviewer checks the design against Russell's own words and the project's existing way of doing things before any code exists, so an over-built design costs a few sentences to fix.
+A cold reviewer checks the design against Russell's own words, the project's existing features, and its existing way of doing things before any code exists, so an over-built design costs a few sentences to fix.
 `pr-code-review` later measures the code against the note this review settles.
 
 `<review_miss>` below is `python "<this skill's folder>/../pr-code-review/scripts/review_miss.py"`.

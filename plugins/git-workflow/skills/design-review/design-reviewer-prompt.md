@@ -29,9 +29,9 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from how the rest of the project does it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
-
-Every change is held to one consistent project at both levels, whether or not Russell says so.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out.
+
+Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
 
 When your sketch turns out bigger than the note's design, the note's design wins; say so.
 
