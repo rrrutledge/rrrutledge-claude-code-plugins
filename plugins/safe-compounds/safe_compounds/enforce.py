@@ -327,13 +327,19 @@ def detect_cloud_batch_spelling(command):
     on PATH and is judged by the tool's subcommand rules. Asking for the bare
     name lets a read-only call pass, and a call the rules refuse still
     prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
-    the same way."""
+    the same way. A relative path (`.tmp/az.cmd`, `./scripts/terraform.cmd`)
+    is the project's own script, so it is left to the own-batch-file check
+    and the normal prompt."""
     for seg in command_segments(command):
         tokens = strip_command_prefixes(shell_tokenize(strip_redirections(seg).strip()))
         runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
         for run in runs:
-            if run and run[0].lower().endswith(('.cmd', '.bat')) and cloud_tool_name(run[0]):
-                return cloud_tool_name(run[0])
+            word = run[0] if run else ''
+            relative = '/' in word and not word.startswith(('/', '~')) and ':' not in word
+            if word.lower().endswith(('.cmd', '.bat')) and not relative:
+                name = cloud_tool_name(word)
+                if name:
+                    return name
     return None
 
 
@@ -1097,7 +1103,7 @@ def enforce_bash(command, written=None):
         return (f'BLOCKED: `{cloud_batch}` is run through its batch file. A batch file always '
                 'prompts, since it can chain commands and expand variables the hook can\'t read. '
                 f'Run the same call as plain `{cloud_batch}` (no path, no .cmd): PATH finds the '
-                'same tool, and the hook approves its read-only forms.')
+                'same tool, and the hook judges it by the tool\'s own rules.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
