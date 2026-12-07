@@ -21,6 +21,7 @@ import re
 import shlex
 import string
 
+from .approve import runs_unvetted_copy
 from .cloud import _program
 from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
@@ -33,7 +34,7 @@ from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -862,6 +863,18 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+def detect_tofu_by_path(command):
+    """True if a segment runs `tofu` or `terraform` by a path that is neither a
+    trusted location nor an admin-only folder. The hook's rules for the tool
+    apply to the bare name, and a folder that is not admin-only could hold any
+    program under that name, so the path is blocked with a request for the
+    bare name, which resolves through PATH."""
+    for seg in command_segments(command):
+        if _program(command_token(seg)) in ('tofu', 'terraform') and runs_unvetted_copy(seg):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -1070,6 +1083,11 @@ def enforce_bash(command, written=None):
                 'trello_request for anything without one -- e.g. add_comment for a card comment) and '
                 'run it with `python .tmp/script.py`. See the `trello` skill\'s SKILL.md for the '
                 'import pattern.')
+
+    if detect_tofu_by_path(command):
+        return ('BLOCKED: `tofu`/`terraform` is run by a path into a folder that is not admin-only. '
+                'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
+                'PATH to the installed program and which the hook can judge.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
