@@ -419,6 +419,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **A hard backstory bundled with good news** (e.g. a long ordeal they finally cleared, shared alongside saying yes): give a single beat of warmth and go straight to the concrete next step, rather than recapping their backstory back to them - mirroring their situation is restatement even when it reads as sympathy.
 - **Let the reply itself acknowledge their stated next step or a reported completed action.**
   They've said what they'll do, or that they already did it (or Russell saw it himself, like an accepted invite on the calendar); restating the specifics back to them, even positively, adds pressure and implies they needed reminding — a generic "thanks for doing it" carries the acknowledgment without the recap (a delivered favor that puts their name behind Russell takes the naming thanks in **Brevity**).
+  Whether the acknowledgment is a 👍 reaction follows **Acknowledge with the channel's native 👍 reaction** below.
   Where you do respond to it, affirm in a way that removes the constraint, or hedge the callback so they're free to be where they actually are.
   **The same overreach rules out a closing "let me know"/"no rush" tail too** - once they've stated they'll circle back, appending a reminder to do so implies the same doubt as restating their specifics; close on plain appreciation instead ("Really appreciate your help here.").
   **Exception - a question asking the person who stated a plan or fact to confirm it:** the question carries the plan or fact itself and omits any clause crediting them as its source ("per what you said"), since it asks them to verify rather than acknowledging a promise, and the rule above to name the owner of a plan speaks to messages addressed to someone else.
@@ -426,9 +427,10 @@ The specifics that most often separate a message that reads as Russell's from on
   **Reopening an old thread days or weeks later with a new, unrelated ask still opens on that acknowledgment** - thank them generically for the favor they came through on last time, rather than reusing the original message's greeting or well-wish verbatim, then move straight to the new ask.
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
-- **Acknowledge with the channel's native 👍 reaction, not typed words, when you've nothing to add.**
-  Use it when everything they said sounds good and any positive line would be over the top — most of all when they've plainly agreed to do something, where added words read as piling on.
-  The reaction still shows you saw it and keeps a genuine follow-up email in reserve.
+- **Acknowledge with the channel's native 👍 reaction when a thank-you is all a reply would carry.**
+  The standing case is a message whose news is their own next step, with Russell's follow-up on it still to come.
+  The 👍 shows Russell saw it and leaves his next email unspent for the follow-up where he asks how it went.
+  Use it too whenever everything they said sounds good and any positive line would be over the top, where added words read as piling on.
   On Gmail, use the emoji-reaction reply: a bare 👍, no body, staged with the `gmail` skill's `--react`.
   **Exception - the message asks Russell to act and a reaction alone would leave it unanswered:** type a casual bare acknowledgment instead ("Will take a look :eyes:"), since "I'm on it" is stock phrasing he doesn't use.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
