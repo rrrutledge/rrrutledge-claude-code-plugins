@@ -29,7 +29,7 @@ So the outcome comes from the session transcript, the way a restaged message's f
 - **Good: shipped with no change asked.**
   The merged head is the scored head, or every commit after it came with no message from him in between (a CI fix, the session's own clean-up).
 - **Miss: a change asked before shipping.**
-  He asked for a change, a miss was logged against it through PR 1762's `review_miss.py record`, or he closed it for its content.
+  He asked for any change, however small, a miss was logged against it through PR 1762's `review_miss.py record`, or he closed it for its content.
 - **Out of the fit: closed for other reasons.**
   Something else replaced it or the need went away, like a routing discard today.
 
@@ -88,8 +88,8 @@ Each step lands as its own PR, in this order:
 - **F. Turn on auto-ship.**
   The merge on a passing score, the digest entry, and the undo.
 
-## For Russell to decide
+## Every requested change is a miss
 
-Does a small change Russell asks for count as a miss?
-I'd count every requested change at first and split material from cosmetic later, the way send-confidence did.
-The strict target means auto-ship turns on later, and only for kinds of PR he never touches.
+Any change Russell asks for counts as a miss, however small.
+Many PRs already go out with no change asked, so auto-ship earned under that exact standard is the stronger result.
+Splitting material from cosmetic changes waits until the exact standard has had its run.
