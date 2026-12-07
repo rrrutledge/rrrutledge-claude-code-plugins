@@ -40,7 +40,7 @@ CLI:
         --sent-file <file> [--edit-nature a,b]
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
         --discarded [--reason "<text>"] [--moot]
-    python send_confidence.py sweep [--dry-run] [--json]
+    python send_confidence.py sweep [--dry-run] [--json]   (settles code PRs too - see code_confidence.py)
     python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
     python send_confidence.py weights-suggest
     python send_confidence.py show <draft_id>
@@ -1792,9 +1792,14 @@ def cmd_outcome(argv):
 
 
 def cmd_sweep(argv):
+    """The message sweep, then the code sweep (`code_confidence.sweep`), so the weekly run that
+    settles drafts settles PRs too. A PR the code sweep can't read prints as `could not read`."""
+    import code_confidence
     dry_run = "--dry-run" in argv
     result = sweep_outcomes(dry_run=dry_run)
+    code = code_confidence.sweep(dry_run=dry_run)
     if "--json" in argv:
+        result["code"] = code
         print(json.dumps(result, indent=2, default=str))
         return 0
     rate = result["match_rate"]
@@ -1811,6 +1816,10 @@ def cmd_sweep(argv):
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
+    counts = ", ".join(f"{len(urls)} {status}" for status, urls in sorted(code.items()) if status != "errors")
+    print(f"code outcome sweep: {counts or 'nothing to settle'}")
+    for url, error in code["errors"].items():
+        print(f"could not read {url}: {error}")
     return 0
 
 

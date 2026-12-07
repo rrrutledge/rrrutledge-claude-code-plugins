@@ -15,10 +15,36 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
 - judged, three readings each from a cold judge that reads `code-aspects.md` whole: content
   latitude and stakes, plus the kind from that file's Kind list with how many readings agreed;
 - exact, from plain code: the turn count, lines added and deleted, files changed, the share of
-  changed lines in Markdown files, whether a test file changed, and the areas touched (each
-  `plugins/<name>`, else the top-level folder).
-Familiarity joins the attributes once PR outcomes are recorded, since it counts clean merges.
+  changed lines in Markdown files, whether a test file changed, the areas touched (each
+  `plugins/<name>`, else the top-level folder), and familiarity: how many earlier PRs in the
+  same repo touched one of those areas and merged with no change asked.
 Its `model` block is null until a code model ships.
+
+Every scored PR gets one `outcome` event once it merges or closes, keyed by its `url` and its
+scored row's `draft_id`, with one of four dispositions:
+- `merged-as-is`: merged with no change asked - the merged head is the scored head, or no
+  message from Russell came before any later commit (a CI fix, the session's own clean-up);
+- `changed`: merged after he asked for any change, however small;
+- `closed-for-content`: closed because the change itself was wrong or unwanted;
+- `closed-other`: closed for some other reason, which keeps it out of the fit.
+A commit that merges the base branch into the PR's branch (as `ship.py` does to a branch that is
+behind) is never a change. The outcome is settled in this order, and the `signal` field names
+the step that decided it:
+1. `review-miss`: the branch's review log (`~/.claude/review-log/`, kept by git-workflow's
+   `review_miss.py`) holds a `miss` entry for this PR's url - a change asked, or a close for its
+   content.
+2. `head-unchanged`: merged with no later commit.
+3. `no-message`: Russell sent no message between the PR's open and its last later commit
+   (merged) or its close (closed). His messages come from the session that opened the PR and from
+   every other local transcript written since then that names the PR's url, since he often gives
+   feedback in a later session.
+4. `judge`: one Haiku call reads the PR title, the later commits, and his messages, and answers
+   whether he asked for any change (merged) or closed it for its content (closed); `evidence`
+   carries the words it rests on.
+A PR that is still open, whose opening session's transcript isn't on this machine when step 3 or 4
+needs it, or whose judge call failed, stays unsettled for a later run. `ship.py` settles a PR right
+after merging it (`source: ship`); `send_confidence.py sweep`, which the weekly report runs, settles
+every other PR (`source: sweep`).
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -27,9 +53,11 @@ send-confidence's own (`send_confidence.py`).
 
 CLI:
     python code_confidence.py auto-score <job.json>   (launched by the review gate, not by hand)
+    python code_confidence.py outcome --url <PR url> [--source ship|sweep]   (ship.py runs it)
 """
 
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -46,6 +74,30 @@ ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+HOME = os.path.expanduser("~")
+PROJECTS_DIR = os.path.join(HOME, ".claude", "projects")
+REVIEW_LOG_DIR = os.path.join(HOME, ".claude", "review-log")
+MERGED_AS_IS, CHANGED, CLOSED_FOR_CONTENT, CLOSED_OTHER = (
+    "merged-as-is", "changed", "closed-for-content", "closed-other")
+MESSAGES_CHAR_CAP = 12000
+
+OUTCOME_SYSTEM = """You read Russell's chat messages from the Claude Code sessions around one pull \
+request, in time order, and answer one yes-or-no question about them.
+
+{question}
+
+Respond with ONLY this JSON, no other text:
+{{"yes": true|false, "evidence": "a short quote of his words the answer rests on, at most 30 \
+words, or empty"}}"""
+
+MERGED_QUESTION = """The pull request was merged, and the session pushed the listed commits after \
+it opened. Did any message ask for a change to this pull request, however small: a fix, a rename, \
+a wording tweak, a different approach, something added or removed? A question, an approval, \
+"ship it", or a request about other work is not a change to this pull request."""
+
+CLOSED_QUESTION = """The pull request was closed without merging. Was it closed for its content: \
+the change was wrong, unwanted, or he wanted it done a different way? Answer no when something \
+unrelated to its quality replaced it, or the need went away."""
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
 that he will ask for a change to a pull request before merging it. You rate the situation the \
@@ -79,6 +131,39 @@ def load_events():
 
 def has_scored(url):
     return any(e.get("event") == "scored" and e.get("url") == url for e in load_events())
+
+
+def fold_prs(events=None):
+    """{url: {"scored", "staged_ts", "outcome"}}: each PR's first scored row, its earliest staged
+    time, and its newest outcome."""
+    prs = {}
+    for e in events if events is not None else load_events():
+        url = e.get("url")
+        if not url:
+            continue
+        pr = prs.setdefault(url, {"scored": None, "staged_ts": None, "outcome": None})
+        kind, ts = e.get("event"), e.get("ts") or ""
+        if kind == "scored" and pr["scored"] is None:
+            pr["scored"] = e
+        elif kind == "staged" and (pr["staged_ts"] is None or ts < pr["staged_ts"]):
+            pr["staged_ts"] = ts
+        elif kind == "outcome" and (pr["outcome"] is None or ts >= pr["outcome"].get("ts", "")):
+            pr["outcome"] = e
+    return prs
+
+
+def repo_of(url):
+    return url.rsplit("/pull/", 1)[0]
+
+
+def familiarity(url, areas, events=None):
+    """How many other PRs in this PR's repo touched one of `areas` and merged as-is."""
+    if not url:
+        return None
+    return sum(1 for other, pr in fold_prs(events).items()
+               if other != url and repo_of(other) == repo_of(url) and pr["scored"]
+               and (pr["outcome"] or {}).get("disposition") == MERGED_AS_IS
+               and set(areas) & set((pr["scored"].get("attributes") or {}).get("areas") or []))
 
 
 def prs_from_output(text):
@@ -207,7 +292,8 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
     errors = [*errors, *judge_errors]
     stats = diff_stats(files)
     stats.update({"lines_added": pr["additions"], "lines_deleted": pr["deletions"],
-                  "files_changed": pr["changedFiles"], "files_listed": len(files)})
+                  "files_changed": pr["changedFiles"], "files_listed": len(files),
+                  "familiarity": familiarity(meta.get("url"), stats["areas"])})
     attributes = measure_attributes(stats, ctx, readings)
     ts = _now()
     draft_id = f"c-{(pr.get('headRefOid') or '')[:12]}-{ts.strftime('%Y%m%d%H%M%S')}"
@@ -262,10 +348,191 @@ def cmd_auto_score(job_path):
     return 0
 
 
+# --- the outcome ---
+
+def review_miss_logged(url, branch):
+    """Whether the branch's review log holds a `miss` entry for this PR. The path is
+    `review_miss.py`'s own `log_path`."""
+    if not branch:
+        return False
+    slug = "/".join(url.split("/")[3:5])
+    path = os.path.join(REVIEW_LOG_DIR, re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}__{branch}") + ".jsonl")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return False
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get("kind") == "miss" and entry.get("url") == url:
+            return True
+    return False
+
+
+def later_commits(commits, head, opened, base):
+    """The PR's commits after the scored head, leaving out merges of the base branch. When the
+    scored head is gone from the list, the commits made after the PR opened."""
+    oids = [c.get("oid") for c in commits]
+    if head in oids:
+        after = commits[oids.index(head) + 1:]
+    else:
+        after = [c for c in commits if (sc._parse_ts(c.get("committedDate")) or opened) > opened]
+    base_merge = re.compile(rf"^Merge (?:remote-tracking )?branch '(?:origin/)?{re.escape(base or 'main')}'")
+    return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
+
+
+def transcripts_for(session_id, url, opened):
+    """(the opening session's transcript or None, every transcript to read): that one plus each
+    other local transcript written since the PR opened that names its url."""
+    mention = re.compile(re.escape(url.encode("utf-8")) + rb"(?!\d)")
+    own, paths = None, []
+    for path in glob.glob(os.path.join(PROJECTS_DIR, "*", "*.jsonl")):
+        if session_id and os.path.basename(path)[:-len(".jsonl")] == session_id:
+            own = path
+            paths.append(path)
+            continue
+        try:
+            if os.path.getmtime(path) < opened.timestamp():
+                continue
+            with open(path, "rb") as fh:
+                if any(mention.search(line) for line in fh):
+                    paths.append(path)
+        except OSError:
+            continue
+    return own, paths
+
+
+def russell_messages(paths, start, end):
+    """[(time, text)] of every human message in `paths` after `start` and up to `end` (no bound
+    when None), in time order, a message a resumed transcript repeats counted once."""
+    found = set()
+    for path in paths:
+        for raw in sc._transcript_lines(path, None):
+            try:
+                e = json.loads(raw.decode("utf-8", errors="replace"))
+            except ValueError:
+                continue
+            if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
+                continue
+            ts = sc._parse_ts(e.get("timestamp"))
+            if not ts or ts <= start or (end is not None and ts > end):
+                continue
+            content = (e.get("message") or {}).get("content")
+            if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result"
+                                                 for b in content):
+                continue
+            text = sc._TAG_BLOCK.sub("", sc._block_text(content)).strip()
+            if text:
+                found.add((ts, text))
+    return sorted(found)
+
+
+def judge_outcome(pr, merged, later, messages):
+    """One Haiku call: did Russell ask for a change (merged) or close it for its content
+    (closed)? Returns (yes, evidence, error)."""
+    system = OUTCOME_SYSTEM.format(question=MERGED_QUESTION if merged else CLOSED_QUESTION)
+    text = "\n\n".join(f"[{ts.isoformat()}] {m}" for ts, m in messages)[:MESSAGES_CHAR_CAP]
+    user = json.dumps({"pr_title": pr.get("title") or "",
+                       "later_commits": [c.get("messageHeadline") or "" for c in later],
+                       "messages": text})
+    parsed, error = sc._call_model(system, user, sc._anthropic_api_key(), 1024)
+    if error:
+        return None, None, error
+    if not isinstance(parsed.get("yes"), bool):
+        return None, None, "judge response missing expected fields"
+    return parsed["yes"], str(parsed.get("evidence") or "")[:500] or None, None
+
+
+def settle(url, *, source, dry_run=False, events=None):
+    """Settle one PR's outcome by the steps in the module docstring and append it unless
+    `dry_run`. Returns (status, event): status is `recorded`, or why nothing was - `unscored`,
+    `settled` (an outcome exists; the event is that one), `open`, `no-transcript`, or
+    `judge-failed`."""
+    found = fold_prs(events).get(url) or {}
+    scored = found.get("scored")
+    if not scored:
+        return "unscored", None
+    if found.get("outcome"):
+        return "settled", found["outcome"]
+    pr = json.loads(_gh(["pr", "view", url, "--json", "state,title,commits,closedAt"]))
+    merged = pr.get("state") == "MERGED"
+    if not merged and pr.get("state") != "CLOSED":
+        return "open", None
+    opened = sc._parse_ts(found.get("staged_ts")) or sc._parse_ts(scored.get("ts"))
+    later = later_commits(pr.get("commits") or [], scored.get("head"), opened, scored.get("base"))
+    evidence = None
+    if review_miss_logged(url, scored.get("branch")):
+        disposition, signal = (CHANGED if merged else CLOSED_FOR_CONTENT), "review-miss"
+    elif merged and not later:
+        disposition, signal = MERGED_AS_IS, "head-unchanged"
+    else:
+        own, paths = transcripts_for(scored.get("session_id"), url, opened)
+        if scored.get("session_id") and not own:
+            return "no-transcript", None
+        times = [t for t in (sc._parse_ts(c.get("committedDate")) for c in later) if t]
+        end = (max(times) if times else None) if merged else sc._parse_ts(pr.get("closedAt"))
+        messages = russell_messages(paths, opened, end)
+        if not messages:
+            disposition, signal = (MERGED_AS_IS if merged else CLOSED_OTHER), "no-message"
+        else:
+            yes, evidence, error = judge_outcome(pr, merged, later, messages)
+            if error:
+                return "judge-failed", None
+            disposition = ((CHANGED if yes else MERGED_AS_IS) if merged
+                           else (CLOSED_FOR_CONTENT if yes else CLOSED_OTHER))
+            signal = "judge"
+    event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
+             "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url,
+             "disposition": disposition, "signal": signal, "evidence": evidence,
+             "later_commits": len(later), "source": source}
+    if not dry_run:
+        sc._append_event(event, log_path())
+    return "recorded", event
+
+
+def sweep(*, dry_run=False):
+    """Settle every scored PR with no outcome. Returns {status: [url]} for each status `settle`
+    gave, plus "errors": {url: error} for a PR it couldn't read."""
+    out = {"errors": {}}
+    events = load_events()
+    for url, pr in fold_prs(events).items():
+        if not pr["scored"] or pr["outcome"]:
+            continue
+        try:
+            status, _ = settle(url, source="sweep", dry_run=dry_run, events=events)
+        except Exception as e:
+            out["errors"][url] = f"{type(e).__name__}: {e}"[:300]
+            continue
+        out.setdefault(status, []).append(url)
+    return out
+
+
+def cmd_outcome(argv):
+    url = sc._flag_value(argv, "--url")
+    if not url:
+        print("outcome: --url is required", file=sys.stderr)
+        return 2
+    try:
+        status, event = settle(url, source=sc._flag_value(argv, "--source") or "ship")
+    except Exception as e:
+        print(f"outcome: not recorded - {type(e).__name__}: {e}")
+        return 1
+    if status in ("recorded", "settled"):
+        print(f"outcome: {event['disposition']} ({event['signal']})")
+    else:
+        print(f"outcome: not recorded - {status}")
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
     if len(argv) == 2 and argv[0] == "auto-score":
         return cmd_auto_score(argv[1])
+    if argv[:1] == ["outcome"]:
+        return cmd_outcome(argv[1:])
     print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)
     return 2
 

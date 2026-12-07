@@ -70,6 +70,14 @@ def test_log_then_record_builds_brief(rm, tmp_path):
     assert "## Transcript folders" in brief
 
 
+def test_record_logs_the_miss_after_the_brief(rm, tmp_path):
+    rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "Rename it.")])
+    rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "Again.")])
+    entries = rm.read_log(rm.log_path("owner/repo", "feature/x"))
+    assert [(e["kind"], e["text"], e["url"]) for e in entries] == [
+        ("miss", "Rename it.", PR["url"]), ("miss", "Again.", PR["url"])]
+
+
 def test_record_with_no_log(rm, tmp_path):
     rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "x")])
     brief = only_brief(tmp_path)

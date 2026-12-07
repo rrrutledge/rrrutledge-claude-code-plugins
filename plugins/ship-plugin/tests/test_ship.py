@@ -11,6 +11,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -396,6 +397,32 @@ class WholeChain(Base):
         self.assertEqual(code, 0, out)
         self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
+        self.assertIn('live: after a restart', out)
+
+    def test_merged_pr_records_its_outcome_once_it_merges(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        script = ship.CACHE / 'document-authoring' / '1.0.0' / ship.OUTCOME_SCRIPT
+        script.parent.mkdir(parents=True)
+        script.write_text('')
+        url = 'https://github.com/rrrutledge/rrrutledge-claude-code-plugins/pull/7'
+        fake = self.chain([done(json.dumps(dict(pr_data('MERGED', merge_sha='m1'), url=url)))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable, str(script)], done('outcome: changed (judge)\n')))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', url, '--source', 'ship'])
+        self.assertIn('outcome: changed (judge)', out)
+
+    def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
+        ship.INSTALLED.write_text(json.dumps({'plugins': {}}), encoding='utf-8')
+        script = ship.CACHE / 'document-authoring' / '1.0.0' / ship.OUTCOME_SCRIPT
+        script.parent.mkdir(parents=True)
+        script.write_text('')
+        merged = dict(pr_data('MERGED', merge_sha='m1'), url='https://github.com/o/r/pull/7')
+        fake = self.chain([done(json.dumps(merged))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable], done(stderr='Traceback\nImportError: x', returncode=1)))
+        code, out = self.run_ship()
+        self.assertEqual(code, 0, out)
+        self.assertIn('note: outcome not recorded (ImportError: x)', out)
         self.assertIn('live: after a restart', out)
 
     def rollout_output(self, *scopes):

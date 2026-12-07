@@ -22,6 +22,8 @@ URL = "https://github.com/Owner/Repo/pull/12"
 def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
+    monkeypatch.setattr(cc, "PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setattr(cc, "REVIEW_LOG_DIR", str(tmp_path / "review-log"))
 
 
 def _file(path, additions, deletions=0):
@@ -244,3 +246,196 @@ def test_auto_score_logs_a_failure(monkeypatch):
     assert not os.path.exists(job)
     failed = [e for e in cc.load_events() if e["event"] == "score-failed"]
     assert failed and failed[0]["url"] == URL and "gh is down" in failed[0]["error"]
+
+
+# --- the outcome ---
+
+OPENED = "2026-12-01T16:00:00+00:00"
+
+
+def _scored(url=URL, session_id="s1", head="h1", areas=("plugins/x",), draft_id="c-1"):
+    sc._append_event({"event": "staged", "ts": OPENED, "url": url, "session_id": session_id}, cc.log_path())
+    sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
+                      "url": url, "session_id": session_id, "branch": "b", "base": "main", "head": head,
+                      "attributes": {"areas": list(areas)}}, cc.log_path())
+
+
+def _commit(oid, at, headline="work"):
+    return {"oid": oid, "committedDate": at, "messageHeadline": headline}
+
+
+def _view(monkeypatch, state="MERGED", commits=(), closed_at=None):
+    calls = []
+
+    def fake_gh(args):
+        calls.append(args)
+        return json.dumps({"state": state, "title": "T", "closedAt": closed_at,
+                           "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    return calls
+
+
+def _transcript(tmp_path, session_id, *lines, folder="C--proj"):
+    path = tmp_path / "projects" / folder / f"{session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+    return path
+
+
+def _said(text, at):
+    return {"type": "user", "timestamp": at, "message": {"content": text}}
+
+
+def _judge(monkeypatch, answer):
+    seen = []
+
+    def fake(system, user, *a, **k):
+        seen.append((system, json.loads(user)))
+        return answer
+
+    monkeypatch.setattr(sc, "_call_model", fake)
+    return seen
+
+
+def _outcomes():
+    return [e for e in cc.load_events() if e["event"] == "outcome"]
+
+
+LATER = _commit("h2", "2026-12-01T16:30:00Z", "Rename the flag")
+
+
+def test_a_merge_of_the_scored_head_is_as_is_without_reading_anything(monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", "Merge branch 'main' into b")])
+    status, event = cc.settle(URL, source="ship")
+    assert status == "recorded"
+    assert (event["disposition"], event["signal"], event["draft_id"], event["source"]) == (
+        "merged-as-is", "head-unchanged", "c-1", "ship")
+    assert _outcomes() == [event]
+
+
+def test_a_later_commit_with_no_message_from_russell_is_as_is(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    _transcript(tmp_path, "s1", _said("open the PR", "2026-12-01T15:00:00Z"),
+                _said("ship it", "2026-12-01T16:40:00Z"))
+    seen = _judge(monkeypatch, (None, "unused"))
+    assert cc.settle(URL, source="sweep")[1]["signal"] == "no-message"
+    assert _outcomes()[0]["disposition"] == "merged-as-is" and not seen
+
+
+def test_a_message_before_a_later_commit_goes_to_the_judge(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    _transcript(tmp_path, "s1", _said("open the PR", "2026-12-01T15:00:00Z"))
+    _transcript(tmp_path, "s2", _said(f"on {URL}: rename the flag", "2026-12-01T16:10:00Z"), folder="C--other")
+    _transcript(tmp_path, "s3", _said(f"{URL}3 looks off", "2026-12-01T16:11:00Z"))
+    seen = _judge(monkeypatch, ({"yes": True, "evidence": "rename the flag"}, None))
+    status, event = cc.settle(URL, source="sweep")
+    assert (event["disposition"], event["signal"], event["evidence"]) == ("changed", "judge", "rename the flag")
+    ((system, user),) = seen
+    assert "however small" in system and user["later_commits"] == ["Rename the flag"]
+    assert "rename the flag" in user["messages"] and "looks off" not in user["messages"]
+
+
+def test_judge_no_on_a_merge_is_as_is(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    _transcript(tmp_path, "s1", _said("how's CI?", "2026-12-01T16:10:00Z"))
+    _judge(monkeypatch, ({"yes": False, "evidence": ""}, None))
+    assert cc.settle(URL, source="sweep")[1]["disposition"] == "merged-as-is"
+
+
+def test_without_the_opening_sessions_transcript_it_waits(monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    assert cc.settle(URL, source="sweep") == ("no-transcript", None)
+    assert _outcomes() == []
+
+
+def test_a_failed_judge_call_waits(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    _transcript(tmp_path, "s1", _said("rename it", "2026-12-01T16:10:00Z"))
+    assert cc.settle(URL, source="sweep") == ("judge-failed", None)
+    assert _outcomes() == []
+
+
+def test_a_review_miss_for_this_pr_decides_it(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch)
+    log = tmp_path / "review-log" / "Owner_Repo__b.jsonl"
+    log.parent.mkdir()
+    other = {"kind": "miss", "url": "https://github.com/Owner/Repo/pull/9"}
+    log.write_text(json.dumps(other) + "\n", encoding="utf-8")
+    assert cc.settle(URL, source="sweep", dry_run=True)[1]["signal"] == "head-unchanged"
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "miss", "url": URL}) + "\n")
+    assert cc.settle(URL, source="sweep")[1]["disposition"] == "changed"
+
+
+def test_closed_with_no_message_is_out_of_the_fit(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, state="CLOSED", closed_at="2026-12-01T18:00:00Z")
+    _transcript(tmp_path, "s1", _said("open the PR", "2026-12-01T15:00:00Z"))
+    assert cc.settle(URL, source="sweep")[1]["disposition"] == "closed-other"
+
+
+def test_closed_for_its_content_is_a_miss(tmp_path, monkeypatch):
+    _scored()
+    _view(monkeypatch, state="CLOSED", closed_at="2026-12-01T18:00:00Z")
+    _transcript(tmp_path, "s1", _said("this is the wrong approach, close it", "2026-12-01T17:00:00Z"),
+                _said("later chatter", "2026-12-01T19:00:00Z"))
+    seen = _judge(monkeypatch, ({"yes": True, "evidence": "wrong approach"}, None))
+    assert cc.settle(URL, source="sweep")[1]["disposition"] == "closed-for-content"
+    assert "closed without merging" in seen[0][0] and "later chatter" not in seen[0][1]["messages"]
+
+
+def test_open_unscored_and_settled_prs_record_nothing(monkeypatch):
+    assert cc.settle(URL, source="ship") == ("unscored", None)
+    _scored()
+    _view(monkeypatch, state="OPEN")
+    assert cc.settle(URL, source="ship") == ("open", None)
+    _view(monkeypatch)
+    first = cc.settle(URL, source="ship")[1]
+    calls = _view(monkeypatch)
+    assert cc.settle(URL, source="ship") == ("settled", first) and not calls
+
+
+def test_sweep_settles_pending_prs_and_reports_errors(monkeypatch):
+    _scored()
+    _scored(url=OTHER, draft_id="c-2")
+
+    def fake_gh(args):
+        if args[2] == OTHER:
+            raise RuntimeError("gh is down")
+        return json.dumps({"state": "MERGED", "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    assert cc.sweep(dry_run=True)["recorded"] == [URL] and _outcomes() == []
+    result = cc.sweep()
+    assert result["recorded"] == [URL] and "gh is down" in result["errors"][OTHER]
+    assert cc.sweep() == {"errors": {OTHER: "RuntimeError: gh is down"}}
+
+
+def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
+    _view(monkeypatch)
+    for n, areas in ((1, ["plugins/x"]), (2, ["plugins/y"]), (3, ["plugins/x", "docs"])):
+        url = f"https://github.com/Owner/Repo/pull/{n}"
+        _scored(url=url, areas=areas, draft_id=f"c-{n}")
+        cc.settle(url, source="ship")
+    _scored(url="https://github.com/Other/Repo/pull/1", draft_id="c-9")
+    cc.settle("https://github.com/Other/Repo/pull/1", source="ship")
+    assert cc.familiarity(URL, ["plugins/x"]) == 2
+    assert cc.familiarity("https://github.com/Owner/Repo/pull/3", ["plugins/x"]) == 1
+    assert cc.familiarity(URL, ["scripts"]) == 0
+
+
+def test_the_scored_row_carries_familiarity(monkeypatch):
+    _view(monkeypatch)
+    _scored(url="https://github.com/Owner/Repo/pull/1", draft_id="c-1")
+    cc.settle("https://github.com/Owner/Repo/pull/1", source="ship")
+    cc.score_and_log({"url": URL}, PR, "", {})
+    row = [e for e in cc.load_events() if e["event"] == "scored" and e["url"] == URL][0]
+    assert row["attributes"]["familiarity"] == 1

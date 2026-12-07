@@ -50,6 +50,7 @@ It reads Russell's sent Gmail, personal Outlook, and Slack history and matches e
 A match is logged as sent-as-is or edited with its measured edit distance, an earlier revision whose send went to a later one is logged as superseded, and a draft with no match seven days after it was scored is logged as discarded with no reason.
 A draft that held a slot for Russell to fill is logged as `unscored` whether it matched a send or aged out with none.
 The command prints its match rate: the share of settled drafts that matched a send.
+It then settles each scored PR that has merged or closed, by the rules in `send-confidence/code_confidence.py`'s docstring.
 
 ## When a learning session spawns
 

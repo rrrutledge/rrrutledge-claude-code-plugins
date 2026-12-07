@@ -13,7 +13,10 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      for checks.
   4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
      commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
-     and delete the remote branch.
+     and delete the remote branch. Then record the PR's ship-confidence outcome - whether Russell
+     asked for any change before it merged - with document-authoring's `code_confidence.py outcome`
+     from the plugin cache, and print its `outcome:` line. A PR that already has one, or no score,
+     records nothing; a failure prints a `note:` and never stops the ship.
   5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
      sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
      The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
@@ -68,7 +71,8 @@ CHECKS_TIMEOUT = 30 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
 EXIT_WORKTREE = 3
-PR_FIELDS = 'number,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
+PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
+OUTCOME_SCRIPT = 'send-confidence/code_confidence.py'
 
 
 class ShipError(Exception):
@@ -286,6 +290,20 @@ def merged_pr(number):
     if data.get('state') == 'CLOSED':
         raise ShipError(f'PR #{number} was closed without merging')
     return data if data.get('state') == 'MERGED' and data.get('mergeCommit') else None
+
+
+def record_outcome(url):
+    """Record the merged PR's ship-confidence outcome (docstring step 4). Never raises."""
+    script = newest_cached_file('document-authoring', OUTCOME_SCRIPT)
+    if not script or not url:
+        return
+    try:
+        r = run([sys.executable, str(script), 'outcome', '--url', url, '--source', 'ship'])
+    except OSError as e:
+        print(f'note: outcome not recorded ({e})')
+        return
+    line = last_line(r)
+    print(line if line.startswith('outcome:') else f'note: outcome not recorded ({line})')
 
 
 def delete_remote_branch(branch):
@@ -527,6 +545,7 @@ def ship(number, repo_arg, admin):
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
     print(f'merged: as {pr["mergeCommit"]["oid"][:7]}')
+    record_outcome(pr.get('url'))
     if own_branch:
         delete_remote_branch(pr['headRefName'])
 
