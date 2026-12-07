@@ -392,6 +392,10 @@ if "scratch_only" not in inspect.signature(launch).parameters:
         short_id = bg_session.spawn_bg(bg_session.prompt_seed(prompt_file, lead), model, cwd, name,
                                        scratch_only=scratch_only)
         return (short_id, bg_session.write_receipt(prompt_file, short_id)) if short_id else (None, None)
+# Whether the installed session-mgr's launch hands an item to a live worker (`hand_to`), and the short id
+# it returns when it did. An older one hands nothing, so a conversation's follow-up gets its own worker.
+HANDS_OVER = "hand_to" in inspect.signature(launch).parameters
+HANDED = getattr(bg_session, "HANDED", "handed")
 write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
@@ -409,8 +413,8 @@ def _own_chain_only():
 
 
 holder_resolver = getattr(bg_session, "holder_resolver", _own_chain_only)
-# Finding a live session and handing it a note. An older session-mgr offers no note, so every item gets
-# its own worker; the live-entry lookup also serves the parked-worker close, so it has its own fallback.
+# Finding a live session and handing it a note. An older session-mgr offers no note, so the orphan wake
+# note goes unsent; the live-entry lookup also serves the parked-worker close, so it has its own fallback.
 live_agent = getattr(bg_session, "live_agent", lambda receipt, agents: next(
     (a for a in agents or [] if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None))
 session_address = getattr(bg_session, "session_address", lambda receipt, agents: None)

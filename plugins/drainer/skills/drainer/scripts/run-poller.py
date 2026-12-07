@@ -75,7 +75,7 @@ PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
-                           spawn_bg, launch, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
+                           spawn_bg, launch, HANDED, HANDS_OVER, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
@@ -1025,7 +1025,7 @@ def _ack_item(it):
     what lets the sweep still watch a conversation whose worker took the item but never replied
     (ack_sweep.dispatched_items)."""
     return {"ackItem": json.loads(json.dumps(
-        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder")}, default=str))}
+        {k: v for k, v in it.items() if k not in ("_correspondent", "_conversationHolder", "_handTo")}, default=str))}
 
 
 # ---------------------------------------------------------------------------- dispatch
@@ -1436,7 +1436,8 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     """Launch one worker on the captured item at `json_file`, or on a batch: `batch` holds the
     `(iid, json_file, item)` of every other item swept into this launch, and `title` names the batch
     session. The seed lists every item, and each swept item gets a receipt naming the worker, as a
-    handed-over item does. True once the worker launched."""
+    handed-over item does. True once the worker launched; HANDED when the item went to the live worker
+    its routing named (`item["_handTo"]`) instead, whose id its receipt then holds."""
     title = title or _worker_title(iid, json_file)
     seeds = os.path.join(runtime_dir, "seeds")
     os.makedirs(seeds, exist_ok=True)
@@ -1543,8 +1544,15 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     # A worker writes only scratch under the repo's `.tmp/` (draft bodies, scripts, its own items/<id>.json)
     # and hands any source change to a fresh session, so it launches scratch_only: no worktree just to
     # write a draft body.
+    # An item routed to its conversation's live worker (`_handTo`) goes to that worker as a note when it
+    # can be delivered; session-mgr's launch tries that first and launches this seed only when it can't.
+    hand_to = item.get("_handTo")
     bg_id, ident = launch(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
-                          lead=summary_text, scratch_only=True)
+                          lead=summary_text, scratch_only=True,
+                          **({"hand_to": [hand_to], "note": forward_note(iid, json_file, item["_bucket"])}
+                             if hand_to else {}))
+    if bg_id == HANDED:
+        return HANDED
     if bg_id:
         for other_iid, _, _ in batch:
             with open(os.path.join(seeds, f"{other_iid}.prompt.txt.session"), "w", encoding="utf-8") as f:
@@ -1875,43 +1883,6 @@ def forward_note(iid, json_file, bucket):
             "Handle it as part of this conversation under worker-core before you close: fold it into the "
             "reply you are drafting, or work it as its own ask. This session is now its only tracker, and "
             "its source is still uncleared: run its provider's CLEAR on that item when you finish it.")
-
-
-def _failed_forward(runtime_dir, iid):
-    """The holder an earlier cycle's hand-over of this item failed to reach, or None."""
-    try:
-        with open(os.path.join(runtime_dir, "items", f"{iid}.json"), encoding="utf-8") as f:
-            return (json.load(f) or {}).get("forwardFailedTo")
-    except (OSError, ValueError, AttributeError):
-        return None
-
-
-def route_to_live_worker(it, provider, key, holder, agents, runtime_dir, repo):
-    """Hand a new item to the live worker already holding its conversation. Captures the item, sends
-    that worker a note naming it, and only on a verified delivery records it: a receipt naming the
-    holder (so reconcile treats the item as live exactly while the holder is), then seen-state. The
-    source is left for the holder to clear when it finishes the item: a holder that closes without
-    handling the note leaves an email in the inbox, and reconcile re-queues it once the holder ends.
-    True when the item was handed over; False leaves it unrecorded for the caller to launch."""
-    address = session_address(holder, agents)
-    if not address:
-        return False
-    iid = it["_id"]
-    it["_correspondent"] = provider.correspondent(it)
-    json_file = provider.capture(it, iid, runtime_dir)
-    # A screen-flagged item is never routed, so only the owner-directive stamp a launch writes applies.
-    _stamp_item_fields(json_file, conversationKey=key, **_ack_item(it),
-                       **({"selfAuthenticated": True} if it.get("_selfAuthenticated") else {}))
-    if not send_note(address, forward_note(iid, json_file, it["_bucket"]), repo):
-        print(f"{iid}: delivery to the live worker on its conversation failed; launching a worker instead.")
-        _stamp_item_fields(json_file, forwardFailedTo=holder)  # read back by _failed_forward next cycle
-        return False
-    seeds = os.path.join(runtime_dir, "seeds")
-    os.makedirs(seeds, exist_ok=True)
-    with open(os.path.join(seeds, f"{iid}.prompt.txt.session"), "w", encoding="utf-8") as f:
-        f.write(holder)
-    _seen_record(runtime_dir, it["_source"], iid, it["_bucket"])
-    return True
 
 
 def launched_peer(title):
@@ -2907,9 +2878,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         pending.remove(runtime_dir, it["_source"], it["_id"])  # its worker is open either way
 
     def routed(it, provider, key):
-        """Apply conversation_route to one item: True when the item is held or handed to its
-        conversation's live worker (the caller moves on), False when it dispatches as usual."""
-        nonlocal forwarded, held, held_corr, held_conv, held_paused, held_cap, conv_loads, conv_corrs, conv_batches
+        """Apply conversation_route to one item: True when the item is held (the caller moves on), False
+        when it dispatches, with `_handTo` naming its conversation's live worker when it has one."""
+        nonlocal held, held_corr, held_conv, held_paused, held_cap, conv_loads, conv_corrs, conv_batches
         route = conversation_route(key, open_convs, claimed_convs, bool(it.get("_screen")))
         if route == "hold":
             held += 1  # stays pending: the next pass forwards it to the worker that claimed its conversation
@@ -2945,25 +2916,32 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 held_corr += 1
                 on_demand.append(f"held {it['_id']} - an open worker on the same correspondent holds it, retry shortly")
                 return True
+            # The item dispatches with the holder named: its launch hands it to the holder as a note
+            # (spawn_worker), and starts its own worker only when the note can't be delivered. That
+            # worker's seed names the live session already on the conversation, so the two settle which
+            # one keeps it (worker-core §2).
             holder = open_convs[key][0]
-            # One attempt per holder: a send that timed out may still have landed, so a held item never
-            # re-sends the same note to the same holder on a later pass.
-            if (_failed_forward(runtime_dir, it["_id"]) != holder
-                    and route_to_live_worker(it, provider, key, holder, agents, runtime_dir, repo)):
-                pending.remove(runtime_dir, it["_source"], it["_id"])  # recorded seen by the hand-over
-                forwarded += 1
-                conv_loads[key] += 1
-                if key in conv_batches and corr:  # set whenever the key is a batch's and its source holds
-                    # So a later item this pass sharing its hold identity, on another conversation, waits.
-                    conv_corrs[key].add(corr)
-                    active_correspondents.add(corr)
-                    claim("corrs", corr)
-                on_demand.append(f"held behind open worker {holder} on {channel}.")
-                return True
-            # The hand-over failed, so this item gets its own worker; its seed names the live session
-            # already on the conversation, so the two settle which one keeps it (worker-core §2).
+            if HANDS_OVER:
+                it["_handTo"] = holder
             it["_conversationHolder"] = ((live_agent(holder, agents) or {}).get("name") or "").strip() or holder
         return False
+
+    def handed(it, key, json_file, corr):
+        """Record an item its launch handed to its conversation's live worker. The source is left for the
+        holder to clear when it finishes the item: a holder that closes without handling the note leaves
+        an email in the inbox, and reconcile re-queues it once the holder ends."""
+        nonlocal forwarded
+        # So the conversation's later items count against this worker (_worker_items).
+        _stamp_item_fields(json_file, conversationKey=key)
+        recorded(it, "needs-you")
+        forwarded += 1
+        conv_loads[key] += 1
+        if key in conv_batches and corr:
+            # So a later item this pass sharing its hold identity, on another conversation, waits.
+            conv_corrs[key].add(corr)
+            active_correspondents.add(corr)
+            claim("corrs", corr)
+        on_demand.append(f"held behind open worker {it['_handTo']} on {channel}.")
 
     # auto-handle first: a worker that executes a standing rule and clears the source immediately. Not
     # throttled by the worker buffer, recorded with its own triage so capture stamps the json and the seed
@@ -3020,8 +2998,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             held_corr += 1
             on_demand.append(f"held {iid} - an open worker on the same correspondent holds it, retry shortly")
             continue
-        # --now skips the wait for a free slot, but a failed session scan (wcounts None) still holds.
-        if slots <= 0 and not (now and wcounts is not None):
+        # --now skips the wait for a free slot, but a failed session scan (wcounts None) still holds. An item
+        # routed to its conversation's live worker never waits: handing it over costs no session, and the
+        # rare launch after a failed delivery runs one past the buffer.
+        if slots <= 0 and not (now and wcounts is not None) and "_handTo" not in it:
             held += 1  # buffer full (or a failed scan held it): stays pending for the next pass
             on_demand.append(f"held {iid} - " + ("session scan failed, retry shortly" if wcounts is None
                                                   else "worker buffer full (--now skips this wait)"))
@@ -3091,6 +3071,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             title = _batch_title(subject, len(batch), iid, json_file) if batch else _worker_title(iid, json_file)
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
                                    peers=peers, resume_launcher=launcher_id, batch=batch_files, title=title)
+            if spawned == HANDED:
+                handed(it, key, json_file, corr)
+                continue
             if not spawned and channel:
                 on_demand.append(f"drain failed - the worker for {iid} did not launch")
                 continue  # left unrecorded and pending, so the next pass picks it up again

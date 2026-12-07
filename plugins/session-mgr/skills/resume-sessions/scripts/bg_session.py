@@ -1103,17 +1103,51 @@ def write_receipt(anchor_file, short_id):
     return ident
 
 
+# launch's short id when it handed the work to a live session instead of starting one.
+HANDED = "handed"
+
+
+def hand_over(receipts, note, cwd, anchor=None):
+    """Deliver `note` to the session carrying the work of the first of `receipts` that has one live:
+    the first live session along the receipt's resumes and handoffs (holder_resolver), so a handoff
+    child only gets the note once the session that handed off to it is no longer running. On a verified delivery,
+    writes that session's id to `<anchor>.session` when there is an anchor and returns the id; else None."""
+    agents, holders = claude_agents() or [], holder_resolver()
+    found = None
+    for receipt in receipts:
+        ident = next((i for i, _ in holders(receipt) if live_agent(i, agents)), None)
+        address = ident and session_address(ident, agents)
+        if address:
+            found = ident, address
+            break
+    if not found or not send_note(found[1], note, cwd):
+        return None
+    if anchor:
+        with open(anchor + ".session", "w", encoding="utf-8") as f:
+            f.write(found[0])
+    return found[0]
+
+
 def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
-           scratch_only=False):
+           scratch_only=False, hand_to=(), note=None):
     """Seed and launch one session - the one launch path for spawn-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
     session running this named as the parent), whether the session's instructions come as `brief` or
-    `prompt_file`. Returns
-    `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt file, or
-    the new session's guid (short id if unlisted) when there is no file; `(None, None)` when nothing
-    launched."""
+    `prompt_file`.
+
+    A fresh launch given `hand_to` (the caller's own record of sessions on the same work) and a `note`
+    first hands the note to the live one (hand_over) and starts nothing when it is delivered; otherwise
+    it launches as usual in the same call, so a note never waits to be re-sent.
+
+    Returns `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt
+    file, or the new session's guid (short id if unlisted) when there is no file; `(HANDED, holder id)`
+    after a hand-over; `(None, None)` when nothing launched."""
     anchor = brief or prompt_file
+    if hand_to and note and not resume:
+        holder = hand_over(hand_to, note, cwd, anchor)
+        if holder:
+            return HANDED, holder
     if anchor and not resume:
         add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
     seed = brief_seed(brief) if brief else prompt_seed(prompt_file, lead) if prompt_file else None

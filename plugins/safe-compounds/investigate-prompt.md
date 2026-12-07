@@ -35,6 +35,11 @@ The brief's "Earlier investigations of this shape" section lists every earlier l
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
 For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
 
+### A call handed to you
+
+A note can hand you another call of your shape while you work, pointing at that call's own brief.
+From the moment it arrives, treat the handed call as one of your brief's calls in every step, tracing it on your own branch in place of the one its brief names, so your branch, what you bring Russell, and your verdict cover it too.
+
 ## 3. Close when the call is already handled
 
 A call is handled when either of these holds:

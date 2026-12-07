@@ -150,79 +150,20 @@ check("names the item and its path", ("slack-x" in note, "C:/rt/items/slack-x.js
 check("carries no backslash", "\\" in note, False)
 
 
-class FakeProvider:
-    name = "slack"
-
-    def __init__(self, rt):
-        self.rt, self.cleared = rt, []
-
-    def capture(self, item, iid, runtime_dir):
-        path = os.path.join(runtime_dir, "items", f"{iid}.json")
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"id": iid}, f)
-        return path
-
-    def clear(self, item):
-        self.cleared.append(item["_id"])
-        return True
-
-    def correspondent(self, item):
-        return None
-
-
-def hand_over(delivered, address=("pipe", None)):
-    rt = workspace([])
-    prov = FakeProvider(rt)
-    recorded, sent = [], []
-    poller.session_address = lambda receipt, agents: address
-    poller.send_note = lambda addr, message, repo: sent.append(message) or delivered
-    poller.seen_state = lambda *args: recorded.append(args)
-    it = {"_id": "slack-new", "_source": "slack", "_bucket": "needs-you"}
-    ok = poller.route_to_live_worker(it, prov, KEY, "guid-live", [], rt, rt)
-    receipt = os.path.join(rt, "seeds", "slack-new.prompt.txt.session")
-    item_json = os.path.join(rt, "items", "slack-new.json")
-    rec = json.load(open(item_json, encoding="utf-8")) if os.path.exists(item_json) else None
-    return ok, recorded, prov.cleared, (open(receipt).read() if os.path.exists(receipt) else None), rec, sent
-
-
-real = (poller.session_address, poller.send_note, poller.seen_state)
-try:
-    print("\nroute_to_live_worker: a verified delivery records the item against the holder")
-    ok, recorded, cleared, receipt, rec, sent = hand_over(True)
-    check("handed over", ok, True)
-    check("the receipt names the holder, so reconcile reads it live while the holder is", receipt, "guid-live")
-    check("recorded seen under its own bucket", recorded, [("record", recorded[0][1], "slack", "slack-new", "needs-you")])
-    check("the source is left for the holder to clear", cleared, [])
-    check("the note tells the holder to clear it", "CLEAR" in sent[0], True)
-    check("the captured item names its conversation", rec.get("conversationKey"), KEY)
-    check("one note sent", len(sent), 1)
-
-    print("\nroute_to_live_worker: a failed delivery leaves the item for a normal launch")
-    ok, recorded, cleared, receipt, rec, _ = hand_over(False)
-    check("not handed over", ok, False)
-    check("nothing recorded, cleared, or receipted", (recorded, cleared, receipt), ([], [], None))
-    check("the failed holder is noted so a later pass doesn't re-send", rec.get("forwardFailedTo"), "guid-live")
-    ok, recorded, _, _, _, sent = hand_over(True, address=None)
-    check("no address -> not handed over, nothing sent", (ok, recorded, sent), (False, [], []))
-finally:
-    poller.session_address, poller.send_note, poller.seen_state = real
-
 print("\nlaunched_peer: a worker launched earlier this pass shows in the shared duplicate check")
 check("listed as launched this pass",
       "- Slack: x (background, launched this pass)" in poller.duplicate_check_section([poller.launched_peer("Slack: x")]),
       True)
 
-print("\n_failed_forward: reads back the holder a failed hand-over noted")
-rt = workspace([("held-item", "x", {"forwardFailedTo": "guid-live"})])
-check("noted holder", poller._failed_forward(rt, "held-item"), "guid-live")
-check("no capture yet -> None", poller._failed_forward(rt, "missing"), None)
+launch_calls = []
 
 
-def seed_for(item):
-    """The seed spawn_worker writes for `item`, with the launch stubbed out."""
+def seed_for(item, result=("abc12345", "abc12345")):
+    """The seed spawn_worker writes for `item`, with the launch stubbed out to return `result`."""
     real_spawn, bg = poller.launch, sys.modules["bg_session"]
     real_agents = bg.claude_agents
-    poller.launch = lambda **k: ("abc12345", "abc12345")
+    seed_for.returned = None
+    poller.launch = lambda **k: launch_calls.append(k) or result
     bg.claude_agents = lambda: []
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -231,8 +172,10 @@ def seed_for(item):
                 json.dump({"id": "x1", "source": "slack", "subject": "Thread reply", "triage": "needs-you"}, f)
             local = os.path.join(tmp, "config")
             os.makedirs(local)
-            poller.spawn_worker("item-x1", json_file, tmp, os.path.join(tmp, "rt"), "sonnet", local, tmp, item,
-                                peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}])
+            seed_for.returned = poller.spawn_worker(
+                "item-x1", json_file, tmp, os.path.join(tmp, "rt"), "sonnet", local, tmp,
+                {"_bucket": "needs-you", **item},
+                peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}])
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
@@ -246,6 +189,21 @@ check("carries the shared duplicate check with the live sessions",
 check("no holder line without a failed hand-over", "already on this item's conversation" in seed, False)
 seed = seed_for({"_source": "slack", "subject": "Thread reply", "_conversationHolder": "Slack: @mention in #t"})
 check("names the holder after a failed hand-over", "`Slack: @mention in #t`" in seed, True)
+
+print("\nspawn_worker hand-over: a routed item's launch names its holder and the note")
+launch_calls.clear()
+seed_for({"_source": "slack", "subject": "Thread reply"})
+check("an unrouted item hands to nobody", (launch_calls[0].get("hand_to"), launch_calls[0].get("note")), (None, None))
+launch_calls.clear()
+seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"},
+         result=(poller.HANDED, "guid-live"))
+check("the launch is told to hand to the holder", launch_calls[0]["hand_to"], ["guid-live"])
+check("with the forward note, which tells it to clear the source",
+      ("item-x1" in launch_calls[0]["note"], "CLEAR" in launch_calls[0]["note"]), (True, True))
+check("a delivered note returns HANDED", seed_for.returned, poller.HANDED)
+launch_calls.clear()
+seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"})
+check("an undelivered note launches the worker", seed_for.returned, True)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

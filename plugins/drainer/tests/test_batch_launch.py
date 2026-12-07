@@ -67,11 +67,22 @@ class Provider(provider_base.ProviderBase):
 
 
 launches = []  # (lead id, [swept ids], title)
+forwarded = []  # items whose launch handed them to their conversation's live worker
+deliver = [True]  # whether that hand-over's note is delivered
 seen = {}
 poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source, {}).__setitem__(iid, label)
 poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
-poller.spawn_worker = lambda iid, *a, batch=(), title=None, **k: launches.append(
-    (iid, [b[0] for b in batch], title)) or True
+
+
+def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), title=None, **k):
+    if it.get("_handTo") and deliver[0]:
+        forwarded.append(iid)
+        return poller.HANDED
+    launches.append((iid, [b[0] for b in batch], title))
+    return True
+
+
+poller.spawn_worker = fake_spawn
 poller.paused_ids = lambda agents: set()
 agents_scan = []
 poller._claude_agents = lambda: agents_scan
@@ -163,17 +174,31 @@ rt, cfg = setup([item("late", K, "zed")])
 for i in range(poller.BATCH_MAX):
     hold(rt, f"h{i}", "guid-batch", {"conversationKey": K, "correspondent": f"co{i}", "batch": True})
 agents_scan = [{"id": "guid-batch", "sessionId": "guid-batch", "pid": 9, "kind": "background", "status": "busy"}]
-real_live, real_route, real_resolver = poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver
+real_live, real_resolver = poller.live_session_ids, poller.holder_resolver
 poller.live_session_ids = lambda agents: {"guid-batch"}
 poller.holder_resolver = lambda: lambda guid: [(guid, 0)]
-forwarded = []
-poller.route_to_live_worker = lambda it, *a: forwarded.append(it["_id"]) or True
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("not forwarded, not launched", (forwarded, launches), ([], []))
 check("stays pending", ids(pending.load_all(rt)), ["late"])
 os.remove(os.path.join(rt, "items", "h0.json"))
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
 check("below the cap it forwards", forwarded, ["late"])
+check("a handed item is recorded seen and leaves the pending list",
+      (seen.get("sheet", {}).get("late"), pending.load_all(rt)), ("needs-you", []))
+check("a handed item names its conversation, so it counts against the holder",
+      stamped(rt, "late", "conversationKey"), K)
+
+print("\ndispatch_pass: a forward whose note can't be delivered launches its own worker, past a full buffer")
+rt, cfg = setup([item("miss", "sheet|thread", "acme")])
+hold(rt, "t0", "guid-batch", {"conversationKey": "sheet|thread", "correspondent": "acme"})
+cfg["target_reviewable"] = 0
+forwarded.clear()
+deliver[0] = False
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+deliver[0] = True
+check("launched beside the holder", ([e[0] for e in launches], forwarded), (["miss"], []))
+check("it does not claim the conversation the holder keeps", stamped(rt, "miss", "conversationKey"), None)
+check("recorded seen", seen.get("sheet", {}).get("miss"), "needs-you")
 
 print("\ndispatch_pass: an ordinary conversation's worker takes every follow-up, past BATCH_MAX")
 rt, cfg = setup([item("dm-26", K, "zed")])
@@ -220,7 +245,7 @@ poller.dispatch_pass(cfg, {"slack": SlackProvider()}, rt, rt, pending.load_all(r
                      on_demand=on_demand)
 check("launched, not held behind the thread's worker",
       ([entry[0] for entry in launches], forwarded, ids(pending.load_all(rt))), (["dm-top"], [], []))
-poller.live_session_ids, poller.route_to_live_worker, poller.holder_resolver = real_live, real_route, real_resolver
+poller.live_session_ids, poller.holder_resolver = real_live, real_resolver
 
 print("\ndispatch_pass: a batch the provider names marks every item as a batch's; an unnamed one marks none")
 prov["sheet"].subject = "Capture Rate check-ins"

@@ -193,8 +193,8 @@ New relays plug in by adding a registry entry.
 A new needs-you item in a conversation a live worker already holds goes to that worker instead of getting its own, since a message arriving after its conversation's worker launched would otherwise start a second worker.
 When the conversation's worker closed paused, waiting on other work, the item waits unrecorded on the pending list until that worker is resumed, and stops waiting once the pause is three days old.
 When the conversation's worker handed its work to another session, the item waits unrecorded on the pending list while that session runs, since that session is no drainer worker to hand the item to.
-Each provider names the conversation (`conversation_key()`), and `run-poller.py` does the routing and the hand-over (`route_to_live_worker` and the functions it calls); the mechanics are documented there.
-A hand-over that fails launches a worker, so the worst case is a duplicate.
+Each provider names the conversation (`conversation_key()`), and `run-poller.py` picks the worker (`open_conversations`, and `routed` in its dispatch).
+The hand-over itself is session-mgr's: the item's launch names that worker, and a note that can't be delivered launches the item's own worker (`bg_session.launch` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.

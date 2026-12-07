@@ -245,15 +245,15 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
+With `auto_explain_repo` set in your config, every call the hook defers to a prompt is investigated automatically.
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
-A repeat of a shape starts an investigation too, and the session's brief lists that shape's earlier verdicts.
+A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
-Every investigation goes through session-mgr's duplicate check, so a repeat that arrives while one of its shape is still running is handed to that one; the `explain.py launch` docstring says how.
+A repeat that arrives while an investigation of its shape is still running is handed to that session as a note, through session-mgr's `spawn-session.py --hand-to`; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
@@ -352,7 +352,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         starts an investigation per deferred call, the daily lessons run, and the to-main session; its ledger and trace
+tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
 to-main-prompt.md        what a session taking a waiting rule to main does
