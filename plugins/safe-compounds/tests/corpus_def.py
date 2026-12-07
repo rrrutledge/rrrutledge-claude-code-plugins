@@ -87,6 +87,8 @@ CASES = [
     {"id": "git_mktree_nul_batch", "tool": "Bash", "command": "git mktree -z --batch", "expect": "ALLOW"},
     {"id": "git_mktree_help", "tool": "Bash", "command": "git mktree -h 2>&1 | head -12", "expect": "ALLOW"},
     {"id": "git_mktree_missing", "tool": "Bash", "command": "git mktree --missing", "expect": "PROMPT"},
+    {"id": "git_mktree_missing_with_batch", "tool": "Bash", "command": "git mktree -z --missing", "expect": "PROMPT"},
+    {"id": "git_mktree_other_git_dir", "tool": "Bash", "command": "git --git-dir=/elsewhere/.git mktree", "expect": "PROMPT"},
     {"id": "git_mktree_missing_abbrev", "tool": "Bash", "command": "git mktree --miss", "expect": "BLOCK"},
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
