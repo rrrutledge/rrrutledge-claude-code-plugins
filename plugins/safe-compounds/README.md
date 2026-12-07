@@ -151,6 +151,7 @@ For each tool call the hook produces one of:
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
+  So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.

@@ -34,7 +34,7 @@ from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
+    bash_words, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -911,6 +911,22 @@ def detect_tofu_by_path(command):
     return False
 
 
+def detect_tofu_show_json(command):
+    """True if a segment runs `tofu` or `terraform` with `show` and `-json`.
+    The JSON form prints every sensitive value in plaintext, so it would put
+    secrets in the session's context, and a prompt asks Russell to judge a plan
+    he can't read for secrets. The call is blocked with a pointer to
+    tools/tofu_plan_view.py, which prints the same plan with each value the plan
+    marks sensitive replaced."""
+    for seg in command_segments(command):
+        if _program(command_token(seg)) not in ('tofu', 'terraform'):
+            continue
+        words = bash_words(seg) or seg.split()
+        if 'show' in words and '-json' in words:
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -1131,6 +1147,14 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: `tofu`/`terraform` is run by a path into a folder that is not admin-only. '
                 'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
                 'PATH to the installed program and which the hook can judge.')
+
+    if detect_tofu_show_json(command):
+        return ('BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. '
+                'Read the plan through the redacting viewer instead, which prints the same plan '
+                'with every value the plan marks sensitive replaced by "(sensitive)": '
+                '`python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py '
+                '[-chdir=<dir>] <planfile>` (in a checkout of this repo, '
+                '`python plugins/safe-compounds/tools/tofu_plan_view.py ...`).')
 
     spec_block = detect_spec_block(command)
     if spec_block:

@@ -522,6 +522,12 @@ CASES = [
     {"id": "tofu_by_user_install_path_blocks", "tool": "Bash",
      "command": "C:/Users/someone/AppData/Local/Packages/Tofu/tofu.exe -chdir=infra init -input=false",
      "expect": "BLOCK"},
+    {"id": "tofu_show_json_blocks", "tool": "Bash",
+     "command": "tofu -chdir=infra/.tmp show -json users.tfplan", "expect": "BLOCK"},
+    {"id": "terraform_show_json_blocks", "tool": "Bash",
+     "command": "terraform show -json plan.tfplan | jq .", "expect": "BLOCK"},
+    {"id": "tofu_show_plain_allows", "tool": "Bash",
+     "command": "tofu show users.tfplan", "expect": "ALLOW"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",
