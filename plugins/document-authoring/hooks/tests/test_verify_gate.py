@@ -362,6 +362,26 @@ def test_pr_create_after_mint_passes(tmp_path):
     assert decision(r.stdout) == "DEFER"
 
 
+def test_pr_create_that_passes_is_staged_as_a_code_draft(tmp_path):
+    receipts = str(tmp_path / "receipts")
+    repo = make_repo(tmp_path)
+    git(str(repo), "remote", "add", "origin", "https://github.com/Owner/Repo.git")
+    body = commit_file(repo, "docs/guide.md", "# Guide\n\nReviewed prose.\n")
+    run(["mint", str(body)], receipt_dir=receipts)
+    r = run([], stdin=bash_payload("gh pr create --base main --title 'The title' --body B"),
+            cwd=str(repo), receipt_dir=receipts)
+    assert decision(r.stdout) == "DEFER"
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                          text=True).stdout.strip()
+    data = tmp_path / "sc-data"
+    (log,) = list(data.glob("code-log-*.jsonl"))
+    staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert staged["event"] == "staged" and staged["message_type"] == "code"
+    assert staged["repo"] == "owner/repo" and staged["branch"] == "feature"
+    assert staged["head"] == head
+    assert not list(data.glob("log-*.jsonl"))
+
+
 def test_pr_create_reblocks_after_edit(tmp_path):
     receipts = str(tmp_path / "receipts")
     repo = make_repo(tmp_path)

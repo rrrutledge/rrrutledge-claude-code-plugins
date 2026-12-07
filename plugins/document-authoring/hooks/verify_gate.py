@@ -49,7 +49,10 @@ hash has no `scored` row yet it launches a detached scorer and returns at once. 
 takes the reviewer's rule coverage and uncertain spots off the receipt and the ask and inputs
 from the session transcript the payload names. Both steps are fail-open and add no API call to
 the hook itself; the score never surfaces per draft, only in the weekly trend.
-`SEND_CONFIDENCE_AUTO=off` switches both off.
+A PR open the gate lets through is scored the same way, as a code draft, by
+`send-confidence/code_confidence.py`: the hook hands it the repo, branch, merge base, and head
+commit, and a detached scorer reads the diff and the transcript.
+`SEND_CONFIDENCE_AUTO=off` switches all of it off.
 
 Why the binding is exact: the reviewer reviews a file, the flow mints on that file, and the
 gate rehashes that same file - the message body the stage command consumes, or the
@@ -865,6 +868,39 @@ def pr_review_deny_reason(command):
     return None
 
 
+def record_pr_open(command, payload):
+    """Hand a PR open the gate lets through to ship confidence (`code_confidence.py`), with the
+    repo, branch, merge base, and head commit it opens on. Fail-open, like `record_stage`."""
+    if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
+        return
+    try:
+        action = find_gh_pr_action(command)
+        if not action or repo_flag_targets_other_repo(action[1]):
+            return
+        args = action[1]
+        base, head = resolve_pr_base(args), resolve_pr_head(args)
+        if not base or not head:
+            return
+        branch = head if head != "HEAD" else git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
+        meta = {
+            "repo": normalize_repo(git_output(["remote", "get-url", "origin"]).strip()),
+            "root": head_checkout_root(head),
+            "branch": branch.split("/", 1)[1] if branch.startswith("origin/") else branch,
+            "base": git_output(["merge-base", base, head]).strip(),
+            "head": git_output(["rev-parse", head]).strip(),
+            "title": extract_flag_value(args, "--title") or extract_flag_value(args, "-t"),
+            "session_id": payload.get("session_id"),
+            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
+            "transcript_path": payload.get("transcript_path"),
+        }
+        sys.path.insert(0, os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
+        import code_confidence
+        code_confidence.record_pr_open(meta)
+    except Exception:
+        pass
+
+
 def run_hook():
     try:
         data = json.load(sys.stdin)
@@ -884,6 +920,7 @@ def run_hook():
                 deny(reason)
             for stage in stages:
                 record_stage(stage, data)
+            record_pr_open(command, data)
             defer()
         elif tool.startswith("mcp__"):
             if tool in GMAIL_MCP_WRITE:
