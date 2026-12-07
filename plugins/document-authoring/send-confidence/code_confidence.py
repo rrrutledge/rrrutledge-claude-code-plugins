@@ -20,26 +20,13 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
   same repo touched one of those areas and merged with no change asked.
 Its `model` block is null until a code model ships.
 
-Every scored PR gets one `outcome` event once it merges or closes, keyed by its `url` and its
-scored row's `draft_id`, with one of four dispositions:
-- `merged-as-is`: merged with no change asked;
-- `changed`: merged after he asked for any change, however small;
-- `closed-for-content`: closed because the change itself was wrong or unwanted;
-- `closed-other`: closed for some other reason, which keeps it out of the fit.
-The session opens a PR with its own work already committed, and commits to it again only when
-Russell asks for something, so a commit after the open is a change he asked for. A commit that
-merges the base branch into the PR's branch (as `ship.py` does to a branch that is behind) is never
-a change. The outcome is settled in this order, and the `signal` field names the step that decided
-it:
-1. `review-miss`: the branch's review log (`~/.claude/review-log/`, kept by git-workflow's
-   `review_miss.py`) holds a `miss` entry for this PR's url logged before it merged or closed:
-   `changed`, or `closed-for-content`.
-2. `commits`: merged with a commit after the scored head or made after the PR opened (the scorer
-   reads the head a moment after the open): `changed`; merged with none: `merged-as-is`; closed:
-   `closed-other`. `later_commits` holds the count.
-A still-open PR stays unsettled for a later run. `ship.py` settles a PR right after merging it
-(`source: ship`); `send_confidence.py sweep`, which the weekly report runs, settles every other PR
-scored on the machine it runs on (`source: sweep`), since the review log is local.
+`ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
+its scored row's `draft_id`: `merged-as-is` or `changed`. The session opens a PR with its own work
+already committed and commits to it again only when Russell asks for something, so a commit after
+the scored head, or made after the PR opened (the scorer reads the head a moment after the open),
+makes it `changed`; `later_commits` holds the count. A commit that merges the base branch into the
+PR's branch (as `ship.py` does to a branch that is behind) is never a change. A PR closed unmerged
+gets no outcome, which keeps it out of the fit.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -68,9 +55,7 @@ ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
-REVIEW_LOG_DIR = os.path.join(os.path.expanduser("~"), ".claude", "review-log")
-MERGED_AS_IS, CHANGED, CLOSED_FOR_CONTENT, CLOSED_OTHER = (
-    "merged-as-is", "changed", "closed-for-content", "closed-other")
+MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
 that he will ask for a change to a pull request before merging it. You rate the situation the \
@@ -312,27 +297,6 @@ def cmd_auto_score(job_path):
 
 # --- the outcome ---
 
-def review_miss_logged(url, branch, until):
-    """Whether the branch's review log holds a `miss` entry for this PR logged by `until`, its
-    merge or close. The path is `review_miss.py`'s own `log_path`."""
-    slug = "/".join(url.split("/")[3:5])
-    path = os.path.join(REVIEW_LOG_DIR, re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}__{branch}") + ".jsonl")
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return False
-    for line in lines:
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if (isinstance(entry, dict) and entry.get("kind") == "miss" and entry.get("url") == url
-                and (sc._parse_ts(entry.get("at")) or until) <= until):
-            return True
-    return False
-
-
 def later_commits(commits, head, opened, base):
     """The PR's commits after the scored head or made after the PR opened (the scorer reads the
     head a moment after the open), leaving out merges of the base branch."""
@@ -344,53 +308,26 @@ def later_commits(commits, head, opened, base):
     return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
 
 
-def settle(url, *, source, dry_run=False, events=None):
-    """Settle one PR's outcome by the steps in the module docstring and append it unless
-    `dry_run`. Returns (status, event): status is `recorded`, or why nothing was - `unscored`,
-    `settled` (an outcome exists; the event is that one), `open`, or `would-record` (a dry run)."""
-    found = scored_prs(events).get(url)
+def record_outcome(url):
+    """Append the merged PR's outcome. Returns (status, event): status is `recorded`, or why
+    nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
+    `not-merged`."""
+    found = scored_prs().get(url)
     if not found:
         return "unscored", None
-    scored = found["scored"]
     if found["outcome"]:
         return "settled", found["outcome"]
-    pr = json.loads(_gh(["pr", "view", url, "--json", "state,commits,createdAt,closedAt"]))
-    merged = pr.get("state") == "MERGED"
-    if not merged and pr.get("state") != "CLOSED":
-        return "open", None
+    pr = json.loads(_gh(["pr", "view", url, "--json", "state,commits,createdAt"]))
+    if pr.get("state") != "MERGED":
+        return "not-merged", None
+    scored = found["scored"]
     later = later_commits(pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]),
                           scored.get("base"))
-    if review_miss_logged(url, scored["branch"], sc._parse_ts(pr["closedAt"])):
-        disposition, signal = (CHANGED if merged else CLOSED_FOR_CONTENT), "review-miss"
-    else:
-        disposition = (CHANGED if later else MERGED_AS_IS) if merged else CLOSED_OTHER
-        signal = "commits"
     event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
              "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url,
-             "disposition": disposition, "signal": signal, "later_commits": len(later),
-             "source": source}
-    if dry_run:
-        return "would-record", event
+             "disposition": CHANGED if later else MERGED_AS_IS, "later_commits": len(later)}
     sc._append_event(event, log_path())
     return "recorded", event
-
-
-def sweep(*, dry_run=False):
-    """Settle every PR scored on this machine with no outcome, since its review log is this
-    machine's. Returns {status: [url]} for each status `settle` gave, plus
-    "errors": {url: error} for a PR it couldn't read."""
-    out = {"errors": {}}
-    events = load_events()
-    for url, pr in scored_prs(events).items():
-        if pr["outcome"] or pr["scored"].get("machine") != socket.gethostname():
-            continue
-        try:
-            status, _ = settle(url, source="sweep", dry_run=dry_run, events=events)
-        except Exception as e:
-            out["errors"][url] = f"{type(e).__name__}: {e}"[:300]
-            continue
-        out.setdefault(status, []).append(url)
-    return out
 
 
 def cmd_outcome(argv):
@@ -399,12 +336,12 @@ def cmd_outcome(argv):
         print("outcome: --url is required", file=sys.stderr)
         return 2
     try:
-        status, event = settle(url, source="ship")
+        status, event = record_outcome(url)
     except Exception as e:
         print(f"outcome: not recorded - {type(e).__name__}: {e}")
         return 1
     if status in ("recorded", "settled"):
-        print(f"outcome: {event['disposition']} ({event['signal']})")
+        print(f"outcome: {event['disposition']}")
     else:
         print(f"outcome: not recorded - {status}")
     return 0

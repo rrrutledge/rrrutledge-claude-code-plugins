@@ -12,10 +12,8 @@ folder. It refuses a detached HEAD, which names no branch a PR could later look 
 a handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
 for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
 alongside the one that recorded the miss, which still has Russell's comment to act on. The brief
-carries the PR link, size, and body, Russell's words, every review entry logged with `log`, in order, and the
+carries the PR link, size, and body, Russell's words, every logged entry in order, and the
 transcript folder of each session that logged one; a log line that isn't a whole entry is skipped.
-It then appends a `miss` entry carrying the PR's `url` to the branch's record, which
-document-authoring's `code_confidence.py` reads to count the PR as a miss in ship confidence.
 """
 import argparse
 import datetime
@@ -65,19 +63,6 @@ def read_log(path):
     return entries
 
 
-def append_entry(slug, branch, kind, text, **extra):
-    entry = {
-        "kind": kind,
-        "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
-        "cwd": os.getcwd(),
-        "text": text,
-        **extra,
-    }
-    os.makedirs(LOG_DIR, exist_ok=True)
-    with open(log_path(slug, branch), "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry) + "\n")
-
-
 def cmd_log(args):
     slug = repo_slug()
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
@@ -85,7 +70,15 @@ def cmd_log(args):
         raise SystemExit("review_miss: HEAD is detached; check out the PR's branch and log again")
     with open(args.file, encoding="utf-8") as fh:
         text = fh.read()
-    append_entry(slug, branch, args.kind, text)
+    entry = {
+        "kind": args.kind,
+        "at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "cwd": os.getcwd(),
+        "text": text,
+    }
+    os.makedirs(LOG_DIR, exist_ok=True)
+    with open(log_path(slug, branch), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(entry) + "\n")
     print(f"logged {args.kind} for {slug} {branch}")
 
 
@@ -128,14 +121,13 @@ def cmd_record(args):
                          "number,title,url,body,additions,deletions,headRefName,commits"]))
     with open(args.feedback_file, encoding="utf-8") as fh:
         feedback = fh.read()
-    entries = [e for e in read_log(log_path(slug, pr["headRefName"])) if e["kind"] != "miss"]
+    entries = read_log(log_path(slug, pr["headRefName"]))
     os.makedirs(BRIEF_DIR, exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
     brief = os.path.join(BRIEF_DIR, name + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, slug, feedback, entries))
-    append_entry(slug, pr["headRefName"], "miss", feedback, url=pr["url"])
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "spawn-session.py")
     print(f"brief: {brief}")
     print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[1]} PR {pr["number"]}" '

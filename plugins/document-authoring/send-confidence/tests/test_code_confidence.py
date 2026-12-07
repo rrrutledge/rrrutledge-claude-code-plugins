@@ -5,7 +5,6 @@ stubs the model call, and `gh` is stubbed wherever the scorer would call it.
 """
 import json
 import os
-import socket
 import sys
 
 import pytest
@@ -23,7 +22,6 @@ URL = "https://github.com/Owner/Repo/pull/12"
 def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
-    monkeypatch.setattr(cc, "REVIEW_LOG_DIR", str(tmp_path / "review-log"))
 
 
 def _file(path, additions, deletions=0):
@@ -253,24 +251,22 @@ def test_auto_score_logs_a_failure(monkeypatch):
 OPENED = "2026-12-01T16:00:00+00:00"
 
 
-def _scored(url=URL, session_id="s1", head="h1", areas=("plugins/x",), draft_id="c-1", machine=None):
-    sc._append_event({"event": "staged", "ts": OPENED, "url": url, "session_id": session_id}, cc.log_path())
+def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
     sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
-                      "machine": machine or socket.gethostname(),
-                      "url": url, "session_id": session_id, "branch": "b", "base": "main", "head": head,
-                      "attributes": {"areas": list(areas)}}, cc.log_path())
+                      "url": url, "base": "main", "head": head, "attributes": {"areas": list(areas)}},
+                     cc.log_path())
 
 
 def _commit(oid, at, headline="work"):
     return {"oid": oid, "committedDate": at, "messageHeadline": headline}
 
 
-def _view(monkeypatch, state="MERGED", commits=(), closed_at="2026-12-01T18:00:00Z"):
+def _view(monkeypatch, state="MERGED", commits=()):
     calls = []
 
     def fake_gh(args):
         calls.append(args)
-        return json.dumps({"state": state, "title": "T", "createdAt": OPENED, "closedAt": closed_at,
+        return json.dumps({"state": state, "createdAt": OPENED,
                            "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
 
     monkeypatch.setattr(cc, "_gh", fake_gh)
@@ -287,41 +283,23 @@ LATER = _commit("h2", "2026-12-01T16:30:00Z", "Rename the flag")
 def test_a_merge_of_the_scored_head_is_as_is(monkeypatch):
     _scored()
     _view(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", "Merge branch 'main' into b")])
-    status, event = cc.settle(URL, source="ship")
+    status, event = cc.record_outcome(URL)
     assert status == "recorded"
-    assert (event["disposition"], event["signal"], event["later_commits"], event["draft_id"], event["source"]) == (
-        "merged-as-is", "commits", 0, "c-1", "ship")
+    assert (event["disposition"], event["later_commits"], event["draft_id"]) == ("merged-as-is", 0, "c-1")
     assert _outcomes() == [event]
 
 
 def test_a_commit_after_the_open_is_a_change(monkeypatch):
     _scored()
     _view(monkeypatch, commits=[LATER])
-    assert cc.settle(URL, source="sweep", dry_run=True)[0] == "would-record" and _outcomes() == []
-    event = cc.settle(URL, source="sweep")[1]
+    event = cc.record_outcome(URL)[1]
     assert (event["disposition"], event["later_commits"]) == ("changed", 1)
 
 
 def test_a_commit_after_the_open_counts_even_when_the_scored_head_holds_it(monkeypatch):
     _scored(head="h2")
     _view(monkeypatch, commits=[LATER])
-    assert cc.settle(URL, source="sweep")[1]["disposition"] == "changed"
-
-
-def test_a_review_miss_for_this_pr_decides_it(tmp_path, monkeypatch):
-    _scored()
-    _view(monkeypatch)
-    log = tmp_path / "review-log" / "Owner_Repo__b.jsonl"
-    log.parent.mkdir()
-    other = {"kind": "miss", "url": "https://github.com/Owner/Repo/pull/9"}
-    log.write_text(json.dumps(other) + "\n", encoding="utf-8")
-    assert cc.settle(URL, source="sweep", dry_run=True)[1]["signal"] == "commits"
-    with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"kind": "miss", "url": URL, "at": "2026-12-02T09:00:00+00:00"}) + "\n")
-    assert cc.settle(URL, source="sweep", dry_run=True)[1]["signal"] == "commits"
-    with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"kind": "miss", "url": URL, "at": "2026-12-01T17:00:00+00:00"}) + "\n")
-    assert cc.settle(URL, source="sweep")[1]["disposition"] == "changed"
+    assert cc.record_outcome(URL)[1]["disposition"] == "changed"
 
 
 def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
@@ -330,49 +308,17 @@ def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
     assert cc.scored_prs() == {} and cc.familiarity(URL, ["plugins/x"]) == 0
 
 
-def test_the_sweep_leaves_prs_scored_on_another_machine(monkeypatch):
-    _scored(machine="ELSEWHERE")
-    _view(monkeypatch)
-    assert cc.sweep() == {"errors": {}} and _outcomes() == []
-
-
-def test_a_closed_pr_is_out_of_the_fit_unless_a_miss_was_logged(tmp_path, monkeypatch):
+def test_unscored_unmerged_and_settled_prs_record_nothing(monkeypatch):
+    assert cc.record_outcome(URL) == ("unscored", None)
     _scored()
-    _view(monkeypatch, state="CLOSED", commits=[LATER])
-    assert cc.settle(URL, source="sweep", dry_run=True)[1]["disposition"] == "closed-other"
-    log = tmp_path / "review-log" / "Owner_Repo__b.jsonl"
-    log.parent.mkdir()
-    log.write_text(json.dumps({"kind": "miss", "url": URL, "at": "2026-12-01T17:00:00+00:00"}) + "\n",
-                   encoding="utf-8")
-    assert cc.settle(URL, source="sweep")[1]["disposition"] == "closed-for-content"
-
-
-def test_open_unscored_and_settled_prs_record_nothing(monkeypatch):
-    assert cc.settle(URL, source="ship") == ("unscored", None)
-    _scored()
-    _view(monkeypatch, state="OPEN")
-    assert cc.settle(URL, source="ship") == ("open", None)
+    for state in ("OPEN", "CLOSED"):
+        _view(monkeypatch, state=state)
+        assert cc.record_outcome(URL) == ("not-merged", None)
     _view(monkeypatch)
-    first = cc.settle(URL, source="ship")[1]
+    first = cc.record_outcome(URL)[1]
     calls = _view(monkeypatch)
-    assert cc.settle(URL, source="ship") == ("settled", first) and not calls
-
-
-def test_sweep_settles_pending_prs_and_reports_errors(monkeypatch):
-    _scored()
-    _scored(url=OTHER, draft_id="c-2")
-
-    def fake_gh(args):
-        if args[2] == OTHER:
-            raise RuntimeError("gh is down")
-        return json.dumps({"state": "MERGED", "createdAt": OPENED, "closedAt": "2026-12-01T18:00:00Z",
-                           "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
-
-    monkeypatch.setattr(cc, "_gh", fake_gh)
-    assert cc.sweep(dry_run=True)["would-record"] == [URL] and _outcomes() == []
-    result = cc.sweep()
-    assert result["recorded"] == [URL] and "gh is down" in result["errors"][OTHER]
-    assert cc.sweep() == {"errors": {OTHER: "RuntimeError: gh is down"}}
+    assert cc.record_outcome(URL) == ("settled", first) and not calls
+    assert len(_outcomes()) == 1
 
 
 def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
@@ -380,9 +326,9 @@ def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
     for n, areas in ((1, ["plugins/x"]), (2, ["plugins/y"]), (3, ["plugins/x", "docs"])):
         url = f"https://github.com/Owner/Repo/pull/{n}"
         _scored(url=url, areas=areas, draft_id=f"c-{n}")
-        cc.settle(url, source="ship")
+        cc.record_outcome(url)
     _scored(url="https://github.com/Other/Repo/pull/1", draft_id="c-9")
-    cc.settle("https://github.com/Other/Repo/pull/1", source="ship")
+    cc.record_outcome("https://github.com/Other/Repo/pull/1")
     assert cc.familiarity(URL, ["plugins/x"]) == 2
     assert cc.familiarity("https://github.com/Owner/Repo/pull/3", ["plugins/x"]) == 1
     assert cc.familiarity(URL, ["scripts"]) == 0
@@ -391,7 +337,7 @@ def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
 def test_the_scored_row_carries_familiarity(monkeypatch):
     _view(monkeypatch)
     _scored(url="https://github.com/Owner/Repo/pull/1", draft_id="c-1")
-    cc.settle("https://github.com/Owner/Repo/pull/1", source="ship")
+    cc.record_outcome("https://github.com/Owner/Repo/pull/1")
     cc.score_and_log({"url": URL}, PR, "", {})
     row = [e for e in cc.load_events() if e["event"] == "scored" and e["url"] == URL][0]
     assert row["attributes"]["familiarity"] == 1
