@@ -2577,6 +2577,14 @@
     "--literally": {"value": "none", "role": "prompts", "why": "lets a malformed object into the object store"}
    }
   },
+  "mktree": {
+   "options": {
+    "-h": {"value": "none"},
+    "-z": {"value": "none"},
+    "--batch": {"value": "none"},
+    "--missing": {"value": "none", "role": "prompts", "why": "lets in a tree that names objects missing from the object store"}
+   }
+  },
   "gh": {"on_use": "block", "why": "git has no gh subcommand", "message": "BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: `gh <command> ...`, with `-R <owner>/<repo>` to name another repository in place of `git -C <path>`. If the `git gh` part was a stray fragment with nothing to run, drop it and re-run the rest."}
  },
  "config_keys": {
