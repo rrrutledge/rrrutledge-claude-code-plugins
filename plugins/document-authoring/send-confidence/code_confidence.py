@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Ship confidence for code - estimates how likely a pull request is to draw a change request
-from Russell before he merges it.
+"""Send-confidence for code - scores a pull request as a code draft: how likely it is to draw a
+change request from Russell before he merges it.
 
 A PR is send-confidence's code draft: the code counterpart of a staged message.
 After a `gh pr create` succeeds, the review gate's PostToolUse side (`hooks/verify_gate.py
-post`) calls `record_pr_open` with the URL the command printed. That appends a `staged` event
+post`) calls `record_pr_open` with the URL the command printed, when it printed exactly one. That appends a `staged` event
 and, when the PR has no `scored` row yet, launches a detached `auto-score` process, so the
 session goes on at once. The scorer reads the PR from GitHub (`gh pr view`, `gh pr diff`), so it
 needs no local checkout, and the ask and the turn count from the session transcript; then it
@@ -13,8 +13,7 @@ PR. A scorer that fails appends a `score-failed` event naming the error.
 
 The scored event's `attributes` hold the raw inputs a model fit reads:
 - judged, three readings each from a cold judge that reads `code-aspects.md` whole: content
-  latitude and stakes, plus the kind (fix, feature, rule-lesson, prose, config) with how many
-  readings agreed;
+  latitude and stakes, plus the kind from that file's Kind list with how many readings agreed;
 - exact, from plain code: the turn count, lines added and deleted, files changed, the share of
   changed lines in Markdown files, whether a test file changed, and the areas touched (each
   `plugins/<name>`, else the top-level folder).
@@ -106,8 +105,8 @@ def area(path):
 def is_test_path(path):
     parts = path.replace("\\", "/").split("/")
     name = parts[-1]
-    return "tests" in parts[:-1] or "test" in parts[:-1] or name.startswith("test_") or (
-        name.rsplit(".", 1)[0].endswith("_test"))
+    return bool({"tests", "test", "__tests__"} & set(parts[:-1])) or name.startswith("test_") or (
+        name.rsplit(".", 1)[0].endswith("_test")) or bool(re.search(r"\.(test|spec)\.", name))
 
 
 def diff_stats(files):
@@ -172,7 +171,8 @@ def record_pr_open(meta):
     """The review gate's call for every PR that opened. `meta` carries url, session_id,
     session_kind, transcript_path, and transcript_bytes (the transcript's size when the PR
     opened, so the scorer reads nothing Russell said after). Appends a `staged` event and
-    launches the detached scorer, one per PR however often it's recorded. Returns the job path
+    launches the detached scorer, which skips a PR already scored; a live job for the same PR
+    launches nothing. Returns the job path
     when a scorer launched, else None. A launch that fails frees the job and logs the failure.
     `SEND_CONFIDENCE_SPAWN=off` stages without launching, for tests."""
     sc._append_event({"event": "staged", "v": 1, "ts": _now().isoformat(),
@@ -206,10 +206,8 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
     readings, judge_errors = sc.run_judges(ctx, diff, aspects, sc._anthropic_api_key(), judge=run_judge)
     errors = [*errors, *judge_errors]
     stats = diff_stats(files)
-    stats.update({"lines_added": pr.get("additions", stats["lines_added"]),
-                  "lines_deleted": pr.get("deletions", stats["lines_deleted"]),
-                  "files_changed": pr.get("changedFiles", stats["files_changed"]),
-                  "files_listed": len(files)})
+    stats.update({"lines_added": pr["additions"], "lines_deleted": pr["deletions"],
+                  "files_changed": pr["changedFiles"], "files_listed": len(files)})
     attributes = measure_attributes(stats, ctx, readings)
     ts = _now()
     draft_id = f"c-{(pr.get('headRefOid') or '')[:12]}-{ts.strftime('%Y%m%d%H%M%S')}"

@@ -1,12 +1,12 @@
-# Send-confidence: scoring an outward draft
+# Send-confidence: scoring a draft
 
 The stage gate logs every written outward draft it lets through and scores each one that has no slot left for Russell to fill.
 A proposed reaction is scored by the script that proposes it (Reactions, below), and a pull request is scored as a code draft (Pull requests, below).
-The drafting session supplies the reviewer's rule coverage and uncertain spots at mint, below.
+For a written draft, the drafting session supplies the reviewer's rule coverage and uncertain spots at mint (The session's part, below).
 For a message, the scorer estimates how likely the draft is to need a change before Russell sends it, from the aspects of uncertainty described in `send-confidence/uncertainty-aspects.md`: how well the writing rules cover it, how much of its content the ask left open, whether its facts are backed, what's at stake, and how familiar the recipient is.
 A written draft's score reaches Russell only through the weekly rollup's trend.
 Scoring is fail-open: a failed judge call or a scorer exception never blocks staging or the review receipt.
-What happens once he sends or discards the draft is `learn-from-send.md`.
+What happens once he sends or discards a written draft is `learn-from-send.md`.
 
 ## Which sends go out on their own
 
@@ -16,7 +16,7 @@ This section lists every send that send-confidence releases without Russell, and
 
 ## How the gate scores a draft
 
-For a message draft, the gate logs every stage it lets through and writes a scored row, in a background process, for any draft whose content has none yet, so the stage goes through immediately.
+For a written draft, the gate logs every stage it lets through and writes a scored row, in a background process, for any draft whose content has none yet, so the stage goes through immediately.
 That process builds the whole context itself:
 
 - **From the stage command:** the channel, recipient, thread, and account.
@@ -41,7 +41,7 @@ A reaction the model sent on its own stays out of the fit until Russell undoes i
 
 ## Pull requests
 
-A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens with no input from the session, so a code review's mint takes no `--rule-coverage`.
+A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens, reading the ask from the session transcript, so a code review's mint takes no `--rule-coverage`.
 `send-confidence/code_confidence.py`'s docstring holds what it measures and where its log lives, and `send-confidence/code-aspects.md` holds the judge's scales.
 
 ## The model and its weekly refit

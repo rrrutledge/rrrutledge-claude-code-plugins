@@ -744,6 +744,18 @@ def _block_text(content):
     return ""
 
 
+def _transcript_lines(path, upto):
+    """The transcript's lines as bytes, split on newlines only (a JSONL record can hold a raw
+    U+2028), streamed, and stopping at the first line that runs past `upto` bytes."""
+    read = 0
+    with open(path, "rb") as fh:
+        for raw in fh:
+            read += len(raw)
+            if upto is not None and read > upto:
+                return
+            yield raw
+
+
 def transcript_context(path, upto=None):
     """The ask, the inputs, and the turn count, read from the session transcript the hook
     payload points at. The ask is what Russell (or a background session's seed) typed: every
@@ -755,11 +767,9 @@ def transcript_context(path, upto=None):
     if not path or not os.path.isfile(path):
         return out
     asks, inputs = [], []
-    with open(path, "rb") as fh:
-        raw = fh.read(upto) if upto else fh.read()
-    for line in raw.decode("utf-8", errors="replace").splitlines():
+    for line in _transcript_lines(path, upto):
         try:
-            e = json.loads(line)
+            e = json.loads(line.decode("utf-8", errors="replace"))
         except Exception:
             continue
         if e.get("sessionKind") and not out["session_kind"]:

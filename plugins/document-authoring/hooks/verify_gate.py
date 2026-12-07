@@ -885,7 +885,10 @@ def run_post_hook():
         import code_confidence
         transcript = data.get("transcript_path")
         size = os.path.getsize(transcript) if transcript and os.path.isfile(transcript) else None
-        for url in code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout")):
+        urls = code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout"))
+        # Another command in the same call can print other PRs' URLs, so only a lone URL is
+        # surely the one this create opened.
+        for url in urls if len(urls) == 1 else []:
             code_confidence.record_pr_open({
                 "url": url,
                 "session_id": data.get("session_id"),

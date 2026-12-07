@@ -1,7 +1,7 @@
 # The aspects of uncertainty in a code change
 
-Ship confidence estimates how likely a pull request is to draw a change request from Russell before he merges it.
-This file describes the two aspects a model rates on a scale for a PR, and closes with Kind, the label the judge assigns alongside them.
+Send-confidence scores a pull request as a code draft: how likely it is to draw a change request from Russell before he merges it.
+This file describes the two aspects the judge rates on a scale for a PR, and closes with Kind, the label the judge assigns alongside them.
 The scoring judge reads the whole file for every PR it rates.
 
 Every aspect here describes the situation a change is in: what the ask left open and what the change touches.

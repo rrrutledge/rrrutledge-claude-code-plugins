@@ -44,6 +44,10 @@ def test_area(path, expected):
     ("pkg/a_test.py", True),
     ("plugins/x/a.py", False),
     ("plugins/x/contest.py", False),
+    ("src/__tests__/parser.ts", True),
+    ("src/parser.test.js", True),
+    ("src/parser.spec.ts", True),
+    ("src/spectrum.ts", False),
 ])
 def test_is_test_path(path, expected):
     assert cc.is_test_path(path) is expected
@@ -120,6 +124,7 @@ def test_no_ask_leaves_latitude_unmeasured():
 
 
 PR = {"title": "T", "headRefName": "b", "headRefOid": "abcdef1234567890", "baseRefName": "main",
+      "additions": 5, "deletions": 1, "changedFiles": 1,
       "files": [{"path": "plugins/x/a.py", "additions": 5, "deletions": 1, "changeType": "MODIFIED"}]}
 
 
@@ -217,13 +222,15 @@ def test_transcript_is_read_only_up_to_the_pr_open(tmp_path):
         return json.dumps({"type": "user", "message": {"content": text}}) + "\n"
 
     path = tmp_path / "t.jsonl"
-    path.write_text(human("open the PR"), encoding="utf-8")
+    path.write_text(json.dumps({"type": "user", "message": {"content": "pasted text"}},
+                               ensure_ascii=False) + "\n" + human("open the PR"), encoding="utf-8")
     size = path.stat().st_size
     with open(path, "a", encoding="utf-8") as fh:
         fh.write(human("rename that flag"))
     full, cut = sc.transcript_context(str(path)), sc.transcript_context(str(path), size)
-    assert full["turns_before_draft"] == 1 and "rename" in full["ask"]
-    assert cut["turns_before_draft"] == 0 and cut["ask"] == "open the PR"
+    assert full["turns_before_draft"] == 2 and "rename" in full["ask"]
+    assert cut["turns_before_draft"] == 1 and cut["ask"] == "pasted text\n\nopen the PR"
+    assert sc.transcript_context(str(path), 0)["ask"] is None
 
 
 def test_auto_score_logs_a_failure(monkeypatch):

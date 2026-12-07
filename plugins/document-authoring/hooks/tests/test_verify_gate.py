@@ -385,6 +385,7 @@ def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
     ("gh pr create --base main", "pull request create failed: no commits\n"),
     ("gh pr view 7", "https://github.com/o/r/pull/7\n"),
     ("echo 'gh pr create' https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7\n"),
+    ("gh pr create --base main && gh pr list", "https://github.com/o/r/pull/7\nhttps://github.com/o/r/pull/5\n"),
 ])
 def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
     r = run(["post"], stdin=post_payload(command, stdout))
