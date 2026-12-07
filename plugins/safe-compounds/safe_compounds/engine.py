@@ -38,6 +38,8 @@ Role fields, on an option, positional or subcommand entry:
     when               a pattern the value must match for the role to apply
     match              a pattern the value must fully match, else a prompt
     refuse_match       a pattern no value may match, else a prompt
+    unless_option      beside `refuse_match`: options (as spelled) whose
+                       presence in the call lifts that refusal
     on_use             "block" to block, with `message`, where the role
                        would otherwise prompt
     check              a named check (checks.py) that lifts a deletes or
@@ -351,7 +353,8 @@ def _judge_form(spec, form, value, call, pending, kind):
     if value is not None:
         if form.get('match') and not re.fullmatch(form['match'], value):
             raise _Stop('fallback', f'{value} is outside the values the spec allows. {why}'.strip())
-        if form.get('refuse_match') and re.search(form['refuse_match'], value):
+        carries = any(use.name in form.get('unless_option', ()) for use, _ in call.uses)
+        if form.get('refuse_match') and not carries and re.search(form['refuse_match'], value):
             raise _Stop('fallback', f'{value} is a value the spec refuses. {why}'.strip())
     role = form.get('role')
     if role is None or role in _ROLES_THAT_PROMPT:
