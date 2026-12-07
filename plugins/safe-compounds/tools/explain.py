@@ -34,7 +34,10 @@ trace-waiting CALL_FILE
     `waiting_branches` picks, it runs this plugin as origin/main would hold it
     with that branch merged, with the AI off, so only code can decide. Prints
     each branch's decision, and for a branch that decides, its hook log and the
-    rule verdicts that could stand behind the decision.
+    rule verdicts that could stand behind the decision. With `--shape S`, also
+    traces each earlier launch of shape S whose lesson branch origin holds
+    unmerged with no verdict recorded (`earlier_branches`), and prints whether
+    that launch's session is live, gone, or unknown.
 
 to-main --branch B --shape S
     Gets the rule on waiting branch B to main now: a second call it handles
@@ -778,6 +781,28 @@ def waiting_branches(repo, ledger, heads, live):
                  or git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', lessons).returncode != 0)]
 
 
+def earlier_branches(repo, ledger, shape, live):
+    """The shape's earlier launches whose lesson branch origin still holds unmerged with no verdict
+    recorded for it, as (branch, session id, state) with state `live`, `gone`, or `unknown`
+    (no session list). Such a launch pushed a rule and ended, or is still running, before recording."""
+    judged = {e.get('branch') for e in ledger if e.get('status') in VERDICTS and e.get('branch')}
+    found = {}
+    for e in ledger:
+        branch = e.get('branch') or ''
+        if e.get('shape') == shape and e.get('status') == 'launched' and branch.startswith(LESSON_PREFIX):
+            found[branch] = e.get('session_id') or ''
+    result = []
+    for branch, session in sorted(found.items()):
+        if branch in judged or not unmerged(repo, f'origin/{branch}'):
+            continue
+        if live is None or not session:
+            state = 'unknown'
+        else:
+            state = 'live' if any(s.startswith(session) for s in live) else 'gone'
+        result.append((branch, session, state))
+    return result
+
+
 def trace_branch(repo, name, call_file):
     """What `trace` prints for the call when run from this plugin as origin/main
     would hold it with origin/`name` merged."""
@@ -812,19 +837,28 @@ def trace_waiting(args):
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
-    names = waiting_branches(repo, ledger, open_pr_heads(repo), live_session_ids())
-    if not names:
+    live = live_session_ids()
+    names = waiting_branches(repo, ledger, open_pr_heads(repo), live)
+    earlier = {}
+    if getattr(args, 'shape', None):
+        earlier = {b: (s, st) for b, s, st in earlier_branches(repo, ledger, args.shape, live) if b not in names}
+    if not names and not earlier:
         print('No branch is waiting to reach main.')
-    for name in names:
+    for name in names + sorted(earlier):
         try:
             output = trace_branch(repo, name, os.path.abspath(args.call_file))
         except Exception as e:  # one branch's failure leaves the others to trace
             output = f'Trace failed: {type(e).__name__}'
         print(f'## {name}')
+        if name in earlier:
+            session, state = earlier[name]
+            print(f'Earlier investigation of this shape, no verdict recorded: session `{session or "unknown"}` is {state}.')
         if not output.startswith(('Decision: allow', 'Decision: deny')):
             print(output.split('\n', 1)[0])
             continue
         print(output)
+        if name in earlier:
+            continue
         print('Recorded rule verdicts:')
         # The lessons branch's merge commits name the lesson branches it gathered, which then leave origin.
         gathered = (git(repo, 'log', '--format=%B', f'origin/main..origin/{name}').stdout
@@ -947,7 +981,9 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
-    sub.add_parser('trace-waiting').add_argument('call_file')
+    tw = sub.add_parser('trace-waiting')
+    tw.add_argument('call_file')
+    tw.add_argument('--shape')
     tm = sub.add_parser('to-main')
     tm.add_argument('--branch', required=True)
     tm.add_argument('--shape', required=True)
