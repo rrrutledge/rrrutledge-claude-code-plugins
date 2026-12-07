@@ -21,7 +21,7 @@ Two surfaces reach Russell, and the hook gates both against one receipt store:
     `gh pr merge`, which act on an already-open PR he has already seen - readying and
     merging are the time-to-merge step, not a fresh reaches-Russell moment.
 
-Five modes in one file (single source of truth for the hash + receipt layout, so the
+Six modes in one file (single source of truth for the hash + receipt layout, so the
 minting side and the gating side can never drift apart):
 
   * hook mode  - no args, reads a PreToolUse payload on stdin. Vetoes (deny) a stage
@@ -40,6 +40,8 @@ minting side and the gating side can never drift apart):
   * stage <f> --meta <m.json>
                - the hook's stage recording, for a script that sends from inside itself
                  where the hook can't see it: logs the stage and scores it before returning.
+  * post       - PostToolUse mode, reads the payload on stdin: records a PR that a
+                 `gh pr create` just opened for ship confidence. Never decides anything.
 
 The gate is also the one place send-confidence
 (`plugins/document-authoring/send-confidence/send_confidence.py`) scores a draft. For every
@@ -49,7 +51,10 @@ hash has no `scored` row yet it launches a detached scorer and returns at once. 
 takes the reviewer's rule coverage and uncertain spots off the receipt and the ask and inputs
 from the session transcript the payload names. Both steps are fail-open and add no API call to
 the hook itself; the score never surfaces per draft, only in the weekly trend.
-`SEND_CONFIDENCE_AUTO=off` switches both off.
+A PR is scored the same way, as a code draft, by `send-confidence/code_confidence.py`, once it
+has opened: the `post` mode, a PostToolUse hook, hands it the URL a `gh pr create` printed, and
+a detached scorer reads the PR from GitHub and the ask from the transcript.
+`SEND_CONFIDENCE_AUTO=off` switches all of it off.
 
 Why the binding is exact: the reviewer reviews a file, the flow mints on that file, and the
 gate rehashes that same file - the message body the stage command consumes, or the
@@ -865,6 +870,36 @@ def pr_review_deny_reason(command):
     return None
 
 
+def run_post_hook():
+    """PostToolUse: hand each PR that a `gh pr create` just opened to ship confidence
+    (`code_confidence.py`), by the PR URL the command printed. A command that failed, was
+    declined, or opened nothing printed no URL, so nothing is recorded. Fail-open and silent."""
+    try:
+        data = json.load(sys.stdin)
+        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
+            return 0
+        if not find_gh_pr_action((data.get("tool_input") or {}).get("command") or ""):
+            return 0
+        sys.path.insert(0, os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
+        import code_confidence
+        transcript = data.get("transcript_path")
+        size = os.path.getsize(transcript) if transcript and os.path.isfile(transcript) else None
+        urls = code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout"))
+        # Another command in the same call can print other PRs' URLs, so only a lone URL is
+        # surely the one this create opened.
+        for url in urls if len(urls) == 1 else []:
+            code_confidence.record_pr_open({
+                "url": url,
+                "session_id": data.get("session_id"),
+                "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
+                "transcript_path": transcript, "transcript_bytes": size,
+            })
+    except Exception:
+        pass
+    return 0
+
+
 def run_hook():
     try:
         data = json.load(sys.stdin)
@@ -1048,6 +1083,8 @@ def main():
                           values.get("--uncertain-spots-file"), kind))
     if argv and argv[0] == "pending":
         sys.exit(cmd_pending(argv[1:]))
+    if argv and argv[0] == "post":
+        sys.exit(run_post_hook())
     if argv and argv[0] == "stage":
         rest = argv[1:]
         meta_path = None

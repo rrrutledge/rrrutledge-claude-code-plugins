@@ -23,6 +23,7 @@ def _isolated_send_confidence(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO", raising=False)
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO_DELAY", raising=False)
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
 
 
 def run(args, stdin=None, cwd=None, receipt_dir=None):
@@ -360,6 +361,41 @@ def test_pr_create_after_mint_passes(tmp_path):
     r = run([], stdin=bash_payload("gh pr create --base main --title T --body B"),
             cwd=str(repo), receipt_dir=receipts)
     assert decision(r.stdout) == "DEFER"
+
+
+def post_payload(command, stdout):
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                       "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False},
+                       "session_id": "sess-1"})
+
+
+def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
+    url = "https://github.com/Owner/Repo/pull/7"
+    r = run(["post"], stdin=post_payload("gh pr create --base main --title T --body B", url + "\n"))
+    assert r.returncode == 0 and r.stdout == ""
+    data = tmp_path / "sc-data"
+    (log,) = list(data.glob("code-log-*.jsonl"))
+    staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
+    assert staged["event"] == "staged" and staged["message_type"] == "code"
+    assert (staged["url"], staged["session_id"]) == (url, "sess-1")
+    assert not list(data.glob("log-*.jsonl"))
+
+
+@pytest.mark.parametrize("command,stdout", [
+    ("gh pr create --base main", "pull request create failed: no commits\n"),
+    ("gh pr view 7", "https://github.com/o/r/pull/7\n"),
+    ("echo 'gh pr create' https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7\n"),
+    ("gh pr create --base main && gh pr list", "https://github.com/o/r/pull/7\nhttps://github.com/o/r/pull/5\n"),
+])
+def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
+    r = run(["post"], stdin=post_payload(command, stdout))
+    assert r.returncode == 0 and r.stdout == ""
+    assert not list((tmp_path / "sc-data").glob("code-log-*.jsonl"))
+
+
+def test_post_hook_survives_a_malformed_payload():
+    r = run(["post"], stdin="not json")
+    assert r.returncode == 0 and r.stdout == ""
 
 
 def test_pr_create_reblocks_after_edit(tmp_path):

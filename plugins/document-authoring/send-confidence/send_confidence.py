@@ -171,9 +171,9 @@ def _load_weights():
         return json.loads(json.dumps(DEFAULT_WEIGHTS))
 
 
-def _load_aspects():
+def _load_aspects(path=ASPECTS_PATH):
     try:
-        with open(ASPECTS_PATH, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
     except Exception:
         text = ""
@@ -264,11 +264,13 @@ def run_judge(ctx, body, aspects, api_key):
     return parsed, None
 
 
-def run_judges(ctx, body, aspects, api_key):
+def run_judges(ctx, body, aspects, api_key, judge=None):
     """JUDGE_RUNS independent judge readings, made in parallel. Returns (readings, errors):
-    the readings that succeeded in run order, and each distinct error the failed runs hit."""
+    the readings that succeeded in run order, and each distinct error the failed runs hit.
+    `judge` is the one-reading call, `run_judge` unless a caller scores another artifact."""
+    judge = judge or run_judge
     with ThreadPoolExecutor(max_workers=JUDGE_RUNS) as pool:
-        results = list(pool.map(lambda _: run_judge(ctx, body, aspects, api_key), range(JUDGE_RUNS)))
+        results = list(pool.map(lambda _: judge(ctx, body, aspects, api_key), range(JUDGE_RUNS)))
     readings = [r for r, _ in results if r]
     errors = list(dict.fromkeys(e for _, e in results if e))
     return readings, errors
@@ -524,22 +526,25 @@ def score_draft(body, ctx, *, weights, aspects, api_key):
 
 # --- the log ---
 
-def _append_event(event):
+def _append_event(event, path=None):
+    """Append one event to this machine's log, or to `path` for another artifact's log."""
     os.makedirs(data_dir(), exist_ok=True)
-    with open(log_path(), "a", encoding="utf-8") as fh:
+    with open(path or log_path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(event) + "\n")
 
 
-def _iter_log_files():
+def _iter_log_files(pattern="log-*.jsonl"):
     d = data_dir()
     if not os.path.isdir(d):
         return []
-    return sorted(glob.glob(os.path.join(d, "log-*.jsonl")))
+    return sorted(glob.glob(os.path.join(d, pattern)))
 
 
-def load_events():
+def load_events(pattern="log-*.jsonl"):
+    """Every event in the logs matching `pattern`, the message logs unless a caller reads
+    another artifact's."""
     events = []
-    for path in _iter_log_files():
+    for path in _iter_log_files(pattern):
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 for line in fh:
@@ -739,37 +744,49 @@ def _block_text(content):
     return ""
 
 
-def transcript_context(path):
+def _transcript_lines(path, upto):
+    """The transcript's lines as bytes, split on newlines only (a JSONL record can hold a raw
+    U+2028), streamed, and stopping at the first line that runs past `upto` bytes."""
+    read = 0
+    with open(path, "rb") as fh:
+        for raw in fh:
+            read += len(raw)
+            if upto is not None and read > upto:
+                return
+            yield raw
+
+
+def transcript_context(path, upto=None):
     """The ask, the inputs, and the turn count, read from the session transcript the hook
     payload points at. The ask is what Russell (or a background session's seed) typed: every
     human message, harness-injected tags stripped, its most recent part kept. The inputs are
     the tool results the session saw, most recent kept. turns_before_draft counts the human
-    messages after the first. Returns all-None fields when the transcript can't be read."""
+    messages after the first. `upto` reads only the transcript's first `upto` bytes, its size
+    when the draft was staged. Returns all-None fields when the transcript can't be read."""
     out = {"ask": None, "inputs": None, "turns_before_draft": None, "session_kind": None}
     if not path or not os.path.isfile(path):
         return out
     asks, inputs = [], []
-    with open(path, "r", encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            try:
-                e = json.loads(line)
-            except Exception:
-                continue
-            if e.get("sessionKind") and not out["session_kind"]:
-                out["session_kind"] = "background" if e["sessionKind"] == "bg" else e["sessionKind"]
-            if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
-                continue
-            content = (e.get("message") or {}).get("content")
-            if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
-                for b in content:
-                    if isinstance(b, dict) and b.get("type") == "tool_result":
-                        text = _block_text(b.get("content"))
-                        if text.strip():
-                            inputs.append(text.strip())
-                continue
-            text = _TAG_BLOCK.sub("", _block_text(content)).strip()
-            if text:
-                asks.append(text)
+    for line in _transcript_lines(path, upto):
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except Exception:
+            continue
+        if e.get("sessionKind") and not out["session_kind"]:
+            out["session_kind"] = "background" if e["sessionKind"] == "bg" else e["sessionKind"]
+        if e.get("type") != "user" or e.get("isMeta") or e.get("isSidechain") or e.get("isCompactSummary"):
+            continue
+        content = (e.get("message") or {}).get("content")
+        if isinstance(content, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            for b in content:
+                if isinstance(b, dict) and b.get("type") == "tool_result":
+                    text = _block_text(b.get("content"))
+                    if text.strip():
+                        inputs.append(text.strip())
+            continue
+        text = _TAG_BLOCK.sub("", _block_text(content)).strip()
+        if text:
+            asks.append(text)
     if asks:
         out["ask"] = "\n\n".join(asks)[-ASK_CHAR_CAP:]
         out["turns_before_draft"] = len(asks) - 1
