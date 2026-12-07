@@ -1,6 +1,6 @@
 # Lean reviewer prompt
 
-You are reviewing a code change for its size, and for any check below that Russell's past catches added.
+You are reviewing a code change against the checks below.
 The built-in `code-review` pass covers general correctness; report findings for the checks below.
 
 **Inputs:** the base and head refs, the code files under review, Russell's request in his own words, and the path of the settled design note from the `design-review` skill.
@@ -21,7 +21,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code the purpose leaves alone, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code Russell's words and the note leave alone, and a longer construction where a shorter one reads as clearly.
 
 ## Output
 

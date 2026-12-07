@@ -15,7 +15,7 @@ The brief that launched it holds his words, the PR, and every logged review in o
      Fix that step.
    - **A brief that hardened Russell's words into constraints.** The handoff turned what he said into requirements he never stated.
      That fix goes into the handoff-writing guidance, `handoffs.md`, through a PR on its mirror in personal-ai-pod's `global/` folder; launch a session rooted in that repo for it, per `git-workflow`'s rule on other repos.
-   - **A one-off call no check should make.** Report that in one line and close via `session-mgr:close`; steps 4 to 6 don't apply.
+   - **A one-off call no check should make.** Report that in one line and close via `session-mgr:close`.
 4. **Write the lesson in its home:**
    - **A check:** `design-review/design-reviewer-prompt.md` for a design miss, `pr-code-review/lean-reviewer-prompt.md` for anything in the code, correctness lessons included.
    - **A process step:** the `SKILL.md` of the skill that runs the step.
@@ -23,5 +23,3 @@ The brief that launched it holds his words, the PR, and every logged review in o
 5. **Open one PR** with the change, after the `writing-review` pass on every changed prose file.
    Its body names the miss in a sentence, the stage that missed it, the diagnosis, and the brief's file name.
 6. **Report in one line** what changed, with the PR link.
-
-The success signal: over time, Russell's PR comments stop finding things the review passed.

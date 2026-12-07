@@ -32,7 +32,8 @@ KINDS = ("design-note", "design-review", "correctness", "lean")
 
 
 def run(cmd):
-    return subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          check=True).stdout.strip()
 
 
 def repo_slug():
@@ -105,7 +106,7 @@ def build_brief(pr, slug, feedback, entries):
     if not entries:
         lines += ["Nothing was logged for this branch.", ""]
     for e in entries:
-        lines += [f"### {e['kind']} ({e['at']})", "", e["text"].strip(), ""]
+        lines += [f"### {e['kind']} ({e['at']})", "", "~~~~~", e["text"].strip(), "~~~~~", ""]
     dirs = sorted({transcript_dir(e["cwd"]) for e in entries})
     if dirs:
         lines += ["## Transcript folders", ""] + [f"- `{d}`" for d in dirs] + [""]
