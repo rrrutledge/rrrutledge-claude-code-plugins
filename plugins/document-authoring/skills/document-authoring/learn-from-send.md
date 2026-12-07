@@ -28,7 +28,6 @@ After Russell sends such a draft (he edited it in the app and clicked Send, or s
    If it prints that labelling failed, rerun it with `--edit-nature` naming the labels yourself.
 3. **Run the spawn command it prints**, exactly as printed, and name the new session by its title in your reply so Russell can find it.
    No printed command means nothing to learn from this send.
-4. **Pass a `SIGNED TWICE` line on to Russell** whenever the outcome or the sweep prints one: that email reached its recipient with his signature twice.
 
 **Record `--discarded` when Russell discards a staged draft outright**, with `--reason` naming why in one phrase - except in the replacement case below.
 
