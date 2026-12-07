@@ -78,6 +78,10 @@ CASES = [
     {"id": "git_read_tree_index_output_abbrev", "tool": "Bash", "command": "git read-tree --index-out=/some/path HEAD", "expect": "PROMPT"},
     {"id": "git_checkout_dot", "tool": "Bash", "command": "git checkout .", "expect": "ALLOW"},
     {"id": "git_branch_delete", "tool": "Bash", "command": "git branch -D old", "expect": "ALLOW"},
+    {"id": "git_hash_object_write", "tool": "Bash", "command": "git hash-object -w notes.md", "expect": "ALLOW"},
+    {"id": "git_hash_object_literally", "tool": "Bash", "command": "git hash-object -w --literally notes.md", "expect": "PROMPT"},
+    {"id": "git_hash_object_literally_abbrev", "tool": "Bash", "command": "git hash-object -w --lit notes.md", "expect": "PROMPT"},
+    {"id": "git_hash_object_stdin", "tool": "Bash", "command": "git hash-object --stdin", "expect": "ALLOW"},
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
     {"id": "git_clean_dry", "tool": "Bash", "command": "git clean -n", "expect": "ALLOW"},
@@ -534,6 +538,12 @@ CASES = [
      "expect": "BLOCK"},
     {"id": "redundant_cd_cwd", "tool": "Bash", "command": "cd {CWD} && ls", "expect": "BLOCK"},
     {"id": "redundant_cd_cwd_semi", "tool": "Bash", "command": "cd {CWD}; ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_redirect", "tool": "Bash",
+     "command": "cd . 2>/dev/null; python script.py --flag 2>&1 | head -20", "expect": "BLOCK"},
+    {"id": "redundant_cd_cwd_redirect", "tool": "Bash", "command": "cd {CWD} 2>/dev/null && ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_redirect_space", "tool": "Bash", "command": "cd . 2> /dev/null; ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_redirect_both", "tool": "Bash", "command": "cd . &>/dev/null; ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_glued", "tool": "Bash", "command": "cd .&&ls", "expect": "BLOCK"},
     {"id": "cd_compound_semi", "tool": "Bash", "command": "cd ~/Dev/some-other-dir; node mail.js --list-unread", "expect": "BLOCK"},
 
     # --- start / wt ---------------------------------------------------------
