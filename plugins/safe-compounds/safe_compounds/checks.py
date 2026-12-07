@@ -99,7 +99,7 @@ def remote_branch_held(call):
 def work_tree_discard(call):
     """`git reset --hard` with no target, or `HEAD`, passes when the folder it
     acts in is the working directory or a trusted location. It discards
-    uncommitted changes in a work tree whose keepsakes are in Git (the README's
+    uncommitted changes in a work tree whose committed work is in Git (the README's
     "Trusted locations" says why the rest is disposable, as it does for `rm`),
     and it moves no branch, so every commit stays. A reset to another commit
     moves the branch and still prompts."""

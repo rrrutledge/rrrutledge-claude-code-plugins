@@ -569,7 +569,7 @@ def _glab_mr_update_safe(args):
 # `glab api -X POST groups` creates a group or subgroup. It is additive: a new
 # group starts empty, and deleting it undoes the call. Only these fields pass; a
 # group's description runs no quick actions. Every other field (membership,
-# sharing, settings) and every other `groups/...` path keeps prompting, since
+# sharing, settings) and every other `groups/...` path prompts, since
 # those change who can reach code.
 _GLAB_NEW_GROUP_FIELDS = {'name', 'path', 'parent_id', 'visibility', 'description'}
 _GLAB_GROUP_VISIBILITY = {'private', 'internal'}
@@ -578,7 +578,8 @@ _GLAB_GROUP_VISIBILITY = {'private', 'internal'}
 def _glab_new_group_ok(flags):
     """True for a group-creating POST whose fields are all in
     `_GLAB_NEW_GROUP_FIELDS`, written out in the command (no `@file` value), and
-    whose visibility, if given, is not public."""
+    whose visibility is given and not public (an omitted one takes the
+    instance default, which may be public)."""
     seen = set()
     for name, value in flags:
         if name == '--output':
@@ -591,7 +592,7 @@ def _glab_new_group_ok(flags):
         seen.add(key)
         if key == 'visibility' and text not in _GLAB_GROUP_VISIBILITY:
             return False
-    return {'name', 'path'} <= seen
+    return {'name', 'path', 'visibility'} <= seen
 
 
 def _glab_endpoint_question_mark(words):
@@ -599,7 +600,7 @@ def _glab_endpoint_question_mark(words):
     (None, None) when the words hold any other unquoted wildcard or a `?` outside
     one word. An unquoted `?` is how a query string is usually written
     (`members/all?user_ids=0`). Bash can swap it for a local file's name, but that
-    names another endpoint, and the method check still allows only a read or the
+    names another endpoint, and the method check still allows only a read, the new-group POST, or the
     new-merge-request POST. The caller checks that the word is the endpoint."""
     star, question = WILDCARDS['*'], WILDCARDS['?']
     if any(star in word for word in words):

@@ -951,7 +951,7 @@ def detect_checkout_stage_whole_tree(command):
         if not tokens or tokens[0] != 'git':
             continue
         i = 1
-        folder = os.getcwd()
+        folder = os.environ.get('CLAUDE_CWD', os.getcwd())
         while i < len(tokens) and tokens[i].startswith('-'):
             if tokens[i] == '-C' and i + 1 < len(tokens):
                 folder = os.path.join(folder, os.path.expanduser(tokens[i + 1]))

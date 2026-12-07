@@ -75,7 +75,7 @@ A repeat of a shape Russell already settled as `stays-prompt` closes without bri
 
 - The brief's earlier investigations list a `stays-prompt` verdict for this shape.
 - Step 2's trace gave "Main refuses it", and no rule on main or waiting has changed that.
-- That verdict's reason still describes this call, since its input has no form the reason leaves out (a call the reason did not cover, such as a form that carries no guests or no irreversible effect, goes on to step 4).
+- That verdict's reason still describes this call, since its input has no form the reason leaves out (a call whose input has a form the reason leaves out goes on to step 4).
 
 Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "repeat: <the earlier reason>"`, then close on your own with the `session-mgr:close` skill.
 Any doubt that the reason covers this call sends it on to step 4, where Russell decides.

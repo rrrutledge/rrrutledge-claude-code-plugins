@@ -54,8 +54,9 @@ def _change(change):
 
 def view(plan):
     """The redacted summary of a parsed plan, or None when the document has
-    no `resource_changes` key."""
-    if 'resource_changes' not in plan:
+    is not a plan: a plan carries `planned_values`, and omits `resource_changes`
+    when nothing changes."""
+    if 'planned_values' not in plan and 'resource_changes' not in plan:
         return None
     return {
         'format_version': plan.get('format_version'),
@@ -64,7 +65,7 @@ def view(plan):
         'resource_changes': [
             {'address': rc.get('address'), 'type': rc.get('type'), 'name': rc.get('name'),
              'change': _change(rc.get('change', {}))}
-            for rc in plan['resource_changes']
+            for rc in plan.get('resource_changes', [])
         ],
         'output_changes': {name: _change(change)
                            for name, change in plan.get('output_changes', {}).items()},
@@ -87,7 +88,7 @@ def main(argv=None):
         return result.returncode
     summary = view(json.loads(result.stdout))
     if summary is None:
-        sys.stderr.write('Not a plan file (no resource_changes); refusing to print it.\n')
+        sys.stderr.write('Not a plan file (no planned_values); refusing to print it.\n')
         return 1
     json.dump(summary, sys.stdout, indent=2)
     sys.stdout.write('\n')
