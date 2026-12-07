@@ -21,7 +21,7 @@ import re
 import shlex
 import string
 
-from .cloud import _program
+from .cloud import _program, cloud_tool_name
 from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
@@ -313,6 +313,27 @@ def detect_own_batch_file(command):
         folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
         if os.path.basename(folder).lower() == '.tmp':
             return path
+    return None
+
+
+def detect_cloud_batch_spelling(command):
+    """Return the bare tool name when a segment runs a cloud, container,
+    infrastructure, or database CLI (a tool with a spec in `cloud.CLOUD_SPECS`)
+    through its batch-file spelling (`gcloud.cmd`, or a full path ending in
+    `az.cmd`), else None.
+
+    A batch file always prompts, since `&` chains, `%`-expansion and `call`
+    hide what it runs, while the bare name (`gcloud`) finds the same wrapper
+    on PATH and is judged by the tool's subcommand rules. Asking for the bare
+    name lets a read-only call pass, and a call the rules refuse still
+    prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
+    the same way."""
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(strip_redirections(seg).strip()))
+        runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
+        for run in runs:
+            if run and run[0].lower().endswith(('.cmd', '.bat')) and cloud_tool_name(run[0]):
+                return cloud_tool_name(run[0])
     return None
 
 
@@ -1070,6 +1091,13 @@ def enforce_bash(command, written=None):
                 'trello_request for anything without one -- e.g. add_comment for a card comment) and '
                 'run it with `python .tmp/script.py`. See the `trello` skill\'s SKILL.md for the '
                 'import pattern.')
+
+    cloud_batch = detect_cloud_batch_spelling(command)
+    if cloud_batch:
+        return (f'BLOCKED: `{cloud_batch}` is run through its batch file. A batch file always '
+                'prompts, since it can chain commands and expand variables the hook can\'t read. '
+                f'Run the same call as plain `{cloud_batch}` (no path, no .cmd): PATH finds the '
+                'same tool, and the hook approves its read-only forms.')
 
     spec_block = detect_spec_block(command)
     if spec_block:

@@ -597,6 +597,10 @@ CASES = [
     {"id": "bash_sh_script", "tool": "Bash", "command": "bash .tmp/x.sh", "expect": "BLOCK"},
     {"id": "scratch_cmd_file", "tool": "Bash", "command": ".tmp/x.cmd", "expect": "BLOCK"},
     {"id": "path_cmd_file", "tool": "Bash", "command": "npm.cmd --version", "expect": "PROMPT"},
+    {"id": "cloud_cmd_full_path", "tool": "Bash", "command": "/c/tools/sdk/bin/gcloud.cmd auth list 2>&1", "expect": "BLOCK"},
+    {"id": "cloud_cmd_bare", "tool": "Bash", "command": "gcloud.cmd projects list", "expect": "BLOCK"},
+    {"id": "cloud_cmd_under_timeout", "tool": "Bash", "command": "timeout 60 az.cmd account list", "expect": "BLOCK"},
+    {"id": "cloud_bare_name_still_judged", "tool": "Bash", "command": "gcloud auth print-access-token", "expect": "PROMPT"},
     {"id": "inline_node", "tool": "Bash", "command": "node -e \"console.log(1)\"", "expect": "BLOCK"},
     {"id": "powershell_cmdlet", "tool": "Bash", "command": "Get-ChildItem", "expect": "BLOCK"},
     # Every spelling of the PowerShell executables is sent back to bash, so a
