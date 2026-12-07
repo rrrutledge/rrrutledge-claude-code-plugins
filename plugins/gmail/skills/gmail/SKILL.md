@@ -47,11 +47,10 @@ with `filters.js`, that auto-refreshes - nothing to re-enter after the one-time 
    with `--account` - see **Accounts** below.
 4. **Optional signature** - set `GMAIL_SIGNATURE_HTML` to an HTML snippet (e.g.
    `Name<br>Title<br><a href="...">...</a>`) and `--draft-new`/`--reply` append it to every staged draft
-   automatically. Copy it from the account's Gmail signature, then clear that signature in Gmail's
-   settings, and from then on change the signature here only. **The account's own signature stays
-   empty:** Gmail's mobile site and phone app append it at send, under the copy the draft already
-   carries, so the recipient gets the signature twice. The send-confidence outcome step prints
-   `SIGNED TWICE` when a send went out that way. **When `GMAIL_SIGNATURE_HTML` is set, the `--body-file` content must end on its last
+   automatically.
+   Copy it from the account's Gmail signature, then clear that signature in Gmail's settings, and from then on change the signature here only.
+   **The account's own signature stays empty:** Gmail's mobile site and phone app append it at send, under the copy the draft already carries, so the recipient gets the signature twice.
+   **When `GMAIL_SIGNATURE_HTML` is set, the `--body-file` content must end on its last
    substantive sentence - never add a name/sign-off line of your own (`Russ`, `Thanks, Russ`, etc.).**
    The auto-appended block already names the sender, so a sign-off line above it duplicates the name and
    is the single most common mistake when staging a draft here - check the last line of every
