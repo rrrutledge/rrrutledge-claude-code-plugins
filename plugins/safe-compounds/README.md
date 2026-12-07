@@ -135,6 +135,9 @@ For each tool call the hook produces one of:
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
+- **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
+  Only `name`, `path`, `parent_id`, `visibility` (not `public`) and `description` pass, each written out in the command.
+  Any other field, a `groups/...` path such as members or sharing, and a `$` word prompt.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
