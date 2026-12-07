@@ -311,8 +311,25 @@ def history_lines(repo, shape, history):
     return lines
 
 
+def command_block(call):
+    """The call's full command text as a fenced code block, for the brief to carry verbatim.
+
+    A Bash call shows its `command`; any other tool shows its input as JSON. The fence is longer
+    than any backtick run inside the text, so the text cannot close it early.
+    """
+    tool_input = call.get('input') or {}
+    text = tool_input.get('command') if isinstance(tool_input.get('command'), str) else json.dumps(tool_input, indent=2)
+    longest = max((len(run) for run in re.findall(r'`+', text)), default=0)
+    fence = '`' * max(3, longest + 1)
+    return [fence, text, fence]
+
+
 def write_brief(repo, shape, call, launch_id, history):
-    """Write the call file and the brief, both named for this launch."""
+    """Write the call file and the brief, both named for this launch.
+
+    The brief carries the call's whole command text under "Command" so the investigation session
+    can quote it to Russell in its first reply (`investigate-prompt.md`), not only the shape.
+    """
     folder = os.path.join(repo, BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
     name = f'{slug(shape)}-{launch_id}'
@@ -335,6 +352,9 @@ def write_brief(repo, shape, call, launch_id, history):
         f'- Working directory: `{call.get("cwd")}`',
         f'- Why the hook deferred: {call.get("reason") or "not recorded"}',
         f'- AI judge on the refused segment: {verdict}',
+        '',
+        '### Command' + (' (cut short at the length the hook records)' if tool_input.get('truncated') else ''),
+        *command_block(call),
         '',
         '## Earlier investigations of this shape',
         *history_lines(repo, shape, history),
