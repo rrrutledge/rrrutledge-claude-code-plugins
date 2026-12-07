@@ -151,8 +151,8 @@ def _init_is_safe(args):
     """`init` installs the providers and modules the configuration names, writing
     `.terraform/` and the lock file, and connects to the backend the configuration
     declares, with or without `-backend=false`. Its folder must be the working
-    directory, one inside it, or a trusted location (a `.tmp/` folder or any Git
-    work tree, as `-chdir` names it): the configuration there is code the
+    directory, one inside it, or a trusted location (`is_in_trusted_location` in
+    `paths.py`), the folder `-chdir` names: the configuration there is code the
     session or its repo already holds, so what it declares is as trusted as the
     folder. The providers it installs run under `validate` and `plan`, the
     same trade as a package install.

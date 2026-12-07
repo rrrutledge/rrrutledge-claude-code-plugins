@@ -21,20 +21,20 @@ import re
 import shlex
 import string
 
+from .approve import runs_unvetted_copy
 from .cloud import _program
 from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_admin_only_program, is_folder, is_new_loose_project_file,
-    is_trusted_location_program, is_within_claude_jobs_dir,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_new_loose_project_file, is_within_claude_jobs_dir,
     normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -864,19 +864,13 @@ def detect_glab_api_mr_edit(command):
 
 
 def detect_tofu_by_path(command):
-    """True if a segment runs `tofu` or `terraform` by a path (a WinGet or
-    other per-user install folder, say) that is neither a trusted location nor
-    an admin-only folder. The hook's rules for the tool apply to the bare name,
-    and a user-writable folder could hold any program under that name, so the
-    path is blocked with a request for the bare name, which resolves through
-    PATH."""
+    """True if a segment runs `tofu` or `terraform` by a path that is neither a
+    trusted location nor an admin-only folder. The hook's rules for the tool
+    apply to the bare name, and a folder that is not admin-only could hold any
+    program under that name, so the path is blocked with a request for the
+    bare name, which resolves through PATH."""
     for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if not tokens or not re.search(r'[\\/]', tokens[0]):
-            continue
-        if _program(tokens[0]) not in ('tofu', 'terraform'):
-            continue
-        if not (is_trusted_location_program(seg.strip()) or is_admin_only_program(tokens[0])):
+        if _program(command_token(seg)) in ('tofu', 'terraform') and runs_unvetted_copy(seg):
             return True
     return False
 
@@ -1091,7 +1085,7 @@ def enforce_bash(command, written=None):
                 'import pattern.')
 
     if detect_tofu_by_path(command):
-        return ('BLOCKED: `tofu`/`terraform` is run by a path into a folder anyone can write. '
+        return ('BLOCKED: `tofu`/`terraform` is run by a path into a folder that is not admin-only. '
                 'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
                 'PATH to the installed program and which the hook can judge.')
 
