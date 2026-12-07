@@ -502,7 +502,14 @@ CASES = [
      "command": "tofu -chdir=infra init -backend=false -input=false; echo \"init exit $?\"; tofu -chdir=infra validate",
      "expect": "ALLOW"},
     {"id": "tofu_init_with_backend", "tool": "Bash",
-     "command": "tofu -chdir=infra init -input=false", "expect": "PROMPT"},
+     "command": "tofu -chdir=infra init -input=false", "expect": "ALLOW"},
+    {"id": "tofu_init_migrate_state_prompts", "tool": "Bash",
+     "command": "tofu -chdir=infra init -migrate-state", "expect": "PROMPT"},
+    {"id": "tofu_init_chdir_outside_trusted_prompts", "tool": "Bash",
+     "command": "tofu -chdir=/etc/infra init -input=false", "expect": "PROMPT"},
+    {"id": "tofu_by_user_install_path_blocks", "tool": "Bash",
+     "command": "C:/Users/someone/AppData/Local/Packages/Tofu/tofu.exe -chdir=infra init -input=false",
+     "expect": "BLOCK"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",
