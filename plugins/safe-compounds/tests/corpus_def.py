@@ -360,6 +360,14 @@ CASES = [
     {"id": "gh_api_contents_get_allowed", "tool": "Bash",
      "command": "gh api repos/o/r/contents/path/file.md", "expect": "ALLOW"},
 
+    # Taking one side of a conflict for the whole tree is blocked; naming the files is judged by the git spec.
+    {"id": "git_checkout_ours_whole_tree_blocked", "tool": "Bash",
+     "command": "git -C src/repo checkout --ours -- .", "expect": "BLOCK"},
+    {"id": "git_checkout_theirs_whole_tree_blocked", "tool": "Bash",
+     "command": "git checkout --theirs -- .", "expect": "BLOCK"},
+    {"id": "git_checkout_ours_named_file", "tool": "Bash",
+     "command": "git checkout --ours -- src/a.py", "expect": "ALLOW"},
+
     # Editing a merge request through the API is blocked with a pointer to `glab mr update`.
     {"id": "glab_api_mr_put_blocked", "tool": "Bash",
      "command": 'glab api -X PUT "projects/o%2Fr/merge_requests/5" --input - -H "Content-Type: application/json"', "expect": "BLOCK"},
