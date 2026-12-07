@@ -470,7 +470,14 @@ def _git_hash_object_ok(args):
     return not any(_names_option(a, ('--literally',)) for a in args)
 
 
-_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
+def _git_mktree_ok(args):
+    # mktree writes one unreferenced tree object (gc prunes it) and touches no
+    # ref, index or working file.  --missing lets in a tree naming absent
+    # objects, and git accepts it abbreviated, so every spelling is refused.
+    return not any(_names_option(a, ('--missing',)) for a in args)
+
+
+_GIT_APPLY_REPORT_FLAGS ={'--check', '--stat', '--numstat', '--summary'}
 _GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
 _GIT_APPLY_FLAG = '|'.join(sorted(_GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS))
 _PLAIN_PATH = r'[\w./:][\w./:~-]*'
@@ -663,7 +670,8 @@ GIT_SPEC = {
     'trusted': GIT_TRUSTED_SUBCOMMANDS,
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
-                 'read-tree': _git_read_tree_ok, 'hash-object': _git_hash_object_ok},
+                 'read-tree': _git_read_tree_ok, 'hash-object': _git_hash_object_ok,
+                 'mktree': _git_mktree_ok},
     'segment_specials': {'apply': _git_apply_ok, 'push': _git_push_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
