@@ -67,7 +67,7 @@ CASES = [
     {"id": "git_clone_short_upload_pack", "tool": "Bash", "command": "git clone -u mytool ../other .tmp/copy", "expect": "PROMPT"},
     {"id": "git_ls_remote_exit_code", "tool": "Bash", "command": "git ls-remote --exit-code origin main", "expect": "ALLOW"},
     {"id": "git_ls_remote_heads", "tool": "Bash", "command": "git ls-remote --heads origin feature/example", "expect": "ALLOW"},
-    {"id": "git_push_delete_main","tool": "Bash", "command": "git push origin --delete main", "expect": "PROMPT"},
+    {"id": "git_push_delete_main", "tool": "Bash", "command": "git push origin --delete main", "expect": "PROMPT"},
     {"id": "git_push_colon_delete_main", "tool": "Bash", "command": "git push origin :main", "expect": "BLOCK"},
     {"id": "git_reset_hard_origin", "tool": "Bash", "command": "git reset --hard origin/main", "expect": "ALLOW"},
     {"id": "git_reset_hard_head", "tool": "Bash", "command": "git reset --hard HEAD", "expect": "PROMPT"},
