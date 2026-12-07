@@ -154,6 +154,9 @@ _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
 # caller can tell it from a quoted one.
 WILDCARDS = {'*': '', '?': ''}
+# What bash_words(expansions=True) puts where an unquoted wildcard, `[` or
+# brace stood, so a caller can tell a word bash may rewrite from a quoted one.
+EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
 
 # Commands that change the working directory.
 CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
@@ -226,7 +229,7 @@ def _variable_value(name):
     return value
 
 
-def bash_words(segment, wildcards=False):
+def bash_words(segment, wildcards=False, expansions=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
     Applies what bash does before the program sees its arguments: quote removal,
@@ -241,7 +244,10 @@ def bash_words(segment, wildcards=False):
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
     With `wildcards`, an unquoted `*` or `?` is kept as its WILDCARDS mark
     instead, for a caller that judges every name it could match.
+    With `expansions`, an unquoted `*`, `?`, `[`, `{` or `}` is kept as its
+    EXPANSIONS mark, for a caller that judges where bash could rewrite a word.
     """
+    marks = EXPANSIONS if expansions else WILDCARDS if wildcards else {}
     words, current, in_word, quote = [], [], False, None
     i, n = 0, len(segment)
     while i < n:
@@ -295,8 +301,8 @@ def bash_words(segment, wildcards=False):
             if in_word:
                 words.append(''.join(current))
                 current, in_word = [], False
-        elif wildcards and c in WILDCARDS:
-            current.append(WILDCARDS[c])
+        elif c in marks:
+            current.append(marks[c])
             in_word = True
         elif c in _UNSURE_UNQUOTED:
             return None

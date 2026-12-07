@@ -496,7 +496,7 @@ def git_work_tree_top(path, keep_last=False):
     None too for a path bash would expand (a variable or glob), a POSIX root
     this process can't map, and a name Windows could open as another one (an
     8.3 short name such as GIT~1, or a trailing dot or space).
-    Making a repo is a write: git's rule (commands._git_outputs_ok) lets
+    Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
     into a work tree."""
