@@ -1322,7 +1322,7 @@ _QUOTE_MARKERS = [
     re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}", re.M | re.I),
     re.compile(r"^\s*_{10,}\s*$", re.M),
     re.compile(r"^\s*From: [^\n]+\n\s*(Sent|Date): ", re.M),
-    re.compile(r"^-- $", re.M),
+    re.compile(r"^--[ \xa0]$", re.M),
 ]
 _SLACK_CHANNEL = re.compile(r"^[CDG][A-Z0-9]{6,}$")
 _SLACK_ITEM_REF = re.compile(r"^slack-([CDG][A-Z0-9]{6,})-")
