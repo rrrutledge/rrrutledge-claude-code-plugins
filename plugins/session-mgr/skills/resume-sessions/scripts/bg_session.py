@@ -1,5 +1,5 @@
 """The one place a Claude session is launched: a headless `claude --bg` background session, reachable
-from claude.ai/code and the phone over Remote Control. Every automated fresh launch goes through launch -
+from claude.ai/code and the phone over Remote Control. Every automated fresh launch goes through ensure_session -
 drainer workers, handoffs, diagnostics, the daily digest, safe-compounds' investigations - either by
 importing this module or by running ensure-session.py, its command-line front end, so every one gets the
 before-you-start section (add_duplicate_check). Crash resumes and resume-on-completion continue an
@@ -1182,7 +1182,7 @@ def hand_over(key, note, cwd, anchor=None):
 
 
 def ensure_session(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
-           scratch_only=False, work=None, note=None, own_only=False):
+                   scratch_only=False, work=None, note=None, own_only=False):
     """Seed and launch one session - the one launch path for ensure-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
