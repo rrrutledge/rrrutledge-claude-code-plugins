@@ -296,6 +296,10 @@ GIT_TRUSTED_SUBCOMMANDS = {
     # reversible writes (the effect can be undone)
     'add', 'branch', 'commit', 'mv', 'rm', 'stash', 'fetch', 'pull', 'merge', 'rebase', 'revert', 'cherry-pick',
     'worktree', 'config', 'init', 'clone', 'update-ref', 'restore', 'sparse-checkout',
+    # commit-tree only adds an unreferenced commit object (gc prunes it); it
+    # touches no ref, index or working file and runs no hooks, so every form is
+    # safe, -S signing included, as for `git commit -S`.
+    'commit-tree',
 }
 
 GIT_CONDITIONAL_SUBCOMMANDS = {

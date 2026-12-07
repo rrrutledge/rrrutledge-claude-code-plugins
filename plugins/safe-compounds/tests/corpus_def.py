@@ -81,6 +81,8 @@ CASES = [
     {"id": "git_hash_object_write", "tool": "Bash", "command": "git hash-object -w notes.md", "expect": "ALLOW"},
     {"id": "git_hash_object_literally", "tool": "Bash", "command": "git hash-object -w --literally notes.md", "expect": "PROMPT"},
     {"id": "git_hash_object_literally_abbrev", "tool": "Bash", "command": "git hash-object -w --lit notes.md", "expect": "PROMPT"},
+    {"id": "git_commit_tree_message_file", "tool": "Bash", "command": "git commit-tree 0123456789abcdef0123456789abcdef01234567 -p fedcba9876543210fedcba9876543210fedcba98 -F .tmp/msg.txt", "expect": "ALLOW"},
+    {"id": "git_commit_tree_inline_message", "tool": "Bash", "command": "git commit-tree 0123456789abcdef0123456789abcdef01234567 -m 'msg'", "expect": "ALLOW"},
     {"id": "git_hash_object_stdin", "tool": "Bash", "command": "git hash-object --stdin", "expect": "ALLOW"},
     {"id": "git_rebase_not_listed", "tool": "Bash", "command": "git rebase main", "expect": "ALLOW"},
     {"id": "git_clean_force", "tool": "Bash", "command": "git clean -fd", "expect": "PROMPT"},
