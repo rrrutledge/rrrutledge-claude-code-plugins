@@ -221,6 +221,9 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
+Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
+A contact's reply or Russell's later send restarts the count.
+
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
 - **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
