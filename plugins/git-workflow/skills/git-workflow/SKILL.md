@@ -33,20 +33,23 @@ Shipped prose takes `writing-flow`'s Review step, a cold `writing-review` pass; 
 **Russell decides when every PR merges** - by doing it himself or by saying to.
 Create the branch/commit/PR, hand Russell the link, and wait.
 Drive the work right up to "PR is open and green," then stop.
-If review surfaces changes, push follow-up commits to the same branch.
+If review surfaces changes, push one commit per round to the same branch.
 
-**Each round of review feedback gets its own commit - never amend or squash rounds together, and don't force-push across them.**
-When Russell reviews a PR and asks for changes, make that round's changes a new commit and push it normally, so he can review just that round's diff instead of re-reading the whole PR each time.
+**Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
+A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
+This holds for PR branches and plan branches alike.
+He reviews just that round's diff instead of re-reading the whole PR each time.
+Analysis and review agents run on the uncommitted working tree, or on local commits squashed per the last line of this block.
 **Never force-push - fix pushed work with a new commit on top.**
 History cleanliness doesn't matter, so a mistake in pushed work gets a follow-up commit (a corrective commit or a revert) pushed normally, not an amend or rebase followed by `--force`.
-Amending is fine only for your own most-recent commit before it has been pushed.
+Amending and squashing are fine for local commits that have not been pushed yet; squash them into the round's one commit before the push.
 The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-lease`, `+ref`) with this same instruction.
 
 **Closing a PR without merging it (superseded, duplicate, abandoned experiment): use `gh pr close <n> --delete-branch` as one command.**
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
 
-When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as follow-up commits to the same branch.
+When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as that round's one commit to the same branch.
 
 **Always branch new work from main.**
 Before creating a branch, check `git status` - if HEAD is not on main, create a worktree from main.
