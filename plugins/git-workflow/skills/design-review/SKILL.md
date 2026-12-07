@@ -5,7 +5,7 @@ description: "Cold review of a code change's design before any code. Use when cu
 
 # Design review
 
-A cold reviewer checks the design against Russell's own words before any code exists, so an over-built design costs a few sentences to fix.
+A cold reviewer checks the design against Russell's own words and the project's existing way of doing things before any code exists, so an over-built design costs a few sentences to fix.
 `pr-code-review` later measures the code against the note this review settles.
 
 `<review_miss>` below is `python "<this skill's folder>/../pr-code-review/scripts/review_miss.py"`.
@@ -18,6 +18,7 @@ Run each step with the work's branch checked out, since the log is kept per bran
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him.
    - **The design.** What the change does, in a few sentences; two sentences carry a small change.
    - **Rough size.** Lines of code the change adds.
+   - **The project's existing way.** How the project already does each kind of thing the change does, with the files that do it, and every other place the change has to reach so the project still does that thing one way.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
 3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words and the note's path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
