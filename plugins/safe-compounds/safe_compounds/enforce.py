@@ -19,6 +19,7 @@ import fnmatch
 import os
 import re
 import shlex
+import shutil
 import string
 
 from .cloud import _program
@@ -27,13 +28,14 @@ from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_new_loose_project_file, is_within_claude_jobs_dir,
-    normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
+    local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
+    ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token,
+    find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -975,6 +977,40 @@ def _claude_runs(command):
                 yield words
 
 
+_BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
+
+
+def detect_full_path_program(command):
+    """Return `(path, name)` for the first segment that runs a program by a path
+    when its bare name, looked up on PATH, runs that same file, else None.
+
+    The bare name is judged by its own rules, while a path into a folder any
+    program running as the user can write can't be told from a planted file
+    (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
+    unjudged where the rules trust the folder. Asking for the bare name sends
+    the same program through the rules built for it, with nothing lost.
+    Only a program with no extension or `.exe` counts (a script or batch file
+    has its own rules), and PATH is searched without the working directory,
+    as bash does."""
+    search = os.environ.get('PATH', '')
+    for seg in command_segments(command):
+        token = command_token(seg.strip())
+        if not token or token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
+            continue
+        base = re.split(r'[/\\]', token)[-1]
+        name = base[:-4] if base.lower().endswith('.exe') else base
+        if '.' in name or not _BARE_PROGRAM_NAME.match(name):
+            continue
+        found = shutil.which(name, path=search)
+        local = local_script_path(token)
+        try:
+            if found and local and os.path.samefile(found, local):
+                return token, name
+        except OSError:
+            continue
+    return None
+
+
 def detect_claude_launch(command):
     """Return the flag if a segment runs `claude` with a flag in
     `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
@@ -1074,6 +1110,13 @@ def enforce_bash(command, written=None):
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    full_path = detect_full_path_program(command)
+    if full_path:
+        return (f'BLOCKED: `{full_path[0]}` runs `{full_path[1]}` by its full path, and `{full_path[1]}` on '
+                f'PATH is that same program. Re-send the command with the bare name `{full_path[1]}` in '
+                'place of the path: the hook judges the bare name by its own rules, and cannot tell a '
+                'program at a path in a user-writable folder from a planted file.')
 
     launch_flag = detect_claude_launch(command)
     if launch_flag:
