@@ -1,11 +1,10 @@
 """Per-command safety checkers for commands that need more than name-trust:
-git/gh write-protection, curl destination rules, sed -i, package managers,
+gh write-protection, curl destination rules, sed -i, package managers,
 start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
 """
 import json
 import os
 import re
-import subprocess
 
 from . import ai, config, curl_judge
 from .cloud import CLOUD_SPECS, check_nested_segment
@@ -13,7 +12,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    convert_msys_path_to_windows, is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
@@ -158,10 +157,11 @@ def is_sed_command_safe(seg):
 
 
 # ============================================================ subcommand tools
-# git, gh, and the package managers all share one shape: skip leading flags,
-# find the subcommand, check it against an allowlist, and (for most) fall back
-# to an AI judgment of that one call. They are expressed declaratively in
-# SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
+# gh and the package managers share one shape: skip leading flags, find the
+# subcommand, check it against an allowlist, and (for most) fall back to an AI
+# judgment of that one call. They are expressed declaratively in
+# SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). git has a spec file
+# the shape engine reads instead (engine.py, specs/git.json). Tools whose logic
 # doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
 # A spec is a dict with the keys below, except a `nested` spec, whose keys the
@@ -170,12 +170,10 @@ def is_sed_command_safe(seg):
 #   category      - the name of the `trusted` set, where tools/sync_learned.py adds a
 #                   proposed subcommand; None makes an unknown subcommand prompt with
 #                   no AI judgment
-#   conditional   - {subcommand: {destructive flags}} -> allow unless a flag is present
-#   specials      - {subcommand: callable(args) -> bool} for one-off rules
 #   cache_clean   - allow "<tool> cache clean"
 #   flag_style    - 'simple' or 'yarn' (yarn's long flags consume a value)
-#   global_opts   - flags that take a value before the subcommand (git -C <dir>)
-#   allow_empty   - decision when there is no subcommand (git alone is harmless)
+#   global_opts   - flags that take a value before the subcommand (npm --prefix <dir>)
+#   allow_empty   - decision when there is no subcommand (npm alone is harmless)
 # A spec may instead be a callable(seg) -> bool for a fully bespoke tool (gh).
 
 # A shell redirection token, e.g. 2>/dev/null, >>out, <in, 2>&1, &>log. These
@@ -247,28 +245,8 @@ def _check_subcommand_tool(seg, spec):
     if spec.get('case_insensitive'):
         sub = sub.lower()
 
-    segment_check = spec.get('segment_check')
-    if segment_check and not segment_check(seg, sub):
-        return False
-
-    output_check = spec.get('output_check')
-    if output_check and not output_check(tokens, sub, args):
-        return False
-
     if sub in spec['trusted']:
         return True
-
-    conditional = spec.get('conditional', {})
-    if sub in conditional:
-        return not any(a in conditional[sub] for a in args)
-
-    specials = spec.get('specials', {})
-    if sub in specials:
-        return specials[sub](args)
-
-    segment_specials = spec.get('segment_specials', {})
-    if sub in segment_specials:
-        return segment_specials[sub](seg)
 
     if spec.get('cache_clean') and sub == 'cache':
         first = next((a for a in args if not a.startswith('-')), None)
@@ -277,391 +255,6 @@ def _check_subcommand_tool(seg, spec):
     if spec.get('category'):
         return judge_command(spec['command'], seg)
     return False
-
-
-# ----------------------------------------------------------------- git --------
-# Allowlist, not denylist: approve only known read-only or reversible
-# subcommands; dual-use ones are approved unless a destructive flag is present.
-GIT_GLOBAL_OPTS_WITH_ARG = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix'}
-
-GIT_TRUSTED_SUBCOMMANDS = {
-    # read-only
-    'status', 'log', 'diff', 'show', 'remote', 'describe', 'rev-parse', 'rev-list',
-    'ls-files', 'ls-remote', 'ls-tree', 'shortlog', 'blame', 'reflog', 'cat-file', 'for-each-ref',
-    'symbolic-ref', 'name-rev', 'grep', 'count-objects', 'merge-base', 'merge-tree', 'cherry',
-    'whatchanged', 'show-ref', 'show-branch', 'archive', 'diff-tree', 'diff-index', 'diff-files',
-    'format-patch', 'fsck', 'verify-commit', 'verify-tag', 'verify-pack', 'version', 'bisect',
-    'check-ignore', 'check-attr', 'check-ref-format', 'check-mailmap',
-    'range-diff', 'patch-id', 'var', 'help', 'interpret-trailers', 'index-pack',
-    # reversible writes (the effect can be undone)
-    'add', 'branch', 'commit', 'mv', 'rm', 'stash', 'fetch', 'pull', 'merge', 'rebase', 'revert', 'cherry-pick',
-    'worktree', 'config', 'init', 'clone', 'update-ref', 'restore', 'sparse-checkout',
-}
-
-GIT_CONDITIONAL_SUBCOMMANDS = {
-    'tag':    {'-d', '--delete'},
-    'switch': {'--discard-changes', '-f', '--force'},
-}
-
-_FORCE_PUSH_LONG_FLAGS = ('--force', '--force-with-lease', '--force-if-includes')
-
-
-def is_force_push_args(args):
-    """True if `git push` args rewrite remote history: a force flag (long, or
-    a short cluster like -uf), or a `+ref` refspec, which forces that ref."""
-    for a in args:
-        if a.startswith('--'):
-            # --force-w and --force-i are prefixes git accepts.
-            if a.startswith('--force') and _names_option(a, _FORCE_PUSH_LONG_FLAGS):
-                return True
-        elif a.startswith('-'):
-            if 'f' in a[1:]:
-                return True
-        elif a.startswith('+'):
-            return True
-    return False
-
-
-GIT_PROTECTED_BRANCHES = {'main', 'master', 'develop', 'development', 'trunk', 'HEAD'}
-
-
-# The flags a branch delete may carry. None takes a value, so every other word
-# is the remote or a ref.
-_GIT_DELETE_PUSH_FLAGS = {'-d', '--delete', '-q', '--quiet', '-v', '--verbose', '-n', '--dry-run',
-                          '--porcelain', '--progress'}
-
-
-def _git_read(repo_opts, *git_args):
-    """The stdout of a read-only git call, or None when it fails."""
-    try:
-        result = subprocess.run(['git', *repo_opts, *git_args], capture_output=True, text=True, timeout=10,
-                                stdin=subprocess.DEVNULL,
-                                env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
-                                     'SSH_ASKPASS_REQUIRE': 'never'})
-    except (OSError, subprocess.SubprocessError, UnicodeError):
-        return None
-    return result.stdout if result.returncode == 0 else None
-
-
-def _git_remote_refs(repo_opts, remote):
-    """(default branch ref, {ref: commit}) read live from where `git push
-    <remote>` goes, or None when that can't be read."""
-    urls = (_git_read(repo_opts, 'remote', 'get-url', '--push', '--all', remote) or '').splitlines()
-    if len(urls) != 1 or urls[0].startswith('-'):
-        return None
-    listing = _git_read(repo_opts, 'ls-remote', '--symref', urls[0])
-    if listing is None:
-        return None
-    default, refs = None, {}
-    for line in listing.splitlines():
-        value, _, ref = line.partition('\t')
-        if value.startswith('ref: '):
-            if ref == 'HEAD':
-                default = value.removeprefix('ref: ')
-        else:
-            refs[ref] = value
-    return default, refs
-
-
-def _git_commit_held(repo_opts, commit, main_commit):
-    """True when a local branch or the remote's default branch contains `commit`."""
-    if (_git_read(repo_opts, 'for-each-ref', '--count=1', '--contains', commit, 'refs/heads') or '').strip():
-        return True
-    return bool(main_commit) and _git_read(repo_opts, 'merge-base', '--is-ancestor', commit, main_commit) is not None
-
-
-def _git_branch_delete_ok(global_opts, args):
-    """A remote branch delete passes when every branch it names is unprotected
-    and its remote tip stays held (_git_commit_held), so pushing that commit
-    again undoes the delete. Both are read in the repo `-C` names. Any other
-    global option, or a flag outside _GIT_DELETE_PUSH_FLAGS, prompts."""
-    if len(global_opts) % 2 or any(opt != '-C' for opt in global_opts[::2]):
-        return False
-    if any(a.startswith('-') and a not in _GIT_DELETE_PUSH_FLAGS for a in args):
-        return False
-    positional = [a for a in args if not a.startswith('-')]
-    if '-d' in args or '--delete' in args:
-        targets = positional[1:]
-    else:
-        targets = [r[1:] for r in positional[1:] if r.startswith(':')]
-    branches = [t.removeprefix('refs/heads/') for t in targets]
-    if not branches or GIT_PROTECTED_BRANCHES.intersection(branches):
-        return False
-    repo_opts = []
-    for path in global_opts[1::2]:
-        repo_opts += ['-C', convert_msys_path_to_windows(os.path.expanduser(path))]
-    listed = _git_remote_refs(repo_opts, positional[0])
-    if listed is None:
-        return False
-    default, refs = listed
-    # A remote that doesn't say which branch is its default could be losing it.
-    if default is None:
-        return False
-    for branch in branches:
-        ref = f'refs/heads/{branch}'
-        if ref == default or ref not in refs:
-            return False
-        if not _git_commit_held(repo_opts, refs[ref], refs.get(default)):
-            return False
-    return True
-
-
-def _git_push_ok(segment):
-    """Plain pushes pass; force pushes never do (enforce.py blocks them with a
-    "make a new commit" message). --mirror and --prune delete branches they
-    don't name, so they prompt. A branch delete (--delete, -d, or a `:ref`
-    refspec) is judged by _git_branch_delete_ok."""
-    tokens = shell_tokenize(segment)
-    sub, args = _extract_subcommand(tokens, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-    if is_force_push_args(args) or any(_names_option(a, ('--mirror', '--prune')) for a in args):
-        return False
-    deletes = any(_names_option(a, ('--delete',)) or (a.startswith('-') and not a.startswith('--') and 'd' in a)
-                  or a.startswith(':') for a in args)
-    if not deletes:
-        return True
-    return _git_branch_delete_ok(tokens[1:len(tokens) - len(args) - 1], args)
-
-
-def _git_checkout_ok(args):
-    # Block force-discards and broad wildcard restores; allow specific-file restores
-    if '-f' in args or '--force' in args:
-        return False
-    if '--' in args:
-        dash_idx = args.index('--')
-        pathspecs = args[dash_idx + 1:]
-        has_ref = dash_idx > 0
-        if not has_ref and pathspecs == ['.']:
-            return False
-        if '.' in pathspecs:
-            return False
-    return True
-
-
-def _git_clean_ok(args):
-    return any(a in ('-n', '--dry-run') for a in args)
-
-
-def _git_reset_ok(args):
-    if '--hard' not in args:
-        return True
-    # Reject if -- appears: tokens after it are pathspecs, not refs.
-    if '--' in args:
-        return False
-    # Allow --hard only when syncing to a remote tracking ref (origin/...).
-    # The target commits exist on the remote; committed local work is recoverable via reflog.
-    # Note: uncommitted working-tree changes are NOT recoverable - --hard always discards them.
-    non_flag_args = [a for a in args if not a.startswith('-')]
-    return bool(non_flag_args) and non_flag_args[0].startswith('origin/')
-
-
-def _git_read_tree_ok(args):
-    # Rewriting the index and working tree stays inside the repo; --index-output
-    # writes the index to an arbitrary path, which can land outside it. Git
-    # accepts the flag with a space before its value and as an abbreviation, so
-    # every spelling of it is refused.
-    return not any(a.split('=', 1)[0].startswith('--i') and '--index-output'.startswith(a.split('=', 1)[0])
-                   for a in args)
-
-
-_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
-_GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
-_GIT_APPLY_FLAG = '|'.join(sorted(_GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS))
-_PLAIN_PATH = r'[\w./:][\w./:~-]*'
-_GIT_APPLY_COMMAND = re.compile(
-    rf'git(?:[ \t]+-C[ \t]+{_PLAIN_PATH})?[ \t]+apply(?:[ \t]+(?:{_GIT_APPLY_FLAG}|{_PLAIN_PATH}))+')
-
-
-def _git_apply_ok(segment):
-    # A report flag makes git apply describe a patch and leave the files and the
-    # index as they are. The whole command must match, with only listed flags and
-    # plain paths between spaces or tabs: --apply and --no-check turn applying
-    # back on, --build-fake-ancestor writes a file to any path, git accepts
-    # abbreviations of long flags, and quoting, expansions, redirects, and other
-    # whitespace can make bash hand git other words than a tokenizer reads here.
-    command = segment.strip()
-    return bool(_GIT_APPLY_COMMAND.fullmatch(command)
-                and _GIT_APPLY_REPORT_FLAGS.intersection(command.split()))
-
-
-# Options that make git write a file at a path it is given, for any subcommand
-# ('*') or one subcommand. --output is a diff option, so log, show,
-# format-patch, range-diff and the rest take it too.
-_GIT_OUTPUT_OPTIONS = {
-    '*': {'--output'},
-    'format-patch': {'--output-directory', '-o'},
-    'archive': {'-o'},
-    'index-pack': {'-o'},
-}
-
-
-def _git_output_paths(sub, args):
-    """The paths git is told to write by _GIT_OUTPUT_OPTIONS, or None when an
-    option is missing its value. git takes a long option by any prefix of its
-    name and a short one inside a cluster (-ko), so both count."""
-    names = _GIT_OUTPUT_OPTIONS['*'] | _GIT_OUTPUT_OPTIONS.get(sub, set())
-    longs = [n for n in names if n.startswith('--')]
-    shorts = {n[1] for n in names if not n.startswith('--')}
-    paths = []
-    i = 0
-    while i < len(args):
-        arg = args[i]
-        i += 1
-        if arg == '--':
-            break
-        value = None
-        if arg.startswith('--'):
-            name, eq, value = arg.partition('=')
-            if len(name) < 4 or not any(n.startswith(name) for n in longs):
-                continue
-            if not eq:
-                value = None
-        elif arg.startswith('-') and len(arg) > 1:
-            at = next((k for k, ch in enumerate(arg[1:], 1) if ch in shorts), None)
-            if at is None:
-                continue
-            value = arg[at + 1:] or None
-        else:
-            continue
-        if value is None:
-            if i >= len(args):
-                return None
-            value = args[i]
-            i += 1
-        paths.append(value)
-    return paths
-
-
-# A clone source git reads rather than writes: a URL or an scp-style host:path.
-_GIT_REMOTE = re.compile(r'[a-z][\w+.-]*://|[\w.-]+(@[\w.-]+)?:(?![\\/])', re.IGNORECASE)
-# Options that place a new repo's git dir elsewhere or copy hooks into it.
-_GIT_NEW_REPO_REFUSE = ('--separate-git-dir', '--template')
-# Config keys that name hooks a git call runs.
-_GIT_HOOK_CONFIG_KEYS = {'init.templatedir', 'core.hookspath'}
-
-
-def _names_option(arg, names):
-    """True if `arg` is one of the long options `names`, written in full or by
-    a prefix of it (`--` and one letter or more)."""
-    name = arg.split('=', 1)[0]
-    return len(name) >= 3 and name.startswith('--') and any(n.startswith(name) for n in names)
-
-
-def _new_repo_targets(sub, args):
-    """The folders `git init`, `clone` or `worktree add` makes a repo in, or
-    None for another subcommand. Every positional counts, so an option's value
-    misread as one only adds a check; a clone's source URL is left out, and a
-    clone given only its source makes its folder inside the current one."""
-    if sub == 'worktree':
-        if not args or args[0] != 'add':
-            return None
-        args = args[1:]
-    elif sub not in ('init', 'clone'):
-        return None
-    positionals = [a for a in args if not a.startswith('-')]
-    if sub == 'clone':
-        positionals = [p for p in positionals if not _GIT_REMOTE.match(p)]
-    return positionals or ['.']
-
-
-def _git_outputs_ok(tokens, sub, args):
-    """True when every place git writes lands where a command may write
-    (_dest_allowed): the files git options name (_git_output_paths), a
-    `-c format.outputDirectory=<dir>` folder, and the packs `index-pack`
-    writes beside. `--config-env` prompts on any subcommand, since it hides a
-    key's value, and so does `-c` with a key naming hooks to run.
-
-    A new repo (_new_repo_targets) turns its folder into a trusted location
-    (paths.git_work_tree_top), so it must sit in the working directory or a
-    trusted location already; a worktree the same command adds doesn't count
-    here, since that would vouch for itself. One that places its git dir or
-    work tree elsewhere (--separate-git-dir, --git-dir, --work-tree) or copies
-    in a template's hooks prompts.
-
-    A relative path is read from the folder `-C` moves git into, since git
-    writes it there."""
-    paths = _git_output_paths(sub, args)
-    new_repos = _new_repo_targets(sub, args)
-    if paths is None:
-        return False
-    base = None
-    i = 1
-    while i < len(tokens) and tokens[i].startswith('-'):
-        token = tokens[i]
-        value = tokens[i + 1] if i + 1 < len(tokens) else ''
-        if token == '-C':
-            base = os.path.join(base, value) if base else value
-        elif token == '-c':
-            key, _, setting = value.partition('=')
-            if key.lower() in _GIT_HOOK_CONFIG_KEYS:
-                return False
-            if key.lower() == 'format.outputdirectory':
-                paths.append(setting)
-        elif token.startswith('--config-env'):
-            return False
-        elif new_repos and token.startswith(('--git-dir', '--work-tree')):
-            return False
-        i += 2 if token in GIT_GLOBAL_OPTS_WITH_ARG else 1
-    if new_repos and any(_names_option(a, _GIT_NEW_REPO_REFUSE) for a in args):
-        return False
-    if sub == 'index-pack':
-        paths += [a for a in args if not a.startswith('-')]
-
-    def located(path):
-        if base and not (os.path.isabs(path) or path.startswith(('~', '/', '\\'))):
-            return os.path.join(base, path)
-        return path
-
-    if not all(_dest_allowed(located(p)) for p in paths):
-        return False
-    return all(is_path_within_cwd(located(p)) or is_in_trusted_location(located(p)) for p in new_repos or ())
-
-
-# The options of each subcommand that talks to another repo which name a program
-# to run, or (clone) set config that can.
-_GIT_PROGRAM_OPTIONS = {
-    'push': ('--receive-pack', '--exec'),
-    'fetch': ('--upload-pack',),
-    'pull': ('--upload-pack',),
-    'ls-remote': ('--upload-pack', '--exec'),
-    'clone': ('--upload-pack', '--config'),
-    'archive': ('--exec',),
-}
-
-
-def _git_names_no_program(segment, sub):
-    """False when a subcommand in _GIT_PROGRAM_OPTIONS could be handed a program
-    to run: by one of those options (or clone's -u and -c), by a `-c` or
-    `--exec-path` before the subcommand, or by words bash
-    would rewrite before git reads them (bash_words), such as a brace group
-    that expands into an option, a `:branch` delete or a `+ref` force."""
-    if sub not in _GIT_PROGRAM_OPTIONS:
-        return True
-    words = bash_words(segment)
-    if words is None:
-        return False
-    _, args = _extract_subcommand(words, GIT_GLOBAL_OPTS_WITH_ARG, 'simple')
-    global_opts = words[1:len(words) - len(args) - 1]
-    if any(o == '-c' or o.startswith('--exec-path') for o in global_opts):
-        return False
-    if any(_names_option(a, _GIT_PROGRAM_OPTIONS[sub]) for a in args):
-        return False
-    return not (sub == 'clone' and any(a.startswith('-') and not a.startswith('--') and set(a) & {'u', 'c'}
-                                       for a in args))
-
-
-GIT_SPEC = {
-    'command': 'git',
-    'segment_check': _git_names_no_program,
-    'output_check': _git_outputs_ok,
-    'trusted': GIT_TRUSTED_SUBCOMMANDS,
-    'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
-    'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
-                 'read-tree': _git_read_tree_ok},
-    'segment_specials': {'apply': _git_apply_ok, 'push': _git_push_ok},
-    'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
-    'allow_empty': True,
-    'category': None,  # no AI fallback: unknown git subcommands prompt
-}
 
 
 # ------------------------------------------------------ package managers ------
@@ -1035,7 +628,6 @@ def is_wmic_safe(seg):
 
 # ----------------------------------------------------- the spec table ---------
 SUBCOMMAND_SPECS = {
-    'git':  GIT_SPEC,
     'npm':  {'command': 'npm',  'trusted': NPM_TRUSTED_SUBCOMMANDS,  'category': 'NPM_TRUSTED_SUBCOMMANDS',  'cache_clean': True, 'allow_empty': True,
              'global_opts': NPM_GLOBAL_OPTS_WITH_ARG},
     'yarn': {'command': 'yarn', 'trusted': YARN_TRUSTED_SUBCOMMANDS, 'category': 'YARN_TRUSTED_SUBCOMMANDS', 'cache_clean': True, 'flag_style': 'yarn', 'allow_empty': True},
@@ -1060,14 +652,6 @@ def check_subcommand_tool(command, seg):
     if callable(spec):
         return spec(seg)
     return _check_subcommand_tool(seg, spec)
-
-
-def is_git_command_safe(segment):
-    """Back-compat wrapper used by unit tests."""
-    tokens = shell_tokenize(segment)
-    if not tokens or tokens[0] != 'git':
-        return True
-    return _check_subcommand_tool(segment, GIT_SPEC)
 
 
 def is_pkg_manager_safe(seg, manager):

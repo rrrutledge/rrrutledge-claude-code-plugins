@@ -1,0 +1,451 @@
+"""The shape engine: one reader for every program with a spec in `specs/`.
+
+A spec (`specs/<program>.json`) lists a program's subcommands and options,
+and gives each risky one a role. The engine parses a call against it the way
+the program's own option parser does, and decides from the roles alone, so a
+new subcommand, option or config key is a data edit in the spec. Code holds
+only what no spelling can make visible in the words: the named checks in
+checks.py, which read live state.
+
+The spec format
+---------------
+    program            the program's name
+    fallback           where an unlisted subcommand or option goes:
+                       "prompt", or "ai" for the AI judge of that one call
+    bare               "allow" when the program with no subcommand is safe
+    global_options     the options read before the subcommand
+    option_sets        named groups of options that several subcommands take
+    subcommands        name -> entry, nested to any depth
+    config_keys        {"settable": {key: allowed values}}, below
+
+A subcommand entry holds `options` (a key of one or more spellings, such as
+"-o --push-option", maps to an option entry), `option_sets` (the names of
+the sets it also takes), `positionals` (a list of positional entries, the
+last one `"repeat": true` to take the rest), `subcommands`, `requires_any`
+(options of which the call must carry one), and the role fields below, which
+apply to every call of that subcommand.
+
+An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
+`-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
+`-5` style options. Everything after `--` is positional.
+
+Role fields, on an option, positional or subcommand entry:
+    role               one of the roles below
+    why                the reason, which the hook logs when the role refuses
+    when               a pattern the value must match for the role to apply
+    match              a pattern the value must fully match, else a prompt
+    refuse_match       a pattern no value may match, else a prompt
+    on_use             "block" to block, with `message`, where the role
+                       would otherwise prompt
+    check              a named check (checks.py) that lifts a deletes or
+                       forces role when it passes
+    unless_first_positional
+                       a pattern: the role is lifted when the call's first
+                       positional fully matches it and none follows `--`
+    changes_config     marks a use that writes config (see sets_config)
+    default            on a positional, the value its role judges when the
+                       call leaves it out (`git init` makes its repo in `.`)
+    forms              a list of these field groups, each applied on its own
+
+The roles:
+    runs_program       prompts: the value or the call runs a program
+    loads_code         prompts: the value names code or config the program loads
+    prompts            prompts, for a reason `why` gives
+    writes             the value must be a place a command may write
+                       (commands._dest_allowed)
+    new_repo           the value, a folder the call makes a repo in, must sit
+                       in the working directory or a trusted location
+    deletes, forces    prompt, unless `check` passes
+    sets_config        on an option, its `key=value` (a bare `key` sets it to
+                       true) goes to the config rule; on a positional, the
+                       positional is a key, judged when another positional
+                       follows it or the call carries a `changes_config` use
+    chdir              later relative paths and live checks are read from
+                       this folder
+
+The config rule: a key must be in `config_keys.settable` (matched without
+case, `*` as a wildcard), and its value must be one the entry allows: "*"
+for any, a list of values, or `{"role": "writes"}` to judge the value as a
+path.
+
+Where a call lands, in this order:
+- A spelling the shapes don't read blocks with the standard spelling: an
+  abbreviated long option, a brace group bash would expand (or a wildcard at
+  or before the subcommand), and any `on_use: block` form.
+- A call whose approval needs a live check blocks when it doesn't run alone,
+  since another command or a wrapper could change what the check reads.
+- An unlisted subcommand or option goes to the fallback.
+- A role that refuses prompts.
+- A live check runs, and the call is approved if it passes.
+
+A value read from the next word that itself starts with `-` is also read as
+an option in its place, and the call passes only when both readings do, so a
+value kind the spec gets wrong can't hide an option.
+"""
+import collections
+import fnmatch
+import functools
+import json
+import os
+import re
+
+from . import checks
+from .log import log_debug
+from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd
+from .shell import EXPANSIONS, bash_words
+
+SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
+PROGRAMS = frozenset(name[:-5] for name in os.listdir(SPEC_DIR) if name.endswith('.json'))
+
+_MARKS = {mark: char for char, mark in EXPANSIONS.items()}
+_BRACE_GROUP = re.compile('[^]*(,|\\.\\.)[^]*')
+_GLOB_MARKS = ('', '', '')
+_ROLES_THAT_PROMPT = {'runs_program', 'loads_code', 'prompts', 'deletes', 'forces'}
+
+Verdict = collections.namedtuple('Verdict', 'decision reason')
+Use = collections.namedtuple('Use', 'name entry value separate')
+
+
+@functools.lru_cache(maxsize=None)
+def load(program):
+    """The spec of `program`, or None when it has none."""
+    if program not in PROGRAMS:
+        return None
+    with open(os.path.join(SPEC_DIR, f'{program}.json'), encoding='utf-8') as f:
+        return json.load(f)
+
+
+def _literal(word):
+    return ''.join(_MARKS.get(c, c) for c in word)
+
+
+class _Stop(Exception):
+    def __init__(self, decision, reason):
+        super().__init__(reason)
+        self.verdict = Verdict(decision, reason)
+
+
+class _Table:
+    """The options an entry takes: its own, then its option sets'."""
+
+    def __init__(self, spec, entry):
+        self.options = {}
+        groups = [entry.get('options', {})] + [spec.get('option_sets', {}).get(name, {})
+                                                 for name in entry.get('option_sets', [])]
+        for group in groups:
+            for key, option in group.items():
+                for name in key.split():
+                    self.options.setdefault(name, option)
+
+    def abbreviated(self, name):
+        """The one long option `name` abbreviates, or None."""
+        found = {n for n in self.options if n.startswith(name) and n.startswith('--')}
+        return found.pop() if len(found) == 1 else None
+
+
+class Call:
+    """One parsed call: each option used, each positional with its entry, and
+    the folders `chdir` options moved it to."""
+
+    def __init__(self, spec, words):
+        self.spec = spec
+        self.words = words
+        self.uses = []          # (Use, owner entry) in call order
+        self.positionals = []   # (word, positional entry or None, after `--`)
+        self.entries = []       # the subcommand entries the call passed through
+        self.chdirs = []
+
+    def positional_words(self):
+        return [word for word, _, _ in self.positionals]
+
+    def folder(self):
+        """Where the call acts: the working directory, moved by each chdir."""
+        folder = os.environ.get('CLAUDE_CWD', os.getcwd())
+        for value in self.chdirs:
+            if value:
+                folder = os.path.join(folder, convert_msys_path_to_windows(os.path.expanduser(value)))
+        return os.path.normpath(folder)
+
+    def located(self, path):
+        """`path` as the program reads it, relative ones from the chdir folder."""
+        path = os.path.expanduser(path)
+        if self.chdirs and not (os.path.isabs(path) or path.startswith(('/', '\\'))):
+            return os.path.join(self.folder(), path)
+        return path
+
+
+def _read_options(spec, table, words, i, stop_at_positional, call, owner):
+    """Read words from `i` against `table`, adding each option to `call`.
+    Returns the index of the first positional when `stop_at_positional`, else
+    reads to the end, adding positionals to `call.positionals` unmatched."""
+    while i < len(words):
+        word = words[i]
+        i += 1
+        if word == '--':
+            call.positionals += [(w, None, True) for w in words[i:]]
+            return len(words)
+        if word.startswith('--') and len(word) > 2:
+            name, eq, value = word.partition('=')
+            option = table.options.get(name)
+            if option is None:
+                full = table.abbreviated(name)
+                if full:
+                    raise _Stop('block', f'BLOCKED: `{name}` abbreviates `{full}`. Write `{full}` in full, '
+                                'so the hook reads the option the program will, and re-run.')
+                raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')
+            kind = option.get('value', 'none')
+            separate = False
+            if kind == 'required' and not eq:
+                if i >= len(words):
+                    raise _Stop('fallback', f'{name} is missing its value')
+                value, separate = words[i], True
+                i += 1
+            elif kind == 'none' and eq:
+                raise _Stop('fallback', f'{name} takes no value')
+            call.uses.append((Use(name, option, value if (eq or separate) else None, separate), owner))
+            continue
+        if word.startswith('-') and len(word) > 1:
+            if re.fullmatch(r'-\d+', word) and '-<number>' in table.options:
+                call.uses.append((Use('-<number>', table.options['-<number>'], word[1:], False), owner))
+                continue
+            j = 1
+            while j < len(word):
+                name = '-' + word[j]
+                option = table.options.get(name)
+                if option is None:
+                    raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')
+                kind = option.get('value', 'none')
+                rest = word[j + 1:]
+                if kind == 'none':
+                    call.uses.append((Use(name, option, None, False), owner))
+                    j += 1
+                    continue
+                separate = False
+                if kind == 'required' and not rest:
+                    if i >= len(words):
+                        raise _Stop('fallback', f'{name} is missing its value')
+                    rest, separate = words[i], True
+                    i += 1
+                call.uses.append((Use(name, option, rest or None, separate), owner))
+                break
+            continue
+        if stop_at_positional:
+            return i - 1
+        call.positionals.append((word, None, False))
+    return i
+
+
+def _parse(spec, marked):
+    """The Call for `marked` words, or raise _Stop."""
+    for word in marked:
+        if _BRACE_GROUP.search(word):
+            raise _Stop('block', f'BLOCKED: `{_literal(word)}` is a brace group bash expands into more words '
+                        'before the program reads them. Write each word out, and re-run.')
+    words = [_literal(word) for word in marked]
+    call = Call(spec, words)
+    i = _read_options(spec, _Table(spec, {'options': spec.get('global_options', {})}), words, 1, True, call, spec)
+    entry, group = spec, spec.get('subcommands', {})
+    first = True
+    while i < len(words) and group:
+        word = words[i]
+        if any(mark in marked[i] for mark in _GLOB_MARKS):
+            raise _Stop('block', f'BLOCKED: `{word}` stands where {spec["program"]} reads its '
+                        'subcommand, and bash would expand its wildcard into file names. Write the '
+                        'subcommand out, and re-run.')
+        if word not in group:
+            if first:
+                raise _Stop('fallback', f'{spec["program"]}: subcommand {word} is not in the spec')
+            break
+        entry = group[word]
+        call.entries.append(entry)
+        first = False
+        nested = entry.get('subcommands', {})
+        i = _read_options(spec, _Table(spec, entry), words, i + 1, bool(nested), call, entry)
+        group = nested
+    if not call.entries:
+        if i < len(words) or call.positionals:
+            raise _Stop('fallback', f'{spec["program"]}: no subcommand in the spec')
+        return call
+    _read_options(spec, _Table(spec, entry), words, i, False, call, entry)
+    named = entry.get('positionals', [])
+    for k, (word, _, after) in enumerate(call.positionals):
+        slot = named[k] if k < len(named) else (named[-1] if named and named[-1].get('repeat') else None)
+        call.positionals[k] = (word, slot, after)
+    for use, owner in list(call.uses):
+        if use.separate and re.match(r'--?[A-Za-z0-9]', use.value):
+            shadow = Call(spec, words)
+            _read_options(spec, _Table(spec, owner if owner is not spec else
+                                       {'options': spec.get('global_options', {})}),
+                          [use.value], 0, False, shadow, owner)
+            call.uses += shadow.uses
+    return call
+
+
+def _forms(entry):
+    return entry.get('forms') or [entry]
+
+
+def _applies(form, value):
+    when = form.get('when')
+    return when is None or (value is not None and re.search(when, value))
+
+
+def _setting_ok(spec, key, value, call):
+    """The config rule for one key and value."""
+    settable = spec.get('config_keys', {}).get('settable', {})
+    allowed = next((v for k, v in settable.items() if fnmatch.fnmatchcase(key.lower(), k.lower())), None)
+    if allowed is None:
+        return f'config key {key} is not in config_keys.settable'
+    if value is None or allowed == '*':
+        return None
+    if isinstance(allowed, dict) and allowed.get('role') == 'writes':
+        return None if _writable(call.located(value)) else f'{key} names a place outside where a command may write'
+    if isinstance(allowed, list) and value in allowed:
+        return None
+    return f'{key}={value} is not a value config_keys.settable allows'
+
+
+def _writable(path):
+    from .commands import _dest_allowed
+    return _dest_allowed(path)
+
+
+def _judge_form(spec, form, value, call, pending, kind):
+    """Apply one form's role to `value`; raise _Stop when it refuses."""
+    if not _applies(form, value):
+        return
+    why = form.get('why', '')
+    if value is not None:
+        if form.get('match') and not re.fullmatch(form['match'], value):
+            raise _Stop('fallback', f'{value} is outside the values the spec allows. {why}'.strip())
+        if form.get('refuse_match') and re.search(form['refuse_match'], value):
+            raise _Stop('fallback', f'{value} is a value the spec refuses. {why}'.strip())
+    role = form.get('role')
+    if role is None:
+        if form.get('on_use') == 'block':
+            raise _Stop('block', form['message'].format(value=value or '', rest=(value or '')[1:]))
+        return
+    if role in _ROLES_THAT_PROMPT:
+        pattern = form.get('unless_first_positional')
+        if pattern:
+            words = call.positional_words()
+            if words and re.fullmatch(pattern, words[0]) and not any(after for _, _, after in call.positionals):
+                return
+        if form.get('on_use') == 'block':
+            raise _Stop('block', form['message'].format(value=value or '', rest=(value or '')[1:]))
+        if form.get('check') and role in ('deletes', 'forces'):
+            pending.append(form['check'])
+            return
+        raise _Stop('prompt', why or f'{kind} has the {role} role')
+    if role == 'writes':
+        if value is not None and not _writable(call.located(value)):
+            raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
+    elif role == 'new_repo':
+        if value is not None:
+            path = call.located(value)
+            if not (is_path_within_cwd(path) or is_in_trusted_location(path)):
+                raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
+                            'trusted locations')
+    elif role == 'sets_config' and kind == 'option':
+        key, eq, setting = (value or '').partition('=')
+        refusal = _setting_ok(spec, key, setting if eq else 'true', call)
+        if refusal:
+            raise _Stop('prompt', refusal)
+    elif role == 'chdir':
+        call.chdirs.append(value or '')
+
+
+def _config_changed(call):
+    return (any(use.entry.get('changes_config') for use, _ in call.uses)
+            or any(entry.get('changes_config') for entry in call.entries))
+
+
+def _judge(spec, call, alone, run_checks):
+    pending = []
+    for use, _ in call.uses:
+        for form in _forms(use.entry):
+            _judge_form(spec, form, use.value, call, pending, 'option')
+    for entry in call.entries:
+        for form in _forms(entry):
+            if form.get('role') or form.get('on_use'):
+                _judge_form(spec, form, None, call, pending, 'subcommand')
+        required = entry.get('requires_any')
+        if required and not any(use.name in required for use, _ in call.uses):
+            raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+    words = call.positionals
+    for k, (word, slot, _) in enumerate(words):
+        if slot is None:
+            continue
+        for form in _forms(slot):
+            if form.get('role') == 'sets_config':
+                if k + 1 < len(words) or _config_changed(call):
+                    value = words[k + 1][0] if k + 1 < len(words) else None
+                    refusal = _setting_ok(spec, word, value, call)
+                    if refusal:
+                        raise _Stop('prompt', refusal)
+                continue
+            _judge_form(spec, form, word, call, pending, 'positional')
+    named = call.entries[-1].get('positionals', []) if call.entries else []
+    for slot in named[len(words):]:
+        if 'default' in slot:
+            for form in _forms(slot):
+                _judge_form(spec, form, slot['default'], call, pending, 'positional')
+    if pending:
+        if not alone:
+            raise _Stop('block', f'BLOCKED: this {spec["program"]} call is approved only after a live check '
+                        f'({", ".join(pending)}) that another command in the same line, or a wrapper, could '
+                        'make stale. Run it as its own command, and re-run the rest separately.')
+        if not run_checks:
+            return Verdict('allow', 'pending live check')
+        for name in pending:
+            passed, reason = checks.CHECKS[name](call)
+            if not passed:
+                return Verdict('prompt', f'{name}: {reason}')
+    return Verdict('allow', 'every word is listed and no role refuses')
+
+
+def judge(words, alone=True, run_checks=True):
+    """The Verdict for one call, `words` as segment_words gives them:
+    'allow', 'prompt', 'block' (its reason the message), or 'fallback'."""
+    spec = load(_program_name(words[0])) if words else None
+    if spec is None:
+        return Verdict('fallback', 'no spec')
+    if len(words) == 1:
+        return Verdict('allow' if spec.get('bare') == 'allow' else 'fallback', 'no subcommand')
+    try:
+        call = _parse(spec, words)
+        if not call.entries and spec.get('bare') != 'allow':
+            return Verdict('fallback', 'no subcommand')
+        verdict = _judge(spec, call, alone, run_checks)
+    except _Stop as stop:
+        verdict = stop.verdict
+    if verdict.decision != 'allow':
+        log_debug(f'{spec["program"]}: {verdict.decision}: {verdict.reason}')
+    return verdict
+
+
+def _program_name(word):
+    """The program `word` runs, in any spelling Windows runs it by: a path,
+    any case, a `.exe` suffix."""
+    return os.path.basename(word.replace('\\', '/')).lower().removesuffix('.exe')
+
+
+def segment_words(segment):
+    """The words bash hands the program for `segment`, with the marks of
+    shell.EXPANSIONS where bash could rewrite one, or None when unsure."""
+    return bash_words(segment, expansions=True)
+
+
+def spelling_block(words, alone):
+    """The block message for one call, or None."""
+    verdict = judge(words, alone=alone, run_checks=False)
+    return verdict.reason if verdict.decision == 'block' else None
+
+
+def allows(words, fallback=None, alone=True):
+    """True when the call is approved; `fallback(words)` decides an unlisted
+    form for a spec whose fallback is "ai"."""
+    verdict = judge(words, alone=alone)
+    if verdict.decision == 'fallback' and fallback and load(_program_name(words[0])).get('fallback') == 'ai':
+        return fallback(words)
+    return verdict.decision == 'allow'
