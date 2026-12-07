@@ -22,8 +22,9 @@ A subcommand entry holds `options` (a key of one or more spellings, such as
 the sets it also takes), `positionals` (a list of positional entries, the
 last one `"repeat": true` to take the rest), `subcommands`,
 `default_subcommand` (the nested one a call naming none runs, as `git stash
--m x` runs `stash push`), `requires_any` (options of which the call must
-carry one), and the role fields below, which apply to every call of that
+-m x` runs `stash push`), `any_options` (true for a subcommand safe with
+any option, where an unlisted option passes and a listed one keeps its
+role), `requires_any` (options of which the call must carry one), and the role fields below, which apply to every call of that
 subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
@@ -147,6 +148,7 @@ class _Table:
 
     def __init__(self, spec, entry):
         self.options = {}
+        self.any_options = bool(entry.get('any_options'))
         default = entry.get('subcommands', {}).get(entry.get('default_subcommand'), {})
         groups = [group.get('options', {}) for group in (entry, default)]
         groups += [spec.get('option_sets', {}).get(name, {})
@@ -213,6 +215,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
                 if full:
                     raise _Stop('block', f'BLOCKED: `{name}` abbreviates `{full}`. Write `{full}` in full, '
                                 'so the hook reads the option the program will, and re-run.')
+                if table.any_options:
+                    continue
                 raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')
             kind = option.get('value', 'none')
             separate = False
@@ -235,7 +239,7 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
             while j < len(word):
                 name = '-' + word[j]
                 option = table.options.get(name)
-                if option is None and lenient:
+                if option is None and (lenient or table.any_options):
                     break
                 if option is None:
                     raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')

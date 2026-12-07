@@ -149,6 +149,10 @@ CASES = [
     {"id": "git_push_delete_in_process_substitution_prompts", "tool": "Bash", "command": "diff <(git branch -f feat main) <(git push origin --delete feat)", "expect": "PROMPT"},
     # safe.directory takes only a path where a command may write.
     {"id": "git_safe_directory_any_prompts", "tool": "Bash", "command": "git -c 'safe.directory=*' status", "expect": "PROMPT"},
+    # A subcommand safe with any option takes options the spec doesn't list; -c is still judged.
+    {"id": "git_status_any_option", "tool": "Bash", "command": "git status --some-future-option -uno", "expect": "ALLOW"},
+    {"id": "git_rev_parse_any_option", "tool": "Bash", "command": "git rev-parse --show-toplevel --abbrev-ref HEAD", "expect": "ALLOW"},
+    {"id": "git_status_dash_c_still_judged", "tool": "Bash", "command": "git -c core.fsmonitor=evil status", "expect": "PROMPT"},
     # Common read-only forms.
     {"id": "git_diff_cached_stat", "tool": "Bash", "command": "git diff --cached --stat", "expect": "ALLOW"},
     {"id": "git_diff_stat_width", "tool": "Bash", "command": "git diff --stat=200", "expect": "ALLOW"},

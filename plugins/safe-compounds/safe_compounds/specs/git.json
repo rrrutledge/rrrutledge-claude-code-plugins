@@ -339,30 +339,7 @@
   }
  },
  "subcommands": {
-  "status": {
-   "options": {
-    "-v --verbose --no-verbose": {"value": "none"},
-    "-s --short --no-short": {"value": "none"},
-    "-b --branch --no-branch": {"value": "none"},
-    "--show-stash --no-show-stash": {"value": "none"},
-    "--ahead-behind --no-ahead-behind": {"value": "none"},
-    "--porcelain": {"value": "optional"},
-    "--no-porcelain": {"value": "none"},
-    "--long --no-long": {"value": "none"},
-    "-z --null --no-null": {"value": "none"},
-    "-u --untracked-files": {"value": "optional"},
-    "--no-untracked-files": {"value": "none"},
-    "--ignored": {"value": "optional"},
-    "--no-ignored": {"value": "none"},
-    "--ignore-submodules": {"value": "optional"},
-    "--no-ignore-submodules": {"value": "none"},
-    "--column": {"value": "optional"},
-    "--no-column": {"value": "none"},
-    "--no-renames": {"value": "none"},
-    "--renames": {"value": "none"},
-    "-M --find-renames": {"value": "optional"}
-   }
-  },
+  "status": {"any_options": true},
   "log": {
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
@@ -617,76 +594,8 @@
     }
    }
   },
-  "describe": {
-   "options": {
-    "--contains --no-contains": {"value": "none"},
-    "--debug --no-debug": {"value": "none"},
-    "--all --no-all": {"value": "none"},
-    "--tags --no-tags": {"value": "none"},
-    "--long --no-long": {"value": "none"},
-    "--first-parent --no-first-parent": {"value": "none"},
-    "--abbrev": {"value": "optional"},
-    "--no-abbrev": {"value": "none"},
-    "--exact-match --no-exact-match": {"value": "none"},
-    "--candidates": {"value": "required"},
-    "--no-candidates": {"value": "none"},
-    "--match": {"value": "required"},
-    "--no-match": {"value": "none"},
-    "--exclude": {"value": "required"},
-    "--no-exclude": {"value": "none"},
-    "--always --no-always": {"value": "none"},
-    "--dirty": {"value": "optional"},
-    "--no-dirty": {"value": "none"},
-    "--broken": {"value": "optional"},
-    "--no-broken": {"value": "none"}
-   }
-  },
-  "rev-parse": {
-   "options": {
-    "--parseopt": {"value": "none"},
-    "--sq-quote": {"value": "none"},
-    "--keep-dashdash": {"value": "none"},
-    "--stop-at-non-option": {"value": "none"},
-    "--stuck-long": {"value": "none"},
-    "--revs-only": {"value": "none"},
-    "--no-revs": {"value": "none"},
-    "--flags": {"value": "none"},
-    "--no-flags": {"value": "none"},
-    "--default": {"value": "required"},
-    "--prefix": {"value": "required"},
-    "--verify": {"value": "none"},
-    "-q": {"value": "none"},
-    "--quiet": {"value": "none"},
-    "--sq": {"value": "none"},
-    "--short": {"value": "optional"},
-    "--not": {"value": "none"},
-    "--abbrev-ref": {"value": "optional"},
-    "--symbolic": {"value": "none"},
-    "--symbolic-full-name": {"value": "none"},
-    "--output-object-format": {"value": "required"},
-    "--exclude": {"value": "required"},
-    "--disambiguate": {"value": "required"},
-    "--local-env-vars": {"value": "none"},
-    "--path-format": {"value": "required"},
-    "--git-dir": {"value": "none"},
-    "--git-common-dir": {"value": "none"},
-    "--resolve-git-dir": {"value": "required"},
-    "--git-path": {"value": "required"},
-    "--show-toplevel": {"value": "none"},
-    "--show-superproject-working-tree": {"value": "none"},
-    "--shared-index-path": {"value": "none"},
-    "--absolute-git-dir": {"value": "none"},
-    "--is-inside-git-dir": {"value": "none"},
-    "--is-inside-work-tree": {"value": "none"},
-    "--is-bare-repository": {"value": "none"},
-    "--is-shallow-repository": {"value": "none"},
-    "--show-cdup": {"value": "none"},
-    "--show-prefix": {"value": "none"},
-    "--show-object-format": {"value": "optional"},
-    "--show-ref-format": {"value": "none"}
-   },
-   "option_sets": ["revision-range"]
-  },
+  "describe": {"any_options": true},
+  "rev-parse": {"any_options": true},
   "rev-list": {
    "options": {
     "--max-age": {"value": "required"},
@@ -740,42 +649,7 @@
    },
    "option_sets": ["revisions", "rev-list", "revision-range"]
   },
-  "ls-files": {
-   "options": {
-    "-z": {"value": "none"},
-    "-t": {"value": "none"},
-    "-v": {"value": "none"},
-    "-f": {"value": "none"},
-    "-c --cached --no-cached": {"value": "none"},
-    "-d --deleted --no-deleted": {"value": "none"},
-    "-m --modified --no-modified": {"value": "none"},
-    "-o --others --no-others": {"value": "none"},
-    "-i --ignored --no-ignored": {"value": "none"},
-    "-s --stage --no-stage": {"value": "none"},
-    "-k --killed --no-killed": {"value": "none"},
-    "--directory --no-directory": {"value": "none"},
-    "--eol --no-eol": {"value": "none"},
-    "--empty-directory --no-empty-directory": {"value": "none"},
-    "-u --unmerged --no-unmerged": {"value": "none"},
-    "--resolve-undo --no-resolve-undo": {"value": "none"},
-    "-x --exclude": {"value": "required"},
-    "-X --exclude-from": {"value": "required"},
-    "--exclude-per-directory": {"value": "required"},
-    "--no-exclude-per-directory": {"value": "none"},
-    "--exclude-standard": {"value": "none"},
-    "--full-name": {"value": "none"},
-    "--recurse-submodules --no-recurse-submodules": {"value": "none"},
-    "--error-unmatch --no-error-unmatch": {"value": "none"},
-    "--with-tree": {"value": "required"},
-    "--no-with-tree": {"value": "none"},
-    "--abbrev": {"value": "optional"},
-    "--no-abbrev": {"value": "none"},
-    "--debug --no-debug": {"value": "none"},
-    "--deduplicate --no-deduplicate": {"value": "none"},
-    "--sparse --no-sparse": {"value": "none"},
-    "--format": {"value": "required"}
-   }
-  },
+  "ls-files": {"any_options": true},
   "ls-remote": {
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
@@ -793,23 +667,7 @@
     "--upload-pack": {"value": "required", "role": "runs_program", "why": "names the program git runs on the remote end"}
    }
   },
-  "ls-tree": {
-   "options": {
-    "-d": {"value": "none"},
-    "-r": {"value": "none"},
-    "-t": {"value": "none"},
-    "-z": {"value": "none"},
-    "-l --long": {"value": "none"},
-    "--name-only": {"value": "none"},
-    "--name-status": {"value": "none"},
-    "--object-only": {"value": "none"},
-    "--full-name --no-full-name": {"value": "none"},
-    "--full-tree --no-full-tree": {"value": "none"},
-    "--format": {"value": "required"},
-    "--abbrev": {"value": "optional"},
-    "--no-abbrev": {"value": "none"}
-   }
-  },
+  "ls-tree": {"any_options": true},
   "shortlog": {
    "options": {
     "-c --committer --no-committer": {"value": "none"},
@@ -985,20 +843,7 @@
     "-m": {"value": "required"}
    }
   },
-  "name-rev": {
-   "options": {
-    "--name-only --no-name-only": {"value": "none"},
-    "--tags --no-tags": {"value": "none"},
-    "--refs": {"value": "required"},
-    "--no-refs": {"value": "none"},
-    "--exclude": {"value": "required"},
-    "--no-exclude": {"value": "none"},
-    "--all --no-all": {"value": "none"},
-    "--annotate-stdin --no-annotate-stdin": {"value": "none"},
-    "--undefined --no-undefined": {"value": "none"},
-    "--always --no-always": {"value": "none"}
-   }
-  },
+  "name-rev": {"any_options": true},
   "grep": {
    "options": {
     "--cached --no-cached": {"value": "none"},
@@ -1057,21 +902,8 @@
     "-O --open-files-in-pager": {"value": "optional", "role": "runs_program", "why": "opens the matches in this program"}
    }
   },
-  "count-objects": {
-   "options": {
-    "-v --verbose --no-verbose": {"value": "none"},
-    "-H --human-readable --no-human-readable": {"value": "none"}
-   }
-  },
-  "merge-base": {
-   "options": {
-    "-a --all --no-all": {"value": "none"},
-    "--octopus": {"value": "none"},
-    "--independent": {"value": "none"},
-    "--is-ancestor": {"value": "none"},
-    "--fork-point": {"value": "none"}
-   }
-  },
+  "count-objects": {"any_options": true},
+  "merge-base": {"any_options": true},
   "merge-tree": {
    "options": {
     "--write-tree": {"value": "none"},
@@ -1088,13 +920,7 @@
     "--no-strategy-option": {"value": "none"}
    }
   },
-  "cherry": {
-   "options": {
-    "--abbrev": {"value": "optional"},
-    "--no-abbrev": {"value": "none"},
-    "-v --verbose --no-verbose": {"value": "none"}
-   }
-  },
+  "cherry": {"any_options": true},
   "whatchanged": {
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
@@ -1120,28 +946,7 @@
     "--exclude-existing": {"value": "optional"}
    }
   },
-  "show-branch": {
-   "options": {
-    "-a --all --no-all": {"value": "none"},
-    "-r --remotes --no-remotes": {"value": "none"},
-    "--color": {"value": "optional"},
-    "--no-color": {"value": "none"},
-    "--more": {"value": "optional"},
-    "--no-more": {"value": "none"},
-    "--list --no-list": {"value": "none"},
-    "--no-name": {"value": "none"},
-    "--name": {"value": "none"},
-    "--current --no-current": {"value": "none"},
-    "--sha1-name --no-sha1-name": {"value": "none"},
-    "--merge-base --no-merge-base": {"value": "none"},
-    "--independent --no-independent": {"value": "none"},
-    "--topo-order": {"value": "none"},
-    "--topics --no-topics": {"value": "none"},
-    "--sparse --no-sparse": {"value": "none"},
-    "--date-order": {"value": "none"},
-    "-g --reflog": {"value": "optional"}
-   }
-  },
+  "show-branch": {"any_options": true},
   "archive": {
    "options": {
     "--format": {"value": "required"},
@@ -1410,33 +1215,10 @@
     "--references --no-references": {"value": "none"}
    }
   },
-  "verify-commit": {
-   "options": {
-    "-v --verbose --no-verbose": {"value": "none"},
-    "--raw --no-raw": {"value": "none"}
-   }
-  },
-  "verify-tag": {
-   "options": {
-    "-v --verbose --no-verbose": {"value": "none"},
-    "--raw --no-raw": {"value": "none"},
-    "--format": {"value": "required"},
-    "--no-format": {"value": "none"}
-   }
-  },
-  "verify-pack": {
-   "options": {
-    "-v --verbose --no-verbose": {"value": "none"},
-    "-s --stat-only --no-stat-only": {"value": "none"},
-    "--object-format": {"value": "required"},
-    "--no-object-format": {"value": "none"}
-   }
-  },
-  "version": {
-   "options": {
-    "--build-options --no-build-options": {"value": "none"}
-   }
-  },
+  "verify-commit": {"any_options": true},
+  "verify-tag": {"any_options": true},
+  "verify-pack": {"any_options": true},
+  "version": {"any_options": true},
   "bisect": {
    "option_sets": ["bisect"],
    "subcommands": {
@@ -1489,44 +1271,10 @@
     }
    }
   },
-  "check-ignore": {
-   "options": {
-    "-q --quiet --no-quiet": {"value": "none"},
-    "-v --verbose --no-verbose": {"value": "none"},
-    "--stdin --no-stdin": {"value": "none"},
-    "-z": {"value": "none"},
-    "-n --non-matching --no-non-matching": {"value": "none"},
-    "--no-index": {"value": "none"},
-    "--index": {"value": "none"}
-   }
-  },
-  "check-attr": {
-   "options": {
-    "-a --all --no-all": {"value": "none"},
-    "--cached --no-cached": {"value": "none"},
-    "--stdin --no-stdin": {"value": "none"},
-    "-z": {"value": "none"},
-    "--source": {"value": "required"},
-    "--no-source": {"value": "none"}
-   }
-  },
-  "check-ref-format": {
-   "options": {
-    "--allow-onelevel": {"value": "none"},
-    "--no-allow-onelevel": {"value": "none"},
-    "--refspec-pattern": {"value": "none"},
-    "--normalize": {"value": "none"}
-   }
-  },
-  "check-mailmap": {
-   "options": {
-    "--stdin --no-stdin": {"value": "none"},
-    "--mailmap-file": {"value": "required"},
-    "--no-mailmap-file": {"value": "none"},
-    "--mailmap-blob": {"value": "required"},
-    "--no-mailmap-blob": {"value": "none"}
-   }
-  },
+  "check-ignore": {"any_options": true},
+  "check-attr": {"any_options": true},
+  "check-ref-format": {"any_options": true},
+  "check-mailmap": {"any_options": true},
   "range-diff": {
    "options": {
     "--creation-factor": {"value": "required"},
@@ -1594,33 +1342,9 @@
    },
    "option_sets": ["diff-output", "diff-filter"]
   },
-  "patch-id": {
-   "options": {
-    "--unstable": {"value": "none"},
-    "--stable": {"value": "none"},
-    "--verbatim": {"value": "none"}
-   }
-  },
-  "var": {
-   "options": {
-    "-l": {"value": "none"}
-   }
-  },
-  "help": {
-   "options": {
-    "-a --all": {"value": "none"},
-    "--external-commands --no-external-commands": {"value": "none"},
-    "--aliases --no-aliases": {"value": "none"},
-    "-m --man --no-man": {"value": "none"},
-    "-w --web --no-web": {"value": "none"},
-    "-i --info --no-info": {"value": "none"},
-    "-v --verbose --no-verbose": {"value": "none"},
-    "-g --guides": {"value": "none"},
-    "--user-interfaces": {"value": "none"},
-    "--developer-interfaces": {"value": "none"},
-    "-c --config": {"value": "none"}
-   }
-  },
+  "patch-id": {"any_options": true},
+  "var": {"any_options": true},
+  "help": {"any_options": true},
   "interpret-trailers": {
    "options": {
     "--in-place --no-in-place": {"value": "none"},
