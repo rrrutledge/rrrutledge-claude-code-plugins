@@ -537,6 +537,9 @@ CASES = [
     {"id": "redundant_cd_dot_redirect", "tool": "Bash",
      "command": "cd . 2>/dev/null; python script.py --flag 2>&1 | head -20", "expect": "BLOCK"},
     {"id": "redundant_cd_cwd_redirect", "tool": "Bash", "command": "cd {CWD} 2>/dev/null && ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_redirect_space", "tool": "Bash", "command": "cd . 2> /dev/null; ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_redirect_both", "tool": "Bash", "command": "cd . &>/dev/null; ls", "expect": "BLOCK"},
+    {"id": "redundant_cd_dot_glued", "tool": "Bash", "command": "cd .&&ls", "expect": "BLOCK"},
     {"id": "cd_compound_semi", "tool": "Bash", "command": "cd ~/Dev/some-other-dir; node mail.js --list-unread", "expect": "BLOCK"},
 
     # --- start / wt ---------------------------------------------------------

@@ -37,7 +37,7 @@ from .scripts import classify_interpreter_call, env_chdir_script, extract_script
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
-    split_segments, strip_command_prefixes, strip_var_assignment,
+    split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -378,14 +378,22 @@ def detect_cd_cwd_prefix(command):
     """True when a command opens with a `cd` to the working directory (any
     spelling, `.` included) joined to the next command by `&&` or `;`. A
     redirection after the target (`cd . 2>/dev/null;`) doesn't hide it: the
-    cd still does nothing, and left in place it makes the hook distrust the
-    folder every later command runs in."""
+    cd still does nothing."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    m = re.match(r'^cd\s+("([^"]+)"|\'([^\']+)\'|([^\s;&|<>]+))(?:\s+\d*[<>]+&?\S*)*\s*(?:&&|;)',
-                 command.strip())
+    command = command.strip()
+    raw = split_segments(command)[0]
+    if not re.match(r'\s*(?:&&|;)', command[len(raw):]):
+        return False
+    m = re.fullmatch(r'cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))',
+                     (strip_redirections(raw) or raw).strip())
     if not m:
         return False
     target = m.group(2) or m.group(3) or m.group(4)
+    return names_cwd(target, cwd)
+
+
+def names_cwd(target, cwd):
+    """Equal both ways, so any spelling of the working directory (`.`, /c/...) passes."""
     return (path_under(target, cwd) and
             path_under(cwd, resolve_against_cwd(target), resolve_cwd=False))
 
@@ -426,8 +434,7 @@ def detect_cd_compound(command):
         if not m:
             return rest.strip()
         target = m.group(2) or m.group(3) or m.group(4) or '~'
-        # Equal both ways, so any spelling of the working directory (`.`, /c/...) passes.
-        if not (path_under(target, cwd) and path_under(cwd, resolve_against_cwd(target), resolve_cwd=False)):
+        if not names_cwd(target, cwd):
             return target
     return None
 
