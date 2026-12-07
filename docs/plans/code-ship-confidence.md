@@ -12,7 +12,7 @@ Merging stays Russell's until the evidence clears the same bar auto-send uses, o
 ## Design
 
 Code joins send-confidence as a second kind of artifact.
-It shares the log, the outcome sweep, the weekly refit and its ship gate, the auto-send test, and the digest's "sent without you" section.
+It shares the send-confidence folder (code drafts keep their own log file there, so the message readers never see a PR), the outcome sweep, the weekly refit and its ship gate, the auto-send test, and the digest's "sent without you" section.
 It adds its own pieces where code differs: when a draft is scored, what counts as feedback, what gets measured, and how it ships.
 
 ### The draft: a PR when it opens
