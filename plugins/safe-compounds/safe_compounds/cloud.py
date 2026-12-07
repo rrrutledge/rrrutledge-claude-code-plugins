@@ -4,7 +4,7 @@ These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/) and one local setup step that validation needs,
-`init -backend=false` (`_init_is_safe` says which forms). Everything else
+`init` in its plain forms (`_init_is_safe` says which). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
@@ -148,20 +148,26 @@ _INIT_FLAGS = {
 
 
 def _init_is_safe(args):
-    """`init -backend=false` installs the providers and modules the configuration
-    names, writing `.terraform/` and the lock file, so its folder must be the
-    working directory, one inside it, or .tmp/. The providers it installs run
-    under `validate` and `plan`, the same trade as a package install.
+    """`init`, with or without `-backend=false`, installs the providers and modules
+    the configuration names, writing `.terraform/` and the lock file, so its folder
+    must be the working directory, one inside it, or .tmp/. The providers it
+    installs run under `validate` and `plan`, the same trade as a package install.
 
-    The other forms prompt: without `-backend=false`, or with `-migrate-state`,
-    `-reconfigure`, `-force-copy` or `-backend-config`, init can change the backend
-    or move state; `-upgrade` moves the pinned versions; `-from-module` copies
-    outside files in; `-plugin-dir` loads providers from any folder; `-var` and
-    `-var-file` can change which module OpenTofu downloads; `-json-into` writes a
-    file anywhere. Any other flag is unreviewed."""
+    A plain `init` also reads the configured backend (reachability, workspace
+    list) and records its settings in `.terraform/`; it writes no state and
+    moves none. Two backends create something there, a `pg` schema and a missing
+    HCP Terraform workspace; both are small and can be deleted, and the files
+    that matter stay local, so a plain `init` is approved too.
+
+    The other forms prompt: with `-migrate-state`, `-reconfigure`, `-force-copy`
+    or `-backend-config`, init can change the backend or move state; `-upgrade`
+    moves the pinned versions; `-from-module` copies outside files in;
+    `-plugin-dir` loads providers from any folder; `-var` and `-var-file` can
+    change which module OpenTofu downloads; `-json-into` writes a file anywhere;
+    `-backend=true` and any other flag is unreviewed."""
     chdirs = [a.partition('=')[2] for a in args if a.startswith('-chdir=')]
     rest = [a for a in args if not a.startswith('-chdir=')]
-    return ('-backend=false' in rest and set(rest) <= _INIT_FLAGS
+    return (set(rest) <= _INIT_FLAGS
             and _writable_target('.', chdirs[-1] if chdirs else ''))
 
 
