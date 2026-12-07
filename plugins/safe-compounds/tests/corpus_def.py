@@ -535,6 +535,22 @@ CASES = [
      "command": "tofu show users.tfplan", "expect": "ALLOW"},
     {"id": "tofu_init_no_color_piped", "tool": "Bash",
      "command": "tofu -chdir=.tmp/schema init -no-color | tail -3", "expect": "ALLOW"},
+    # `providers lock` writes only the lock file `init` writes; mirrors and
+    # unreviewed flags prompt.
+    {"id": "tofu_providers_lock_platforms", "tool": "Bash",
+     "command": "tofu -chdir=infra providers lock -no-color -platform=linux_amd64 -platform=darwin_arm64",
+     "expect": "ALLOW"},
+    {"id": "tofu_providers_lock_with_provider", "tool": "Bash",
+     "command": "tofu -chdir=infra providers lock -platform=linux_amd64 hashicorp/google",
+     "expect": "ALLOW"},
+    {"id": "tofu_providers_lock_fs_mirror", "tool": "Bash",
+     "command": "tofu providers lock -fs-mirror=some/dir", "expect": "PROMPT"},
+    {"id": "tofu_providers_lock_net_mirror", "tool": "Bash",
+     "command": "tofu providers lock -net-mirror=https://example.com", "expect": "PROMPT"},
+    {"id": "tofu_providers_mirror", "tool": "Bash",
+     "command": "tofu providers mirror some/dir", "expect": "PROMPT"},
+    {"id": "tofu_providers_lock_chdir_variable", "tool": "Bash",
+     "command": "tofu -chdir=$HOME providers lock -platform=linux_amd64", "expect": "PROMPT"},
     # A folder that only shares a trusted name, outside its fixed place (a
     # scripts/ folder in an unzipped download), earns no trust from the name.
     {"id": "lookalike_scripts_folder_outside_repo", "tool": "Bash",
