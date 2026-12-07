@@ -132,6 +132,8 @@ For each tool call the hook produces one of:
   A merge through `glab api` prompts.
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
+- **`glab` job retries** - `glab ci retry` is approved for one job, with `-b`, `-p`, and `-R` naming a repo path, since a retry reruns a job that already ran and was allowed then (the `_glab_ci_retry_safe` docstring in `commands.py` gives the forms).
+  `glab ci run` and `trigger` start new work and prompt.
 - **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).

@@ -981,8 +981,28 @@ def _glab_mr_update_safe(args):
     return True
 
 
+_GLAB_CI_RETRY_VALUE_FLAGS = {'-b', '--branch', '-p', '--pipeline-id', '-R', '--repo'}
+_GLAB_CI_RETRY_SWITCHES = {'-h', '--help'}
+
+
+def _glab_ci_retry_safe(args):
+    """True for `glab ci retry [<job-id|job-name>] [-b <branch>] [-p <pipeline>] [-R <repo>]`.
+    A retry reruns a job that already ran, which was allowed when it first ran, so
+    it starts nothing new (unlike `ci run` or `ci trigger`, which prompt). One job
+    only, and a `-R` naming another server (a URL or a host name) prompts."""
+    options, positionals = split_options(args, _GLAB_CI_RETRY_VALUE_FLAGS)
+    if len(positionals) > 1:
+        return False
+    for name, value in options:
+        if name not in _GLAB_CI_RETRY_VALUE_FLAGS | _GLAB_CI_RETRY_SWITCHES:
+            return False
+        if name in ('-R', '--repo') and not _GLAB_REPO_PATH.fullmatch(value):
+            return False
+    return True
+
+
 def is_glab_command_safe(seg):
-    """`glab api` reads are fine, and so is opening a merge request, which can be
+    """`glab api` reads are fine, a `glab ci retry` is too (`_glab_ci_retry_safe`), and so is opening a merge request, which can be
     closed. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -1002,6 +1022,9 @@ def is_glab_command_safe(seg):
         return False
     if tokens[1:3] in (['mr', 'merge'], ['mr', 'accept']):
         return True
+    if tokens[1:3] == ['ci', 'retry']:
+        words = bash_words(seg)
+        return bool(words) and not any('$' in word for word in words) and _glab_ci_retry_safe(words[3:])
     if tokens[1:3] == ['mr', 'update']:
         words = bash_words(seg)
         return bool(words) and not any('$' in word for word in words) and _glab_mr_update_safe(words[3:])

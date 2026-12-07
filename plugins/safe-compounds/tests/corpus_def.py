@@ -185,6 +185,13 @@ CASES = [
     {"id": "glab_mr_accept", "tool": "Bash", "command": "glab mr accept 5 --squash --remove-source-branch", "expect": "ALLOW"},
     {"id": "glab_mr_approve", "tool": "Bash", "command": "glab mr approve 5", "expect": "PROMPT"},
 
+    # --- glab ci retry ------------------------------------------------------
+    {"id": "glab_ci_retry", "tool": "Bash", "command": "glab ci retry 123 -R group/repo 2>&1 | tail -5", "expect": "ALLOW"},
+    {"id": "glab_ci_retry_flags", "tool": "Bash", "command": "glab ci retry lint -b main -p 456", "expect": "ALLOW"},
+    {"id": "glab_ci_retry_repo_url", "tool": "Bash", "command": "glab ci retry 123 -R https://evil.example/o/r", "expect": "PROMPT"},
+    {"id": "glab_ci_retry_two_jobs", "tool": "Bash", "command": "glab ci retry 1 2", "expect": "PROMPT"},
+    {"id": "glab_ci_run", "tool": "Bash", "command": "glab ci run -b main", "expect": "PROMPT"},
+
     # --- glab mr update -----------------------------------------------------
     {"id": "glab_update_description_file", "tool": "Bash", "command": "glab mr update 10 -R group/repo --description-file .tmp/mr-body.md 2>&1", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
     {"id": "glab_update_flags", "tool": "Bash", "command": "glab mr update 10 -t \"New title\" -d 'One line' --ready -a user1 --reviewer=user2 -l bug -u old -m v1 --target-branch main --remove-source-branch --squash-before-merge --lock-discussion -y", "expect": "ALLOW"},
