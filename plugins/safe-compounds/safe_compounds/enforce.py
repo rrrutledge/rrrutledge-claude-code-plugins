@@ -373,12 +373,27 @@ def detect_function_definition(command):
 
 
 def detect_cd_cwd_prefix(command):
+    """True when a command opens with a `cd` to the working directory (any
+    spelling, `.` included) joined to the next command by `&&` or `;`. A
+    redirection after the target (`cd . 2>/dev/null;`) doesn't hide it: the
+    cd still does nothing."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    m = re.match(r'^cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))\s*(?:&&|;)', command.strip())
+    command = command.strip()
+    raw = split_segments(command)[0]
+    if not re.match(r'\s*(?:&&|;)', command[len(raw):]):
+        return False
+    m = re.fullmatch(r'cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))',
+                     (strip_redirections(raw) or raw).strip())
     if not m:
         return False
     target = m.group(2) or m.group(3) or m.group(4)
-    return os.path.normpath(os.path.expanduser(target)).lower() == os.path.normpath(cwd).lower()
+    return names_cwd(target, cwd)
+
+
+def names_cwd(target, cwd):
+    """Equal both ways, so any spelling of the working directory (`.`, /c/...) passes."""
+    return (path_under(target, cwd) and
+            path_under(cwd, resolve_against_cwd(target), resolve_cwd=False))
 
 
 def detect_cd_compound(command):
@@ -417,8 +432,7 @@ def detect_cd_compound(command):
         if not m:
             return rest.strip()
         target = m.group(2) or m.group(3) or m.group(4) or '~'
-        # Equal both ways, so any spelling of the working directory (`.`, /c/...) passes.
-        if not (path_under(target, cwd) and path_under(cwd, resolve_against_cwd(target), resolve_cwd=False)):
+        if not names_cwd(target, cwd):
             return target
     return None
 

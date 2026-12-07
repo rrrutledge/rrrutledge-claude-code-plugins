@@ -13,7 +13,10 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      for checks.
   4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
      commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
-     and delete the remote branch.
+     record the PR's ship-confidence outcome - whether Russell asked for any change before it merged -
+     with document-authoring's `code_confidence.py outcome` from the plugin cache (printing its
+     `outcome:` line, or a `note:` when it isn't cached, gives no such line, or times out; recording the outcome
+     never stops the ship), and delete the remote branch.
   5. From inside a worktree of the PR's repo, stop with exit code 3 and an `EXIT_WORKTREE` line: the
      sync writes to the main checkout, which a worktree-isolated session leaves to be rerun from there.
      The line is always `keep`: the session leaves without deleting anything, and step 8 removes the
@@ -67,17 +70,19 @@ POLL_SECONDS = 10
 CHECKS_TIMEOUT = 30 * 60
 MERGE_TIMEOUT = 30 * 60
 BUMP_TIMEOUT = 10 * 60
+OUTCOME_TIMEOUT = 3 * 60
 EXIT_WORKTREE = 3
-PR_FIELDS = 'number,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
+PR_FIELDS = 'number,url,title,state,isDraft,isCrossRepository,headRefName,headRefOid,baseRefName,mergeCommit,files'
 
 
 class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None):
+def run(cmd, cwd=None, timeout=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace')
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          timeout=timeout)
 
 
 def last_line(r):
@@ -286,6 +291,20 @@ def merged_pr(number):
     if data.get('state') == 'CLOSED':
         raise ShipError(f'PR #{number} was closed without merging')
     return data if data.get('state') == 'MERGED' and data.get('mergeCommit') else None
+
+
+def record_outcome(url):
+    """Record the merged PR's ship-confidence outcome (docstring step 4)."""
+    script = newest_cached_file('document-authoring', 'send-confidence/code_confidence.py')
+    if not script:
+        print('note: outcome not recorded (document-authoring is not in the plugin cache)')
+        return
+    try:
+        r = run([sys.executable, str(script), 'outcome', '--url', url], timeout=OUTCOME_TIMEOUT)
+        line = next((l for l in (r.stdout or '').splitlines() if l.startswith('outcome:')), None) or last_line(r)
+    except subprocess.TimeoutExpired:
+        line = f'timed out after {OUTCOME_TIMEOUT}s'
+    print(line if line.startswith('outcome:') else f'note: outcome not recorded ({line})')
 
 
 def delete_remote_branch(branch):
@@ -527,6 +546,7 @@ def ship(number, repo_arg, admin):
         raise ShipError(f'PR #{pr["number"]} was closed without merging')
     pr = wait_for(lambda: merged_pr(pr['number']), MERGE_TIMEOUT, 'the merge')
     print(f'merged: as {pr["mergeCommit"]["oid"][:7]}')
+    record_outcome(pr['url'])
     if own_branch:
         delete_remote_branch(pr['headRefName'])
 

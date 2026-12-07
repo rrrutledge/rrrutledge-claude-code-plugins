@@ -299,7 +299,7 @@ Route each piece of work by where it belongs - which is also where Russell can r
   This script forwards every argument to session-mgr's `spawn-session.py`, the one launcher every background session goes through.
   **Before launching, ask whether this item's next step can start before the handoff finishes; if not, launch with `--resume-me` and close paused in that same turn, per §6, "Blocked on another in-flight session".**
   A session that launches a handoff and closes plain (no `--resume-me`, no `--pause`) is gone for good: nothing revives it.
-  Write the full brief to the `.tmp/` handoff doc (the new session opens it with the Read tool, so it may hold anything); pick the model by residual work (`sonnet` for a bounded task, `opus` for open investigation or design), per `~/OneDrive/Claude/handoffs.md`, "Choosing the model when creating or launching a handoff".
+  Write the full brief to the `.tmp/` handoff doc (the new session opens it with the Read tool, so it may hold anything); pick the model by residual work (`sonnet` for a bounded task, `opus` for open investigation or design), per the `session-mgr:handoffs` skill, "Choosing the model when creating or launching a handoff".
   Name the new session by its title in your reply so Russell can find the session in the Claude app, on [claude.ai/code](https://claude.ai/code), or in `claude agents`.
   A dispatched task follows "Sending" above like any other.
 

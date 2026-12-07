@@ -80,4 +80,4 @@ the handoff to a single file the orchestrator polls - no extra monitoring machin
 These are generic, but the **drainer** is the main user: a drainer worker handling a SkyStage/IDP item
 launches a full session in the internal-developer-portal repo, waits on its `.done`, and peeks its
 progress meanwhile (see `drainer-local/skystage-idp-session.md` in the russ-ai-pod repo).
-The **handoff launcher** (documented in `~/OneDrive/Claude/handoffs.md`) launches through `spawn-session.py --brief`.
+The **handoff launcher** (documented in the `session-mgr:handoffs` skill) launches through `spawn-session.py --brief`.

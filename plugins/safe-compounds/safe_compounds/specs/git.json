@@ -2563,6 +2563,20 @@
     {"name": "refspec", "repeat": true, "forms": [{"when": "^\\+", "role": "forces", "on_use": "block", "message": "BLOCKED: Force push (--force, -f, --force-with-lease, or a +ref refspec) rewrites history that is already pushed. Skip the rewrite: fix the problem with a new commit on top of the branch (a revert or a corrective commit) and push it normally with `git push`. History cleanliness does not matter here, and a plain push needs no approval. To clean up an abandoned branch, delete it with `git push origin --delete <branch>` (allowed for an unprotected branch whose commits a local branch or the default branch contains) or close its PR with `gh pr close <n> --delete-branch`.", "why": "a +ref forces that ref"}, {"when": "^:.", "on_use": "block", "message": "BLOCKED: `{value}` deletes the remote branch `{rest}`. Write the delete as `git push <remote> --delete {rest}`, so the hook reads it as one, and re-run."}]}
    ]
   },
+  "hash-object": {
+   "options": {
+    "-t": {"value": "required"},
+    "-w": {"value": "none"},
+    "--stdin --no-stdin": {"value": "none"},
+    "--stdin-paths --no-stdin-paths": {"value": "none"},
+    "--no-filters": {"value": "none"},
+    "--filters": {"value": "none"},
+    "--path": {"value": "required"},
+    "--no-path": {"value": "none"},
+    "--no-literally": {"value": "none"},
+    "--literally": {"value": "none", "role": "prompts", "why": "lets a malformed object into the object store"}
+   }
+  },
   "gh": {"on_use": "block", "why": "git has no gh subcommand", "message": "BLOCKED: `git gh` is not a git command. The GitHub CLI runs on its own: `gh <command> ...`, with `-R <owner>/<repo>` to name another repository in place of `git -C <path>`. If the `git gh` part was a stray fragment with nothing to run, drop it and re-run the rest."}
  },
  "config_keys": {
