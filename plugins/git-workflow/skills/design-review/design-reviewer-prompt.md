@@ -14,9 +14,10 @@ Before opening the note, search the whole project at two levels:
 - **Implementation.** The scripts, skills, files, and conventions that already do each technical job the change needs done.
   The new code does that job the same way they do.
 
-Then write the smallest change that does what Russell's words ask, joined to the existing feature and built the project's existing way, with a rough count of the lines it adds.
+Then write the smallest change that does what Russell's words ask, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
-That refactor is part of the job, and its lines count toward the sketch.
+That refactor is part of the job.
+Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 
 ## Step 2 - compare the note to your sketch
