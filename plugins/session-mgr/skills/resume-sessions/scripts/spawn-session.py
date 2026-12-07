@@ -42,6 +42,11 @@ instruction or worker contract): check where the work stands, then compare it ag
 at launch, minus the launching session (named as the parent), and settle any overlap by
 duplicate-sessions.md.
 
+--work KEY with --note FILE (fresh launches only) names the work the session is for, such as one
+investigation per command shape: when a running session already holds that work, it gets the note and
+nothing starts. The receipt then names that session, and the exit code is 3. Otherwise the launch goes
+ahead as usual and is recorded on the key (bg_session.launch says how).
+
 What the launching session does next is the launch's third answer, and a fresh launch from inside a
 session records it (launch_marker.py) so the Stop hook can hold the session to it:
     (no flag)     the new session takes over: close this session now (the default)
@@ -56,7 +61,7 @@ when the session's own launch turned it off.
 
 Prints the new session's short id (the handle `claude attach/logs/stop` take) and full guid, and
 writes the guid to `<FILE>.session` beside the brief or prompt file - the receipt peek.py reads.
-Exit code 1 means nothing was launched.
+Exit code 1 means nothing was launched; 3 means the work went to a running session (--work with --note).
 """
 import argparse
 import importlib.util
@@ -233,12 +238,31 @@ def main(argv=None):
     ap.add_argument("--keep-open", action="store_true",
                     help="a side quest: this (launching) session carries on with its own work after "
                          "the launch, so it stays open")
+    ap.add_argument("--work", metavar="KEY",
+                    help="the work this session is for: recorded on the key, so a later launch on the "
+                         "same key finds it (with --note, a running holder gets the note instead, exit 3)")
+    ap.add_argument("--note", help="with --work: file holding the note a running holder of the work gets")
     a = ap.parse_args(argv)
     a.cwd = a.cwd or (a.resume and (paused_record(a.resume) or {}).get("cwd")) or os.getcwd()
     if a.keep_open and a.resume_me:
         print("spawn-session: --keep-open and --resume-me contradict each other: one stays open, "
               "the other closes paused.")
         return 1
+    if a.work and a.resume:
+        print("spawn-session: --work names a fresh launch's work; a resume carries on its own.")
+        return 1
+    note = None
+    if a.note:
+        if not a.work or a.resume_me or a.worker_of:
+            print("spawn-session: --note needs --work, without --resume-me or --worker-of (a hand-over "
+                  "starts no session to resume this one or report to a coordinator).")
+            return 1
+        try:
+            with open(a.note, encoding="utf-8") as f:
+                note = f.read().strip()
+        except OSError as e:
+            print(f"spawn-session: could not read --note ({e}).")
+            return 1
 
     brief = os.path.abspath(a.brief) if a.brief else None
     prompt_file = os.path.abspath(a.prompt_file) if a.prompt_file else None
@@ -297,7 +321,11 @@ def main(argv=None):
     if a.report_file and a.resume and prompt_file:
         _add_report(prompt_file, a.report_file)
     short_id, receipt = launch(cwd=a.cwd, model=a.model, name=name, brief=brief,
-                               prompt_file=prompt_file, lead=summary, resume=a.resume)
+                               prompt_file=prompt_file, lead=summary, resume=a.resume,
+                               work=a.work, note=note)
+    if short_id == bg_session.HANDED:
+        print(f"Handed to the running session {receipt}, which already holds this work; nothing was launched.")
+        return 3
     if not short_id:
         print("spawn-session: `claude --bg` launch failed or returned no session id; nothing was launched.")
         print(f"spawn-session: {bg_session.last_launch_error}")

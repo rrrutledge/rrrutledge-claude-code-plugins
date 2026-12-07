@@ -26,6 +26,7 @@ spec = importlib.util.spec_from_file_location("run_poller", POLLER)
 poller = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(poller)
 bg = provider_base.bg_session
+bg.WORK_STARTING = bg.datetime.timedelta(0)  # the worker launched an hour ago, past starting
 
 failures = []
 
@@ -44,6 +45,17 @@ SECOND = "aaaabbbb-0000-1111-2222-333333333333"
 IID = "trello-lpl-card-06c7fa-202611160600"
 CARD = "trello-card|6aec8826a2b48ce1d406c7fa"
 KEY = "trello|6aec8826a2b48ce1d406c7fa"
+
+
+def convs(live, paused=()):
+    """open_conversations over a scan listing `live`, with `paused` closed paused meanwhile."""
+    for guid in paused:
+        bg.record_pause(guid, "p", "")
+    try:
+        return poller.open_conversations([{"sessionId": s, "pid": 1} for s in live])
+    finally:
+        for guid in paused:
+            bg.record_resume(guid)
 
 
 def workspace(receipt):
@@ -90,6 +102,7 @@ def reconcile(rt, live):
 
 print("before any handoff: a closed worker leaves its startable card to be re-queued")
 rt = workspace(WORKER)
+bg.record_work(poller.WORK_PREFIX + KEY, WORKER)  # the worker's launch named its conversation
 check("no live holder -> re-queued", reconcile(rt, set()), [IID])
 
 print("\nhandoff recorded: the session the worker launched holds the card while it is live")
@@ -97,12 +110,12 @@ bg.record_handoff(WORKER, HANDOFF)
 check("the resolver reaches the handoff session", bg.holder_resolver()(WORKER), [(WORKER, 0), (HANDOFF, 1)])
 check("worker closed, handoff live -> not re-queued", reconcile(rt, {HANDOFF}), [])
 check("its correspondent stays held", poller.open_correspondents(rt, {HANDOFF}), {CARD})
-convs = poller.open_conversations(rt, {HANDOFF}, set())
-check("its conversation is held by the handoff session", convs, {KEY: (HANDOFF, "handoff")})
-check("a new item there waits, never forwarded to a non-worker", poller.conversation_route(KEY, convs, set()),
+held = convs({HANDOFF})
+check("its conversation is held by the handoff session", held, {KEY: (HANDOFF, "handoff")})
+check("a new item there waits, never forwarded to a non-worker", poller.conversation_route(KEY, held, set()),
       "handoff")
 check("a live worker still takes its conversation's items itself",
-      poller.open_conversations(rt, {WORKER, HANDOFF}, set()), {KEY: (WORKER, "live")})
+      convs({WORKER, HANDOFF}, ()), {KEY: (WORKER, "live")})
 
 print("\nfail-open: a handoff session that has ended releases the card within one cycle")
 check("worker and handoff both gone -> re-queued", reconcile(rt, set()), [IID])
@@ -112,11 +125,11 @@ print("\nchains: a handoff that hands off again, and a short-id receipt")
 bg.record_handoff(HANDOFF, SECOND)
 check("the second handoff holds the card", reconcile(rt, {SECOND}), [])
 check("the furthest live session is the holder",
-      poller.open_conversations(rt, {HANDOFF, SECOND}, set()), {KEY: (SECOND, "handoff")})
+      convs({HANDOFF, SECOND}, ()), {KEY: (SECOND, "handoff")})
 check("a live handoff outranks a paused one further down",
-      poller.open_conversations(rt, {HANDOFF}, {SECOND}), {KEY: (HANDOFF, "handoff")})
+      convs({HANDOFF}, {SECOND}), {KEY: (HANDOFF, "handoff")})
 check("only paused sessions left -> held as paused",
-      poller.open_conversations(rt, set(), {SECOND}), {KEY: (SECOND, "paused")})
+      convs((), {SECOND}), {KEY: (SECOND, "paused")})
 check("a worker receipt written as a short id still reaches its handoff",
       reconcile(workspace(WORKER.split("-", 1)[0]), {HANDOFF}), [])
 
@@ -130,7 +143,7 @@ bg.record_handoff(SECOND, SHORT_HANDOFF)
 bg.record_resume("dddd2222-0000-0000-0000-000000000000", continued_as=RESUMED.replace("cccc", "eeee"))
 check("a short-id handoff receipt follows its resume", reconcile(rt, {RESUMED.replace("cccc", "eeee")}), [])
 check("a paused worker with no live handoff holds its conversation as paused",
-      poller.open_conversations(rt, set(), {WORKER}),
+      convs((), {WORKER}),
       {KEY: (WORKER, "paused")})
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")

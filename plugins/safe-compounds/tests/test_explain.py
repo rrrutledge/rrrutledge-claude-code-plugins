@@ -249,6 +249,72 @@ def test_start_session_leaves_the_prompting_session_out_as_parent(env, monkeypat
     assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
 
 
+def test_start_session_names_the_work_and_reads_a_hand_over(env, monkeypatch, tmp_path):
+    seen = {}
+    brief = tmp_path / 'b.md'
+    brief.write_text('# b\n', encoding='utf-8')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+
+    def run(args, env=None, **kw):
+        seen['args'] = args
+        seen['note'] = (tmp_path / 'b.md.note').read_text(encoding='utf-8')
+        (tmp_path / 'b.md.session').write_text('holder-guid', encoding='utf-8')
+        return type('R', (), {'returncode': 3, 'stdout': '', 'stderr': ''})
+
+    monkeypatch.setattr(explain.subprocess, 'run', run)
+    got = explain.start_session(str(tmp_path), 't', str(brief), 'safe-compounds:foo', 'the note')
+    assert isinstance(got, explain.Handed) and got == 'holder-guid'
+    args = seen['args']
+    assert args[args.index('--work') + 1] == 'safe-compounds:foo'
+    assert seen['note'] == 'the note' and not (tmp_path / 'b.md.note').exists()
+
+
+def test_start_session_launches_plainly_when_session_mgr_predates_work_keys(env, monkeypatch, tmp_path):
+    runs = []
+    brief = tmp_path / 'b.md'
+    brief.write_text('# b\n', encoding='utf-8')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+
+    def run(args, env=None, **kw):
+        runs.append(args)
+        (tmp_path / 'b.md.session').write_text('new-guid', encoding='utf-8')
+        return type('R', (), {'returncode': 2 if '--work' in args else 0, 'stdout': '', 'stderr': ''})
+
+    monkeypatch.setattr(explain.subprocess, 'run', run)
+    got = explain.start_session(str(tmp_path), 't', str(brief), 'safe-compounds:foo', 'the note')
+    assert got == 'new-guid' and not isinstance(got, explain.Handed)
+    assert len(runs) == 2 and '--work' not in runs[1] and '--keep-open' in runs[1]
+
+
+def test_spawn_names_the_shape_as_the_work(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(explain, 'start_session',
+                        lambda repo, title, brief, work=None, note=None: seen.append((work, note)) or 'sid')
+    explain.spawn('repo', 'git push', os.path.join('a', 'b.md'))
+    [(work, note)] = seen
+    assert work == 'safe-compounds:git push' and '`a/b.md`' in note
+
+
+def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.Handed('running'))
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    explain.launch(write_call(bash_entry('foo')))
+    [entry] = prompts.read_lines(prompts.ledger_path())
+    assert (entry['status'], entry['session_id'], entry['brief']) == ('handed-over', 'running', briefs[0])
+
+
+def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'handed-over',
+                                           'session_id': 'running', 'brief': 'x'})
+    explain.launch(write_call(bash_entry('foo')))
+    with open(briefs[0], encoding='utf-8') as f:
+        assert 'handed-over' not in f.read()
+
+
 # ------------------------------------------------------------------- daily ---
 class FakeGit:
     """Stands in for `explain.git`: remote branches, which are on main, which merges conflict."""
