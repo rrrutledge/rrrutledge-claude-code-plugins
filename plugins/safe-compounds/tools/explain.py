@@ -307,7 +307,7 @@ def history_lines(repo, shape, history, running):
         elif e.get('status') == 'launched':
             line = f'- {when}: investigation launched (session `{e.get("session_id") or "unknown"}`)'
             if running and e.get('session_id') == running:
-                line += ' - **still running**, so it holds this shape'
+                line += ' - **still running**'
             branch = branch if on_origin and branch in on_origin else ''
         else:
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
@@ -411,24 +411,19 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
                  'says under "A call handed to you".')
 
 
-def open_launches(history, caller):
-    """The session ids of the shape's launches still open, newest first: a
-    launch closes once an entry after it carries its session (`record` stamps
-    the recording session's id) or its lesson branch. The session whose own
-    call prompted is left out, so an investigation's call never comes back to it."""
-    done_sessions = {e.get('session_id') for e in history if e.get('status') not in ('launched', HANDED_OVER)}
-    done_branches = {e.get('branch') for e in history if e.get('status') != 'launched'}
-    return [e['session_id'] for e in reversed(history)
-            if e.get('status') == 'launched' and e.get('session_id') and e['session_id'] != caller
-            and e['session_id'] not in done_sessions and e.get('branch') not in done_branches]
-
-
 def running_investigation(history, caller):
     """`(session id, bg_session module, address)` for the newest open launch of
-    the shape (`open_launches`) whose session is still running and reachable by
-    a note (bg_session.session_address), or None. Any failure to look counts as
+    the shape whose session is still running and reachable by a note
+    (bg_session.session_address), or None. A launch is open until a later entry
+    carries its session (`record` stamps the recording session's id) or its
+    lesson branch. The session whose own call prompted is left out, so an
+    investigation's call never comes back to it. Any failure to look counts as
     none running, so the launch goes ahead."""
-    candidates = open_launches(history, caller)
+    done_sessions = {e.get('session_id') for e in history if e.get('status') not in ('launched', HANDED_OVER)}
+    done_branches = {e.get('branch') for e in history if e.get('status') != 'launched'}
+    candidates = [e['session_id'] for e in reversed(history)
+                  if e.get('status') == 'launched' and e.get('session_id') and e['session_id'] != caller
+                  and e['session_id'] not in done_sessions and e.get('branch') not in done_branches]
     if not candidates:
         return None
     try:
@@ -480,11 +475,12 @@ def launch_shape(repo, shape, call, history):
 
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
-    even after a failure. Every prompt gets one, whatever verdicts its shape
-    already has, and the brief lists them for the session
-    (investigate-prompt.md says what it does with them).
-    Each call gets its own brief and lesson branch, so investigations of one
-    shape never write over each other.
+    even after a failure. Every prompt gets an investigation, a new one or the
+    running one of its shape, whatever verdicts its shape already has, and the
+    brief lists them for the session (investigate-prompt.md says what it does
+    with them).
+    Each call gets its own brief, and each launch its own lesson branch, so
+    investigations of one shape never write over each other.
     A repeat that arrives while an investigation of its shape is still running
     (`running_investigation`) goes to that session: its brief is written as
     usual and a note pointing at it is delivered to the running session

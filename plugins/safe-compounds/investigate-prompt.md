@@ -9,7 +9,7 @@ The daily lessons session gathers the day's branches into one PR for Russell to 
 
 ## Settle with a running investigation first
 
-When the brief's "Earlier investigations of this shape" marks a launch **still running**, that session holds this shape.
+When the brief's "Earlier investigations of this shape" marks a launch **still running**, that session is a live investigation of this shape.
 Before your first reply, `SendMessage` it your brief's path and settle which session keeps the call by the rule in session-mgr's `resume-sessions/duplicate-sessions.md`, whose full path your brief's closing section gives.
 
 ## Open by showing the command
