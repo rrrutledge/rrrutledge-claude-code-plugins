@@ -12,7 +12,7 @@ Every size of code change takes the review; a small diff makes a small review.
 
 The steps below call the gate script `<gate>`; invoke the `writing-review` skill, whose mint step (How to run it, step 6) gives the script's path.
 Pass every `<gate>` call the same `--base` and `--head` the PR will use.
-`<review_miss>` is `python "<this skill's folder>/scripts/review_miss.py"`; the record it keeps of each pass is what a miss Russell finds later learns from.
+`<review_miss>` is `python "<this skill's folder>/scripts/review_miss.py"`; the record it keeps of each pass is what the learning session reads when Russell finds a miss.
 
 ## How to run it
 
@@ -28,7 +28,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
 4. Apply the findings you accept from both passes, run the repo's build and tests (the commands its `CLAUDE.md` or `CONTRIBUTING.md` names), and commit once they pass.
    A failure from a fix is a new finding for this round: fix it the same way before committing.
    **A finding whose fix adds code to mechanism this branch itself adds reopens the design.**
-   Run `design-review` again with the finding added to the note; when it settles on a smaller design, cut a fresh branch from main, delete the old one, and run `design-review` there on the smaller design before building it.
+   Run `design-review` again with the finding added to the note; when it settles on a smaller design, cut a fresh branch from main and run `design-review` there on the smaller design before building it.
 5. Review the fixes: run steps 2 and 3 again, each with a fresh reviewer.
    The lean reviewer gets the fix commits alone, as the range from the last reviewed commit to the head; the correctness pass reviews the whole branch again, since `code-review` takes a branch target.
 6. Repeat from step 4 until both passes return clean, a finding stands that you genuinely disagree with, or you have run three rounds.
@@ -44,7 +44,7 @@ Anything Russell raises about a PR's code or design, in chat or on GitHub, that 
 Each miss improves the review:
 
 1. Write his words verbatim to a `.tmp/` file.
-2. Run `<review_miss> record --pr <n> --feedback-file <file>`.
+2. Run `<review_miss> record --pr <n> --feedback-file <file>`, adding `--repo <owner/repo>` when this session's checkout is a different repo from the PR's.
 3. Run the spawn command it prints, and name the new session by its title in your reply.
 
 The learning session follows `learn-from-miss.md`.

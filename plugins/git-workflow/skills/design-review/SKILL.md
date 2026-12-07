@@ -12,6 +12,8 @@ A cold reviewer checks the design against Russell's own words before any code ex
 
 ## How to run it
 
+Run each step with the work's branch checked out, since the log is kept per branch.
+
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him.
    - **The design.** What the change does, in a few sentences; two sentences carry a small change.

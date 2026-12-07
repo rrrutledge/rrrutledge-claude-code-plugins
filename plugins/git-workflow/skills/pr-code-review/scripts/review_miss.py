@@ -1,7 +1,7 @@
 """Keep each branch's review record, and turn a miss Russell found into a learning-session brief.
 
     python review_miss.py log --kind <kind> --file <reply file>
-    python review_miss.py record --pr <n> --feedback-file <file>
+    python review_miss.py record --pr <n> --feedback-file <file> [--repo <owner/repo>]
 
 `log` appends one entry to the current branch's record under ~/.claude/review-log/, which outlives
 the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
@@ -13,7 +13,7 @@ a handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints 
 for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
 alongside the one that recorded the miss, which still has Russell's comment to act on. The brief
 carries the PR link, size, and body, Russell's words, every logged entry in order, and the
-transcript folder of each session that logged one; a log line that fails to parse is skipped.
+transcript folder of each session that logged one; a log line that isn't a whole entry is skipped.
 """
 import argparse
 import datetime
@@ -55,9 +55,11 @@ def read_log(path):
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             try:
-                entries.append(json.loads(line))
+                entry = json.loads(line)
             except ValueError:
-                pass
+                continue
+            if isinstance(entry, dict) and {"kind", "at", "cwd", "text"} <= entry.keys():
+                entries.append(entry)
     return entries
 
 
@@ -114,8 +116,8 @@ def build_brief(pr, slug, feedback, entries):
 
 
 def cmd_record(args):
-    slug = repo_slug()
-    pr = json.loads(run(["gh", "pr", "view", str(args.pr), "--json",
+    slug = args.repo or repo_slug()
+    pr = json.loads(run(["gh", "pr", "view", str(args.pr), "-R", slug, "--json",
                          "number,title,url,body,additions,deletions,headRefName,commits"]))
     with open(args.feedback_file, encoding="utf-8") as fh:
         feedback = fh.read()
@@ -141,6 +143,7 @@ def main(argv=None):
     rc = sub.add_parser("record")
     rc.add_argument("--pr", type=int, required=True)
     rc.add_argument("--feedback-file", required=True)
+    rc.add_argument("--repo", help="the PR's owner/repo, when this checkout is a different repo")
     args = ap.parse_args(argv)
     {"log": cmd_log, "record": cmd_record}[args.cmd](args)
 

@@ -44,7 +44,7 @@ def test_detached_head_refuses(rm, tmp_path, monkeypatch):
 def test_corrupt_log_line_is_skipped(rm, tmp_path):
     rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "r.md", "CLEAN")])
     with open(rm.log_path("owner/repo", "feature/x"), "a", encoding="utf-8") as fh:
-        fh.write('{"kind": "le')
+        fh.write('{}\n"x"\n{"kind": "le')
     assert len(rm.read_log(rm.log_path("owner/repo", "feature/x"))) == 1
 
 
