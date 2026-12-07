@@ -15,9 +15,11 @@ for the one Claude Code itself can never let this hook pre-approve.
 enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
+import fnmatch
 import os
 import re
 import shlex
+import string
 
 from .cloud import _program
 from .commands import (
@@ -30,8 +32,8 @@ from .paths import (
     normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import unwrap
-from .scripts import env_chdir_script, extract_script_filename
+from .wrappers import join, unwrap
+from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
@@ -206,15 +208,76 @@ def detect_powershell_cmdlet(command):
 
 
 def detect_inline_script(command):
+    """The inline-code flag a python or node segment uses, with its rewrite.
+    Words after python's `-m <module>` belong to the module, so a `-c` there
+    (pytest's config file) is not inline code."""
     for seg in command_segments(command):
         word = first_word(seg.strip())
         if word in ('python', 'python3', 'py'):
-            if '-c' in seg.strip().split():
+            words = seg.strip().split()
+            if '-m' in words:
+                words = words[:words.index('-m')]
+            if '-c' in words:
                 return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
         elif word == 'node':
             if '-e' in seg.strip().split():
                 return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
     return None, None
+
+
+def detect_wrapper_picks_script(command):
+    """True if `xargs` or `find -exec` supplies the script a Python or node
+    interpreter runs: the call names no script (`xargs -n1 python`), or names it
+    with the `-I` replace string (`{}` for find). The hook never sees those file
+    names, while the same scripts named on the command line are each judged. A
+    fixed script or `-m` module that the wrapper only feeds arguments to is left
+    to the trust check, as are the help, version and syntax-check flags."""
+    interpreters = ('python', 'python3', 'py', 'node')
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) not in ('xargs', 'find'):
+            continue
+        replace = '{}' if _program(words[0]) == 'find' else None
+        for i, word in enumerate(words):
+            # An interpreter's own `-I` comes after it, and isn't xargs's.
+            if _program(word) in interpreters:
+                break
+            if replace is None and word.startswith('-') and not word.startswith('--') and 'I' in word:
+                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
+                break
+        for run in unwrap(words) or []:
+            if not run.appended or _program(run.tokens[0]) not in interpreters:
+                continue
+            args = run.tokens[1:]
+            script = next((a for a in args if not a.startswith('-')), None)
+            flags = args if script is None else args[:args.index(script)]
+            node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
+            if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
+                                   for f in flags):
+                continue
+            # The placeholder anywhere in the arguments counts: a valued option (`-W ignore`) can hide the script.
+            if script is None or (replace and any(replace in arg for arg in args)):
+                return True
+    return False
+
+
+def detect_stdin_script(command):
+    """Return the interpreter a segment runs on code read from stdin (`python -`,
+    `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
+    xargs or find -exec adds arguments to isn't one: those can name the script."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        runs = unwrap(tokens)
+        if runs is None:
+            candidates = [strip_command_prefixes(tokens)]
+        else:
+            candidates = [run.tokens for run in runs or [] if not run.appended]
+        for words in candidates:
+            program = _program(words[0]) if words else ''
+            if program in ('python', 'python3', 'py', 'node'):
+                if classify_interpreter_call(join(words), program)[0] == 'stdin':
+                    return program
+    return None
 
 
 def detect_shell_script(command):
@@ -663,23 +726,38 @@ def detect_global_claude_md_read(command):
     return False
 
 
-_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O'}
+_FIND_LEADING_OPTS = {'-H', '-L', '-P', '-D', '-O', '--'}
 
 
 def _is_wide_find_root(path):
     """True for `/`, a drive root (`/c`, `C:/`), /proc, /cygdrive, or home
-    (`~`, or its expanded Windows or MSYS spelling)."""
+    (`~`, or its expanded Windows or MSYS spelling). A wildcard path is wide
+    when it takes everything in one of those (`~/*`), or can match one of them
+    or a folder above home (`/c*`, `/c/Users/*`)."""
     p = path.replace('\\', '/').rstrip('/').lower()
-    if p in ('', '~', '$home', '/proc', '/cygdrive') or re.fullmatch(r'/[a-z]|[a-z]:', p):
-        return True
     home = os.path.expanduser('~').replace('\\', '/').rstrip('/').lower()
-    msys_home = re.sub(r'^([a-z]):', r'/\1', home)
-    return p in (home, msys_home)
+    homes = (home, re.sub(r'^([a-z]):', r'/\1', home))
+    if '*' not in p and '?' not in p:
+        return (p in ('', '~', '$home', '/proc', '/cygdrive', *homes)
+                or bool(re.fullmatch(r'/[a-z]|[a-z]:', p)))
+    parts = p.split('/')
+    # A lone `*` is relative to the working directory, so it has no parent to judge.
+    takes_all = '*' in parts[-1] and not parts[-1].lstrip('.').strip('*?')
+    if len(parts) > 1 and takes_all and _is_wide_find_root('/'.join(parts[:-1])):
+        return True
+    if parts[0] == '~':
+        parts = homes[1].split('/') + parts[1:]
+    wide = ['/proc', '/cygdrive'] + [f'/{drive}' for drive in string.ascii_lowercase]
+    for spelled in homes:
+        above = spelled.split('/')
+        wide += ['/'.join(above[:n]) for n in range(2, len(above) + 1)]
+    return any(len(names) == len(parts) and all(map(fnmatch.fnmatchcase, names, parts))
+               for names in (folder.split('/') for folder in wide))
 
 
 def detect_unbounded_wide_find(command):
-    """True if a `find` segment starts at the filesystem root, a drive root,
-    or the home directory and carries no -maxdepth. In Git Bash `/` also
+    """True if a `find` segment starts at a wide root (`_is_wide_find_root`)
+    and carries no -maxdepth. In Git Bash `/` also
     holds /proc, which exposes the whole Windows registry (three times over)
     and loops back into every drive, so such a walk runs for hours -- and
     when the Bash tool times out or a downstream `head` exits, find.exe is
@@ -688,7 +766,7 @@ def detect_unbounded_wide_find(command):
     alone."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
-        if not tokens or tokens[0] != 'find' or '-maxdepth' in tokens:
+        if not tokens or _program(tokens[0]) != 'find' or '-maxdepth' in tokens:
             continue
         i = 1
         while i < len(tokens) and (tokens[i] in _FIND_LEADING_OPTS or tokens[i].startswith('-O')):
@@ -1082,8 +1160,9 @@ def enforce_bash(command, written=None):
                 'confirmation for ~/.claude paths that this hook can\'t suppress.')
 
     if detect_unbounded_wide_find(command):
-        return ('BLOCKED: This find walks the whole filesystem (/, a drive root, or home) with no '
-                '-maxdepth, which in Git Bash runs for hours and outlives the session. To locate a plugin '
+        return ('BLOCKED: This find has no -maxdepth and starts at /, a drive root, home, or a wildcard '
+                'that can take in one of them or a folder above home. Such a walk in Git Bash can run for '
+                'hours and outlive the session. To locate a plugin '
                 'script, take its path from the resolved skill-directory list in your drainer seed '
                 'prompt, or from the plugin\'s checked-out source under ~/Dev. Otherwise use the '
                 'Glob tool on a specific directory, or point find at that directory (or add '
@@ -1154,6 +1233,21 @@ def enforce_bash(command, written=None):
     if inline_flag:
         return (f'BLOCKED: Inline script flag "{inline_flag}" can\'t be validated inline. '
                 f'{inline_alternative}')
+
+    if detect_wrapper_picks_script(command):
+        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python or node runs, and the hook '
+                'never sees those file names. Name each script as its own command instead, listing the files '
+                'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
+                'suite, run `python -m pytest <files or folder>`.')
+
+    # Before the redirection rules, whose `cat file | command` advice would lead here.
+    interpreter = detect_stdin_script(command)
+    if interpreter:
+        suffix = 'js' if interpreter == 'node' else 'py'
+        return (f'BLOCKED: "{interpreter}" is reading its code from stdin, which can\'t be safety-checked. '
+                f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
+                f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
+                f'{interpreter} --version')
 
     shell_script = detect_shell_script(command)
     if shell_script:

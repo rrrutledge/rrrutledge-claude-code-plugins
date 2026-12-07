@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import paths, procs, program_forms, trust
+from safe_compounds import enforce, paths, procs, program_forms, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -23,6 +23,8 @@ def repo(tmp_path, monkeypatch):
 
 APPROVED = [
     'rm .tmp/x.txt', 'rm -rf build/', 'rm -rf .tmp/run1', 'rm ".tmp/odd*name"',
+    'rm -f tests/test_x.py.tmp.*', 'rm .tmp/*.png', 'rm -fv .tmp/shot-?.png', 'rm -f run.log*',
+    'rm --force -- ./*.log',
     'claude mcp list', 'claude doctor',
     'echo hi | tee .tmp/log.txt', 'tee', 'tee -a out.txt',
     'sort -u x', 'sort -o .tmp/s.txt x', 'uniq in.txt .tmp/out.txt', 'iconv -f utf8 -t ascii x',
@@ -30,9 +32,14 @@ APPROVED = [
     'pandoc in.md -o .tmp/o.docx', 'pandoc in.md --pdf-engine=xelatex -o .tmp/o.pdf',
     'decktape reveal --size 1920x1080 http://localhost:8000 .tmp/out.pdf',
     'yt-dlp https://example.com/v', 'yt-dlp -o "%(title)s.%(ext)s" https://example.com/v',
+    'yt-dlp --print title https://e.com/v', 'yt-dlp --print-to-file "%(duration)s" meta.txt https://e.com/v',
+    'yt-dlp -P .tmp/run -o opening --print-to-file "%(id)s %(chapters)s" meta.txt https://e.com/v',
+    'yt-dlp -P temp:part -o "subtitle:%(id)s" https://e.com/v',
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     'find . -name "*.py"', 'find . -type f -newer x',
+    'find /srv/app*/logs/ -maxdepth 1', 'find src/app* -type f', 'find ~/notes*/ -name "*.md"',
+    'find src/v? -name x',
     'kill %1', 'kill -9 %2', 'kill -s TERM %%', 'kill -l',
     'fsutil fsinfo drives', 'fsutil reparsepoint query x', 'fsutil volume diskfree c:', 'fsutil',
     'snyk test', 'snyk code test', 'snyk container test alpine',
@@ -56,9 +63,14 @@ APPROVED = [
 ]
 
 PROMPTED = [
+    'find * -name x', 'find ?x -type f', 'find . -del*', 'find src* -delete', 'find src* -fprint out',
+    'find . -exec echo {} +* ";"', 'find src/{a,b}*', 'find $UNSET_DIR/a*', 'find src/[ab]*',
     'rm -rf ~/Documents', 'rm -rf ../other', 'rm -rf .', 'rm -rf .git', 'rm -rf .tmp', 'rm -rf *',
     'rm *.log', 'rm', 'rm -rf ../granted/x',
-    'rm .tmp/*.png', 'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*',
+    'rm -rf {..,x}', 'rm -rf .tm{p,}', 'rm -rf */', 'rm -rf .tmp/*', 'rm -rf dist/app*',
+    'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
+    'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
+    'rm -f .git/ind*', 'rm -f x[ab]', 'rm -f x*{a,b}', 'tee out*',
     'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude',
     'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
@@ -92,7 +104,15 @@ PROMPTED = [
     'pandoc in.md -t evil.lua+smart',
     'yt-dlp --ffmpeg-location .tmp/evil.exe https://e.com/v', 'yt-dlp --print-to-file title ../x https://e.com/v',
     'yt-dlp --download-archive ../a.txt https://e.com/v', 'yt-dlp --ffmpeg-loc .tmp/evil.exe https://e.com/v',
-    'snyk --org test monitor', 'grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
+    'yt-dlp --js-runtimes node:.tmp/evil.exe https://e.com/v', 'yt-dlp --js-r=node:x https://e.com/v',
+    'yt-dlp --remote-components ejs:github https://e.com/v', 'yt-dlp --rm-cache-dir',
+    'yt-dlp --enable-file-urls file:///c/x', 'yt-dlp --mark-watched https://e.com/v',
+    'yt-dlp --print-to-file title', 'yt-dlp --print-to=title ../x https://e.com/v',
+    'yt-dlp -P ~ --print-to-file title .bashrc https://e.com/v', 'yt-dlp -P ~ -o .bashrc https://e.com/v',
+    'yt-dlp -P .tmp --print-to-file title ../../x https://e.com/v',
+    "yt-dlp -o '$HOME/.bashrc' https://e.com/v", 'yt-dlp -o "%USERPROFILE%/x" https://e.com/v',
+    'yt-dlp -o pl_video:../x https://e.com/v',
+    'snyk --org test monitor','grype -c cfg.yaml alpine', 'trivy image -c cfg.yaml alpine',
     'tee ~/.bashrc', 'sort -o ~/.bashrc x', 'sort --compress-program=sh x', 'sort --compress=sh x',
     'sort --out=../x x', 'uniq in.txt ../x', 'iconv -o ../x x', 'xxd -r hex ../x',
     'pandoc --lua-filter f.lua in.md', 'pandoc -F evil in.md', 'pandoc -t custom.lua in.md',
@@ -134,6 +154,17 @@ def test_safe_form_approved(cmd):
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
     assert is_segment_trusted(cmd, trust.get_trusted()) is False
+
+
+@pytest.mark.parametrize('root, wide', [
+    ('/*', True), ('/c*', True), ('C:/*', True), ('~/*', True), ('/c/Use*', True), ('/c/Users/*', True),
+    ('C:/Users/som*', True), ('/c/*/someone', True), ('~/?*', True), ('~/***', True), ('-- ~/*', True),
+    ('~/*/src', False), ('/c/*/project/logs', False), ('~/notes*/', False), ('c*', False), ('src/*', False),
+    ('/srv/app*', False),
+])
+def test_wildcard_find_roots(monkeypatch, root, wide):
+    monkeypatch.setattr(enforce.os.path, 'expanduser', lambda path: 'C:/Users/someone')
+    assert enforce.detect_unbounded_wide_find(f'find {root} -name x') is wide
 
 
 def test_rm_skips_settings_granted_trees_that_writers_may_use(tmp_path):

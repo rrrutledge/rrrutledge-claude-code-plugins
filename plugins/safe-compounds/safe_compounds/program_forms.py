@@ -20,7 +20,8 @@ from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
     path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
 )
-from .shell import bash_words, split_leading_assignments, split_options
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
+from .wildcards import quote_fixed_start_wildcards
 
 
 def _writable(path):
@@ -97,17 +98,50 @@ def _holds_protected_root(target):
     return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
 
 
+_RM_WILDCARD_FLAGS = {'-f', '-v', '--force', '--verbose'}
+_WILDCARD_MARKS = ''.join(WILDCARDS.values())
+
+
+def _one_match(target):
+    """A stand-in for one file a wildcard target could match: a plain name in
+    the same folder, or None when the pattern could match more than files in
+    that one folder picked out by literal text. The wildcard must sit in the
+    last part, beside literal text that has a letter or digit, since text such
+    as a lone `.` picks out nearly every file. That part can't start with `.`,
+    which would match dot files and folders. With no folder in front it must
+    start with literal text other than `-`, so no matched file name is read as
+    an option."""
+    folder, name = re.match(r'(.*[\\/])?(.*)\Z', target, re.DOTALL).groups(default='')
+    if any(mark in folder for mark in _WILDCARD_MARKS):
+        return None
+    if not any(c.isalnum() for c in name if c not in _WILDCARD_MARKS) or name.startswith('.'):
+        return None
+    if not folder and name.startswith(('-', *_WILDCARD_MARKS)):
+        return None
+    return folder + 'wildcard-match'
+
+
 def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. Folder
-    names are matched without case, as Windows matches them. A glob or brace
-    never reaches here (is_program_form_safe); a wildcard over trusted files
-    arrives written out (wildcards.py)."""
-    _, targets = split_options(args, set())
-    if not targets:
+    names are matched without case, as Windows matches them.
+    A wildcard over trusted files arrives written out (wildcards.py). Any other
+    `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
+    since without -r rm removes no folder, and in the pattern _one_match reads;
+    the folder is then judged as for one file in it. A brace or `[...]` never reaches here
+    (is_program_form_safe)."""
+    opts, targets = split_options(args, set())
+    # A wildcard in an option word could match a file named like any option.
+    if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     for target in targets:
+        if any(mark in target for mark in _WILDCARD_MARKS):
+            if any(name not in _RM_WILDCARD_FLAGS for name, _ in opts):
+                return False
+            target = _one_match(target)
+            if target is None:
+                return False
         if _holds_protected_root(target) or not _deletable(target):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
@@ -217,33 +251,99 @@ def _decktape_ok(args):
 
 
 # --------------------------------------------------------------- yt-dlp -------
-# Each runs another program, loads code or options from elsewhere, reads the
-# browser's cookies, writes to a path given apart from its option
-# (--print-to-file TEMPLATE FILE), or replaces yt-dlp itself.
+# Of the options on `yt-dlp --help`, these prompt:
+#   --exec*, --netrc-cmd, --downloader*, --external-downloader*, --postprocessor-args, --ppa,
+#     --ffmpeg-location, --js-runtimes               run a program or hand it arguments
+#   --config-location(s), --plugin-dirs, --use-postprocessor, --alias
+#                                                    load options or code from elsewhere
+#   --remote-components                              downloads code and runs it
+#   --cookies-from-browser                           reads the browser's cookies
+#   --enable-file-urls                               copies any local file, credentials included
+#   --rm-cache-dir                                   deletes a folder tree
+#   --mark-watched                                   changes the account's watch history
+#   -U, --update, --update-to                        replace yt-dlp itself
+#   --compat-options with allow-unsafe-ext or all    lets the server pick an executable extension
 _YTDLP_REFUSE = {'--exec', '--exec-before-download', '--netrc-cmd', '--downloader',
                  '--external-downloader', '--postprocessor-args', '--ppa', '--config-location',
                  '--config-locations', '--plugin-dirs', '--cookies-from-browser',
-                 '--use-postprocessor', '--ffmpeg-location', '--print-to-file', '--alias',
-                 '--downloader-args', '--external-downloader-args',
+                 '--use-postprocessor', '--ffmpeg-location', '--alias',
+                 '--downloader-args', '--external-downloader-args', '--js-runtimes',
+                 '--remote-components', '--enable-file-urls', '--rm-cache-dir', '--mark-watched',
                  '-U', '--update', '--update-to'}
-_YTDLP_WRITES = {'-o', '--output', '-P', '--paths', '--cookies', '--download-archive', '--cache-dir'}
+# yt-dlp places these and each `--print-to-file` FILE under the `-P` folders, and
+# each typed `-P` folder under the home one. The home folder and the other
+# _YTDLP_WRITES paths are relative to the working directory.
+_YTDLP_TEMPLATES = {'-o', '--output'}
+_YTDLP_WRITES = {'-P', '--paths', '--cookies', '--download-archive', '--cache-dir'} | _YTDLP_TEMPLATES
 # yt-dlp accepts a long option shortened to any unambiguous prefix, so the
 # refused names sit in the valued set too: split_options maps a prefix only onto
-# a valued name.
-_YTDLP_VALUED = {'-f', '-a', '--format', '--batch-file'} | _YTDLP_REFUSE | _YTDLP_WRITES
+# a valued name. `--print` sits there so it isn't read as short for `--print-to-file`.
+_YTDLP_VALUED = ({'-f', '-a', '--format', '--batch-file', '--print', '--print-to-file', '--compat-options'}
+                 | _YTDLP_REFUSE | _YTDLP_WRITES)
+# The `TYPES:` prefix of -o and -P, which yt-dlp reads in any case. Two characters
+# at least, so a drive letter stays in the path.
+_YTDLP_TYPES = re.compile(r'^([a-z_+,]{2,}):', re.IGNORECASE)
+
+
+def _ytdlp_print_files(args):
+    """The FILE of each `--print-to-file TEMPLATE FILE`, None for one that is
+    missing. The words stay in `args`, so split_options still judges each."""
+    files = []
+    for i, arg in enumerate(args):
+        name, joined, _ = arg.partition('=')
+        if len(name) > len('--print') and '--print-to-file'.startswith(name):
+            at = i + (1 if joined else 2)
+            files.append(args[at] if at < len(args) else None)
+    return files
+
+
+def _ytdlp_under(folder, path):
+    """Where yt-dlp puts `path` when `folder` is a `-P` folder."""
+    path = os.path.expanduser(path)
+    if not folder or path.startswith(('/', '\\')) or os.path.isabs(path):
+        return path
+    return os.path.join(os.path.expanduser(folder), path)
+
+
+def _ytdlp_literal(path):
+    """True when yt-dlp uses `path` as written: it expands `$NAME` and `%NAME%`
+    itself, even from a quoted word. A template field, `%(title)s`, passes."""
+    return '$' not in path and not re.search(r'%[A-Za-z_][^%]*%', path)
 
 
 def _ytdlp_ok(args):
-    """Download into the write areas. The options in _YTDLP_REFUSE prompt."""
+    """Download into the write areas. An output template and a
+    `--print-to-file` FILE are judged under each `-P` folder, where yt-dlp puts
+    them. The options in _YTDLP_REFUSE prompt."""
     opts, _ = split_options(args, _YTDLP_VALUED)
+    home, typed, templates, written = '', [], [], []
     for name, value in opts:
         if name in _YTDLP_REFUSE:
             return False
-        if name in _YTDLP_WRITES:
-            path = value.split(':', 1)[1] if re.match(r'^[a-z+]+:', value) else value
-            if path != '-' and not _writable(path):
-                return False
-    return True
+        if name == '--compat-options' and {'all', 'allow-unsafe-ext'} & {v.strip() for v in value.lower().split(',')}:
+            return False
+        if name not in _YTDLP_WRITES:
+            continue
+        kind = None
+        if name in _YTDLP_TEMPLATES or name in ('-P', '--paths'):
+            match = _YTDLP_TYPES.match(value)
+            if match:
+                kind, value = match[1].lower(), value[match.end():]
+        if name in _YTDLP_TEMPLATES:
+            templates.append(value)
+        elif name not in ('-P', '--paths'):
+            written.append(value)
+        elif kind in (None, 'home'):
+            home = value
+        else:
+            typed.append(value)
+    files = _ytdlp_print_files(args)
+    if None in files or not all(map(_ytdlp_literal, [home, *typed, *templates, *written, *files])):
+        return False
+    folders = [home] + [_ytdlp_under(home, folder) for folder in typed]
+    written += [folder for folder in folders if folder]
+    written += [_ytdlp_under(folder, path) for folder in folders for path in templates + files if path != '-']
+    return all(path == '-' or _writable(path) for path in written)
 
 
 # --------------------------------------------------------------- awk ----------
@@ -299,7 +399,9 @@ _FIND_WRITES = {'-delete', '-fprint', '-fprint0', '-fprintf', '-fls'}
 
 
 def _find_ok(args):
-    """Search freely; `-delete` and the actions that write a file prompt."""
+    """Search freely; `-delete` and the actions that write a file prompt.
+    An unquoted wildcard is read as written where no match of it can be an
+    action (wildcards.quote_fixed_start_wildcards)."""
     return not any(a in _FIND_WRITES for a in args)
 
 
@@ -552,11 +654,15 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm alone is handed `*` and `?`, which _rm_ok
+    judges. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
-    both read as literal."""
+    both read as literal. For `find`, the wildcards
+    `quote_fixed_start_wildcards` quotes read as literal too."""
     _, rest = split_leading_assignments(seg)
+    if name == 'find':
+        rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest))
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name == 'rm')
     return words is not None and CHECKERS[name](words[1:])

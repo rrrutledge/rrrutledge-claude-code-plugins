@@ -8,7 +8,8 @@ from .cloud import _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
 from .scripts import (
-    check_direct_script_segment, check_node_segment, check_python_segment, is_env_chdir_script_safe,
+    check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
+    is_env_chdir_script_safe,
 )
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
@@ -85,7 +86,7 @@ def check_shell_keyword(word, seg, trusted):
 # Programs is_segment_trusted sends to their own checker by name, ahead of the
 # trusted set and tool_rules.json. Keep in step with that dispatch.
 OWN_CHECKER_NAMES = {'curl', 'node', 'python', 'python3', 'py', 'sed', 'start', 'explorer', 'powershell', 'pwsh',
-                     'taskkill', 'wt', 'find'}
+                     'taskkill', 'wt', 'find', 'pytest'}
 
 
 def has_own_checker(word):
@@ -213,6 +214,8 @@ def _is_written_segment_trusted(seg, trusted):
         return check_node_segment(seg)
     if word in ('python', 'python3', 'py'):
         return check_python_segment(seg, word)
+    if word == 'pytest':
+        return check_pytest_segment(seg)
     if word.endswith('.py'):
         return check_direct_script_segment(seg, 'python')
     if word.endswith(('.js', '.mjs', '.ts')):

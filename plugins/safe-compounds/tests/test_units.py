@@ -1926,6 +1926,10 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m pytest --basetemp=/c/Users/x/Documents',
         'python -m pytest --junitxml=/c/Users/x/out.xml',
         'python -m pytest --pastebin=all',
+        'python -m pytest --doctest-modules --collect-only',
+        'python -m pytest -n', 'python -m pytest -n evil', 'python -m pytest -f', 'python -m pytest --pdb',
+        'python -m pytest --px id=a', 'python -m pytest --rsyncdir .', 'python -m pytest --noconftest',
+        'python -m pytest --log-file=/c/Users/x/out.log',
         'python -m py_compile', 'python -m py_compile -q', 'python -m py_compile -',
         'python -m py_compile evil.js',
         'python -m py_compile ../elsewhere/x.py',
@@ -1943,9 +1947,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
 
     @pytest.mark.parametrize('seg', [
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
-        'node --check evil.js', 'node --test', 'python -m pytest -q',
-        'python -m pytest .tmp/test_x.py',
-        'python -m pip list', 'python .tmp/x.py', 'python -- .tmp/x.py',
+        'node --check evil.js', 'node --test',
+        'python -m pip list','python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
         'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
@@ -2000,8 +2003,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
+    @pytest.mark.parametrize('seg', [
+        'python -m pytest -q', 'pytest -q', 'python -m pytest .tmp/test_x.py',
+        'python -m pytest -n 4', 'python -m pytest -n4', 'python -m pytest -nauto',
+        'python -m pytest --numprocesses=logical --maxprocesses 4 --dist loadscope',
+        'python -m pytest --cache-show --setup-show -r fE --log-cli-level DEBUG .tmp/test_x.py',
+    ])
+    def test_pytest_runs_only_from_a_trusted_folder(self, cwd, seg):
+        import subprocess
+        assert is_segment_trusted(seg, set()) is False
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
+        assert is_segment_trusted(seg, set()) is True
+
     def test_pytest_runs_tests_in_any_repo(self, cwd, tmp_path):
         import subprocess
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
         other = tmp_path / "anywhere" / "other-repo"
         (other / "tests").mkdir(parents=True)
         (other / "tests" / "test_a.py").write_text("", encoding="utf-8")
@@ -2073,6 +2089,29 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
         assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False
+
+    @pytest.mark.parametrize('call', [
+        '-m yt_dlp --skip-download https://example.com/v', '-m docx2pdf --version',
+    ])
+    def test_third_party_module_needs_a_trusted_cwd_or_isolation(self, cwd, call):
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -P {call}', set()) is True
+        assert is_segment_trusted(f'python -I {call}', set()) is True
+        assert is_segment_trusted(f'python -W -P {call}', set()) is False
+        assert is_segment_trusted(f'python -BW -P {call}', set()) is False
+
+    @pytest.mark.parametrize('call, planted', [
+        ('-m pyflakes app/__main__.py', 'pyflakes/__init__.py'),
+        ('-m pyflakes app/__main__.py', 'ast.py'),
+        ('-m pip list', 'pip.py'),
+    ])
+    def test_module_command_prompts_when_cwd_would_shadow_it(self, cwd, call, planted):
+        assert is_segment_trusted(f'python {call}', set()) is True
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -P {call}', set()) is True
+        assert is_segment_trusted(f'python -I {call}', set()) is True
 
     def test_variable_path_is_not_trusted_by_the_cwd_it_never_reaches(self, cwd, tmp_path, monkeypatch):
         claude_cwd = tmp_path / ".claude" / "worktrees" / "w"
