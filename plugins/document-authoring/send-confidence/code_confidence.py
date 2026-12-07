@@ -15,10 +15,18 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
 - judged, three readings each from a cold judge that reads `code-aspects.md` whole: content
   latitude and stakes, plus the kind from that file's Kind list with how many readings agreed;
 - exact, from plain code: the turn count, lines added and deleted, files changed, the share of
-  changed lines in Markdown files, whether a test file changed, and the areas touched (each
-  `plugins/<name>`, else the top-level folder).
-Familiarity joins the attributes once PR outcomes are recorded, since it counts clean merges.
+  changed lines in Markdown files, whether a test file changed, the areas touched (each
+  `plugins/<name>`, else the top-level folder), and familiarity: how many earlier PRs in the
+  same repo touched one of those areas and merged with no change asked.
 Its `model` block is null until a code model ships.
+
+`ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
+its scored row's `draft_id`: `merged-as-is` or `changed`. The session opens a PR with its own work
+already committed and commits to it again only when Russell asks for something, so a commit after
+the scored head, or made after the PR opened (the scorer reads the head a moment after the open),
+makes it `changed`; `later_commits` holds the count. A commit that merges the base branch into the
+PR's branch (as `ship.py` does to a branch that is behind) is never a change. A PR closed unmerged
+gets no outcome, which keeps it out of the fit.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -27,6 +35,7 @@ send-confidence's own (`send_confidence.py`).
 
 CLI:
     python code_confidence.py auto-score <job.json>   (launched by the review gate, not by hand)
+    python code_confidence.py outcome --url <PR url>   (ship.py runs it)
 """
 
 import datetime
@@ -46,6 +55,7 @@ ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
 CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
+MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
 that he will ask for a change to a pull request before merging it. You rate the situation the \
@@ -79,6 +89,28 @@ def load_events():
 
 def has_scored(url):
     return any(e.get("event") == "scored" and e.get("url") == url for e in load_events())
+
+
+def scored_prs(events=None):
+    """{url: {"scored", "outcome"}}: each PR's first scored row with its newest outcome, by
+    send-confidence's own fold."""
+    prs = {}
+    for d in sc.fold_drafts(events if events is not None else load_events()).values():
+        if d["scored"]:  # an outcome whose scored row hasn't synced yet folds with none
+            prs.setdefault(d["scored"]["url"], d)
+    return prs
+
+
+def repo_of(url):
+    return url.rsplit("/pull/", 1)[0]
+
+
+def familiarity(url, areas, events=None):
+    """How many other PRs in this PR's repo touched one of `areas` and merged as-is."""
+    return sum(1 for other, pr in scored_prs(events).items()
+               if other != url and repo_of(other) == repo_of(url)
+               and (pr["outcome"] or {}).get("disposition") == MERGED_AS_IS
+               and set(areas) & set((pr["scored"].get("attributes") or {}).get("areas") or []))
 
 
 def prs_from_output(text):
@@ -207,7 +239,8 @@ def score_and_log(meta, pr, diff, ctx, errors=()):
     errors = [*errors, *judge_errors]
     stats = diff_stats(files)
     stats.update({"lines_added": pr["additions"], "lines_deleted": pr["deletions"],
-                  "files_changed": pr["changedFiles"], "files_listed": len(files)})
+                  "files_changed": pr["changedFiles"], "files_listed": len(files),
+                  "familiarity": familiarity(meta["url"], stats["areas"])})
     attributes = measure_attributes(stats, ctx, readings)
     ts = _now()
     draft_id = f"c-{(pr.get('headRefOid') or '')[:12]}-{ts.strftime('%Y%m%d%H%M%S')}"
@@ -262,10 +295,64 @@ def cmd_auto_score(job_path):
     return 0
 
 
+# --- the outcome ---
+
+def later_commits(commits, head, opened, base):
+    """The PR's commits after the scored head or made after the PR opened (the scorer reads the
+    head a moment after the open), leaving out merges of the base branch."""
+    oids = [c.get("oid") for c in commits]
+    first = oids.index(head) + 1 if head in oids else len(commits)
+    after = [c for i, c in enumerate(commits)
+             if i >= first or (sc._parse_ts(c.get("committedDate")) or opened) > opened]
+    base_merge = re.compile(rf"^Merge (?:remote-tracking )?branch '(?:origin/)?{re.escape(base or 'main')}'")
+    return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
+
+
+def record_outcome(url):
+    """Append the merged PR's outcome. Returns (status, event): status is `recorded`, or why
+    nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
+    `not-merged`."""
+    found = scored_prs().get(url)
+    if not found:
+        return "unscored", None
+    if found["outcome"]:
+        return "settled", found["outcome"]
+    pr = json.loads(_gh(["pr", "view", url, "--json", "state,commits,createdAt"]))
+    if pr.get("state") != "MERGED":
+        return "not-merged", None
+    scored = found["scored"]
+    later = later_commits(pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]),
+                          scored.get("base"))
+    event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
+             "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url,
+             "disposition": CHANGED if later else MERGED_AS_IS, "later_commits": len(later)}
+    sc._append_event(event, log_path())
+    return "recorded", event
+
+
+def cmd_outcome(argv):
+    url = sc._flag_value(argv, "--url")
+    if not url:
+        print("outcome: --url is required", file=sys.stderr)
+        return 2
+    try:
+        status, event = record_outcome(url)
+    except Exception as e:
+        print(f"outcome: not recorded - {type(e).__name__}: {e}")
+        return 1
+    if status in ("recorded", "settled"):
+        print(f"outcome: {event['disposition']}")
+    else:
+        print(f"outcome: not recorded - {status}")
+    return 0
+
+
 def main():
     argv = sys.argv[1:]
     if len(argv) == 2 and argv[0] == "auto-score":
         return cmd_auto_score(argv[1])
+    if argv[:1] == ["outcome"]:
+        return cmd_outcome(argv[1:])
     print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)
     return 2
 

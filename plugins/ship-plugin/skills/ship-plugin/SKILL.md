@@ -35,7 +35,7 @@ The session handles the two calls a script can't make: leaving a worktree throug
    A merge conflict is resolved by merging `origin/main` into the branch, fixing the conflicts, and pushing; then rerun.
    Any other `ERR` goes to Russell as printed.
 4. **Relay the result.**
-   Pass on the script's `PR`, `pulled`, `version`, `live`, and `note` lines.
+   Pass on the script's `PR`, `outcome`, `pulled`, `version`, `live`, and `note` lines.
 
 A PR Russell merged himself still gets its main checkout synced, and for a plugin PR its cache refreshed, by running step 1 on it.
 `python "<base directory>/scripts/ship.py" --sync-only` refreshes the plugin cache alone.
