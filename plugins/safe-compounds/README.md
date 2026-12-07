@@ -143,7 +143,7 @@ For each tool call the hook produces one of:
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
-  Also BLOCKed: `xargs` choosing the script Python runs, with a request to name each script (the `detect_xargs_python_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
+  Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
@@ -186,7 +186,7 @@ blanket-approved, etc.).
 
 A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
 Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check.
+`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check; `pytest` also needs its working directory in one of them.
 `go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
 Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
 

@@ -232,10 +232,10 @@ def _pytest_stays_in_repo(args):
     """True when `pytest args` uses only the options above and names
     only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
     any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass. A `--doctest*` option
-    with no test path needs the working directory to pass the same test, since
-    --doctest-modules and --doctest-glob make pytest run code from every module
-    or matching file under it.
+    read of its contents. Any other test path doesn't pass, and neither does a
+    working directory outside such a folder: pytest runs the `conftest.py` and
+    plugin modules it finds from there, and --doctest-modules and --doctest-glob
+    run code from every module or matching file under it.
 
     Two words pytest reads its own way don't pass either: an `@file` word, which
     it replaces with the arguments listed in that file, and a separate value
@@ -243,7 +243,6 @@ def _pytest_stays_in_repo(args):
     option's value goes."""
     if any(arg.startswith('@') for arg in args):
         return False
-    named = False
     i = 0
     while i < len(args):
         arg = args[i]
@@ -264,11 +263,9 @@ def _pytest_stays_in_repo(args):
             if not _pytest_value_passes(name, value):
                 return False
             continue
-        named = True
         if not _is_pytest_code_path(arg.split('::', 1)[0]):
             return False
-    return (named or not any(arg.startswith('--doctest') for arg in args)
-            or _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd())))
+    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
 def _is_pytest_code_path(path):

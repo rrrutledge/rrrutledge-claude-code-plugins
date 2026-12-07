@@ -1947,11 +1947,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
 
     @pytest.mark.parametrize('seg', [
         'python --version', 'python3 -V', 'node --version', 'node -v', 'python -h',
-        'node --check evil.js', 'node --test', 'python -m pytest -q',
-        'python -m pytest .tmp/test_x.py',
-        'python -m pytest -n 4', 'python -m pytest -n4', 'python -m pytest -nauto',
-        'python -m pytest --numprocesses=logical --maxprocesses 4 --dist loadscope',
-        'python -m pytest --cache-show --setup-show -r fE --log-cli-level DEBUG .tmp/test_x.py',
+        'node --check evil.js', 'node --test',
         'python -m pip list','python .tmp/x.py', 'python -- .tmp/x.py',
         'python -W ignore::DeprecationWarning -X utf8 .tmp/x.py', 'python "$PWD/.tmp/x.py"',
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
@@ -2007,8 +2003,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
+    @pytest.mark.parametrize('seg', [
+        'python -m pytest -q', 'pytest -q', 'python -m pytest .tmp/test_x.py',
+        'python -m pytest -n 4', 'python -m pytest -n4', 'python -m pytest -nauto',
+        'python -m pytest --numprocesses=logical --maxprocesses 4 --dist loadscope',
+        'python -m pytest --cache-show --setup-show -r fE --log-cli-level DEBUG .tmp/test_x.py',
+    ])
+    def test_pytest_runs_only_from_a_trusted_folder(self, cwd, seg):
+        import subprocess
+        assert is_segment_trusted(seg, set()) is False
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
+        assert is_segment_trusted(seg, set()) is True
+
     def test_pytest_runs_tests_in_any_repo(self, cwd, tmp_path):
         import subprocess
+        subprocess.run(['git', '-C', str(cwd), 'init', '-q'], check=True)
         other = tmp_path / "anywhere" / "other-repo"
         (other / "tests").mkdir(parents=True)
         (other / "tests" / "test_a.py").write_text("", encoding="utf-8")

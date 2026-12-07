@@ -225,32 +225,34 @@ def detect_inline_script(command):
     return None, None
 
 
-def detect_xargs_python_script(command):
-    """True if `xargs` supplies the script a Python interpreter runs: the call
-    names no script (`xargs -n1 python`), or names it with the `-I` replace
-    string. The hook never sees those file names, while the same scripts named
-    on the command line are each judged. A fixed script or `-m` module that
-    xargs only feeds arguments to is left to the trust check, as are the help
-    and version flags."""
+def detect_wrapper_picks_script(command):
+    """True if `xargs` or `find -exec` supplies the script a Python or node
+    interpreter runs: the call names no script (`xargs -n1 python`), or names it
+    with the `-I` replace string (`{}` for find). The hook never sees those file
+    names, while the same scripts named on the command line are each judged. A
+    fixed script or `-m` module that the wrapper only feeds arguments to is left
+    to the trust check, as are the help, version and syntax-check flags."""
+    interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
-        if not words or _program(words[0]) != 'xargs':
+        if not words or _program(words[0]) not in ('xargs', 'find'):
             continue
-        replace = None
+        replace = '{}' if _program(words[0]) == 'find' else None
         for i, word in enumerate(words):
-            # Python's own `-I` comes after the interpreter, and isn't xargs's.
-            if _program(word) in ('python', 'python3', 'py'):
+            # An interpreter's own `-I` comes after it, and isn't xargs's.
+            if _program(word) in interpreters:
                 break
-            if word.startswith('-') and not word.startswith('--') and 'I' in word:
+            if replace is None and word.startswith('-') and not word.startswith('--') and 'I' in word:
                 replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
                 break
         for run in unwrap(words) or []:
-            if _program(run.tokens[0]) not in ('python', 'python3', 'py'):
+            if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue
             args = run.tokens[1:]
             script = next((a for a in args if not a.startswith('-')), None)
             flags = args if script is None else args[:args.index(script)]
-            if any(f in ('--version', '--help', '-V', '-h') or f.startswith(('-m', '-c')) for f in flags):
+            if any(f in ('--version', '--help', '-V', '-v', '-h', '--check') or f.startswith(('-m', '-c'))
+                   for f in flags):
                 continue
             if script is None or (replace and replace in script):
                 return True
@@ -1230,10 +1232,10 @@ def enforce_bash(command, written=None):
         return (f'BLOCKED: Inline script flag "{inline_flag}" can\'t be validated inline. '
                 f'{inline_alternative}')
 
-    if detect_xargs_python_script(command):
-        return ('BLOCKED: `xargs` is choosing which script Python runs, and the hook never sees those '
-                'file names. Name each script as its own command instead, listing the files first if '
-                'needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
+    if detect_wrapper_picks_script(command):
+        return ('BLOCKED: `xargs` or `find -exec` is choosing which script Python or node runs, and the hook '
+                'never sees those file names. Name each script as its own command instead, listing the files '
+                'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
