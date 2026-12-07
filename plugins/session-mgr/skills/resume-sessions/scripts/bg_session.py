@@ -768,7 +768,9 @@ def record_wake(session_guid):
 # from before that continuation's work. `handoffs`: launching guid -> the sessions it handed its work
 # to (spawn-session.py), so a drainer item stays held by the session now working it after its worker
 # closes. `unguarded`: guid -> when it was launched with the worktree guard off, so a resume keeps the
-# guard off after the session's job record, which holds its launch flags, has been removed.
+# guard off after the session's job record, which holds its launch flags, has been removed. `work`: a
+# work key a caller named at launch -> the sessions launched on it, oldest first (record_work, read by
+# work_holders).
 PAUSED_PATH = os.path.expanduser("~/.claude/session-mgr/paused.json")
 # How long a paused record counts. A paused session is meant to be resumed, but one whose resume never
 # comes must not hold its work forever.
@@ -790,8 +792,11 @@ def _load_paused():
     handoffs = data.get("handoffs") if isinstance(data.get("handoffs"), dict) else {}
     handoffs = {g: [e for e in kids if isinstance(e, dict) and isinstance(e.get("to"), str) and e["to"]]
                 for g, kids in handoffs.items() if isinstance(kids, list)}
+    work = data.get("work") if isinstance(data.get("work"), dict) else {}
+    work = {k: [e for e in launches if isinstance(e, dict) and isinstance(e.get("session"), str) and e["session"]]
+            for k, launches in work.items() if isinstance(launches, list)}
     return {"paused": dict(data.get("paused") or {}), "successors": dict(data.get("successors") or {}),
-            "handoffs": handoffs, "unguarded": dict(data.get("unguarded") or {})}
+            "handoffs": handoffs, "unguarded": dict(data.get("unguarded") or {}), "work": work}
 
 
 def _iso_at(entry, key):
@@ -814,6 +819,8 @@ def _update_paused(mutate):
         data["paused"] = {g: e for g, e in data["paused"].items() if (_iso_at(e, "pausedAt") or cutoff) > cutoff}
         handoffs = {g: [e for e in kids if (_iso_at(e, "at") or keep) > keep] for g, kids in data["handoffs"].items()}
         data["handoffs"] = {g: kids for g, kids in handoffs.items() if kids}
+        work = {k: [e for e in launches if (_iso_at(e, "at") or keep) > keep] for k, launches in data["work"].items()}
+        data["work"] = {k: launches for k, launches in work.items() if launches}
         data["unguarded"] = {g: at for g, at in data["unguarded"].items() if (_iso_at({"at": at}, "at") or keep) > keep}
         try:
             os.makedirs(os.path.dirname(PAUSED_PATH), exist_ok=True)
@@ -885,14 +892,14 @@ def drop_handoff(session_guid, short_id):
     _update_paused(mutate)
 
 
-def holder_resolver():
-    """Over one read of the record: a function from a session receipt (full guid or short id) to
+def holder_resolver(data=None):
+    """Over one read of the record (`data`, when the caller already read it): a function from a session receipt (full guid or short id) to
     `[(session id, handoffs away)]` for every session that may now be carrying its work. Depth 0 is the
     session itself and each guid a resume continued it under; each session any of those handed off to
     comes next at depth 1, followed through its own resumes and handoffs in turn. Both maps are also
     keyed by short id, so a short-id receipt follows them too. A caller tests the ids against its live
     sessions, so a link to a session that has ended holds nothing."""
-    data = _load_paused()
+    data = _load_paused() if data is None else data
     successors, kids = {}, {}
     for guid, nxt in data["successors"].items():
         successors[guid] = nxt
@@ -926,6 +933,58 @@ def paused_sessions(agents):
     running = {a.get("sessionId") for a in agents or [] if a.get("pid")}
     return {guid: entry for guid, entry in _load_paused()["paused"].items()
             if guid not in running and (_iso_at(entry, "pausedAt") or cutoff) > cutoff}
+
+
+# ------------------------------------------------------------------------------------- work keys
+# A caller that can name its work (the drainer's conversation, an investigation's command shape) passes
+# that key to launch, and session-mgr alone answers whether anything already holds that work: the
+# sessions launched on the key, followed through their resumes and handoffs.
+# How long a launch holds its work as "starting": a session that new may not be listed or reachable
+# yet, so it can't take a note, and a second launch on its work would be a duplicate.
+WORK_STARTING = datetime.timedelta(minutes=5)
+# Which holder wins when several launches on one key hold it, best first; on a tie the earlier launch
+# keeps the work, so a launch made beside a holder that couldn't take a note never takes it over.
+WORK_RANK = {"live": 0, "starting": 1, "handoff": 2, "paused": 3}
+
+
+def record_work(key, session, own_only=False):
+    """Record that `session` (a launch receipt: full guid or short id) was launched on the work `key`.
+    `own_only`: only that session and its resumes hold the work, never a session it hands off to (a
+    drainer batch, whose handoff carries one item rather than the conversation)."""
+    entry = {"session": session, "at": datetime.datetime.now(datetime.timezone.utc).isoformat()}
+    if own_only:
+        entry["ownOnly"] = True
+    _update_paused(lambda d: d["work"].__setitem__(key, d["work"].get(key, []) + [entry]))
+
+
+def work_holders(prefix="", agents=None):
+    """`{work key: (holder id, state)}` for every key starting with `prefix` that something holds now.
+    State is "starting" (launched within WORK_STARTING), "live" (the launched session, or one a resume
+    continued it under, is running), "handoff" (a session it handed its work to is running), or "paused"
+    (the session, or one down its handoffs, closed paused within PAUSE_HOLD and waits to be resumed);
+    a key whose sessions have all ended is absent. `agents` is the caller's claude_agents scan, scanned
+    here when omitted; a failed scan sees only "starting" holders."""
+    agents = claude_agents() if agents is None else agents
+    data = _load_paused()
+    holders = holder_resolver(data)
+    paused = {i for g in paused_sessions(agents) for i in (g, g.split("-", 1)[0])}
+    now = datetime.datetime.now(datetime.timezone.utc)
+    out = {}
+    for key, launches in data["work"].items():
+        if not key.startswith(prefix):
+            continue
+        for e in launches:
+            chain = [(i, depth) for i, depth in holders(e["session"]) if not (depth and e.get("ownOnly"))]
+            own = next((i for i, depth in chain if not depth and live_agent(i, agents)), None)
+            handed = next((i for i, depth in reversed(chain) if depth and live_agent(i, agents)), None)
+            held = next((i for i, _ in reversed(chain) if i in paused), None)
+            at = _iso_at(e, "at")
+            holder = ((e["session"], "starting") if at and now - at < WORK_STARTING
+                      else (own, "live") if own else (handed, "handoff") if handed
+                      else (held, "paused") if held else None)
+            if holder and (key not in out or WORK_RANK[holder[1]] < WORK_RANK[out[key][1]]):
+                out[key] = holder
+    return out
 
 
 def forget_session(session_guid):
@@ -1103,24 +1162,57 @@ def write_receipt(anchor_file, short_id):
     return ident
 
 
+# launch's short id when it handed the work to a live session instead of starting one.
+HANDED = "handed"
+
+
+def hand_over(key, note, cwd, anchor=None):
+    """Deliver `note` to the running session holding the work `key` (work_holders: "live" or
+    "handoff"). On a verified delivery, writes that session's id to `<anchor>.session` when there is an
+    anchor and returns the id; else None."""
+    agents = claude_agents() or []
+    ident, state = work_holders(key, agents).get(key) or (None, None)
+    address = state in ("live", "handoff") and session_address(ident, agents)
+    if not address or not send_note(address, note, cwd):
+        return None
+    if anchor:
+        with open(anchor + ".session", "w", encoding="utf-8") as f:
+            f.write(ident)
+    return ident
+
+
 def launch(*, cwd, model=None, name=None, brief=None, prompt_file=None, lead="", resume=None,
-           scratch_only=False):
+           scratch_only=False, work=None, note=None, own_only=False):
     """Seed and launch one session - the one launch path for spawn-session.py and every in-process
     caller. Exactly one of `brief`/`prompt_file`, or `resume` alone, or `resume` with one of them as a
     follow-up. A fresh launch's file gets the before-you-start section first (add_duplicate_check, the
     session running this named as the parent), whether the session's instructions come as `brief` or
-    `prompt_file`. Returns
-    `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt file, or
-    the new session's guid (short id if unlisted) when there is no file; `(None, None)` when nothing
-    launched."""
+    `prompt_file`.
+
+    A fresh launch can name its `work`, a key only the caller can form. Given a `note` too, the note
+    goes to the running session holding that work (hand_over) and nothing starts once it is delivered;
+    otherwise the launch goes ahead in the same call, so a note never waits to be re-sent. A session
+    that launches is recorded on the key (record_work, with `own_only`), so the next launch on it finds
+    it. A holder still starting (WORK_STARTING) can't take a note yet, so a launch beside it goes ahead.
+
+    Returns `(short_id, receipt)`: `receipt` is what write_receipt wrote beside the brief or prompt
+    file, or the new session's guid (short id if unlisted) when there is no file; `(HANDED, holder id)`
+    after a hand-over; `(None, None)` when nothing launched."""
     anchor = brief or prompt_file
+    if work and note:
+        holder = hand_over(work, note, cwd, anchor)
+        if holder:
+            return HANDED, holder
     if anchor and not resume:
         add_duplicate_check(anchor, parent_id=os.environ.get("CLAUDE_CODE_SESSION_ID"))
     seed = brief_seed(brief) if brief else prompt_seed(prompt_file, lead) if prompt_file else None
     short_id = spawn_bg(seed, model, cwd, name, resume=resume, scratch_only=scratch_only)
     if not short_id:
         return None, None
-    return short_id, (write_receipt(anchor, short_id) if anchor else session_guid(short_id) or short_id)
+    receipt = write_receipt(anchor, short_id) if anchor else session_guid(short_id) or short_id
+    if work:
+        record_work(work, receipt, own_only)
+    return short_id, receipt
 
 
 # ------------------------------------------------------------------------------------ self-knowledge

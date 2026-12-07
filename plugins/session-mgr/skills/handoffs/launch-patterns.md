@@ -35,6 +35,7 @@ Launch the session with `--keep-open` and keep going on this session's own work.
 Russell often asks for this mid-conversation ("launch a handoff for that side issue, and we'll carry on"), so a request to carry on means `--keep-open`.
 No monitoring needed.
 When this session's own work is done, it closes as usual; the side quest lives on in its own session.
+A side quest that becomes the prerequisite of this session's next step blocks this session from that turn on, so it closes paused per the after-the-launch case in [resume-on-completion.md](../resume-sessions/resume-on-completion.md#when-this-pattern-applies-and-when-a-tracker-card-is-still-right).
 
 ---
 
