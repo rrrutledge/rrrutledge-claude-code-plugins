@@ -49,8 +49,11 @@ def _remote_refs(folder, remote):
     return default, refs
 
 
-def _commit_held(folder, commit, main_commit):
-    """True when a local branch or the remote's default branch contains `commit`."""
+def _commit_held(folder, commit, main_commit, pull_commits=frozenset()):
+    """True when a local branch or the remote's default branch contains `commit`,
+    or a pull request's head ref on the remote points at it."""
+    if commit in pull_commits:
+        return True
     if (_git_read(folder, 'for-each-ref', '--count=1', '--contains', commit, 'refs/heads') or '').strip():
         return True
     return bool(main_commit) and _git_read(folder, 'merge-base', '--is-ancestor', commit, main_commit) is not None
@@ -60,7 +63,9 @@ def remote_branch_held(call):
     """A remote branch delete (`git push <remote> --delete <branch>...`)
     passes when every branch it names is unprotected, isn't the remote's
     default, and its remote tip stays held by a local branch or the default
-    branch, so pushing that commit again undoes the delete."""
+    branch, so pushing that commit again undoes the delete.
+    A pull request's head ref (`refs/pull/<n>/head`, which GitHub keeps for
+    closed and merged pull requests too) holds a tip as well."""
     words = call.positional_words()
     if len(words) < 2:
         return False, 'a delete names its remote and at least one branch'
@@ -79,13 +84,14 @@ def remote_branch_held(call):
     default, refs = listed
     if default is None:
         return False, f'{remote} does not say which branch is its default'
+    pull_commits = {c for r, c in refs.items() if r.startswith('refs/pull/') and r.endswith('/head')}
     for branch in branches:
         ref = f'refs/heads/{branch}'
         if ref == default:
             return False, f'{branch} is the default branch of {remote}'
         if ref not in refs:
             return False, f'{remote} has no branch {branch}'
-        if not _commit_held(folder, refs[ref], refs.get(default)):
+        if not _commit_held(folder, refs[ref], refs.get(default), pull_commits):
             return False, f'no local branch or the default branch holds the tip of {branch}'
     return True, 'every deleted branch tip stays held'
 

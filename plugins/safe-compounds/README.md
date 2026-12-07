@@ -93,6 +93,7 @@ For each tool call the hook produces one of:
 
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
   The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved.
+  That includes a branch whose tip a pull request's head ref still holds on the remote, since pushing that commit again restores it.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,

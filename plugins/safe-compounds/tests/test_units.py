@@ -543,13 +543,18 @@ class TestGitEngine:
         commit_on("landed")
         git(work, "push", "-q", "origin", "landed:trunky")
         git(work, "branch", "-D", "landed")
+        # `closed-pr` is in no local branch, but a pull request's head ref on the remote holds its tip.
+        commit_on("closed-pr")
+        git(work, "push", "-q", "origin", "closed-pr:refs/pull/7/head")
+        git(work, "branch", "-D", "closed-pr")
         subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
         # The check reads the folder the command runs in, not the hook's own.
         monkeypatch.setenv('CLAUDE_CWD', str(work))
         monkeypatch.chdir(tmp_path)
 
         for cmd in ("git push origin --delete kept", "git push origin -d kept renamed merged",
-                    "git push -q origin --delete refs/heads/merged", "git push origin --delete landed"):
+                    "git push -q origin --delete refs/heads/merged", "git push origin --delete landed",
+                    "git push origin --delete closed-pr"):
             assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete behind", "git push origin --delete gone",
                     "git push origin --delete remote-only", "git push origin --delete kept gone",
