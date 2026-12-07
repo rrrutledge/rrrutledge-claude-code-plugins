@@ -9,7 +9,7 @@ Read the repo as needed to see what exists already.
 
 Before opening the note, find how the whole project already does each kind of thing Russell's words ask for: the scripts, skills, files, and conventions that do the same kind of job elsewhere.
 Then write the smallest change that does what Russell's words ask the project's existing way, with a rough count of the lines it adds.
-Build on what the repo already does; a design that adds a call at the point Russell named usually beats one that adds new state.
+A design that adds a call at the point Russell named usually beats one that adds new state.
 
 ## Step 2 - compare the note to your sketch
 
