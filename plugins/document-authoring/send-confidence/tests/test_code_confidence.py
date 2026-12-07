@@ -244,3 +244,100 @@ def test_auto_score_logs_a_failure(monkeypatch):
     assert not os.path.exists(job)
     failed = [e for e in cc.load_events() if e["event"] == "score-failed"]
     assert failed and failed[0]["url"] == URL and "gh is down" in failed[0]["error"]
+
+
+# --- the outcome ---
+
+OPENED = "2026-12-01T16:00:00+00:00"
+
+
+def _scored(url=URL, head="h1", areas=("plugins/x",), draft_id="c-1"):
+    sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
+                      "url": url, "base": "main", "head": head, "attributes": {"areas": list(areas)}},
+                     cc.log_path())
+
+
+def _commit(oid, at, headline="work"):
+    return {"oid": oid, "committedDate": at, "messageHeadline": headline}
+
+
+def _view(monkeypatch, state="MERGED", commits=()):
+    calls = []
+
+    def fake_gh(args):
+        calls.append(args)
+        return json.dumps({"state": state, "createdAt": OPENED,
+                           "commits": [_commit("h1", "2026-12-01T15:59:00Z"), *commits]})
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    return calls
+
+
+def _outcomes():
+    return [e for e in cc.load_events() if e["event"] == "outcome"]
+
+
+LATER = _commit("h2", "2026-12-01T16:30:00Z", "Rename the flag")
+
+
+def test_a_merge_of_the_scored_head_is_as_is(monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[_commit("m", "2026-12-01T17:00:00Z", "Merge branch 'main' into b")])
+    status, event = cc.record_outcome(URL)
+    assert status == "recorded"
+    assert (event["disposition"], event["later_commits"], event["draft_id"]) == ("merged-as-is", 0, "c-1")
+    assert _outcomes() == [event]
+
+
+def test_a_commit_after_the_open_is_a_change(monkeypatch):
+    _scored()
+    _view(monkeypatch, commits=[LATER])
+    event = cc.record_outcome(URL)[1]
+    assert (event["disposition"], event["later_commits"]) == ("changed", 1)
+
+
+def test_a_commit_after_the_open_counts_even_when_the_scored_head_holds_it(monkeypatch):
+    _scored(head="h2")
+    _view(monkeypatch, commits=[LATER])
+    assert cc.record_outcome(URL)[1]["disposition"] == "changed"
+
+
+def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
+    sc._append_event({"event": "outcome", "draft_id": "c-elsewhere", "url": OTHER,
+                      "disposition": "merged-as-is"}, cc.log_path())
+    assert cc.scored_prs() == {} and cc.familiarity(URL, ["plugins/x"]) == 0
+
+
+def test_unscored_unmerged_and_settled_prs_record_nothing(monkeypatch):
+    assert cc.record_outcome(URL) == ("unscored", None)
+    _scored()
+    for state in ("OPEN", "CLOSED"):
+        _view(monkeypatch, state=state)
+        assert cc.record_outcome(URL) == ("not-merged", None)
+    _view(monkeypatch)
+    first = cc.record_outcome(URL)[1]
+    calls = _view(monkeypatch)
+    assert cc.record_outcome(URL) == ("settled", first) and not calls
+    assert len(_outcomes()) == 1
+
+
+def test_familiarity_counts_clean_merges_in_the_same_repo_and_area(monkeypatch):
+    _view(monkeypatch)
+    for n, areas in ((1, ["plugins/x"]), (2, ["plugins/y"]), (3, ["plugins/x", "docs"])):
+        url = f"https://github.com/Owner/Repo/pull/{n}"
+        _scored(url=url, areas=areas, draft_id=f"c-{n}")
+        cc.record_outcome(url)
+    _scored(url="https://github.com/Other/Repo/pull/1", draft_id="c-9")
+    cc.record_outcome("https://github.com/Other/Repo/pull/1")
+    assert cc.familiarity(URL, ["plugins/x"]) == 2
+    assert cc.familiarity("https://github.com/Owner/Repo/pull/3", ["plugins/x"]) == 1
+    assert cc.familiarity(URL, ["scripts"]) == 0
+
+
+def test_the_scored_row_carries_familiarity(monkeypatch):
+    _view(monkeypatch)
+    _scored(url="https://github.com/Owner/Repo/pull/1", draft_id="c-1")
+    cc.record_outcome("https://github.com/Owner/Repo/pull/1")
+    cc.score_and_log({"url": URL}, PR, "", {})
+    row = [e for e in cc.load_events() if e["event"] == "scored" and e["url"] == URL][0]
+    assert row["attributes"]["familiarity"] == 1
