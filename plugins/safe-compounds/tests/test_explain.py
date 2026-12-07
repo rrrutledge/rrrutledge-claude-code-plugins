@@ -162,6 +162,17 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
     assert queued() == []
 
 
+def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    command = 'foo --opt="a&$top=50" ' + 'x' * 900 + ' "```inner```"'
+    explain.launch(write_call(bash_entry(command)))
+    with open(launched[0], encoding='utf-8') as f:
+        text = f.read()
+    assert f'### Command\n````\n{command}\n````\n' in text
+
+
 def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, monkeypatch):
     launched = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
