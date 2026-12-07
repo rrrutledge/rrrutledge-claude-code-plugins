@@ -5,6 +5,7 @@ stubs the model call, and `gh` is stubbed wherever the scorer would call it.
 """
 import json
 import os
+import socket
 import sys
 
 import pytest
@@ -253,9 +254,10 @@ def test_auto_score_logs_a_failure(monkeypatch):
 OPENED = "2026-12-01T16:00:00+00:00"
 
 
-def _scored(url=URL, session_id="s1", head="h1", areas=("plugins/x",), draft_id="c-1"):
+def _scored(url=URL, session_id="s1", head="h1", areas=("plugins/x",), draft_id="c-1", machine=None):
     sc._append_event({"event": "staged", "ts": OPENED, "url": url, "session_id": session_id}, cc.log_path())
     sc._append_event({"event": "scored", "ts": "2026-12-01T16:00:05+00:00", "draft_id": draft_id,
+                      "machine": machine or socket.gethostname(),
                       "url": url, "session_id": session_id, "branch": "b", "base": "main", "head": head,
                       "attributes": {"areas": list(areas)}}, cc.log_path())
 
@@ -264,7 +266,7 @@ def _commit(oid, at, headline="work"):
     return {"oid": oid, "committedDate": at, "messageHeadline": headline}
 
 
-def _view(monkeypatch, state="MERGED", commits=(), closed_at=None):
+def _view(monkeypatch, state="MERGED", commits=(), closed_at="2026-12-01T18:00:00Z"):
     calls = []
 
     def fake_gh(args):
@@ -382,8 +384,23 @@ def test_a_review_miss_for_this_pr_decides_it(tmp_path, monkeypatch):
     log.write_text(json.dumps(other) + "\n", encoding="utf-8")
     assert cc.settle(URL, source="sweep", dry_run=True)[1]["signal"] == "head-unchanged"
     with open(log, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"kind": "miss", "url": URL}) + "\n")
+        fh.write(json.dumps({"kind": "miss", "url": URL, "at": "2026-12-02T09:00:00+00:00"}) + "\n")
+    assert cc.settle(URL, source="sweep", dry_run=True)[1]["signal"] == "head-unchanged"
+    with open(log, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"kind": "miss", "url": URL, "at": "2026-12-01T17:00:00+00:00"}) + "\n")
     assert cc.settle(URL, source="sweep")[1]["disposition"] == "changed"
+
+
+def test_an_outcome_whose_scored_row_has_not_synced_is_skipped():
+    sc._append_event({"event": "outcome", "draft_id": "c-elsewhere", "url": OTHER,
+                      "disposition": "merged-as-is"}, cc.log_path())
+    assert cc.scored_prs() == {} and cc.familiarity(URL, ["plugins/x"]) == 0
+
+
+def test_the_sweep_leaves_prs_scored_on_another_machine(monkeypatch):
+    _scored(machine="ELSEWHERE")
+    _view(monkeypatch)
+    assert cc.sweep() == {"errors": {}} and _outcomes() == []
 
 
 def test_closed_with_no_message_is_out_of_the_fit(tmp_path, monkeypatch):
@@ -421,7 +438,8 @@ def test_sweep_settles_pending_prs_and_reports_errors(monkeypatch):
     def fake_gh(args):
         if args[2] == OTHER:
             raise RuntimeError("gh is down")
-        return json.dumps({"state": "MERGED", "createdAt": OPENED, "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
+        return json.dumps({"state": "MERGED", "createdAt": OPENED, "closedAt": "2026-12-01T18:00:00Z",
+                           "commits": [_commit("h1", "2026-12-01T15:59:00Z")]})
 
     monkeypatch.setattr(cc, "_gh", fake_gh)
     assert cc.sweep(dry_run=True)["would-record"] == [URL] and _outcomes() == []

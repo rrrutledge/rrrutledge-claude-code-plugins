@@ -30,8 +30,8 @@ A commit that merges the base branch into the PR's branch (as `ship.py` does to 
 behind) is never a change. The outcome is settled in this order, and the `signal` field names
 the step that decided it:
 1. `review-miss`: the branch's review log (`~/.claude/review-log/`, kept by git-workflow's
-   `review_miss.py`) holds a `miss` entry for this PR's url - a change asked, or a close for its
-   content.
+   `review_miss.py`) holds a `miss` entry for this PR's url logged before it merged or closed - a
+   change asked, or a close for its content.
 2. `head-unchanged`: merged with no later commit.
 3. `no-message`: Russell sent no message between the PR's open and its last later commit
    (merged) or its close (closed). His messages come from the session that opened the PR and from
@@ -43,7 +43,8 @@ the step that decided it:
 A PR that is still open, whose opening session's transcript isn't on this machine when step 3 or 4
 needs it, or whose judge call failed, stays unsettled for a later run. `ship.py` settles a PR right
 after merging it (`source: ship`); `send_confidence.py sweep`, which the weekly report runs, settles
-every other PR (`source: sweep`).
+every other PR scored on the machine it runs on (`source: sweep`), since the review log and the
+transcripts are local.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -141,7 +142,8 @@ def scored_prs(events=None):
     send-confidence's own fold."""
     prs = {}
     for d in sc.fold_drafts(events if events is not None else load_events()).values():
-        prs.setdefault(d["scored"]["url"], d)
+        if d["scored"]:  # an outcome whose scored row hasn't synced yet folds with none
+            prs.setdefault(d["scored"]["url"], d)
     return prs
 
 
@@ -341,9 +343,9 @@ def cmd_auto_score(job_path):
 
 # --- the outcome ---
 
-def review_miss_logged(url, branch):
-    """Whether the branch's review log holds a `miss` entry for this PR. The path is
-    `review_miss.py`'s own `log_path`."""
+def review_miss_logged(url, branch, until):
+    """Whether the branch's review log holds a `miss` entry for this PR logged by `until`, its
+    merge or close. The path is `review_miss.py`'s own `log_path`."""
     slug = "/".join(url.split("/")[3:5])
     path = os.path.join(REVIEW_LOG_DIR, re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}__{branch}") + ".jsonl")
     try:
@@ -356,7 +358,8 @@ def review_miss_logged(url, branch):
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and entry.get("kind") == "miss" and entry.get("url") == url:
+        if (isinstance(entry, dict) and entry.get("kind") == "miss" and entry.get("url") == url
+                and (sc._parse_ts(entry.get("at")) or until) <= until):
             return True
     return False
 
@@ -453,10 +456,10 @@ def settle(url, *, source, dry_run=False, events=None):
     merged = pr.get("state") == "MERGED"
     if not merged and pr.get("state") != "CLOSED":
         return "open", None
-    opened = sc._parse_ts(pr["createdAt"])
+    opened, closed = sc._parse_ts(pr["createdAt"]), sc._parse_ts(pr["closedAt"])
     later = later_commits(pr.get("commits") or [], scored.get("head"), opened, scored.get("base"))
     evidence = None
-    if review_miss_logged(url, scored.get("branch")):
+    if review_miss_logged(url, scored["branch"], closed):
         disposition, signal = (CHANGED if merged else CLOSED_FOR_CONTENT), "review-miss"
     elif merged and not later:
         disposition, signal = MERGED_AS_IS, "head-unchanged"
@@ -465,7 +468,7 @@ def settle(url, *, source, dry_run=False, events=None):
         if scored.get("session_id") and not own:
             return "no-transcript", None
         times = [t for t in (sc._parse_ts(c.get("committedDate")) for c in later) if t]
-        end = (max(times) if times else None) if merged else sc._parse_ts(pr.get("closedAt"))
+        end = (max(times) if times else None) if merged else closed
         messages = russell_messages(own, other_transcripts(own, url, opened), opened, end)
         if not messages:
             disposition, signal = (MERGED_AS_IS if merged else CLOSED_OTHER), "no-message"
@@ -489,12 +492,13 @@ def settle(url, *, source, dry_run=False, events=None):
 
 
 def sweep(*, dry_run=False):
-    """Settle every scored PR with no outcome. Returns {status: [url]} for each status `settle`
-    gave, plus "errors": {url: error} for a PR it couldn't read."""
+    """Settle every PR scored on this machine with no outcome, since its review log and
+    transcripts are this machine's. Returns {status: [url]} for each status `settle` gave, plus
+    "errors": {url: error} for a PR it couldn't read."""
     out = {"errors": {}}
     events = load_events()
     for url, pr in scored_prs(events).items():
-        if pr["outcome"]:
+        if pr["outcome"] or pr["scored"].get("machine") != socket.gethostname():
             continue
         try:
             status, _ = settle(url, source="sweep", dry_run=dry_run, events=events)
