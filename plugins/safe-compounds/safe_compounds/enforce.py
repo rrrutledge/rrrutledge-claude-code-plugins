@@ -889,11 +889,15 @@ def detect_spec_block(command):
     spec (engine.py), or None. Each segment is read as the words bash hands
     over, and a wrapper's command (`timeout 5 git ...`) is read from those
     same words. A call whose approval needs a live check counts as alone
-    only when it is the whole command, unwrapped."""
+    only when it is the whole command, unwrapped. A segment whose words
+    turn on a substitution or variable is split as written and searched
+    for a block form, so `git push --force origin "$B"` still blocks."""
     segments = command_segments(command)
     for seg in segments:
-        words = engine.segment_words(strip_redirections(split_leading_assignments(seg)[1]).strip())
-        words = strip_command_prefixes(words or [])
+        text = strip_redirections(split_leading_assignments(seg)[1]).strip()
+        words = engine.segment_words(text)
+        readable = words is not None
+        words = strip_command_prefixes(words if readable else shell_tokenize(text))
         if not words:
             continue
         if _program(words[0]) in engine.PROGRAMS:
@@ -902,7 +906,7 @@ def detect_spec_block(command):
             runs, alone = [run.tokens for run in unwrap(words) or []], False
         for run in runs:
             if run and _program(run[0]) in engine.PROGRAMS:
-                message = engine.spelling_block(run, alone)
+                message = engine.spelling_block(run, alone, readable)
                 if message:
                     return message
     return None

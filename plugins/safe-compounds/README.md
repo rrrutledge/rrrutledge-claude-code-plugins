@@ -172,8 +172,7 @@ The spec lists every subcommand and option the program may take, and an unlisted
 Each option or positional that runs a program, loads code, writes a file, makes a repo, deletes, forces, or sets config carries a role, and its `why` is the reason the hook logs when the role refuses a call.
 
 The engine reads the words bash hands the program, a wrapped command's included, and parses them as the program's own option parser does.
-A spelling the engine can't read is BLOCKed with the standard spelling it can: an abbreviated long option, a brace group, a wildcard where the subcommand stands, and a git `:branch` delete.
-A call approved by a live check (`checks.py`) is BLOCKed with a request to run it as its own command, since another command in the line, or a wrapper, could change what the check read.
+The engine docstring's "Where a call lands" lists which spellings it BLOCKs with the standard spelling, and why a call approved by a live check (`checks.py`) must run as its own command.
 
 Every route that sets git config, `-c` and a clone's `--config` and a `git config` write alike, goes to one allowlist, `config_keys.settable` in `specs/git.json`.
 

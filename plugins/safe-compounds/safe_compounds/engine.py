@@ -10,8 +10,7 @@ checks.py, which read live state.
 The spec format
 ---------------
     program            the program's name
-    fallback           where an unlisted subcommand or option goes:
-                       "prompt", or "ai" for the AI judge of that one call
+    fallback           where an unlisted subcommand or option goes: "prompt"
     bare               "allow" when the program with no subcommand is safe
     global_options     the options read before the subcommand
     option_sets        named groups of options that several subcommands take
@@ -39,6 +38,9 @@ Role fields, on an option, positional or subcommand entry:
                        would otherwise prompt
     check              a named check (checks.py) that lifts a deletes or
                        forces role when it passes
+    with_only          beside `check`: the options the call may carry, any
+                       other sending it to a prompt, since the check reads
+                       the call as only these options leave it
     unless_first_positional
                        a pattern: the role is lifted when the call's first
                        positional fully matches it and none follows `--`
@@ -71,16 +73,20 @@ path.
 Where a call lands, in this order:
 - A spelling the shapes don't read blocks with the standard spelling: an
   abbreviated long option, a brace group bash would expand (or a wildcard at
-  or before the subcommand), and any `on_use: block` form.
+  or before the subcommand), and any `on_use: block` form. A block form
+  anywhere in the call blocks it, whatever else the call carries, so the
+  words are read a second time past anything unlisted to find one.
 - A call whose approval needs a live check blocks when it doesn't run alone,
   since another command or a wrapper could change what the check reads.
-- An unlisted subcommand or option goes to the fallback.
+- An unlisted subcommand or option goes to the fallback, and so does an
+  unlisted word where a subcommand with nested ones and no positionals
+  expects its nested subcommand.
 - A role that refuses prompts.
 - A live check runs, and the call is approved if it passes.
 
 A value read from the next word that itself starts with `-` is also read as
-an option in its place, and the call passes only when both readings do, so a
-value kind the spec gets wrong can't hide an option.
+options in its place, and each listed option that reading finds is judged
+too, so a value kind the spec gets wrong can't hide a risky option.
 """
 import collections
 import fnmatch
@@ -90,6 +96,8 @@ import os
 import re
 
 from . import checks
+from .cloud import _program
+from .commands import _dest_allowed
 from .log import log_debug
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd
 from .shell import EXPANSIONS, bash_words
@@ -147,9 +155,7 @@ class Call:
     """One parsed call: each option used, each positional with its entry, and
     the folders `chdir` options moved it to."""
 
-    def __init__(self, spec, words):
-        self.spec = spec
-        self.words = words
+    def __init__(self):
         self.uses = []          # (Use, owner entry) in call order
         self.positionals = []   # (word, positional entry or None, after `--`)
         self.entries = []       # the subcommand entries the call passed through
@@ -174,10 +180,11 @@ class Call:
         return path
 
 
-def _read_options(spec, table, words, i, stop_at_positional, call, owner):
+def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenient=False):
     """Read words from `i` against `table`, adding each option to `call`.
     Returns the index of the first positional when `stop_at_positional`, else
-    reads to the end, adding positionals to `call.positionals` unmatched."""
+    reads to the end, adding positionals to `call.positionals` unmatched.
+    `lenient` reads past an unlisted option or a missing value."""
     while i < len(words):
         word = words[i]
         i += 1
@@ -187,6 +194,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner):
         if word.startswith('--') and len(word) > 2:
             name, eq, value = word.partition('=')
             option = table.options.get(name)
+            if option is None and lenient:
+                continue
             if option is None:
                 full = table.abbreviated(name)
                 if full:
@@ -196,11 +205,13 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner):
             kind = option.get('value', 'none')
             separate = False
             if kind == 'required' and not eq:
+                if i >= len(words) and lenient:
+                    break
                 if i >= len(words):
                     raise _Stop('fallback', f'{name} is missing its value')
                 value, separate = words[i], True
                 i += 1
-            elif kind == 'none' and eq:
+            elif kind == 'none' and eq and not lenient:
                 raise _Stop('fallback', f'{name} takes no value')
             call.uses.append((Use(name, option, value if (eq or separate) else None, separate), owner))
             continue
@@ -212,6 +223,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner):
             while j < len(word):
                 name = '-' + word[j]
                 option = table.options.get(name)
+                if option is None and lenient:
+                    break
                 if option is None:
                     raise _Stop('fallback', f'{spec["program"]}: option {name} is not in the spec')
                 kind = option.get('value', 'none')
@@ -222,6 +235,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner):
                     continue
                 separate = False
                 if kind == 'required' and not rest:
+                    if i >= len(words) and lenient:
+                        break
                     if i >= len(words):
                         raise _Stop('fallback', f'{name} is missing its value')
                     rest, separate = words[i], True
@@ -235,48 +250,52 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner):
     return i
 
 
-def _parse(spec, marked):
-    """The Call for `marked` words, or raise _Stop."""
+def _parse(spec, marked, lenient=False):
+    """The Call for `marked` words, or raise _Stop. `lenient` reads past
+    every unlisted word, for the search for a block form."""
     for word in marked:
-        if _BRACE_GROUP.search(word):
+        if _BRACE_GROUP.search(word) and not lenient:
             raise _Stop('block', f'BLOCKED: `{_literal(word)}` is a brace group bash expands into more words '
                         'before the program reads them. Write each word out, and re-run.')
     words = [_literal(word) for word in marked]
-    call = Call(spec, words)
-    i = _read_options(spec, _Table(spec, {'options': spec.get('global_options', {})}), words, 1, True, call, spec)
+    call = Call()
+    i = _read_options(spec, _Table(spec, {'options': spec.get('global_options', {})}), words, 1, True, call, spec,
+                      lenient)
     entry, group = spec, spec.get('subcommands', {})
     first = True
     while i < len(words) and group:
         word = words[i]
-        if any(mark in marked[i] for mark in _GLOB_MARKS):
+        if any(mark in marked[i] for mark in _GLOB_MARKS) and not lenient:
             raise _Stop('block', f'BLOCKED: `{word}` stands where {spec["program"]} reads its '
                         'subcommand, and bash would expand its wildcard into file names. Write the '
                         'subcommand out, and re-run.')
         if word not in group:
-            if first:
+            if first and lenient:
+                return call
+            if not lenient and (first or not entry.get('positionals')):
                 raise _Stop('fallback', f'{spec["program"]}: subcommand {word} is not in the spec')
             break
         entry = group[word]
         call.entries.append(entry)
         first = False
         nested = entry.get('subcommands', {})
-        i = _read_options(spec, _Table(spec, entry), words, i + 1, bool(nested), call, entry)
+        i = _read_options(spec, _Table(spec, entry), words, i + 1, bool(nested), call, entry, lenient)
         group = nested
     if not call.entries:
         if i < len(words) or call.positionals:
             raise _Stop('fallback', f'{spec["program"]}: no subcommand in the spec')
         return call
-    _read_options(spec, _Table(spec, entry), words, i, False, call, entry)
+    _read_options(spec, _Table(spec, entry), words, i, False, call, entry, lenient)
     named = entry.get('positionals', [])
     for k, (word, _, after) in enumerate(call.positionals):
         slot = named[k] if k < len(named) else (named[-1] if named and named[-1].get('repeat') else None)
         call.positionals[k] = (word, slot, after)
     for use, owner in list(call.uses):
         if use.separate and re.match(r'--?[A-Za-z0-9]', use.value):
-            shadow = Call(spec, words)
+            shadow = Call()
             _read_options(spec, _Table(spec, owner if owner is not spec else
                                        {'options': spec.get('global_options', {})}),
-                          [use.value], 0, False, shadow, owner)
+                          [use.value], 0, False, shadow, owner, lenient=True)
             call.uses += shadow.uses
     return call
 
@@ -299,15 +318,10 @@ def _setting_ok(spec, key, value, call):
     if value is None or allowed == '*':
         return None
     if isinstance(allowed, dict) and allowed.get('role') == 'writes':
-        return None if _writable(call.located(value)) else f'{key} names a place outside where a command may write'
+        return None if _dest_allowed(call.located(value)) else f'{key} names a place outside where a command may write'
     if isinstance(allowed, list) and value in allowed:
         return None
     return f'{key}={value} is not a value config_keys.settable allows'
-
-
-def _writable(path):
-    from .commands import _dest_allowed
-    return _dest_allowed(path)
 
 
 def _judge_form(spec, form, value, call, pending, kind):
@@ -321,11 +335,7 @@ def _judge_form(spec, form, value, call, pending, kind):
         if form.get('refuse_match') and re.search(form['refuse_match'], value):
             raise _Stop('fallback', f'{value} is a value the spec refuses. {why}'.strip())
     role = form.get('role')
-    if role is None:
-        if form.get('on_use') == 'block':
-            raise _Stop('block', form['message'].format(value=value or '', rest=(value or '')[1:]))
-        return
-    if role in _ROLES_THAT_PROMPT:
+    if role is None or role in _ROLES_THAT_PROMPT:
         pattern = form.get('unless_first_positional')
         if pattern:
             words = call.positional_words()
@@ -333,12 +343,14 @@ def _judge_form(spec, form, value, call, pending, kind):
                 return
         if form.get('on_use') == 'block':
             raise _Stop('block', form['message'].format(value=value or '', rest=(value or '')[1:]))
-        if form.get('check') and role in ('deletes', 'forces'):
-            pending.append(form['check'])
+        if role is None:
+            return
+        if form.get('check'):
+            pending.append(form)
             return
         raise _Stop('prompt', why or f'{kind} has the {role} role')
     if role == 'writes':
-        if value is not None and not _writable(call.located(value)):
+        if value is not None and not _dest_allowed(call.located(value)):
             raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
     elif role == 'new_repo':
         if value is not None:
@@ -391,23 +403,44 @@ def _judge(spec, call, alone, run_checks):
             for form in _forms(slot):
                 _judge_form(spec, form, slot['default'], call, pending, 'positional')
     if pending:
+        names = [form['check'] for form in pending]
+        allowed = set().union(*(form.get('with_only', []) for form in pending))
+        extra = [use.name for use, _ in call.uses if allowed and use.name not in allowed]
+        if extra:
+            raise _Stop('prompt', f'{", ".join(names)} reads the call without {", ".join(extra)}')
         if not alone:
             raise _Stop('block', f'BLOCKED: this {spec["program"]} call is approved only after a live check '
-                        f'({", ".join(pending)}) that another command in the same line, or a wrapper, could '
+                        f'({", ".join(names)}) that another command in the same line, or a wrapper, could '
                         'make stale. Run it as its own command, and re-run the rest separately.')
         if not run_checks:
             return Verdict('allow', 'pending live check')
-        for name in pending:
+        for name in names:
             passed, reason = checks.CHECKS[name](call)
             if not passed:
                 return Verdict('prompt', f'{name}: {reason}')
     return Verdict('allow', 'every word is listed and no role refuses')
 
 
+def _block_form(spec, words):
+    """The message of the first `on_use: block` form anywhere in the call,
+    the words read past anything unlisted, or None."""
+    try:
+        call = _parse(spec, words, lenient=True)
+    except _Stop as stop:
+        return stop.verdict.reason if stop.verdict.decision == 'block' else None
+    found = [(form, use.value) for use, _ in call.uses for form in _forms(use.entry)]
+    found += [(form, None) for entry in call.entries for form in _forms(entry)]
+    found += [(form, word) for word, slot, _ in call.positionals if slot for form in _forms(slot)]
+    for form, value in found:
+        if form.get('on_use') == 'block' and _applies(form, value):
+            return form['message'].format(value=value or '', rest=(value or '')[1:])
+    return None
+
+
 def judge(words, alone=True, run_checks=True):
     """The Verdict for one call, `words` as segment_words gives them:
     'allow', 'prompt', 'block' (its reason the message), or 'fallback'."""
-    spec = load(_program_name(words[0])) if words else None
+    spec = load(_program(words[0])) if words else None
     if spec is None:
         return Verdict('fallback', 'no spec')
     if len(words) == 1:
@@ -419,15 +452,13 @@ def judge(words, alone=True, run_checks=True):
         verdict = _judge(spec, call, alone, run_checks)
     except _Stop as stop:
         verdict = stop.verdict
+    if verdict.decision in ('prompt', 'fallback'):
+        message = _block_form(spec, words)
+        if message:
+            verdict = Verdict('block', message)
     if verdict.decision != 'allow':
         log_debug(f'{spec["program"]}: {verdict.decision}: {verdict.reason}')
     return verdict
-
-
-def _program_name(word):
-    """The program `word` runs, in any spelling Windows runs it by: a path,
-    any case, a `.exe` suffix."""
-    return os.path.basename(word.replace('\\', '/')).lower().removesuffix('.exe')
 
 
 def segment_words(segment):
@@ -436,16 +467,17 @@ def segment_words(segment):
     return bash_words(segment, expansions=True)
 
 
-def spelling_block(words, alone):
-    """The block message for one call, or None."""
+def spelling_block(words, alone, readable=True):
+    """The block message for one call, or None. Words bash may hand over
+    differently (`readable` False, read by shell_tokenize) are searched
+    only for a block form."""
+    if not readable:
+        spec = load(_program(words[0]))
+        return _block_form(spec, words) if spec else None
     verdict = judge(words, alone=alone, run_checks=False)
     return verdict.reason if verdict.decision == 'block' else None
 
 
-def allows(words, fallback=None, alone=True):
-    """True when the call is approved; `fallback(words)` decides an unlisted
-    form for a spec whose fallback is "ai"."""
-    verdict = judge(words, alone=alone)
-    if verdict.decision == 'fallback' and fallback and load(_program_name(words[0])).get('fallback') == 'ai':
-        return fallback(words)
-    return verdict.decision == 'allow'
+def allows(words, alone=True):
+    """True when the call is approved."""
+    return judge(words, alone=alone).decision == 'allow'

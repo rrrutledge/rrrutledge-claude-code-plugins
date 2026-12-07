@@ -123,6 +123,19 @@ CASES = [
     {"id": "git_push_option_value_with_d", "tool": "Bash", "command": "git push -o ad origin main", "expect": "ALLOW"},
     {"id": "git_push_attached_option_value_with_d", "tool": "Bash", "command": "git push -oad origin main", "expect": "ALLOW"},
     {"id": "git_clone_branch_value_with_u_and_c", "tool": "Bash", "command": "git clone -b cu https://example.com/r.git .tmp/r", "expect": "ALLOW"},
+    # A block form blocks whatever else the call carries, readable or not.
+    {"id": "git_force_push_beside_prompting_option_blocks", "tool": "Bash", "command": "git push --prune --force origin main", "expect": "BLOCK"},
+    {"id": "git_force_push_beside_unlisted_option_blocks", "tool": "Bash", "command": "git push --force origin main --unknown", "expect": "BLOCK"},
+    {"id": "git_force_push_with_substitution_blocks", "tool": "Bash", "command": "git push --force origin $(git branch --show-current)", "expect": "BLOCK"},
+    {"id": "git_worktree_force_remove_with_variable_blocks", "tool": "Bash", "command": "git worktree remove --force \"$WT\"", "expect": "BLOCK"},
+    # The delete check reads only the folder -C names, so another repository option prompts.
+    {"id": "git_push_delete_other_git_dir_prompts", "tool": "Bash", "command": "git --git-dir=.tmp/other/.git push origin --delete feature", "expect": "PROMPT"},
+    {"id": "git_push_delete_namespace_prompts", "tool": "Bash", "command": "git --namespace=foo push origin --delete feature", "expect": "PROMPT"},
+    # An unlisted nested subcommand goes to the fallback.
+    {"id": "git_stash_unknown_nested_prompts", "tool": "Bash", "command": "git stash frob", "expect": "PROMPT"},
+    # A value that starts with a dash is not read as unlisted options.
+    {"id": "git_commit_message_with_leading_dash", "tool": "Bash", "command": "git commit -m \"-fix the thing\"", "expect": "ALLOW"},
+    {"id": "git_commit_fixup_amend", "tool": "Bash", "command": "git commit --fixup=amend:HEAD", "expect": "ALLOW"},
     # Standard spellings: an abbreviated option and a `:branch` delete block with the full form.
     {"id": "git_push_abbreviated_receive_pack_blocks", "tool": "Bash", "command": "git push --recei=x origin main", "expect": "BLOCK"},
     {"id": "git_push_colon_delete_blocks", "tool": "Bash", "command": "git push origin :old-branch", "expect": "BLOCK"},

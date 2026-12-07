@@ -160,8 +160,7 @@ def is_sed_command_safe(seg):
 # gh and the package managers share one shape: skip leading flags, find the
 # subcommand, check it against an allowlist, and (for most) fall back to an AI
 # judgment of that one call. They are expressed declaratively in
-# SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). git has a spec file
-# the shape engine reads instead (engine.py, specs/git.json). Tools whose logic
+# SUBCOMMAND_SPECS and evaluated by check_subcommand_tool(). Tools whose logic
 # doesn't fit (curl, sed, start, cp/mv/...) stay bespoke below.
 #
 # A spec is a dict with the keys below, except a `nested` spec, whose keys the

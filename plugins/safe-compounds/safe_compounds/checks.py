@@ -2,9 +2,7 @@
 
 A check holds only what no spelling of a command can show in its words: live
 state read from the machine. Each takes the parsed call (engine.Call) and
-returns (passed, reason). The engine runs a check only for a call that runs
-as its own command, since another command beside it, or a wrapper around it,
-could change the state between the check and the run.
+returns (passed, reason).
 
 Each check reads state where the command acts: the folder the command runs in
 (CLAUDE_CWD), moved by any `-C` the call gives (Call.folder).

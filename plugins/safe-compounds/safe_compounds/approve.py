@@ -103,7 +103,7 @@ def has_own_checker(word):
         or archives.tool_name(word) or cloud_tool_name(word))
 
 
-def is_run_trusted(run, trusted, words=None):
+def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and

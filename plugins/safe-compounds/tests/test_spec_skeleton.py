@@ -13,6 +13,7 @@ import spec_skeleton  # noqa: E402
     ('--[no-]force-with-lease[=<refname>:<expect>]', ['--[no-]force-with-lease'], 'optional'),
     ('--[no-]recurse-submodules (check|on-demand|no)', ['--[no-]recurse-submodules'], 'required'),
     ('--since=<date>', ['--since'], 'required'),
+    ('--[no-]fixup [(amend|reword):]commit', ['--[no-]fixup'], 'required'),
     ('-U<n>', ['-U'], 'optional'),
     ('--full-history with parent rewriting', ['--full-history'], 'none'),
     ('-<number>', ['-<number>'], 'none'),

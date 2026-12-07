@@ -40,14 +40,14 @@ def _value_kind(rest):
     """The value kind an option's text after its name gives: `[=<x>]` and
     `[<x>]` are optional, and so is a value written against a short option
     (`-U<n>`), which a hand-written manual uses for both kinds; reading it as
-    optional never takes the next word as its value. `=<x>`, ` <x>` and
-    ` (a|b)` are required."""
+    optional never takes the next word as its value. `=<x>`, ` <x>`,
+    ` (a|b)` and ` [<prefix>]x` are required."""
     rest = rest.rstrip()
     if not rest:
         return 'none'
     if rest[0] in '[<':
         return 'optional'
-    if rest[0] == '=' or re.match(r'\s+[<(]', rest):
+    if rest[0] == '=' or re.match(r'\s+[<(]|\s+\[[^\]]*\]\S', rest):
         return 'required'
     return 'none'
 
