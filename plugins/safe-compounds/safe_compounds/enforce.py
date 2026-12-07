@@ -335,7 +335,8 @@ def detect_cloud_batch_spelling(command):
         runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
         for run in runs:
             word = run[0] if run else ''
-            relative = '/' in word and not word.startswith(('/', '~')) and ':' not in word
+            relative = (('/' in word or '\\' in word) and ':' not in word
+                        and not word.startswith(('/', '\\', '~')))
             if word.lower().endswith(('.cmd', '.bat')) and not relative:
                 name = cloud_tool_name(word)
                 if name:
