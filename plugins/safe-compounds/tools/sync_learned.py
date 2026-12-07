@@ -376,11 +376,11 @@ def _gh_pair(parts):
 
 def _plain_subcommand(key, parts):
     """The subcommand to add to the tool's trusted set, or None when it is more
-    than one word or has a guard of its own (a conditional, special, or cache
-    rule) that a place in the trusted set would skip."""
+    than one word or has a guard of its own (the cache rule) that a place in
+    the trusted set would skip."""
     spec = SUBCOMMAND_SPECS[key]
     name = parts[0]
-    if len(parts) != 1 or name in spec.get("conditional", {}) or name in spec.get("specials", {}):
+    if len(parts) != 1:
         return None
     if spec.get("cache_clean") and name == "cache":
         return None
