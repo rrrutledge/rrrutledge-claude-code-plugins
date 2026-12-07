@@ -621,7 +621,7 @@ The specifics that most often separate a message that reads as Russell's from on
   A delivered favor that puts their name behind Russell takes the naming thanks in **Brevity** as that acknowledgment.
   **The reply asks nothing further of them, even when a further point is accurate.**
   The test is whether a line asks something of them, not whether it looks forward.
-  A line that only names your own next step is fine to add; a well-wish after the thanks is not, since the thanks is already the warm close.
+  A line that only names your own next step is fine to add; a stock well-wish is not, since it reads impersonal and the thanks is this reply's close per **Warm sandwich**.
   A follow-on concern, another question still open with them, or a forward-looking line that hands them new work stays out.
   A concern or open question that still matters goes in its own later message.
   A concern about a temporary fix waits until the fix has been in use long enough to show the problem.
