@@ -106,6 +106,8 @@ TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
 # A repeat call delivered to the investigation of its shape that was still running, in place of a launch.
 HANDED_OVER = 'handed-over'
+# The ledger entries an investigation's own `record` writes, which end its launch (`running_investigation`).
+CLOSING_VERDICTS = VERDICTS + ('fixed-on-main',)
 # A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
 TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
 # How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
@@ -290,9 +292,10 @@ def history_lines(repo, shape, history, running):
     verdicts, with whether each verdict's lesson branch is still on origin,
     waiting for the daily job. A launch's planned branch shows only while
     origin holds it, since an investigation pushes one only for a rule.
-    The launch whose session is `running` (`running_investigation`) is marked
-    still running, for `investigate-prompt.md`'s "Settle with a running
-    investigation first" to settle with."""
+    The launch of the `running` investigation (`running_investigation`) is
+    marked still running, with the address a SendMessage reaches it at and the
+    settle rule, for `investigate-prompt.md`'s "Settle with a running
+    investigation first"."""
     if not history:
         return ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
@@ -302,12 +305,12 @@ def history_lines(repo, shape, history, running):
     for e in history[-HISTORY_LINES:]:
         when = _local_time(e['time']) if e.get('time') else 'At an unrecorded time'
         branch = e.get('branch') or ''
-        if e.get('status') == HANDED_OVER:
-            line = f'- {when}: call handed to the running investigation (session `{e.get("session_id")}`)'
-        elif e.get('status') == 'launched':
+        if e.get('status') == 'launched':
             line = f'- {when}: investigation launched (session `{e.get("session_id") or "unknown"}`)'
-            if running and e.get('session_id') == running:
-                line += ' - **still running**'
+            if running and e.get('session_id') == running[0]:
+                bg, (pipe, _) = running[1], running[2]
+                line += (f' - **still running**; its SendMessage address is `uds:{pipe}`, and the settle rule is '
+                         f'`{getattr(bg, "DUPLICATE_DOC", "duplicate-sessions.md").replace(os.sep, "/")}`')
             branch = branch if on_origin and branch in on_origin else ''
         else:
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
@@ -411,19 +414,30 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
                  'says under "A call handed to you".')
 
 
+def same_session(a, b):
+    """Whether two session ids name one session, either being a full id or its short prefix."""
+    return bool(a and b) and (a.startswith(b) or b.startswith(a))
+
+
 def running_investigation(history, caller):
     """`(session id, bg_session module, address)` for the newest open launch of
     the shape whose session is still running and reachable by a note
-    (bg_session.session_address), or None. A launch is open until a later entry
-    carries its session (`record` stamps the recording session's id) or its
-    lesson branch. The session whose own call prompted is left out, so an
-    investigation's call never comes back to it. Any failure to look counts as
-    none running, so the launch goes ahead."""
-    done_sessions = {e.get('session_id') for e in history if e.get('status') not in ('launched', HANDED_OVER)}
-    done_branches = {e.get('branch') for e in history if e.get('status') != 'launched'}
-    candidates = [e['session_id'] for e in reversed(history)
-                  if e.get('status') == 'launched' and e.get('session_id') and e['session_id'] != caller
-                  and e['session_id'] not in done_sessions and e.get('branch') not in done_branches]
+    (bg_session.session_address), or None. A launch is open until a later
+    verdict (`CLOSING_VERDICTS`) carries its session (`record` stamps the
+    recording session's id) or its lesson branch; a verdict carrying neither
+    closes every launch before it. The session whose own call prompted is left
+    out, so an investigation's call never comes back to it. Ids compare by
+    prefix, since a launch can hold a session's short id (`same_session`). Any
+    failure to look counts as none running, so the launch goes ahead."""
+    launches = []
+    for e in history:
+        if e.get('status') == 'launched' and e.get('session_id'):
+            launches.append((e['session_id'], e.get('branch')))
+        elif e.get('status') in CLOSING_VERDICTS:
+            session, branch = e.get('session_id'), e.get('branch')
+            launches = [(s, b) for s, b in launches if (session or branch)
+                        and not same_session(s, session) and not (branch and b == branch)]
+    candidates = [s for s, _ in reversed(launches) if not same_session(s, caller)]
     if not candidates:
         return None
     try:
@@ -460,7 +474,9 @@ def launch_shape(repo, shape, call, history):
                 append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
                                        'session_id': running[0]})
                 return
-            brief = write_brief(repo, shape, call, launch_id, history, running[0])
+            # A note that timed out may still have arrived, so the new session gets a brief of its own.
+            launch_id = secrets.token_hex(3)
+            brief = write_brief(repo, shape, call, launch_id, history, running)
         session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
@@ -506,7 +522,7 @@ def launch(call_file):
             return
         shape = shape_key(entry)
         history = [e for e in read_lines(ledger_path())
-                   if e.get('shape') == shape and e.get('status') != 'launch-failed']
+                   if e.get('shape') == shape and e.get('status') not in ('launch-failed', HANDED_OVER)]
         launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')

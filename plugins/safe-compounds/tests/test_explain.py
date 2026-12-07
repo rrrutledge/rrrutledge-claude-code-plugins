@@ -272,6 +272,31 @@ def test_a_repeat_skips_a_live_investigation_whose_verdict_is_recorded(env, monk
     assert notes == [] and len(launched) == 1
 
 
+def test_a_launch_held_by_short_id_closes_on_its_sessions_verdict(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    notes = fake_sessions(monkeypatch, live={'abc123'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                           'session_id': 'abc123', 'branch': 'b-1'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
+                                           'session_id': 'abc123-full-guid', 'branch': ''})
+    explain.launch(write_call(bash_entry('foo')))
+    assert notes == [] and len(launched) == 1
+
+
+def test_a_verdict_with_no_session_or_branch_closes_every_earlier_launch(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    notes = fake_sessions(monkeypatch, live={'running'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                           'session_id': 'running', 'branch': 'b-1'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'timing', 'branch': ''})
+    explain.launch(write_call(bash_entry('foo')))
+    assert notes == [] and len(launched) == 1
+
+
 def test_record_stamps_the_recording_session(env, monkeypatch):
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'inv-1')
     explain.record(type('A', (), {'shape': 'foo', 'verdict': 'timing', 'reason': 'r', 'branch': None,
