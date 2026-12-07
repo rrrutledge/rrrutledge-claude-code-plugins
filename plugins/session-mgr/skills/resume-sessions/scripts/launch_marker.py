@@ -13,6 +13,9 @@ The field's keys, which the hook reads directly, so keep them stable:
     title  the launched session's title, for the hook's message
     short_id  the launched session's short id
 
+Every keep-open launch is also appended to a `side_quests` list on the same entry (`title`, `short_id`
+each), which the hook also reads directly, since the `launch` field holds only the latest launch.
+
 A session with no registry entry gets no record, and `write` returns False so the caller can say so:
 the entry is what find-orphans.py reads, so this module never creates one, and every session
 registers at start, so a missing entry is a bug to surface, not a case to skip.
@@ -41,6 +44,9 @@ def write(session_id, mode, title, short_id):
         entry = registry.get(session_id)
         if isinstance(entry, dict):
             entry["launch"] = {"mode": mode, "title": title, "short_id": short_id}
+            if mode == "keep-open":
+                quests = [q for q in entry.get("side_quests") or [] if isinstance(q, dict) and q.get("short_id") != short_id]
+                entry["side_quests"] = quests + [{"title": title, "short_id": short_id}]
             found.append(True)
     session_registry.update_registry(mutate)
     return bool(found)
