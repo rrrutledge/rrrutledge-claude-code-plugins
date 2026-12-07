@@ -20,6 +20,7 @@ Russell talks to exactly one session per topic, the keeper, so the session that 
 
 1. `SendMessage` the peer what your work is and ask whether it is the same work.
    Address it by the name its `ListAgents` row prints, adding the row's ` [ref]` only when two rows share the name.
+   When your brief gives the peer's SendMessage address, send to that address, since it names exactly one session.
    A peer marked paused is stopped, so the same message reaches it as the note it resumes with.
    Write the note to a file in your working directory's `.tmp/`, adding your own session's title for its reply, then run the `scripts/spawn-session.py` beside this doc: `python "<spawn-session.py>" --resume <resume id> --prompt-file "<note>"`.
    Its reply arrives as a message like any peer's, and the steps below run the same way.

@@ -105,6 +105,7 @@ DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
 # A repeat call delivered to the investigation of its shape that was still running, in place of a launch.
+# The ledger keeps it as the record of each duplicate the launcher absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
 # The ledger entries an investigation's own `record` writes, which end its launch (`running_investigation`).
 CLOSING_VERDICTS = VERDICTS + ('fixed-on-main',)
@@ -292,14 +293,19 @@ def history_lines(repo, shape, history, running):
     verdicts, with whether each verdict's lesson branch is still on origin,
     waiting for the daily job. A launch's planned branch shows only while
     origin holds it, since an investigation pushes one only for a rule.
-    The launch of the `running` investigation (`running_investigation`) is
-    marked still running, with the address a SendMessage reaches it at and the
-    settle rule, for `investigate-prompt.md`'s "Settle with a running
-    investigation first"."""
+    A `running` investigation (`running_investigation`) leads the account
+    with its session, the address a SendMessage reaches it at, and the settle
+    rule, for `investigate-prompt.md`'s "Settle with a running investigation
+    first"."""
+    lines = []
+    if running:
+        session, bg, (pipe, _) = running
+        lines += [f'**Still running:** session `{session}`, SendMessage address `uds:{pipe}`, '
+                  f'settle rule `{bg.DUPLICATE_DOC.replace(os.sep, "/")}`.', '']
     if not history:
-        return ['This is the first prompt of this shape.']
+        return lines + ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
-    lines = ['Earlier launches and verdicts, oldest first:', '']
+    lines += ['Earlier launches and verdicts, oldest first:', '']
     if len(history) > HISTORY_LINES:
         lines.append(f'- {len(history) - HISTORY_LINES} older entries left out')
     for e in history[-HISTORY_LINES:]:
@@ -307,10 +313,6 @@ def history_lines(repo, shape, history, running):
         branch = e.get('branch') or ''
         if e.get('status') == 'launched':
             line = f'- {when}: investigation launched (session `{e.get("session_id") or "unknown"}`)'
-            if running and e.get('session_id') == running[0]:
-                bg, (pipe, _) = running[1], running[2]
-                line += (f' - **still running**; its SendMessage address is `uds:{pipe}`, and the settle rule is '
-                         f'`{getattr(bg, "DUPLICATE_DOC", "duplicate-sessions.md").replace(os.sep, "/")}`')
             branch = branch if on_origin and branch in on_origin else ''
         else:
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
@@ -409,7 +411,7 @@ def start_session(repo, title, brief):
 
 
 HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of that shape is still running, '
-                 'so it comes to you instead of to a new session. Its brief is `{brief}`. '
+                 'so it comes to you. Its brief is `{brief}`. '
                  'Take its call into your investigation as `plugins/safe-compounds/investigate-prompt.md` '
                  'says under "A call handed to you".')
 
@@ -424,8 +426,8 @@ def running_investigation(history, caller):
     the shape whose session is still running and reachable by a note
     (bg_session.session_address), or None. A launch is open until a later
     verdict (`CLOSING_VERDICTS`) carries its session (`record` stamps the
-    recording session's id) or its lesson branch; a verdict carrying neither
-    closes every launch before it. The session whose own call prompted is left
+    recording session's id); a verdict with no session id closes the launch on
+    its lesson branch, or every launch before it when it names no branch. The session whose own call prompted is left
     out, so an investigation's call never comes back to it. Ids compare by
     prefix, since a launch can hold a session's short id (`same_session`). Any
     failure to look counts as none running, so the launch goes ahead."""
@@ -435,8 +437,10 @@ def running_investigation(history, caller):
             launches.append((e['session_id'], e.get('branch')))
         elif e.get('status') in CLOSING_VERDICTS:
             session, branch = e.get('session_id'), e.get('branch')
-            launches = [(s, b) for s, b in launches if (session or branch)
-                        and not same_session(s, session) and not (branch and b == branch)]
+            if session:
+                launches = [(s, b) for s, b in launches if not same_session(s, session)]
+            else:
+                launches = [(s, b) for s, b in launches if branch and b != branch]
     candidates = [s for s, _ in reversed(launches) if not same_session(s, caller)]
     if not candidates:
         return None
@@ -458,7 +462,9 @@ def hand_over(repo, shape, brief, running):
     """Deliver the repeat's brief to the running investigation; True only on a verified delivery."""
     _, bg, address = running
     try:
-        return bool(bg.send_note(address, HANDOVER_NOTE.format(shape=shape, brief=brief), repo))
+        # Forward slashes, so the relay that sends the note has no backslash to mangle.
+        note = HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/'))
+        return bool(bg.send_note(address, note, repo))
     except Exception as e:
         log_debug(f'explain: hand-over failed for {shape}: {type(e).__name__}: {e}')
         return False
@@ -472,7 +478,7 @@ def launch_shape(repo, shape, call, history):
         if running:
             if hand_over(repo, shape, brief, running):
                 append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
-                                       'session_id': running[0]})
+                                       'session_id': running[0], 'brief': brief})
                 return
             # A note that timed out may still have arrived, so the new session gets a brief of its own.
             launch_id = secrets.token_hex(3)

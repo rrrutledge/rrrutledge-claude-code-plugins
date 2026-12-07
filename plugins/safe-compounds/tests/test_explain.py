@@ -208,6 +208,8 @@ def fake_sessions(monkeypatch, live, delivers=True):
     notes = []
 
     class Bg:
+        DUPLICATE_DOC = 'C:/session-mgr/duplicate-sessions.md'
+
         @staticmethod
         def claude_agents():
             return [{'sessionId': s, 'pid': 1} for s in live]
@@ -245,7 +247,7 @@ def test_a_repeat_goes_to_the_running_investigation_of_its_shape(env, monkeypatc
     explain.launch(write_call(bash_entry('foo')))
     assert len(notes) == 2 and launched == []
     with open(brief, encoding='utf-8') as f:
-        assert 'still running' not in f.read()
+        assert 'Still running' not in f.read()
 
 
 def test_a_repeat_the_running_investigation_cannot_take_starts_a_session_told_it_is_running(env, monkeypatch):
@@ -256,7 +258,7 @@ def test_a_repeat_the_running_investigation_cannot_take_starts_a_session_told_it
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched', 'session_id': 'running'})
     explain.launch(write_call(bash_entry('foo')))
     with open(launched[0], encoding='utf-8') as f:
-        assert 'investigation launched (session `running`) - **still running**' in f.read()
+        assert '**Still running:** session `running`, SendMessage address `uds:pipe-running`' in f.read()
     assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'launched'
 
 
