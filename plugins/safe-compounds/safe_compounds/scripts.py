@@ -152,8 +152,8 @@ _INTERPRETER_OPTIONS = {
             }),
             # A whole number only: a time limit or worker count for the test run
             # changes how long or how wide it runs, never what code loads.
-            '--test-timeout': str.isdigit,
-            '--test-concurrency': str.isdigit,
+            '--test-timeout': lambda v: v.isascii() and v.isdigit(),
+            '--test-concurrency': lambda v: v.isascii() and v.isdigit(),
         },
     },
 }
