@@ -39,6 +39,7 @@ When no rule covers a command or a script, the command and script judges apply t
   `cloud.py`.
   Fed by `TRUSTED_COMMANDS` + config + your settings.json.
 - **rule** - an entry that approves a program in only some of its forms: data in `tool_rules.json` (`rules.py`) or code in `CHECKERS` (`program_forms.py`); [Rule or code](#rule-or-code) says which.
+- **spec** - a program's file in `safe_compounds/specs/`, which the shape engine reads; see [Programs with a spec](#programs-with-a-spec).
 - **safe** - a checker's *verdict* that a specific command or segment may be
   auto-allowed (the `is_*_safe` functions).
 - **allow / block / prompt** - the three decisions the hook emits.
@@ -90,10 +91,10 @@ For each tool call the hook produces one of:
 
 ## What it does
 
-- **Remote branch delete** - the `_git_push_ok` and `_git_branch_delete_ok` docstrings in `commands.py` say which pushes that delete branches are approved.
+- **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
+  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
-  it only if *every* segment is trusted or a recognized-safe form: read-only/
-  reversible `git` (allowlist of subcommands), read-only/reversible `gh`,
+  it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
   `cp`/`mv`/`touch`/`ln` writing in the working directory or a [trusted location](#trusted-locations) (`cp`/`mv`/`ln` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
@@ -127,7 +128,6 @@ For each tool call the hook produces one of:
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-- **`git gh`** - BLOCKed with a redirect to `gh` on its own (the `detect_git_gh` docstring in `enforce.py` gives the reason).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
@@ -145,7 +145,7 @@ For each tool call the hook produces one of:
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
-  Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; a force `git push`; and `git worktree remove --force`.
+  Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
@@ -166,6 +166,13 @@ For each tool call the hook produces one of:
 - **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
 - **TaskStop** - approved when its only input is a `task_id` (the `hook.py` docstring gives the reason); any other input prompts.
 - **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
+
+## Programs with a spec
+
+A program with a file in `safe_compounds/specs/` (git) is judged by the shape engine in `engine.py`, whose docstring defines the spec format, the roles and the config rule, and gives the order of decisions under "Where a call lands".
+The named checks a spec entry calls live in `checks.py`.
+
+`tools/spec_skeleton.py` generates a new spec's skeleton from the program's help output; its docstring gives the steps.
 
 ## Configuration
 
@@ -271,8 +278,8 @@ One that passes goes where its form belongs:
 | New tool that is read-only or surely reversible in every form, whatever its arguments | `TRUSTED_COMMANDS` in `trust.py` |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in data | Its rule in `tool_rules.json` (the `rules.py` docstring defines each key) |
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in code | A rule in `CHECKERS` in `program_forms.py` |
-| New subcommand of git/gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
-| Subcommand safe only without certain flags | The `conditional` dict in the tool's spec in `commands.py` |
+| A subcommand, option, or config key of a program with a spec | Its entry, with a role where one applies, in `safe_compounds/specs/<program>.json` |
+| New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -319,7 +326,10 @@ safe_compounds/
   session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
-  commands.py            subcommand engine (git/gh/npm/yarn/pip/pnpm/bun via a
+  engine.py              the shape engine: judges a program by its spec in specs/
+  specs/                 one JSON spec per program the engine judges (git)
+  checks.py              the live-state checks a spec entry names
+  commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
@@ -343,6 +353,7 @@ safe_compounds/
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
+tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         starts an investigation per deferred call, the daily lessons run, and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
@@ -351,7 +362,8 @@ to-main-prompt.md        what a session taking a waiting rule to main does
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
 
-Subcommand-shaped tools (git, gh, the package managers, the cloud and database
+A program with a spec file is judged by `engine.py` ([Programs with a spec](#programs-with-a-spec)).
+The other subcommand-shaped tools (gh, the package managers, the cloud and database
 CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
 `commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
 `cloud.py` for a cloud or database CLI), not new code.
