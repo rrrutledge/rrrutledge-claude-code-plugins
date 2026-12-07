@@ -90,4 +90,22 @@ def remote_branch_held(call):
     return True, 'every deleted branch tip stays held'
 
 
-CHECKS = {'remote_branch_held': remote_branch_held}
+def work_tree_discard(call):
+    """`git reset --hard` with no target, or `HEAD`, passes when the folder it
+    acts in is the working directory or a trusted location. It discards
+    uncommitted changes in a work tree whose keepsakes are in Git (the README's
+    "Trusted locations" says why the rest is disposable, as it does for `rm`),
+    and it moves no branch, so every commit stays. A reset to another commit
+    moves the branch and still prompts."""
+    words = call.positional_words()
+    if words not in ([], ['HEAD']):
+        return False, 'a reset to another commit moves the branch'
+    folder = call.folder()
+    if not os.path.isdir(folder):
+        return False, f'{folder} is not a folder'
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False, f'{folder} is outside the working directory and the trusted locations'
+    return True, 'discards uncommitted changes in a work tree and moves no branch'
+
+
+CHECKS = {'remote_branch_held': remote_branch_held, 'work_tree_discard': work_tree_discard}
