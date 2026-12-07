@@ -1,6 +1,6 @@
 import pytest
 
-from safe_compounds import ai
+from safe_compounds import ai, paths
 from safe_compounds.approve import is_segment_trusted
 from safe_compounds.cloud import CLOUD_SPECS
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
@@ -236,6 +236,18 @@ PROMPTED = [
 @pytest.fixture(autouse=True)
 def no_ai(monkeypatch):
     monkeypatch.setattr(ai, 'call_ai', lambda *a, **k: pytest.fail('cloud rules must not ask the AI'))
+
+
+@pytest.fixture(autouse=True)
+def project_outside_trusted_locations(tmp_path, monkeypatch):
+    """Any Git work tree is a trusted location, so from a checkout under
+    .claude/worktrees/ a path that climbs out with `..` lands in the main
+    checkout and is approved. Working from tmp_path keeps `..` untrusted: conftest moves the
+    OS temp dir into its own folder inside tmp_path, and /tmp, where tmp_path
+    sits on Linux, stops counting as a trusted temp root."""
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    roots = paths.system_temp_roots
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [r for r in roots() if r[0] != '/tmp'])
 
 
 @pytest.mark.parametrize('command', APPROVED)
