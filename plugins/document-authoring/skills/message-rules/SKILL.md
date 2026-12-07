@@ -368,6 +368,7 @@ The specifics that most often separate a message that reads as Russell's from on
   A yes to whether something they sent (an application, a submission) arrived still closes with the thank-you from **Brevity**.
 - **When Russell owns the next step, say "I'll" — not "we'll" — and drop the trailing offer.**
   **Word a step he already committed to and the reader still awaits as one he knows he owes,** which shows he is still tracking it and holds over the "I can" exception below.
+  **Word a step not yet begun in the future tense ("I'll ask"),** since the present progressive announces it as already underway.
   Announce work already done actively in the first person ("I drafted the posts"), not agent-less passive ("the posts are drafted"), except in the shared-effort ask that **Core voice**'s own-good-news bullet words as a piece being ready.
   **Exception - the step hangs on something the same message leaves open, or hands over a document still being made**: "I can" names his part in the plan without announcing it as settled, so it isn't a tail.
   The dependency is an open point in this message or the unfinished document itself; a deliverable tied to something the recipient or anyone else owes follows **Offer visibility, not a future action**.
