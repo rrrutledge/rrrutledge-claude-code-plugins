@@ -203,6 +203,71 @@ def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
     assert '3 older entries left out' in text and 'reason 2\n' not in text and 'reason 3\n' in text
 
 
+def fake_sessions(monkeypatch, live, delivers=True):
+    """session-mgr's bg_session with `live` session ids running; returns the notes it was asked to send."""
+    notes = []
+
+    class Bg:
+        @staticmethod
+        def claude_agents():
+            return [{'sessionId': s, 'pid': 1} for s in live]
+
+        @staticmethod
+        def session_address(session, agents):
+            return (f'pipe-{session}', None) if session in live else None
+
+        @staticmethod
+        def send_note(address, message, cwd):
+            notes.append((address, message))
+            return delivers
+
+    monkeypatch.setattr(explain.session_mgr, 'load_module', lambda name: Bg if name == 'bg_session' else None)
+    return notes
+
+
+def test_a_repeat_goes_to_the_running_investigation_of_its_shape(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    notes = fake_sessions(monkeypatch, live={'running'})
+    for session in ('gone', 'running'):
+        explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched',
+                                               'session_id': session})
+    explain.launch(write_call(bash_entry('foo')))
+    assert launched == []
+    [(address, message)] = notes
+    brief = message.split('Its brief is `', 1)[1].split('`', 1)[0]
+    assert address == ('pipe-running', None) and os.path.isfile(brief)
+    last = prompts.read_lines(prompts.ledger_path())[-1]
+    assert (last['status'], last['session_id']) == ('handed-over', 'running')
+    explain.launch(write_call(bash_entry('foo')))
+    assert len(notes) == 2 and launched == []
+    with open(brief, encoding='utf-8') as f:
+        assert 'investigation launched (session `running`) - **still running**' in f.read()
+
+
+def test_a_repeat_the_running_investigation_cannot_take_starts_a_session_told_it_is_running(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    fake_sessions(monkeypatch, live={'running'}, delivers=False)
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched', 'session_id': 'running'})
+    explain.launch(write_call(bash_entry('foo')))
+    with open(launched[0], encoding='utf-8') as f:
+        assert '**still running**' in f.read()
+    assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'launched'
+
+
+def test_an_investigations_own_call_of_its_shape_starts_a_session(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'new')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    notes = fake_sessions(monkeypatch, live={'running'})
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'launched', 'session_id': 'running'})
+    explain.launch(write_call(dict(bash_entry('foo'), session_id='running')))
+    assert notes == [] and len(launched) == 1
+
+
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
     def spawn(repo, shape, brief):
         raise TimeoutError

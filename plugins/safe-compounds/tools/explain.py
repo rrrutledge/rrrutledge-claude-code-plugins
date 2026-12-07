@@ -13,6 +13,8 @@ launch CALL_FILE
     its lesson branch, and the new session's id in the ledger. The brief lists
     the earlier launches and verdicts on the call's command shape
     (`shape_key`), and which of their lesson branches origin still holds.
+    A repeat of a shape whose investigation is still running goes to that
+    session instead of a new one (the `launch` docstring says how).
     Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
@@ -102,6 +104,8 @@ BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
+# A repeat call delivered to the investigation of its shape that was still running, in place of a launch.
+HANDED_OVER = 'handed-over'
 # A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
 TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
 # How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
@@ -281,11 +285,13 @@ def branches_on_origin(repo, shape):
     return {line.split('refs/heads/', 1)[1] for line in listed.stdout.splitlines() if 'refs/heads/' in line}
 
 
-def history_lines(repo, shape, history):
+def history_lines(repo, shape, history, running=None):
     """The brief's account of the shape's last HISTORY_LINES launches and
     verdicts, with whether each verdict's lesson branch is still on origin,
     waiting for the daily job. A launch's planned branch shows only while
-    origin holds it, since an investigation pushes one only for a rule."""
+    origin holds it, since an investigation pushes one only for a rule.
+    The launch whose session is `running` (`running_investigation`) is marked
+    still running, for `investigate-prompt.md`'s first step to settle with."""
     if not history:
         return ['This is the first prompt of this shape.']
     on_origin = branches_on_origin(repo, shape)
@@ -295,8 +301,12 @@ def history_lines(repo, shape, history):
     for e in history[-HISTORY_LINES:]:
         when = _local_time(e['time']) if e.get('time') else 'At an unrecorded time'
         branch = e.get('branch') or ''
-        if e.get('status') == 'launched':
+        if e.get('status') == HANDED_OVER:
+            line = f'- {when}: call handed to the running investigation (session `{e.get("session_id")}`)'
+        elif e.get('status') == 'launched':
             line = f'- {when}: investigation launched (session `{e.get("session_id") or "unknown"}`)'
+            if running and e.get('session_id') == running:
+                line += ' - **still running**, so it holds this shape'
             branch = branch if on_origin and branch in on_origin else ''
         else:
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
@@ -324,7 +334,7 @@ def command_block(call):
     return [fence, text, fence]
 
 
-def write_brief(repo, shape, call, launch_id, history):
+def write_brief(repo, shape, call, launch_id, history, running=None):
     """Write the call file and the brief, both named for this launch.
 
     The brief carries the call's whole command text under "Command" so the investigation session
@@ -357,7 +367,7 @@ def write_brief(repo, shape, call, launch_id, history):
         *command_block(call),
         '',
         '## Earlier investigations of this shape',
-        *history_lines(repo, shape, history),
+        *history_lines(repo, shape, history, running),
     ]
     brief = os.path.join(folder, f'{name}.md')
     with open(brief, 'w', encoding='utf-8') as f:
@@ -394,10 +404,55 @@ def start_session(repo, title, brief):
         return ''
 
 
+HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of that shape is still running, '
+                 'so it comes to you instead of to a new session. Its brief is `{brief}`. '
+                 'Take its call into your investigation as `plugins/safe-compounds/investigate-prompt.md` '
+                 'says under "A call handed to you".')
+
+
+def running_investigation(history, caller):
+    """`(session id, bg_session module, address)` for the newest launch of the
+    shape whose session is still running and reachable by a note
+    (bg_session.session_address), or None. The session whose own call prompted
+    is left out, so an investigation's call never comes back to it. Any
+    failure to look counts as none running, so the launch goes ahead."""
+    try:
+        bg = session_mgr.load_module('bg_session')
+        agents = bg.claude_agents() if bg else None
+        if not agents:
+            return None
+        for e in reversed(history):
+            session = e.get('session_id')
+            if e.get('status') != 'launched' or not session or session == caller:
+                continue
+            address = bg.session_address(session, agents)
+            if address:
+                return session, bg, address
+    except Exception as e:
+        log_debug(f'explain: could not look for a running investigation: {type(e).__name__}: {e}')
+    return None
+
+
+def hand_over(repo, shape, brief, running):
+    """Deliver the repeat's brief to the running investigation; True only on a verified delivery."""
+    _, bg, address = running
+    try:
+        return bool(bg.send_note(address, HANDOVER_NOTE.format(shape=shape, brief=brief), repo))
+    except Exception as e:
+        log_debug(f'explain: hand-over failed for {shape}: {type(e).__name__}: {e}')
+        return False
+
+
 def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
+    running = running_investigation(history, call.get('session_id'))
     try:
-        session = spawn(repo, shape, write_brief(repo, shape, call, launch_id, history))
+        brief = write_brief(repo, shape, call, launch_id, history, running and running[0])
+        if running and hand_over(repo, shape, brief, running):
+            append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
+                                   'session_id': running[0]})
+            return
+        session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
@@ -411,15 +466,19 @@ def launch_shape(repo, shape, call, history):
 
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
-    even after a failure. Every prompt starts one, whatever verdicts or running
-    investigations its shape already has, and the brief lists them for the new
-    session (investigate-prompt.md says what it does with them).
-    Each launch gets its own brief and lesson branch, so investigations of one
+    even after a failure. Every prompt gets one, whatever verdicts its shape
+    already has, and the brief lists them for the session
+    (investigate-prompt.md says what it does with them).
+    Each call gets its own brief and lesson branch, so investigations of one
     shape never write over each other.
-    A repeat that arrives while an investigation of its shape is still live is
-    settled by session-mgr's duplicate check (duplicate-sessions.md), which
-    lists the session whose call prompted as a live peer. Also removes call files an earlier launcher left
-    behind when it was killed."""
+    A repeat that arrives while an investigation of its shape is still running
+    (`running_investigation`) goes to that session: its brief is written as
+    usual and a note pointing at it is delivered to the running session
+    (`hand_over`), and the ledger records `handed-over` in place of a launch.
+    When the note can't be delivered, a new session starts on the brief, which
+    marks the running launch still running for that session to settle with
+    first. Also removes call files an earlier launcher left behind when it was
+    killed."""
     try:
         for name in os.listdir(calls_dir()):
             old = os.path.join(calls_dir(), name)

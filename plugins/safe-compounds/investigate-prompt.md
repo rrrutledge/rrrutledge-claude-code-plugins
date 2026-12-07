@@ -7,6 +7,11 @@ The daily lessons session gathers the day's branches into one PR for Russell to 
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
+## Settle with a running investigation first
+
+When the brief's "Earlier investigations of this shape" marks a launch **still running**, that session holds this shape.
+Before your first reply, `SendMessage` it your brief's path and settle which session keeps the call by the rule in `duplicate-sessions.md`, which your brief's closing section names.
+
 ## Open by showing the command
 
 Before step 1's reading, make your first reply to Russell quote each call's full command text, copied verbatim from the brief's "Command" section, as a `>` quote (a phone wraps a quote but shows a code block on one unwrapped line), with the call's working directory beside it.
@@ -34,6 +39,12 @@ The trace shows one of three results:
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
 For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
+
+### A call handed to you
+
+A note can hand you another call of your shape while you work, pointing at that call's own brief.
+Trace its call file the way this step says, on your own branch, and carry its result into what you bring Russell, quoting its command as "Open by showing the command" gives.
+Your branch and your verdict cover both calls.
 
 ## 3. Close when the call is already handled
 
