@@ -48,7 +48,7 @@ with `filters.js`, that auto-refreshes - nothing to re-enter after the one-time 
 4. **Optional signature** - set `GMAIL_SIGNATURE_HTML` to an HTML snippet (e.g.
    `Name<br>Title<br><a href="...">...</a>`) and `--draft-new`/`--reply` append it to every staged draft
    automatically.
-   Copy it from the account's Gmail signature, then clear that signature in Gmail's settings, and from then on change the signature here only.
+   Copy it from the account's Gmail signature, then clear that signature in Gmail's settings, and from then on make every signature change in `GMAIL_SIGNATURE_HTML`.
    **The account's own signature stays empty:** Gmail's mobile site and phone app append it at send, under the copy the draft already carries, so the recipient gets the signature twice.
    **When `GMAIL_SIGNATURE_HTML` is set, the `--body-file` content must end on its last
    substantive sentence - never add a name/sign-off line of your own (`Russ`, `Thanks, Russ`, etc.).**

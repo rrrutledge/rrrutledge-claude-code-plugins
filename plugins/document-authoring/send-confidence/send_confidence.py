@@ -1469,7 +1469,8 @@ def signed_twice(text, signature):
     send, after the copy gmail.js staged and after any quoted original, when that signature is
     set (the gmail skill's Setup step 4 keeps it empty).
     So a twice-signed message reads, through the same reduction the signature got, as the
-    signature both above its first `-- ` line and alone after its last one.
+    signature above its first `-- ` line and a block opening on the signature's first two words
+    (the name) after its last one.
     Every other reading cuts the text at the first `-- ` line, which is why this one reads past it.
     Copies inside an HTML `<blockquote>` or on `>` lines are left out.
     A plain-text reply whose unmarked quoted thread ends on an earlier send of Russell's that
@@ -1484,8 +1485,10 @@ def signed_twice(text, signature):
     # Gmail's signature nests each line in an opening <div>, which has to break the line too.
     text = re.sub(r"(?i)<div\b", "\n<div", text)
     lines = [ln for ln in _plain_text(text).splitlines() if not ln.lstrip().startswith(">")]
-    parts = re.split(r"(?m)^--[ \t]*$", "\n".join(lines))
-    return (len(parts) > 1 and comparable_text(parts[-1]) == signature
+    parts = re.split(r"(?m)^--[ \t\xa0]*$", "\n".join(lines))
+    # Gmail's copy can differ past the name (a changed title, a separate phone signature).
+    name = signature.split()[:2]
+    return (len(parts) > 1 and comparable_text(parts[-1]).split()[:2] == name
             and signature in comparable_text(parts[0]))
 
 
@@ -1631,8 +1634,8 @@ def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
     """Run the sweep over the whole log. Reads every source the pending drafts need once, from
     the day before the oldest pending draft, then writes an outcome for each match and each
     closed-window miss unless `dry_run`. Returns the match_pending result plus "errors",
-    "match_rate" (matched over matched plus unsent), and "unjudged" (matched changed sends whose
-    labelling call failed)."""
+    "match_rate" (matched over matched plus unsent), "unjudged" (matched changed sends whose
+    labelling call failed), and "signed_twice" (the sent refs `signed_twice` flags)."""
     now = now or datetime.datetime.now().astimezone()
     pending = []
     for draft_id, d in fold_drafts().items():
@@ -1671,6 +1674,8 @@ def sweep_outcomes(*, fetch=fetch_sent, now=None, dry_run=False):
     settled = len(result["matched"]) + len(result["unsent"])
     result["match_rate"] = round(len(result["matched"]) / settled, 4) if settled else None
     result["errors"] = errors
+    # Twin drafts share one send's match, so each send is named once.
+    result["signed_twice"] = sorted({m["sent_ref"] for m in result["matched"] if m["signed_twice"]})
     return result
 
 
@@ -1802,7 +1807,7 @@ def cmd_outcome(argv):
     if result["dispatch"]:
         print(result["dispatch"])
     if result["signed_twice"]:
-        _warn_double_signed([draft_id])
+        _warn_double_signed([f"draft {draft_id}"])
     return 0
 
 
@@ -1826,8 +1831,7 @@ def cmd_sweep(argv):
     for m in result["matched"]:
         print(f"  {m['draft_id']} -> {m['sent_ref']} (edit_distance {m['edit_distance']}"
               f"{'' if m['confirmed'] else ', unconfirmed conversation'})")
-    # Twin drafts share one send's match, so each send is named once.
-    _warn_double_signed(sorted({m["sent_ref"] for m in result["matched"] if m["signed_twice"]}))
+    _warn_double_signed(result["signed_twice"])
     return 0
 
 

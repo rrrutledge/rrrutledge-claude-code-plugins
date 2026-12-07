@@ -1353,6 +1353,9 @@ PLAIN_SIG = "Russ Rutledge\nExecutive Director\nhttps://example.org/\n"
      + PHONE_APPENDED + "</blockquote>", False),
     ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG, True),
     ("Hi Ana.\n\n*Russ Rutledge*\nExecutive Director\n\n-- \n*Russ Rutledge*\nExecutive Director\n", True),
+    ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \nRuss Rutledge\nDirector, Example Org\n", True),
+    ("<p>Hi Ana.</p><br><br>" + SIG_HTML + "<br><br>--&nbsp;<br><div>Russ Rutledge<div>Executive Director</div></div>", True),
+    ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \nAna Lopez\nExample Org\n", False),
     ("Hi Ana.\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG + "\nOn Tue, Ana <a@x.org> wrote:\n> Hi\n", True),
     ("Hi Ana.\n\n" + PLAIN_SIG + "\nOn Tue, Russ Rutledge wrote:\n\nEarlier.\n\n" + PLAIN_SIG
      + "\nOn Mon, Ana wrote:\n\nHi\n", False),
@@ -1368,7 +1371,8 @@ def test_outcome_reports_a_send_signed_twice(monkeypatch, capsys, tmp_path):
     sent_file = tmp_path / "sent.txt"
     sent_file.write_text(body + "\n\n" + PLAIN_SIG + "\n-- \n" + PLAIN_SIG, encoding="utf-8")
     assert sc.cmd_outcome(["--draft-id", draft_id, "--sent-file", str(sent_file)]) == 0
-    assert "SIGNED TWICE: 1 send(s)" in capsys.readouterr().out
+    assert f"SIGNED TWICE: 1 send(s) reached the recipient with the signature twice (draft {draft_id})" \
+        in capsys.readouterr().out
 
 
 def test_sweep_names_a_twice_signed_gmail_send_once_and_skips_other_channels(monkeypatch, capsys):
@@ -1388,6 +1392,7 @@ def test_sweep_names_a_twice_signed_gmail_send_once_and_skips_other_channels(mon
     assert sc.cmd_sweep(["--dry-run"]) == 0
     out = capsys.readouterr().out
     assert "SIGNED TWICE: 1 send(s)" in out and out.count("<sent-1@x>") == 3
+    assert sweep(fetch=fetch, now=NOW, dry_run=True)["signed_twice"] == ["<sent-1@x>"]
 
 
 @pytest.mark.parametrize("body,appended", [
