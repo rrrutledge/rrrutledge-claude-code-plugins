@@ -799,6 +799,11 @@ CASES = [
     {"id": "node_test_wildcard", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js 2>&1 | tail -8", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "rm_wildcard_in_tmp", "tool": "Bash", "command": "rm -f .tmp/out/*.log", "files": {".tmp/out/a.log": ""}, "expect": "ALLOW"},
     {"id": "wildcard_matches_nothing", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js", "expect": "PROMPT"},
+    {"id": "node_test_timeout", "tool": "Bash", "command": "node --test --test-timeout=60000 .tmp/lib/*.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
+    {"id": "node_test_concurrency", "tool": "Bash", "command": "node --test --test-concurrency 2 .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
+    {"id": "node_test_timeout_not_number", "tool": "Bash", "command": "node --test --test-timeout=$(id) .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "BLOCK"},
+    {"id": "node_test_timeout_word", "tool": "Bash", "command": "node --test --test-timeout=soon .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
+    {"id": "node_test_timeout_unicode_digit", "tool": "Bash", "command": "node --test --test-timeout=² .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_wildcard_strays_ok", "tool": "Bash", "command": "rm -f tests/test_x.py.tmp.*; git status --short",

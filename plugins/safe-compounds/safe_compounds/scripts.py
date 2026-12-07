@@ -145,10 +145,16 @@ _INTERPRETER_OPTIONS = {
             '--experimental-vm-modules', '--experimental-strip-types', '--experimental-transform-types',
             '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
         },
-        'valued': dict.fromkeys({
-            '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
-            '--input-type', '--title', '--max-old-space-size', '--stack-size',
-        }),
+        'valued': {
+            **dict.fromkeys({
+                '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
+                '--input-type', '--title', '--max-old-space-size', '--stack-size',
+            }),
+            # A whole number only: a time limit or worker count for the test run
+            # changes how long or how wide it runs, never what code loads.
+            '--test-timeout': lambda v: v.isascii() and v.isdigit(),
+            '--test-concurrency': lambda v: v.isascii() and v.isdigit(),
+        },
     },
 }
 
