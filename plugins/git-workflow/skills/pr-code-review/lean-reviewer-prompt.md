@@ -1,7 +1,7 @@
 # Lean reviewer prompt
 
-You are reviewing a code change for its size.
-A separate pass covers correctness; report findings for the three checks below.
+You are reviewing a code change for its size, and for any check below that Russell's past catches added.
+The built-in `code-review` pass covers general correctness; report findings for the checks below.
 
 **Inputs:** the base and head refs, the code files under review, Russell's request in his own words, and the path of the settled design note from the `design-review` skill.
 Read the change with `git diff <base>...<head> -- <files>`, or `git diff <range> -- <files>` when given a commit range of fixes, and read or search the rest of the repo as needed to see what uses what.
@@ -27,4 +27,4 @@ Look for an existing helper the change could call in place of a new one, an abst
 
 For each finding: `file:line`, which check, what to cut or replace, and roughly how many lines that saves.
 Order findings by lines saved, largest first.
-When all three checks pass, reply `CLEAN` alone.
+When every check passes, reply `CLEAN` alone.

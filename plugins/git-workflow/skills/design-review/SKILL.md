@@ -6,13 +6,13 @@ description: "Cold review of a code change's design before any code. Use when cu
 # Design review
 
 A cold reviewer checks the design against Russell's own words before any code exists, so an over-built design costs a few sentences to fix.
-It runs for every code change bound for a PR; `pr-code-review` later measures the code against the note this review settles.
+`pr-code-review` later measures the code against the note this review settles.
 
 `<review_miss>` below is `python "<this skill's folder>/../pr-code-review/scripts/review_miss.py"`.
 
 ## How to run it
 
-1. **Write the design note** to `.tmp/design-note-<branch>.md`:
+1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him.
    - **The design.** What the change does, in a few sentences; two sentences carry a small change.
    - **Rough size.** Lines of code the change adds.
@@ -23,5 +23,3 @@ It runs for every code change bound for a PR; `pr-code-review` later measures th
    Take the smaller design, or keep the note's design and add the reason to the note.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's wording of it; the design waits on his answer.
    When the note changed, log it again.
-
-The settled note is what `pr-code-review`'s lean pass measures the code against.

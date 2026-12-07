@@ -3,15 +3,17 @@
     python review_miss.py log --kind <kind> --file <reply file>
     python review_miss.py record --pr <n> --feedback-file <file>
 
-`log` appends one entry to the current branch's record under ~/.claude/review-log/: the kind
-(`design-note`, `design-review`, `correctness`, `lean`), the text of the file, the time, and the
-working directory, which locates the session's transcript folder.
+`log` appends one entry to the current branch's record under ~/.claude/review-log/, which outlives
+the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
+the text of the file, the time, and the working directory, which locates the session's transcript
+folder. It refuses a detached HEAD, which names no branch a PR could later look up.
 
 `record` reads the PR from GitHub, joins it with that branch's record and Russell's feedback, writes
-a brief under ~/.claude/review-miss/, and prints the spawn command for the learning session that
-follows `learn-from-miss.md`, rooted in the plugins repo clone under ~/Dev. The brief carries the
-PR link, size, and body, Russell's words, every logged entry in order, and the transcript folder of
-each session that logged one.
+a handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
+for the learning session that follows `learn-from-miss.md`, rooted in that clone. The session runs
+alongside the one that recorded the miss, which still has Russell's comment to act on. The brief
+carries the PR link, size, and body, Russell's words, every logged entry in order, and the
+transcript folder of each session that logged one; a log line that fails to parse is skipped.
 """
 import argparse
 import datetime
@@ -25,7 +27,7 @@ SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HOME = os.path.expanduser("~")
 CLONE = os.path.join(HOME, "Dev", "rrrutledge", "rrrutledge-claude-code-plugins")
 LOG_DIR = os.path.join(HOME, ".claude", "review-log")
-BRIEF_DIR = os.path.join(HOME, ".claude", "review-miss")
+BRIEF_DIR = os.path.join(CLONE, ".tmp")
 KINDS = ("design-note", "design-review", "correctness", "lean")
 
 
@@ -48,13 +50,21 @@ def transcript_dir(cwd):
 def read_log(path):
     if not os.path.exists(path):
         return []
+    entries = []
     with open(path, encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+        for line in fh:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                pass
+    return entries
 
 
 def cmd_log(args):
     slug = repo_slug()
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
+    if branch == "HEAD":
+        raise SystemExit("review_miss: HEAD is detached; check out the PR's branch and log again")
     with open(args.file, encoding="utf-8") as fh:
         text = fh.read()
     entry = {
@@ -110,13 +120,15 @@ def cmd_record(args):
         feedback = fh.read()
     entries = read_log(log_path(slug, pr["headRefName"]))
     os.makedirs(BRIEF_DIR, exist_ok=True)
-    brief = os.path.join(BRIEF_DIR, re.sub(r"[^A-Za-z0-9._-]", "_", f"{slug}-pr{pr['number']}") + ".md")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", f"handoff-review-miss-{slug}-pr{pr['number']}-{stamp}")
+    brief = os.path.join(BRIEF_DIR, name + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, slug, feedback, entries))
     spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "spawn-session.py")
     print(f"brief: {brief}")
     print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[1]} PR {pr["number"]}" '
-          f'--cwd "{CLONE}" --brief "{brief}" --model opus')
+          f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')
 
 
 def main(argv=None):

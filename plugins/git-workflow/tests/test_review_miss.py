@@ -30,6 +30,24 @@ def rm(tmp_path, monkeypatch):
     return mod
 
 
+def only_brief(tmp_path):
+    (path,) = (tmp_path / "review-miss").glob("handoff-review-miss-owner_repo-pr7-*.md")
+    return path.read_text(encoding="utf-8")
+
+
+def test_detached_head_refuses(rm, tmp_path, monkeypatch):
+    monkeypatch.setattr(rm, "run", lambda cmd: "HEAD" if cmd[0] == "git" else "owner/repo")
+    with pytest.raises(SystemExit):
+        rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "r.md", "CLEAN")])
+
+
+def test_corrupt_log_line_is_skipped(rm, tmp_path):
+    rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "r.md", "CLEAN")])
+    with open(rm.log_path("owner/repo", "feature/x"), "a", encoding="utf-8") as fh:
+        fh.write('{"kind": "le')
+    assert len(rm.read_log(rm.log_path("owner/repo", "feature/x"))) == 1
+
+
 def write(path, text):
     path.write_text(text, encoding="utf-8")
     return str(path)
@@ -44,7 +62,7 @@ def test_log_then_record_builds_brief(rm, tmp_path):
     rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "reply.md", "CLEAN")])
     rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "Should be a couple lines.")])
 
-    brief = (tmp_path / "review-miss" / "owner_repo-pr7.md").read_text(encoding="utf-8")
+    brief = only_brief(tmp_path)
     assert "Should be a couple lines." in brief
     assert "+300 / -4 lines, 2 commits" in brief
     assert brief.index("### design-note") < brief.index("### lean")
@@ -54,5 +72,5 @@ def test_log_then_record_builds_brief(rm, tmp_path):
 
 def test_record_with_no_log(rm, tmp_path):
     rm.main(["record", "--pr", "7", "--feedback-file", write(tmp_path / "fb.md", "x")])
-    brief = (tmp_path / "review-miss" / "owner_repo-pr7.md").read_text(encoding="utf-8")
+    brief = only_brief(tmp_path)
     assert "Nothing was logged for this branch." in brief
