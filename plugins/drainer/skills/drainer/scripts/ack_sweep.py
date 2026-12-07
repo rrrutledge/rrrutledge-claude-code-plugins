@@ -594,12 +594,10 @@ class Review:
         return self._dispatched
 
     def open_holders(self):
-        """`{conversation key or correspondent: session title}` for every conversation a live or paused
-        worker holds, or a live session it handed its work off to, read off the poller's own session
-        signal; None when the session scan fails. The title is the session carrying the work now: the one
-        furthest down the handoffs that is live, else the paused one. A named batch is held by its own
-        worker alone, and a paused session by its conversation alone, as `open_conversations` in
-        run-poller.py treats them."""
+        """`{conversation key or correspondent: session title}` for every conversation something holds
+        (`open_conversations` in run-poller.py, from session-mgr's work record), and every correspondent
+        whose item a live worker, or a live session it handed its work off to, carries; None when the
+        session scan fails. A named batch's correspondents are held by its own worker alone."""
         if self._open is _SCAN_FAILED:
             return None
         if self._open is None:
@@ -618,17 +616,13 @@ class Review:
             def title(sid):
                 return ((poller.live_agent(sid, agents) or {}).get("name") or paused_names.get(sid) or sid).strip()
 
-            holders = {}
-            for hits, rec in poller._worker_items(self.runtime_dir, live | set(paused_names)):
+            holders = {key: title(holder) for key, (holder, _) in poller.open_conversations(agents).items()}
+            # A paused session holds its own conversation; only a live one holds the person's others too.
+            for hits, rec in poller._worker_items(self.runtime_dir, live):
                 if rec.get("batch"):
                     hits = [h for h in hits if not h[1]]
-                if not hits:
-                    continue
-                carrier = next((i for i, _ in reversed(hits) if i in live), hits[-1][0])
-                # A paused session holds its own conversation; only a live one holds the person's others too.
-                for ident in (rec.get("conversationKey"), rec.get("correspondent") if carrier in live else None):
-                    if ident:
-                        holders.setdefault(ident, title(carrier))
+                if hits and rec.get("correspondent"):
+                    holders.setdefault(rec["correspondent"], title(hits[-1][0]))
             self._open = holders
         return self._open
 

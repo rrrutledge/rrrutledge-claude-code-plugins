@@ -75,7 +75,7 @@ PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
-                           spawn_bg, launch, HANDED, HANDS_OVER, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
+                           spawn_bg, launch, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
@@ -1432,12 +1432,13 @@ def _mark_launcher_resume(launcher_id, title, short_id):
 
 
 def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, config_repo, item, peers=None,
-                 resume_launcher=None, batch=(), title=None):
+                 resume_launcher=None, batch=(), title=None, work=None, own_only=False):
     """Launch one worker on the captured item at `json_file`, or on a batch: `batch` holds the
     `(iid, json_file, item)` of every other item swept into this launch, and `title` names the batch
-    session. The seed lists every item, and each swept item gets a receipt naming the worker, as a
-    handed-over item does. True once the worker launched; HANDED when the item went to the live worker
-    its routing named (`item["_handTo"]`) instead, whose id its receipt then holds."""
+    session. `work` is the conversation key the launch names as its work (`own_only` for a named batch).
+    The seed lists every item, and each swept item gets a receipt naming the worker, as a handed-over
+    item does. True once the worker launched; HANDED when the item went to the live worker holding its
+    conversation (routed there as `item["_handTo"]`) instead, whose id its receipt then holds."""
     title = title or _worker_title(iid, json_file)
     seeds = os.path.join(runtime_dir, "seeds")
     os.makedirs(seeds, exist_ok=True)
@@ -1544,13 +1545,17 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
     # A worker writes only scratch under the repo's `.tmp/` (draft bodies, scripts, its own items/<id>.json)
     # and hands any source change to a fresh session, so it launches scratch_only: no worktree just to
     # write a draft body.
-    # An item routed to its conversation's live worker (`_handTo`) goes to that worker as a note when it
-    # can be delivered; session-mgr's launch tries that first and launches this seed only when it can't.
-    hand_to = item.get("_handTo")
+    # The launch names the conversation as the worker's work (`work`, under WORK_PREFIX; `own_only` for a
+    # named batch). An item routed to its conversation's live worker (`_handTo`) also carries a note:
+    # session-mgr hands it to the session holding that work when it can be delivered, and launches this
+    # seed only when it can't.
+    named = {}
+    if work and WORK_KEYS:
+        named = {"work": WORK_PREFIX + work, "own_only": own_only}
+        if item.get("_handTo"):
+            named["note"] = forward_note(iid, json_file, item["_bucket"])
     bg_id, ident = launch(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
-                          lead=summary_text, scratch_only=True,
-                          **({"hand_to": [hand_to], "note": forward_note(iid, json_file, item["_bucket"])}
-                             if hand_to else {}))
+                          lead=summary_text, scratch_only=True, **named)
     if bg_id == HANDED:
         return HANDED
     if bg_id:
@@ -1794,45 +1799,25 @@ def open_correspondents(runtime_dir, live):
     return {rec["correspondent"] for _, rec in _worker_items(runtime_dir, live) if rec.get("correspondent")}
 
 
-def paused_ids(agents):
-    """The full guids and short ids of the sessions that closed paused and wait to be resumed
-    (session-mgr's paused record, bounded so one that never wakes stops holding its work)."""
-    return {i for guid in paused_sessions(agents) for i in (guid, guid.split("-", 1)[0])}
+# What a worker launch names as its work in session-mgr's work record: this prefix and the conversation key.
+WORK_PREFIX = "drainer:"
 
 
-# Which conversation holder wins when several hold one conversation, best first.
-HOLDER_RANK = {"live": 0, "handoff": 1, "paused": 2}
+def open_conversations(agents):
+    """`{conversation key: (holder id, state)}` for every conversation something holds right now, read
+    from session-mgr's work record (work_holders, which documents the states: "starting", "live",
+    "handoff", "paused"). Each worker launch names its conversation as its work (spawn_worker), so the
+    holder is that worker, a session it resumed or handed its work off as, or, for a named batch, its
+    own worker alone (launched `own_only`: a session it handed one item to carries that item, and the
+    batch's later items launch a new batch once the worker ends).
 
-
-def open_conversations(runtime_dir, live, paused):
-    """`{conversation key: (holder id, "live" | "handoff" | "paused")}` for every conversation a live
-    or paused worker, or a live session it handed its work to, holds right now: a live worker wins, then
-    a live handoff session, then a paused session (the worker's own, or one down its handoffs).
-
-    A new item whose conversation a live worker holds is handed to that worker instead of getting its
-    own, so one conversation has one worker. One whose worker handed its work off waits while that
-    session runs, since a handoff session is no drainer worker to forward to, and one whose holder is
-    paused waits for that worker to be resumed (see the needs loop in main). Read off the same
-    live-session signal as open_correspondents, so a worker that has finished, or died, holds nothing
-    and the next item in its conversation launches normally. A named batch's conversation (`batch`) is
-    held by its own worker alone: a session it handed one item to carries that item, and the batch's
-    later items launch a new batch once the worker ends. `paused` is paused_ids' set. Empty `live` and
-    `paused` yield `{}`."""
-    live = live or set()
-    out = {}
-    for hits, rec in _worker_items(runtime_dir, live | paused):
-        key = rec.get("conversationKey")
-        if rec.get("batch"):
-            hits = [h for h in hits if not h[1]]
-        if not key or not hits:
-            continue
-        own_live = next((i for i, depth in hits if not depth and i in live), None)
-        handed = next((i for i, depth in reversed(hits) if depth and i in live), None)
-        holder = ((own_live, "live") if own_live else (handed, "handoff") if handed
-                  else (hits[-1][0], "paused"))
-        if key not in out or HOLDER_RANK[holder[1]] < HOLDER_RANK[out[key][1]]:
-            out[key] = holder
-    return out
+    A new item whose conversation a live worker holds goes to that worker instead of getting its own, so
+    one conversation has one worker; under any other holder it waits (conversation_route). A worker that
+    has finished, or died, holds nothing, and the next item in its conversation launches normally.
+    `agents` is the pass's claude_agents scan; a failed scan (None) yields `{}`."""
+    if agents is None:
+        return {}
+    return {k[len(WORK_PREFIX):]: v for k, v in work_holders(WORK_PREFIX, agents).items()}
 
 
 def _worker_items(runtime_dir, ids):
@@ -1910,16 +1895,16 @@ def _held_word(state):
 
 
 def conversation_route(key, open_convs, claimed, flagged=False):
-    """How dispatch treats an item by its conversation: "hold" when a worker launched this pass or within
-    LAUNCH_HOLD holds the conversation but may not take a message yet, "forward" when a live worker
-    launched before that holds it, "handoff" when a session its worker handed off to holds it, "paused" when
-    its holder closed paused and waits to be resumed, None to dispatch as usual. A screen-flagged item is
-    never forwarded or held: it gets its own worker, which leads with the warning for Russell."""
+    """How dispatch treats an item by its conversation: "hold" when a worker launched this pass (`claimed`)
+    or still starting holds the conversation but may not take a message yet, "forward" when a live worker
+    holds it, "handoff" when a session its worker handed off to holds it, "paused" when its holder closed
+    paused and waits to be resumed, None to dispatch as usual. A screen-flagged item is never forwarded
+    or held: it gets its own worker, which leads with the warning for Russell."""
     if not key or flagged:
         return None
-    if key in claimed:
-        return "hold"
     holder = open_convs.get(key)
+    if key in claimed or (holder and holder[1] == "starting"):
+        return "hold"
     if not holder:
         return None
     return "forward" if holder[1] == "live" else holder[1]
@@ -2392,7 +2377,7 @@ def main():
             return
         # The DM's top level is this conversation (the header says what a thread worker holds).
         key = providers[0].conversation_key({"channel": args.channel})
-        holder = open_conversations(cfg["runtime_dir"], live, paused_ids(agents)).get(key)
+        holder = open_conversations(agents).get(key)
         if holder:
             print(f"on-demand: held behind {_held_word(holder[1])} worker {holder[0]} "
                   f"on {args.channel}.")
@@ -2491,7 +2476,7 @@ def main():
         wcounts = worker_counts(agents)
         waiting, total = wcounts or (None, None)
         active_correspondents = open_correspondents(cfg["runtime_dir"], live)
-        open_convs = open_conversations(cfg["runtime_dir"], live, paused_ids(agents))
+        open_convs = open_conversations(agents)
         claimed_convs = set()
 
         def print_route(it, key):
@@ -2713,10 +2698,11 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None):
                       pending.load_all(cfg["runtime_dir"]) if items is None else items)
 
 
-# How long a launched worker keeps holding its conversation and its correspondent by the dispatcher's own
-# record rather than the session scan: a worker a minute old may not be listed or reachable yet, so
-# without this the next pass would launch a second worker for the same conversation or person. The record
-# lives in LAUNCH_HOLDS_FILE so the keeper's passes and an on-demand run share it.
+# How long a launched worker keeps holding its correspondent, and its slot, by the dispatcher's own record
+# rather than the session scan: a worker a minute old may not be listed or reachable yet, so without this
+# the next pass would launch a second worker for the same person. The record lives in LAUNCH_HOLDS_FILE so
+# the keeper's passes and an on-demand run share it. Its conversation is held the same way by session-mgr's
+# work record, which reports a holder that new as "starting" (open_conversations).
 LAUNCH_HOLD = timedelta(minutes=5)
 LAUNCH_HOLDS_FILE = "launch-holds.json"
 # The most items one batch worker holds. A launch sweeps at most this many items sharing its conversation
@@ -2728,8 +2714,8 @@ BATCH_MAX = 25
 
 
 def load_launch_holds(runtime_dir, now):
-    """`{"convs": {key: when}, "corrs": {identity: when}, "launches": {item id: when}}` for the claims and
-    worker launches made within LAUNCH_HOLD of `now`."""
+    """`{"corrs": {identity: when}, "launches": {item id: when}}` for the claims and worker launches made
+    within LAUNCH_HOLD of `now`."""
     try:
         with open(os.path.join(runtime_dir, LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
             data = json.load(f)
@@ -2737,7 +2723,7 @@ def load_launch_holds(runtime_dir, now):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    holds = {"convs": {}, "corrs": {}, "launches": {}}
+    holds = {"corrs": {}, "launches": {}}
     for kind in holds:
         for k, when in (data.get(kind) or {}).items():
             try:
@@ -2858,10 +2844,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     active_correspondents = open_correspondents(runtime_dir, live) | set(holds["corrs"])
     # One conversation, one worker: a new item whose conversation a live worker already holds is handed
     # to that worker instead of getting its own, one whose worker closed paused waits for it to be
-    # resumed, and a conversation that got a new worker within LAUNCH_HOLD holds its later items until
-    # that worker can receive them.
-    open_convs = open_conversations(runtime_dir, live, paused_ids(agents))
-    claimed_convs = set(holds["convs"])
+    # resumed, and a conversation whose worker is still starting, or launched this pass, holds its later
+    # items until that worker can receive them.
+    open_convs = open_conversations(agents)
+    claimed_convs = set()
     # The duplicate check's session list, grown as this pass launches workers; None when the scan failed,
     # so a seed never claims a partial list is the machine's live sessions.
     peers = None if agents is None else list(agents)
@@ -2921,8 +2907,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             # worker's seed names the live session already on the conversation, so the two settle which
             # one keeps it (worker-core §2).
             holder = open_convs[key][0]
-            if HANDS_OVER:
-                it["_handTo"] = holder
+            it["_handTo"] = holder
             it["_conversationHolder"] = ((live_agent(holder, agents) or {}).get("name") or "").strip() or holder
         return False
 
@@ -3014,8 +2999,9 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if it.get("_selfAuthenticated"):
             stamp["selfAuthenticated"] = True  # so the worker's own re-screen acts on Russell's own directive
         if key and "_conversationHolder" not in it and not it.get("_screen"):
-            # So the conversation's later items find this worker. A fallback launch beside a live holder
-            # doesn't claim it: the holder started earlier, keeps the work, and keeps receiving them. Nor
+            # So the conversation's later items count against this worker's load and sweep into its batch.
+            # A fallback launch beside a live holder takes neither: session-mgr records it on the work too,
+            # but the holder started earlier and keeps receiving the conversation's items while it runs. Nor
             # does a screen-flagged item's worker, which exists to put the warning in front of Russell.
             stamp["conversationKey"] = key
         if stamp:
@@ -3069,8 +3055,13 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             complex_ = any(b["_complexity"] == "complex" for b in [it, *batch])
             model = cfg["worker_model_complex"] if complex_ else cfg["worker_model"]
             title = _batch_title(subject, len(batch), iid, json_file) if batch else _worker_title(iid, json_file)
+            # The worker's launch names its conversation as its work, so the next item in it finds this
+            # worker (open_conversations); a screen-flagged item's worker, which exists to put the warning
+            # in front of Russell, names none.
+            work = key if key and not it.get("_screen") else None
             spawned = spawn_worker(iid, json_file, repo, runtime_dir, model, cfg["local_dir"], config_repo, it,
-                                   peers=peers, resume_launcher=launcher_id, batch=batch_files, title=title)
+                                   peers=peers, resume_launcher=launcher_id, batch=batch_files, title=title,
+                                   work=work, own_only=bool(named))
             if spawned == HANDED:
                 handed(it, key, json_file, corr)
                 continue
@@ -3085,7 +3076,6 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                     peers.append(launched_peer(title))
                 if "conversationKey" in stamp:
                     claimed_convs.add(key)
-                    claim("convs", key)
                 # Each swept item is recorded and archived as its own launch is, under the one worker.
                 for other in batch:
                     swept.add((other["_source"], other["_id"]))

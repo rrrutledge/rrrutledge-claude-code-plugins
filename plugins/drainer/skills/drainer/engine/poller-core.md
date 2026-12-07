@@ -172,7 +172,9 @@ At dispatch, before spawning a worker for a needs-you item from a holding source
 If one matches, the item is left **unrecorded** on the pending list - the same pattern the worker-buffer throttle uses - so it waits and re-evaluates on the next pass.
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
-The one stored record is short-lived: a worker launched within the last few minutes holds its conversation, and its identity when its source holds by correspondent, by the dispatcher's own launch record (`launch-holds.json`, `LAUNCH_HOLD` in `run-poller.py`) until the session scan lists it, and its slot counts against `max_concurrent` the same way.
+Two stored records cover a worker launched within the last few minutes.
+The dispatcher's own launch record (`launch-holds.json`, `LAUNCH_HOLD` in `run-poller.py`) holds its identity when its source holds by correspondent, until the session scan lists it, and its slot counts against `max_concurrent` the same way.
+session-mgr's record of which session holds which work holds its conversation as starting for its first few minutes (below).
 The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
 Worst case is one feed cycle's delay, never indefinite starvation.
@@ -193,8 +195,11 @@ New relays plug in by adding a registry entry.
 A new needs-you item in a conversation a live worker already holds goes to that worker instead of getting its own, since a message arriving after its conversation's worker launched would otherwise start a second worker.
 When the conversation's worker closed paused, waiting on other work, the item waits unrecorded on the pending list until that worker is resumed, and stops waiting once the pause is three days old.
 When the conversation's worker handed its work to another session, the item waits unrecorded on the pending list while that session runs, since that session is no drainer worker to hand the item to.
-Each provider names the conversation (`conversation_key()`), and `run-poller.py` picks the worker (`open_conversations`, and `routed` in its dispatch).
-The hand-over itself is session-mgr's: the item's launch names that worker, and a note that can't be delivered launches the item's own worker (`bg_session.launch` documents both), so the worst case is a duplicate.
+When the conversation's worker launched in the last few minutes and may not take a message yet, the item waits unrecorded on the pending list too.
+Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
+session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
+The drainer's hold policy lives in `run-poller.py` (`open_conversations`, `conversation_route`, and `routed` in its dispatch).
+The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.launch` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.

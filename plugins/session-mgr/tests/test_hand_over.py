@@ -1,10 +1,11 @@
-"""Tests for the launch-time hand-over: a launch given the receipts of sessions already on the same work
-hands its note to the live one carrying it (following resumes and handoffs), starts nothing on a
-verified delivery, and launches as usual otherwise. Also spawn-session's --hand-to / --note front end
-and its exit code.
+"""Tests for the work record and the launch-time hand-over: a launch names its work by a key, session-mgr
+records it there, answers who holds each key now (following resumes and handoffs), hands a note to a
+running holder instead of launching, and launches as usual otherwise. Also spawn-session's --work /
+--note front end and its exit code.
 
 Run directly: python plugins/session-mgr/tests/test_hand_over.py
 """
+import datetime
 import importlib.util
 import os
 import sys
@@ -31,30 +32,43 @@ def check(name, got, want):
         failures.append(name)
 
 
+KEY = "test:work"
 LAUNCHED = "aaaa1111-launch"
 RESUMED = "bbbb2222-resumed"
 HANDOFF = "cccc3333-handoff"
+OTHER = "dddd4444-other"
+NEW = "eeee5555"
 live = set()
 sent, spawned = [], []
 deliver = [True]
-real = {n: getattr(bg_session, n) for n in ("claude_agents", "session_address", "send_note", "spawn_bg",
-                                            "add_duplicate_check", "write_receipt")}
-bg_session.claude_agents = lambda: [{"sessionId": s, "pid": 1} for s in live]
 mute = set()  # live sessions with no messaging address
+real = {n: getattr(bg_session, n) for n in ("claude_agents", "session_address", "send_note", "spawn_bg",
+                                            "add_duplicate_check", "write_receipt", "WORK_STARTING")}
+bg_session.claude_agents = lambda: [{"sessionId": s, "pid": 1} for s in live]
 bg_session.session_address = lambda ident, agents: (
     (f"pipe-{ident}", None) if ident in live and ident not in mute else None)
 bg_session.send_note = lambda address, note, cwd: sent.append((address[0], note)) or deliver[0]
-bg_session.spawn_bg = lambda seed, model, cwd, name, **k: spawned.append(name) or "eeee5555"
+bg_session.spawn_bg = lambda seed, model, cwd, name, **k: spawned.append(name) or NEW
 bg_session.add_duplicate_check = lambda path, parent_id=None: None
 bg_session.write_receipt = lambda anchor, short_id: short_id
+bg_session.WORK_STARTING = datetime.timedelta(0)  # a launch is past starting at once, except where a test says
 
 
-def reset(*sessions):
+def reset(*sessions, work=()):
+    """Live sessions `sessions`, and the work record holding exactly `work` (session, own_only) on KEY."""
     live.clear()
     live.update(sessions)
     sent.clear()
     spawned.clear()
+    mute.clear()
     deliver[0] = True
+    bg_session._update_paused(lambda d: d.update(work={}, handoffs={}, successors={}, paused={}))
+    for session, own_only in work:
+        bg_session.record_work(KEY, session, own_only)
+
+
+def holders():
+    return bg_session.work_holders("test:", bg_session.claude_agents())
 
 
 def receipt(path):
@@ -65,65 +79,96 @@ def receipt(path):
         return None
 
 
+def go(**kw):
+    return bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, **kw)
+
+
 tmp = tempfile.mkdtemp(prefix="hand-over-")
 brief = os.path.join(tmp, "brief.md")
 open(brief, "w").close()
 os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
 
 try:
-    print("launch with hand_to: a live holder gets the note and nothing starts")
-    reset(LAUNCHED)
-    got = bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, hand_to=[LAUNCHED], note="N")
-    check("returns HANDED and the holder", got, (bg_session.HANDED, LAUNCHED))
+    print("work_holders: who holds a key now")
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
+    check("the launched session, live", holders(), {KEY: (LAUNCHED, "live")})
+    reset(work=[(LAUNCHED, False)])
+    check("ended -> nothing holds it", holders(), {})
+    bg_session.record_resume(LAUNCHED, continued_as=RESUMED)
+    live.add(RESUMED)
+    check("a resume continues it", holders(), {KEY: (RESUMED, "live")})
+    bg_session.record_handoff(RESUMED, HANDOFF)
+    live.clear()
+    live.add(HANDOFF)
+    check("a live handoff holds it once its launcher ended", holders(), {KEY: (HANDOFF, "handoff")})
+    live.add(RESUMED)
+    check("the live launcher holds it over its handoff", holders(), {KEY: (RESUMED, "live")})
+    live.clear()
+    bg_session.record_pause(HANDOFF, "h", tmp)
+    check("paused down its handoffs", holders(), {KEY: (HANDOFF, "paused")})
+    reset(HANDOFF, work=[(LAUNCHED, True)])
+    bg_session.record_handoff(LAUNCHED, HANDOFF)
+    check("own_only: a handoff never holds it", holders(), {})
+    reset(LAUNCHED, OTHER, work=[(LAUNCHED, False), (OTHER, False)])
+    check("two live launches: the earlier holds it", holders(), {KEY: (LAUNCHED, "live")})
+    reset(OTHER, work=[(LAUNCHED, False), (OTHER, False)])
+    bg_session.record_pause(LAUNCHED, "l", tmp)
+    check("a live launch beats an earlier paused one", holders(), {KEY: (OTHER, "live")})
+    bg_session.WORK_STARTING = datetime.timedelta(minutes=5)
+    reset(work=[(LAUNCHED, False)])
+    check("a launch still starting holds it, listed or not", holders(), {KEY: (LAUNCHED, "starting")})
+    bg_session.WORK_STARTING = datetime.timedelta(0)
+    check("other prefixes are left out", bg_session.work_holders("other:", []), {})
+
+    print("\nlaunch with work and a note: a running holder gets the note and nothing starts")
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
+    check("returns HANDED and the holder", go(work=KEY, note="N"), (bg_session.HANDED, LAUNCHED))
     check("one note, to the holder", sent, [(f"pipe-{LAUNCHED}", "N")])
     check("no session started", spawned, [])
     check("the receipt names the holder", receipt(brief), LAUNCHED)
+    reset(HANDOFF, work=[(LAUNCHED, False)])
+    bg_session.record_handoff(LAUNCHED, HANDOFF)
+    check("a live handoff takes the note", go(work=KEY, note="N"), (bg_session.HANDED, HANDOFF))
 
-    print("\nlaunch with hand_to: the holder is found through a resume and a handoff")
-    bg_session.record_resume(LAUNCHED, continued_as=RESUMED)
-    reset(RESUMED)
-    check("a resumed session holds it", bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief,
-                                                          hand_to=[LAUNCHED], note="N"), (bg_session.HANDED, RESUMED))
-    bg_session.record_handoff(RESUMED, HANDOFF)
-    reset(HANDOFF)
-    check("the session it handed off to holds it",
-          bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, hand_to=[LAUNCHED], note="N"),
-          (bg_session.HANDED, HANDOFF))
-
-    print("\nlaunch with hand_to: no live holder, or an undelivered note, launches as usual")
+    print("\nlaunch with work: otherwise it launches and records the key")
     reset()
-    check("nobody live -> launched", bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief,
-                                                       hand_to=[LAUNCHED], note="N"), ("eeee5555", "eeee5555"))
+    check("nobody holds it -> launched", go(work=KEY, note="N"), (NEW, NEW))
     check("no note sent", sent, [])
-    reset(HANDOFF)
+    check("the launch now holds the key", bg_session.work_holders("test:", [{"sessionId": NEW, "pid": 1}]),
+          {KEY: (NEW, "live")})
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
     deliver[0] = False
-    check("undelivered -> launched in the same call",
-          bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, hand_to=[LAUNCHED], note="N"),
-          ("eeee5555", "eeee5555"))
+    check("undelivered -> launched in the same call", go(work=KEY, note="N"), (NEW, NEW))
     check("after one attempt", len(sent), 1)
-    reset(RESUMED, HANDOFF)
-    mute.add(RESUMED)
-    check("a live holder with no address -> launched, not handed past it to its handoff",
-          (bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, hand_to=[LAUNCHED],
-                             note="N")[0], sent), ("eeee5555", []))
-    mute.clear()
+    live.add(NEW)
+    check("the holder that refused keeps the work", holders(), {KEY: (LAUNCHED, "live")})
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
+    mute.add(LAUNCHED)
+    check("a live holder with no address -> launched", (go(work=KEY, note="N")[0], sent), (NEW, []))
+    bg_session.WORK_STARTING = datetime.timedelta(minutes=5)
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
+    check("a holder still starting -> launched", (go(work=KEY, note="N")[0], sent), (NEW, []))
+    bg_session.WORK_STARTING = datetime.timedelta(0)
+    reset(LAUNCHED, work=[(LAUNCHED, False)])
+    check("work with no note -> no note, a launch", (go(work=KEY)[0], sent), (NEW, []))
     reset(LAUNCHED)
-    check("no hand_to -> no note, a launch", (bg_session.launch(cwd=tmp, model="sonnet", name="t",
-                                                                prompt_file=brief)[0], sent), ("eeee5555", []))
+    check("no work -> no note, a launch, nothing recorded", (go(note="N")[0], sent, holders()), (NEW, [], {}))
 
-    print("\nspawn-session --hand-to: exit 3 on a hand-over, 0 on a launch")
+    print("\nspawn-session --work: exit 3 on a hand-over, 0 on a launch")
     note = os.path.join(tmp, "note.txt")
     with open(note, "w", encoding="utf-8") as f:
         f.write("Take this call.\n")
     args = ["--title", "t", "--cwd", tmp, "--prompt-file", brief, "--model", "sonnet", "--keep-open",
-            "--hand-to", LAUNCHED, "--note", note]
-    reset(HANDOFF)
+            "--work", KEY, "--note", note]
+    reset(HANDOFF, work=[(HANDOFF, False)])
     check("handed -> 3", spawn_session.main(args), 3)
     check("the note file's text was sent", sent[-1][1], "Take this call.")
     reset()
     check("launched -> 0", spawn_session.main(args), 0)
-    check("--hand-to without --note is refused", spawn_session.main(args[:-2]), 1)
-    check("--hand-to with --resume-me is refused", spawn_session.main([a for a in args if a != "--keep-open"] + ["--resume-me"]), 1)
+    check("--note without --work is refused", spawn_session.main(args[:-4] + args[-2:]), 1)
+    check("--note with --resume-me is refused",
+          spawn_session.main([a for a in args if a != "--keep-open"] + ["--resume-me"]), 1)
+    check("--work with --resume is refused", spawn_session.main(["--resume", LAUNCHED, "--work", KEY]), 1)
 finally:
     for n, f in real.items():
         setattr(bg_session, n, f)

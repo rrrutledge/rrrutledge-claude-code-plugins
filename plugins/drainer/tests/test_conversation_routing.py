@@ -97,36 +97,27 @@ def workspace(sessions):
     return rt
 
 
-print("\nopen_conversations: a live or paused worker holds its conversation; a finished one doesn't")
+print("\nopen_conversations: read from session-mgr's work record, under the drainer's prefix")
 KEY = f"slack|{CH}|{ROOT}"
+bg = provider_base.bg_session
+bg.WORK_STARTING = bg.datetime.timedelta(0)
+bg.record_work(poller.WORK_PREFIX + KEY, "guid-live")
+bg.record_work(poller.WORK_PREFIX + "gmail|t2", "guid-dead")
+bg.record_work("safe-compounds:git push", "guid-live")
+live_scan = [{"sessionId": "guid-live", "pid": 1}]
+check("the live holder is found, with the drainer's prefix taken off, and nothing else",
+      poller.open_conversations(live_scan), {KEY: ("guid-live", "live")})
+check("a failed scan -> nothing held, every item launches", poller.open_conversations(None), {})
 rt = workspace([("w1", "guid-live", {"conversationKey": KEY, "correspondent": "georg"}),
-                ("w2", "guid-dead", {"conversationKey": "gmail|t2"}),
-                ("w3", "guid-live2", {"correspondent": "x@y.z"}),
-                ("w4", "guid-paused", {"conversationKey": "gmail|t4"})])
-check("the live holder is found", poller.open_conversations(rt, {"guid-live", "guid-live2"}, set()),
-      {KEY: ("guid-live", "live")})
-check("a paused holder is reported as paused",
-      poller.open_conversations(rt, {"guid-live"}, {"guid-paused"}),
-      {KEY: ("guid-live", "live"), "gmail|t4": ("guid-paused", "paused")})
-rt2 = workspace([("a", "guid-paused", {"conversationKey": KEY}), ("b", "guid-live", {"conversationKey": KEY})])
-check("a live holder wins over a paused one", poller.open_conversations(rt2, {"guid-live"}, {"guid-paused"}),
-      {KEY: ("guid-live", "live")})
-check("no live scan and nothing paused -> nothing held, every item launches",
-      poller.open_conversations(rt, None, set()), {})
-real_resolver = poller.holder_resolver
-poller.holder_resolver = lambda: lambda guid: [({"guid-paused": "guid-resumed"}.get(guid, guid), 0)]
-try:
-    check("a receipt is read as the session it was resumed into",
-          poller.open_conversations(rt, {"guid-resumed"}, set()).get("gmail|t4"), ("guid-resumed", "live"))
-finally:
-    poller.holder_resolver = real_resolver
-check("open_correspondents still reads the same scan",
+                ("w3", "guid-live2", {"correspondent": "x@y.z"})])
+check("open_correspondents still reads the workers' items",
       poller.open_correspondents(rt, {"guid-live", "guid-live2"}), {"georg", "x@y.z"})
 
-print("\nconversation_route: forward to a live holder, hold behind a same-pass launch or a paused holder")
+print("\nconversation_route: forward to a live holder, hold behind a new launch or a paused holder")
 check("live holder -> forward", poller.conversation_route(KEY, {KEY: ("g", "live")}, set()), "forward")
 check("paused holder -> held for it", poller.conversation_route(KEY, {KEY: ("g", "paused")}, set()), "paused")
-check("claimed by a recent launch -> hold", poller.conversation_route(KEY, {}, {KEY}), "hold")
+check("claimed by a launch this pass -> hold", poller.conversation_route(KEY, {}, {KEY}), "hold")
+check("a holder still starting -> hold", poller.conversation_route(KEY, {KEY: ("g", "starting")}, set()), "hold")
 check("unheld conversation -> dispatch", poller.conversation_route(KEY, {}, set()), None)
 check("no key -> dispatch", poller.conversation_route(None, {KEY: ("g", "live")}, {KEY}), None)
 check("a screen-flagged item gets its own worker",
@@ -135,14 +126,6 @@ check("a screen-flagged item is not held behind a paused holder",
       poller.conversation_route(KEY, {KEY: ("g", "paused")}, set(), True), None)
 check("a screen-flagged item is not held behind a same-pass launch",
       poller.conversation_route(KEY, {}, {KEY}, True), None)
-
-print("\npaused_ids: each paused session's guid and short id, so a receipt in either form matches")
-real_paused = poller.paused_sessions
-poller.paused_sessions = lambda agents: {"abc12345-0000-1111": {"name": "x"}}
-try:
-    check("guid and short id", poller.paused_ids([]), {"abc12345-0000-1111", "abc12345"})
-finally:
-    poller.paused_sessions = real_paused
 
 print("\nforward_note: built from code values only, with a forward-slashed path")
 note = poller.forward_note("slack-x", "C:\\rt\\items\\slack-x.json", "needs-you")
@@ -158,7 +141,7 @@ check("listed as launched this pass",
 launch_calls = []
 
 
-def seed_for(item, result=("abc12345", "abc12345")):
+def seed_for(item, result=("abc12345", "abc12345"), **kw):
     """The seed spawn_worker writes for `item`, with the launch stubbed out to return `result`."""
     real_spawn, bg = poller.launch, sys.modules["bg_session"]
     real_agents = bg.claude_agents
@@ -175,7 +158,7 @@ def seed_for(item, result=("abc12345", "abc12345")):
             seed_for.returned = poller.spawn_worker(
                 "item-x1", json_file, tmp, os.path.join(tmp, "rt"), "sonnet", local, tmp,
                 {"_bucket": "needs-you", **item},
-                peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}])
+                peers=[{"name": "Newsletter", "pid": 1, "kind": "interactive", "status": "idle"}], **kw)
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
@@ -190,19 +173,24 @@ check("no holder line without a failed hand-over", "already on this item's conve
 seed = seed_for({"_source": "slack", "subject": "Thread reply", "_conversationHolder": "Slack: @mention in #t"})
 check("names the holder after a failed hand-over", "`Slack: @mention in #t`" in seed, True)
 
-print("\nspawn_worker hand-over: a routed item's launch names its holder and the note")
+print("\nspawn_worker: the launch names the conversation as its work, and a routed item carries the note")
 launch_calls.clear()
 seed_for({"_source": "slack", "subject": "Thread reply"})
-check("an unrouted item hands to nobody", (launch_calls[0].get("hand_to"), launch_calls[0].get("note")), (None, None))
+check("no conversation -> no work, no note", (launch_calls[0].get("work"), launch_calls[0].get("note")), (None, None))
+launch_calls.clear()
+seed_for({"_source": "slack", "subject": "Thread reply"}, work=KEY, own_only=True)
+check("an unrouted item names its work, with no note",
+      (launch_calls[0]["work"], launch_calls[0]["own_only"], launch_calls[0].get("note")),
+      (poller.WORK_PREFIX + KEY, True, None))
 launch_calls.clear()
 seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"},
-         result=(poller.HANDED, "guid-live"))
-check("the launch is told to hand to the holder", launch_calls[0]["hand_to"], ["guid-live"])
+         result=(poller.HANDED, "guid-live"), work=KEY)
+check("a routed item names its work", launch_calls[0]["work"], poller.WORK_PREFIX + KEY)
 check("with the forward note, which tells it to clear the source",
       ("item-x1" in launch_calls[0]["note"], "CLEAR" in launch_calls[0]["note"]), (True, True))
 check("a delivered note returns HANDED", seed_for.returned, poller.HANDED)
 launch_calls.clear()
-seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"})
+seed_for({"_source": "slack", "_handTo": "guid-live", "_conversationHolder": "Slack: t"}, work=KEY)
 check("an undelivered note launches the worker", seed_for.returned, True)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")

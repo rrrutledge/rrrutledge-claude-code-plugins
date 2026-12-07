@@ -392,10 +392,12 @@ if "scratch_only" not in inspect.signature(launch).parameters:
         short_id = bg_session.spawn_bg(bg_session.prompt_seed(prompt_file, lead), model, cwd, name,
                                        scratch_only=scratch_only)
         return (short_id, bg_session.write_receipt(prompt_file, short_id)) if short_id else (None, None)
-# Whether the installed session-mgr's launch hands an item to a live worker (`hand_to`), and the short id
-# it returns when it did. An older one hands nothing, so a conversation's follow-up gets its own worker.
-HANDS_OVER = "hand_to" in inspect.signature(launch).parameters
+# Whether the installed session-mgr keeps the work record (a launch names its `work`, and work_holders
+# says who holds each key), and the short id launch returns when it handed an item to a running holder.
+# An older one keeps none, so no conversation has a holder and each follow-up gets its own worker.
+WORK_KEYS = "work" in inspect.signature(launch).parameters
 HANDED = getattr(bg_session, "HANDED", "handed")
+work_holders = getattr(bg_session, "work_holders", lambda prefix="", agents=None: {})
 write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name

@@ -18,8 +18,7 @@ launch CALL_FILE
     Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
-    Appends an investigation's verdict to the ledger, with the id of the launch
-    it closes (`own_launch`). V is one of VERDICTS,
+    Appends an investigation's verdict to the ledger. V is one of VERDICTS,
     `fixed-on-main` as a synonym for `covered`, or `to-main-declined` from a
     to-main session that opened no PR.
 
@@ -108,8 +107,6 @@ TO_MAIN = 'to-main'
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
-# The ledger entries an investigation's own `record` writes, which end its launch (`open_launches`).
-CLOSING_VERDICTS = VERDICTS + ('fixed-on-main',)
 # A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
 TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
 # How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
@@ -384,42 +381,42 @@ class Handed(str):
     session already on the same work instead of starting one: that session's id."""
 
 
-def spawn(repo, shape, brief, hand_to=()):
-    """Start the session, or hand the brief to the live session of a launch in
-    `hand_to`; return start_session's result."""
+def spawn(repo, shape, brief):
+    """Start the session on the shape's work, or hand the brief to the running
+    session already on it; return start_session's result."""
     # Forward slashes, so the relay that sends the note has no backslash to mangle.
-    note = HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/')) if hand_to else None
-    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief, hand_to, note)
+    note = HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/'))
+    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief,
+                         f'safe-compounds:{shape}', note)
 
 
-def start_session(repo, title, brief, hand_to=(), note=None):
+def start_session(repo, title, brief, work=None, note=None):
     """Start a Sonnet session in `repo` on the brief; return its full session id
-    (empty when it can't be read), or None when the launch failed. Given
-    `hand_to` (session ids already on this work) and a `note`, session-mgr
-    first offers the note to the live session carrying their work
-    (spawn-session.py --hand-to); when it takes it, returns that session's id
-    as Handed."""
+    (empty when it can't be read), or None when the launch failed. Given the
+    `work` it is for and a `note`, session-mgr hands the note to a running
+    session already on that work instead (spawn-session.py --work); then this
+    returns that session's id as Handed."""
     script = session_mgr.script_path('spawn-session.py')
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
     args = [sys.executable, script, '--title', title,
             '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open']
-    if hand_to:
+    if work:
         with open(f'{brief}.note', 'w', encoding='utf-8') as f:
             f.write(note)
-        args += [a for session in hand_to for a in ('--hand-to', session)] + ['--note', f'{brief}.note']
+        args += ['--work', work, '--note', f'{brief}.note']
     # Without the prompting session's id, spawn-session's duplicate check lists that session as a live
     # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=300)
-        if hand_to and result.returncode == 2:
-            # An installed session-mgr older than --hand-to rejects the flag, so the call gets a session of its own.
-            result = subprocess.run(args[:args.index('--hand-to')], env=env, capture_output=True, text=True,
+        if work and result.returncode == 2:
+            # An installed session-mgr older than --work rejects the flag, so the call gets a session of its own.
+            result = subprocess.run(args[:args.index('--work')], env=env, capture_output=True, text=True,
                                     timeout=300)
     finally:
-        if hand_to and os.path.exists(f'{brief}.note'):
+        if work and os.path.exists(f'{brief}.note'):
             os.remove(f'{brief}.note')
     if result.returncode not in (0, 3):
         log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
@@ -432,41 +429,11 @@ def start_session(repo, title, brief, hand_to=(), note=None):
     return Handed(session) if result.returncode == 3 else session
 
 
-def same_session(a, b):
-    """Whether two session ids name one session, either being a full id or its short prefix."""
-    return bool(a and b) and (a.startswith(b) or b.startswith(a))
-
-
-def open_launches(history):
-    """The session ids of the shape's launches still open, newest first. A
-    launch is open until a later verdict (`CLOSING_VERDICTS`) carries its
-    session id (`record` stamps it); a verdict with no session id, from before
-    `record` stamped one, closes the launch on its lesson branch, or every
-    launch before it when it names no branch. Ids compare by prefix, since a
-    launch can hold a session's short id (`same_session`). Whether an open
-    launch's session, or one it resumed or handed off as, is still running is
-    session-mgr's to check (spawn-session.py --hand-to)."""
-    launches = []
-    for e in history:
-        if e.get('status') == 'launched' and e.get('session_id'):
-            launches.append((e['session_id'], e.get('branch')))
-        elif e.get('status') in CLOSING_VERDICTS:
-            session, branch = e.get('session_id'), e.get('branch')
-            if session:
-                launches = [(s, b) for s, b in launches if not same_session(s, session)]
-            else:
-                launches = [(s, b) for s, b in launches if branch and b != branch]
-    return [s for s, _ in reversed(launches)]
-
-
 def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
-    # An investigation's own call of its shape never goes back to it, even under a resumed or handed-off id.
-    own = own_launch(shape, call['session_id']) if call.get('session_id') else None
-    hand_to = [s for s in open_launches(history) if not same_session(s, own)]
     try:
         brief = write_brief(repo, shape, call, launch_id, history)
-        session = spawn(repo, shape, brief, hand_to)
+        session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
@@ -490,16 +457,18 @@ def launch(call_file):
     with them).
     Each call gets its own brief, and each launch its own lesson branch, so
     investigations of one shape never write over each other.
-    The launch names the shape's open launches (`open_launches`) to
-    session-mgr, which hands a note pointing at the brief to the one still
-    running, following it through resumes and handoffs, and starts nothing; the
-    ledger then records `handed-over` in place of a launch. When none is running
-    or the note can't be delivered, a new session starts on the brief as usual.
-    A repeat that arrives while the first call's spawn-session is still
-    starting finds no launch in the ledger yet, so it starts a session of its
-    own, and session-mgr's duplicate check in its brief is what settles the
-    pair. Also removes call files an earlier launcher left behind when it was
-    killed."""
+    The launch names its work, the shape (`safe-compounds:<shape>`), to
+    session-mgr, which knows the sessions launched on it: when one is running
+    (or one it resumed or handed off as), that session gets a note pointing at
+    the brief and nothing starts, and the ledger records `handed-over` in place
+    of a launch. That includes an investigation that already recorded its
+    verdict but is still open, and one whose own command of its shape prompted;
+    either folds the call into what it has. When none is running, or the note
+    can't be delivered, a new session starts on the brief as usual. A repeat
+    that arrives within session-mgr's WORK_STARTING of the first launch, before
+    that session can take a note, starts a session of its own, and
+    session-mgr's duplicate check in its brief settles the pair. Also removes
+    call files an earlier launcher left behind when it was killed."""
     try:
         for name in os.listdir(calls_dir()):
             old = os.path.join(calls_dir(), name)
@@ -752,29 +721,10 @@ def delete_merged():
 
 
 # ------------------------------------------------------------ record/trace ---
-def own_launch(shape, session):
-    """The session id of the open launch of `shape` (`open_launches`) that the
-    recording `session` carries, so its verdict closes that launch even after the
-    investigation resumed or handed off under a new id; `session` itself when
-    none matches or session-mgr can't say."""
-    try:
-        bg = session_mgr.load_module('bg_session')
-        holders = bg.holder_resolver() if bg else None
-        history = [e for e in read_lines(ledger_path()) if e.get('shape') == shape]
-        for launch in open_launches(history) if holders else []:
-            if any(same_session(ident, session) for ident, _ in holders(launch)):
-                return launch
-    except Exception as e:
-        log_debug(f'explain: could not match the verdict to its launch: {type(e).__name__}: {e}')
-    return session
-
-
 def record(args):
-    session = os.environ.get('CLAUDE_CODE_SESSION_ID', '')
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
                            'reason': args.reason, 'branch': args.branch or '',
-                           'question': args.question or '',
-                           'session_id': own_launch(args.shape, session) if session else ''})
+                           'question': args.question or ''})
     print(f'Recorded {args.verdict} for {args.shape}.')
 
 

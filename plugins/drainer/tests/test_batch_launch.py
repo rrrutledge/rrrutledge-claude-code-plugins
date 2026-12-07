@@ -74,18 +74,25 @@ poller.seen_state = lambda cmd, rt_, source, iid, label: seen.setdefault(source,
 poller.load_seen = lambda rt_, source: dict(seen.get(source, {}))
 
 
-def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), title=None, **k):
+launch_work = {}  # lead id -> (work, own_only) its launch named
+
+
+def fake_spawn(iid, json_file, repo, rt_, model, local, config, it, batch=(), title=None, work=None,
+               own_only=False, **k):
     if it.get("_handTo") and deliver[0]:
         forwarded.append(iid)
         return poller.HANDED
     launches.append((iid, [b[0] for b in batch], title))
+    launch_work[iid] = (work, own_only)
     return True
 
 
 poller.spawn_worker = fake_spawn
-poller.paused_ids = lambda agents: set()
 agents_scan = []
 poller._claude_agents = lambda: agents_scan
+# session-mgr's answer to who holds each conversation, as `hold` below sets it up.
+conv_holders = {}
+poller.work_holders = lambda prefix, agents: {poller.WORK_PREFIX + k: v for k, v in conv_holders.items()}
 
 prov = {"sheet": Provider()}
 
@@ -96,6 +103,7 @@ def setup(entries):
         pending.put(rt_, e)
     seen.clear()
     launches.clear()
+    conv_holders.clear()
     cfg = {"runtime_dir": rt_, "target_reviewable": 3, "max_concurrent": 18, "worker_model": "sonnet",
            "worker_model_complex": "opus", "local_dir": rt_}
     return rt_, cfg
@@ -106,7 +114,10 @@ def ids(entries):
 
 
 def hold(rt_, iid, guid, rec):
-    """Leave the receipt and captured item a worker `guid` holding item `iid` leaves behind."""
+    """Leave the receipt and captured item a worker `guid` holding item `iid` leaves behind, with
+    session-mgr reporting it the live holder of the item's conversation."""
+    if rec.get("conversationKey"):
+        conv_holders.setdefault(rec["conversationKey"], (guid, "live"))
     for sub in ("seeds", "items"):
         os.makedirs(os.path.join(rt_, sub), exist_ok=True)
     with open(os.path.join(rt_, "seeds", f"{iid}.prompt.txt.session"), "w", encoding="utf-8") as f:
@@ -259,18 +270,25 @@ check("unnamed: still one launch holding both",
       (len(launches), sorted([launches[0][0], *launches[0][1]])), (1, ["m1", "m2"]))
 check("unnamed: no batch mark", [stamped(rt, i, "batch") for i in ("m1", "m2")], [None, None])
 
-print("\nopen_conversations: a named batch is held by its own worker, never by a session it handed an item to")
-rt = tempfile.mkdtemp(prefix="batch-")
-hold(rt, "b1", "guid-batch", {"conversationKey": K, "batch": True})
-hold(rt, "b7", "guid-batch", {"conversationKey": K, "batch": True})
-hold(rt, "t1", "guid-thread", {"conversationKey": "sheet|thread"})
-poller.holder_resolver = lambda: lambda guid: [(guid, 0), ("guid-handoff", 1)]
-try:
-    held_by = poller.open_conversations(rt, {"guid-handoff"}, set())
-finally:
-    poller.holder_resolver = real_resolver
-check("the batch key is free once its worker ends; an ordinary thread waits on the handoff",
-      held_by, {"sheet|thread": ("guid-handoff", "handoff")})
+print("\ndispatch_pass: each launch names its conversation as its work; a named batch holds it for itself alone")
+prov["sheet"].subject = "Capture Rate check-ins"
+rt, cfg = setup([item("r1", K, "acme"), item("r2", K, "bolt"), item("t1", "sheet|thread", "cora"),
+                 item("x1", "sheet|flagged", "dyna", _screen={"flag": True, "reason": "odd"}),
+                 item("solo", None, "eon")])
+cfg["target_reviewable"] = 5
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+prov["sheet"].subject = None
+check("named batch: own_only, so a session it hands one item to never holds the conversation",
+      launch_work["r1"], (K, True))
+check("an ordinary conversation: its key, handoffs included", launch_work["t1"], ("sheet|thread", False))
+check("a flagged item and a keyless one name no work", (launch_work["x1"][0], launch_work["solo"][0]), (None, None))
+
+print("\ndispatch_pass: a conversation whose worker is still starting holds its next item")
+rt, cfg = setup([item("next", "sheet|thread", "acme")])
+conv_holders["sheet|thread"] = ("guid-new", "starting")
+forwarded.clear()
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+check("held, not forwarded or launched", (forwarded, launches, ids(pending.load_all(rt))), ([], [], ["next"]))
 
 print("\nspawn_worker: a batch seed lists every item and each swept item gets the worker's receipt")
 spec2 = importlib.util.spec_from_file_location("run_poller_real", os.path.join(SCRIPTS, "run-poller.py"))

@@ -138,7 +138,7 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
 
 def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): launched.append((shape, brief)) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append((shape, brief)) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'baz list', 'status': 'stays-prompt',
                                            'reason': 'writes a file'})
@@ -164,7 +164,7 @@ def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(en
 
 def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     command = 'foo --opt="a&$top=50" ' + 'x' * 900 + ' "```inner```"'
     explain.launch(write_call(bash_entry(command)))
@@ -175,7 +175,7 @@ def test_the_brief_carries_the_whole_command_in_a_fence_the_command_cannot_close
 
 def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: {'safe-compounds-lesson/open'})
     for branch in ('open', 'gone'):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'block-rule',
@@ -192,7 +192,7 @@ def test_the_brief_says_which_earlier_lesson_branches_origin_still_holds(env, mo
 
 def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
     launched = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for n in range(explain.HISTORY_LINES + 3):
         explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
@@ -204,7 +204,7 @@ def test_the_brief_keeps_only_the_latest_history(env, monkeypatch):
 
 
 def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch):
-    def spawn(repo, shape, brief, hand_to=()):
+    def spawn(repo, shape, brief):
         raise TimeoutError
     monkeypatch.setattr(explain, 'spawn', spawn)
     explain.launch(write_call(bash_entry('foo')))
@@ -213,7 +213,7 @@ def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch)
 
 
 def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypatch):
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
     orphan = write_call(bash_entry('old'))
     long_ago = time.time() - explain.STALE_CALL_SECONDS - 60
     os.utime(orphan, (long_ago, long_ago))
@@ -223,7 +223,7 @@ def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypa
 
 def test_an_investigations_own_prompts_each_start_an_investigation(env, monkeypatch):
     briefs = []
-    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief, hand_to=(): briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
     for session in ('user', 'inv-1', 'inv-2'):
         explain.launch(write_call(dict(bash_entry('git push'), session_id=session)))
@@ -249,7 +249,7 @@ def test_start_session_leaves_the_prompting_session_out_as_parent(env, monkeypat
     assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
 
 
-def test_start_session_passes_the_open_launches_and_reads_a_hand_over(env, monkeypatch, tmp_path):
+def test_start_session_names_the_work_and_reads_a_hand_over(env, monkeypatch, tmp_path):
     seen = {}
     brief = tmp_path / 'b.md'
     brief.write_text('# b\n', encoding='utf-8')
@@ -262,14 +262,14 @@ def test_start_session_passes_the_open_launches_and_reads_a_hand_over(env, monke
         return type('R', (), {'returncode': 3, 'stdout': '', 'stderr': ''})
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
-    got = explain.start_session(str(tmp_path), 't', str(brief), ['a', 'b'], 'the note')
+    got = explain.start_session(str(tmp_path), 't', str(brief), 'safe-compounds:foo', 'the note')
     assert isinstance(got, explain.Handed) and got == 'holder-guid'
     args = seen['args']
-    assert args[args.index('--hand-to') + 1] == 'a' and args.count('--hand-to') == 2
+    assert args[args.index('--work') + 1] == 'safe-compounds:foo'
     assert seen['note'] == 'the note' and not (tmp_path / 'b.md.note').exists()
 
 
-def test_start_session_launches_plainly_when_session_mgr_predates_hand_over(env, monkeypatch, tmp_path):
+def test_start_session_launches_plainly_when_session_mgr_predates_work_keys(env, monkeypatch, tmp_path):
     runs = []
     brief = tmp_path / 'b.md'
     brief.write_text('# b\n', encoding='utf-8')
@@ -278,107 +278,41 @@ def test_start_session_launches_plainly_when_session_mgr_predates_hand_over(env,
     def run(args, env=None, **kw):
         runs.append(args)
         (tmp_path / 'b.md.session').write_text('new-guid', encoding='utf-8')
-        return type('R', (), {'returncode': 2 if '--hand-to' in args else 0, 'stdout': '', 'stderr': ''})
+        return type('R', (), {'returncode': 2 if '--work' in args else 0, 'stdout': '', 'stderr': ''})
 
     monkeypatch.setattr(explain.subprocess, 'run', run)
-    got = explain.start_session(str(tmp_path), 't', str(brief), ['a'], 'the note')
+    got = explain.start_session(str(tmp_path), 't', str(brief), 'safe-compounds:foo', 'the note')
     assert got == 'new-guid' and not isinstance(got, explain.Handed)
-    assert len(runs) == 2 and '--hand-to' not in runs[1] and '--keep-open' in runs[1]
+    assert len(runs) == 2 and '--work' not in runs[1] and '--keep-open' in runs[1]
 
 
-def handing_spawn(monkeypatch, holder=None):
-    """`spawn` faked: hands the brief to `holder` when the launch names any open launch, else starts 'new'.
-    Returns the calls, as (brief, hand_to)."""
-    calls = []
+def test_spawn_names_the_shape_as_the_work(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(explain, 'start_session',
+                        lambda repo, title, brief, work=None, note=None: seen.append((work, note)) or 'sid')
+    explain.spawn('repo', 'git push', os.path.join('a', 'b.md'))
+    [(work, note)] = seen
+    assert work == 'safe-compounds:git push' and '`a/b.md`' in note
 
-    def spawn(repo, shape, brief, hand_to=()):
-        calls.append((brief, list(hand_to)))
-        return explain.Handed(holder) if holder and hand_to else 'new'
-    monkeypatch.setattr(explain, 'spawn', spawn)
+
+def test_a_hand_over_is_recorded_in_place_of_a_launch(env, monkeypatch):
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or explain.Handed('running'))
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
-    return calls
-
-
-def launched(session, branch=None):
-    return {'time': 0, 'shape': 'foo', 'status': 'launched', 'session_id': session, 'branch': branch or f'b-{session}'}
-
-
-def test_a_repeat_names_the_open_launches_and_records_a_hand_over(env, monkeypatch):
-    calls = handing_spawn(monkeypatch, holder='running')
-    for session in ('older', 'running', 'finished'):
-        explain.append(prompts.ledger_path(), launched(session))
-    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'stays-prompt',
-                                           'session_id': 'finished', 'branch': ''})
     explain.launch(write_call(bash_entry('foo')))
-    [(brief, hand_to)] = calls
-    assert hand_to == ['running', 'older']
-    last = prompts.read_lines(prompts.ledger_path())[-1]
-    assert (last['status'], last['session_id'], last['brief']) == ('handed-over', 'running', brief)
+    [entry] = prompts.read_lines(prompts.ledger_path())
+    assert (entry['status'], entry['session_id'], entry['brief']) == ('handed-over', 'running', briefs[0])
+
+
+def test_a_hand_over_stays_out_of_the_next_brief(env, monkeypatch):
+    briefs = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', 'status': 'handed-over',
+                                           'session_id': 'running', 'brief': 'x'})
     explain.launch(write_call(bash_entry('foo')))
-    assert calls[1][1] == ['running', 'older']
-
-
-def test_the_first_call_of_a_shape_names_no_launch(env, monkeypatch):
-    calls = handing_spawn(monkeypatch, holder='x')
-    explain.launch(write_call(bash_entry('foo')))
-    assert calls[0][1] == [] and prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'launched'
-
-
-@pytest.mark.parametrize('verdict', [
-    {'status': 'allow-rule', 'branch': 'b-1'},
-    {'status': 'stays-prompt', 'session_id': 'abc123-full-guid', 'branch': ''},
-    {'status': 'timing', 'branch': ''},
-])
-def test_a_verdict_closes_its_launch(env, monkeypatch, verdict):
-    calls = handing_spawn(monkeypatch)
-    explain.append(prompts.ledger_path(), launched('abc123', 'b-1'))
-    explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'foo', **verdict})
-    explain.launch(write_call(bash_entry('foo')))
-    assert calls[0][1] == []
-
-
-def test_an_investigations_own_call_never_goes_back_to_it(env, monkeypatch):
-    calls = handing_spawn(monkeypatch, holder='running')
-    explain.append(prompts.ledger_path(), launched('running'))
-    explain.launch(write_call(dict(bash_entry('foo'), session_id='running')))
-    assert calls[0][1] == []
-
-
-def fake_resolver(monkeypatch, chains):
-    """session-mgr's bg_session whose holder_resolver follows `chains` (receipt -> later ids)."""
-    resolver = lambda: lambda receipt: [(receipt, 0)] + [(i, 1) for i in chains.get(receipt, [])]  # noqa: E731
-    monkeypatch.setattr(explain.session_mgr, 'load_module',
-                        lambda name: type('Bg', (), {'holder_resolver': staticmethod(resolver)}))
-
-
-def record(shape='foo'):
-    explain.record(type('A', (), {'shape': shape, 'verdict': 'timing', 'reason': 'r', 'branch': None,
-                                  'question': None}))
-    return prompts.read_lines(prompts.ledger_path())[-1]['session_id']
-
-
-def test_a_resumed_investigations_own_call_never_goes_back_to_it(env, monkeypatch):
-    calls = handing_spawn(monkeypatch, holder='resumed-1')
-    fake_resolver(monkeypatch, {'launch-1': ['resumed-1']})
-    explain.append(prompts.ledger_path(), launched('launch-1'))
-    explain.append(prompts.ledger_path(), launched('other'))
-    explain.launch(write_call(dict(bash_entry('foo'), session_id='resumed-1')))
-    assert calls[0][1] == ['other']
-
-
-def test_record_closes_the_launch_its_session_carries_on(env, monkeypatch):
-    fake_resolver(monkeypatch, {'launch-1': ['resumed-1']})
-    explain.append(prompts.ledger_path(), launched('launch-1'))
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'resumed-1')
-    assert record() == 'launch-1'
-
-
-def test_record_stamps_its_own_session_when_it_matches_no_launch(env, monkeypatch):
-    fake_resolver(monkeypatch, {})
-    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'inv-1')
-    assert record() == 'inv-1'
-    monkeypatch.delenv('CLAUDE_CODE_SESSION_ID')
-    assert record() == ''
+    with open(briefs[0], encoding='utf-8') as f:
+        assert 'handed-over' not in f.read()
 
 
 # ------------------------------------------------------------------- daily ---
