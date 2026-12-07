@@ -862,6 +862,35 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+_GIT_VALUE_GLOBALS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace'}
+_STAGE_FLAGS = {'--ours', '--theirs', '-2', '-3'}
+_WHOLE_TREE = {'.', './', ':/'}
+
+
+def detect_checkout_stage_whole_tree(command):
+    """True if a `git checkout` segment, with or without `-C <dir>`, takes one
+    side of a conflict (`--ours`, `--theirs`) for the whole tree (`-- .`).
+    That overwrites the hand-resolved text of every conflicted file at once,
+    with nothing committed to get it back. The same call naming each
+    conflicted file (`git diff --name-only --diff-filter=U` lists them) is
+    judged by the git spec, so this is blocked with a pointer to that form."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if not tokens or tokens[0] != 'git':
+            continue
+        i = 1
+        while i < len(tokens) and tokens[i].startswith('-'):
+            i += 2 if tokens[i] in _GIT_VALUE_GLOBALS else 1
+        if i >= len(tokens) or tokens[i] != 'checkout':
+            continue
+        rest = tokens[i + 1:]
+        before = rest[:rest.index('--')] if '--' in rest else rest
+        after = rest[rest.index('--') + 1:] if '--' in rest else []
+        if _STAGE_FLAGS & set(before) and _WHOLE_TREE & set(after):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -1060,6 +1089,13 @@ def enforce_bash(command, written=None):
                 '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
                 'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
                 'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
+
+    if detect_checkout_stage_whole_tree(command):
+        return ('BLOCKED: `git checkout --ours/--theirs -- .` overwrites every conflicted file with one '
+                'side at once, discarding the text you resolved by hand, and nothing committed brings '
+                'it back. Name each file instead: list them with `git diff --name-only --diff-filter=U`, '
+                'then run `git checkout --ours -- <file> <file>` (or `--theirs`). Add `-C <dir>` '
+                'in front for another repo.')
 
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
