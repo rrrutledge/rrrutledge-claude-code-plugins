@@ -342,6 +342,7 @@ The answer's form follows from whether the sender needs to see the result:
 - **They need to review what you did** (a document, a revised plan, anything they would check): a text reply that carries the artifact, per step 4.
 - **They can trust it's done** (Russell showing up at the new time): a reaction alone, telling them he got the message and is set to act on it.
   It's the best answer whenever a written reply would only restate their message back to them.
+  Which other messages take a reaction is `message-rules`' **Acknowledge with the channel's native 👍 reaction**.
 
 **A change to a plan Russell acts on gets briefed to him once his calendar matches it.**
 The test: if Russell never read this item, would he act on a plan that is no longer true - join a meeting at the old time, go to the old place, work to the old deadline?
