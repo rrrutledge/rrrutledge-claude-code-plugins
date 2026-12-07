@@ -62,19 +62,23 @@ def test_empty_pr_has_no_prose_share():
     assert cc.diff_stats([])["prose_share"] is None
 
 
+OTHER = "https://github.com/o/b/pull/3"
+
+
 @pytest.mark.parametrize("text,expected", [
-    (f"Creating pull request...\n{URL}\n", (URL, "owner/repo", 12)),
-    ("Opening github.com/o/r/pull/new/b in your browser.", None),
-    ("", None),
-    (None, None),
+    (f"Creating pull request...\n{URL}\n", [URL]),
+    (f"{URL}\n{OTHER}\n{URL}\n", [URL, OTHER]),
+    ("Opening github.com/o/r/pull/new/b in your browser.", []),
+    ("", []),
+    (None, []),
 ])
-def test_pr_from_output(text, expected):
-    assert cc.pr_from_output(text) == expected
+def test_prs_from_output(text, expected):
+    assert cc.prs_from_output(text) == expected
 
 
 def test_code_rows_stay_out_of_the_message_log(monkeypatch):
     monkeypatch.setattr(sc, "_spawn_detached", lambda args: None)
-    cc.record_pr_open({"url": URL, "repo": "owner/repo", "number": 12})
+    cc.record_pr_open({"url": URL})
     assert sc.load_events() == []
     assert [e["event"] for e in cc.load_events()] == ["staged"]
 
@@ -122,13 +126,13 @@ PR = {"title": "T", "headRefName": "b", "headRefOid": "abcdef1234567890", "baseR
 def test_score_and_log_writes_the_scored_row(monkeypatch):
     answers = iter([_reading(2, 3, "fix"), _reading(3, 3, "fix"), _reading(2, 4, "feature")])
     monkeypatch.setattr(sc, "_call_model", lambda *a, **k: (next(answers), None))
-    meta = {"url": URL, "repo": "owner/repo", "number": 12, "session_id": "s"}
+    meta = {"url": URL, "session_id": "s"}
     draft_id = cc.score_and_log(meta, PR, "the diff", {"ask": "do it", "turns_before_draft": 2})
     (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
     assert draft_id == row["draft_id"] and draft_id.startswith("c-abcdef123456-")
     assert row["message_type"] == "code" and row["model"] is None
-    assert (row["url"], row["repo"], row["branch"], row["base"], row["head"]) == (
-        URL, "owner/repo", "b", "main", "abcdef1234567890")
+    assert (row["url"], row["session_id"], row["branch"], row["base"], row["head"]) == (
+        URL, "s", "b", "main", "abcdef1234567890")
     attrs = row["attributes"]
     assert sorted(attrs["content_latitude"]) == [2, 2, 3] and sorted(attrs["stakes"]) == [3, 3, 4]
     assert attrs["kind"] == {"label": "fix", "agreement": 2}
@@ -138,7 +142,7 @@ def test_score_and_log_writes_the_scored_row(monkeypatch):
 def test_record_pr_open_stages_and_launches_one_scorer_per_pr(monkeypatch):
     launched = []
     monkeypatch.setattr(sc, "_spawn_detached", launched.append)
-    meta = {"url": URL, "repo": "owner/repo", "number": 12}
+    meta = {"url": URL}
     assert cc.record_pr_open(meta)
     assert cc.record_pr_open(meta) is None
     assert len(launched) == 1
@@ -147,7 +151,7 @@ def test_record_pr_open_stages_and_launches_one_scorer_per_pr(monkeypatch):
 
 def _job(monkeypatch):
     monkeypatch.setattr(sc, "_spawn_detached", lambda args: None)
-    return cc.record_pr_open({"url": URL, "repo": "owner/repo", "number": 12})
+    return cc.record_pr_open({"url": URL})
 
 
 def test_auto_score_reads_the_pr_from_github(monkeypatch):
@@ -165,6 +169,61 @@ def test_auto_score_reads_the_pr_from_github(monkeypatch):
     (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
     assert row["head"] == "abcdef1234567890" and row["attributes"]["stakes"] is None
     assert row["errors"] == ["judge disabled (SEND_CONFIDENCE_JUDGE=off)"]
+
+
+def test_totals_come_from_the_pr_when_gh_lists_only_some_files(monkeypatch):
+    pr = {**PR, "additions": 900, "deletions": 40, "changedFiles": 140}
+    cc.score_and_log({"url": URL}, pr, "", {})
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    attrs = row["attributes"]
+    assert (attrs["lines_added"], attrs["lines_deleted"], attrs["files_changed"], attrs["files_listed"]) == (
+        900, 40, 140, 1)
+
+
+def test_a_diff_github_wont_serve_still_scores(monkeypatch):
+    job = _job(monkeypatch)
+
+    def fake_gh(args):
+        if args[1] == "diff":
+            raise RuntimeError("diff too large")
+        return json.dumps(PR)
+
+    monkeypatch.setattr(cc, "_gh", fake_gh)
+    cc.cmd_auto_score(job)
+    (row,) = [e for e in cc.load_events() if e["event"] == "scored"]
+    assert "diff too large" in row["errors"][0]
+
+
+def test_a_failed_launch_frees_the_job_and_logs_it(monkeypatch):
+    def broken(args):
+        raise RuntimeError("no session-mgr")
+
+    monkeypatch.setattr(sc, "_spawn_detached", broken)
+    assert cc.record_pr_open({"url": URL}) is None
+    assert not os.listdir(cc.pending_dir())
+    (failed,) = [e for e in cc.load_events() if e["event"] == "score-failed"]
+    assert "no session-mgr" in failed["error"]
+
+
+def test_spawn_off_stages_without_a_job(monkeypatch):
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
+    assert cc.record_pr_open({"url": URL}) is None
+    assert [e["event"] for e in cc.load_events()] == ["staged"]
+    assert not os.path.exists(cc.pending_dir())
+
+
+def test_transcript_is_read_only_up_to_the_pr_open(tmp_path):
+    def human(text):
+        return json.dumps({"type": "user", "message": {"content": text}}) + "\n"
+
+    path = tmp_path / "t.jsonl"
+    path.write_text(human("open the PR"), encoding="utf-8")
+    size = path.stat().st_size
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(human("rename that flag"))
+    full, cut = sc.transcript_context(str(path)), sc.transcript_context(str(path), size)
+    assert full["turns_before_draft"] == 1 and "rename" in full["ask"]
+    assert cut["turns_before_draft"] == 0 and cut["ask"] == "open the PR"
 
 
 def test_auto_score_logs_a_failure(monkeypatch):

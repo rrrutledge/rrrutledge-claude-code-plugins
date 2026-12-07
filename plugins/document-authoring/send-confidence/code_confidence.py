@@ -44,10 +44,9 @@ sys.path.insert(0, SCRIPT_DIR)
 import send_confidence as sc  # noqa: E402
 
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "code-aspects.md")
-LOG_PATTERN = "code-log-*.jsonl"
 CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
-PR_URL_RE = re.compile(r"https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)")
+PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
 that he will ask for a change to a pull request before merging it. You rate the situation the \
@@ -58,7 +57,7 @@ The aspects of uncertainty, with their rating scales:
 {aspects}
 
 Rate Content latitude and Stakes on their 1-5 scales and label the change's Kind. The files \
-list names every changed file, including any the diff was cut before reaching.
+list names the changed files, including any the diff was cut before reaching.
 
 Respond with ONLY this JSON, no other text:
 {{"content_latitude": {{"rating": 1-5, "rationale": "..."}}, "stakes": {{"rating": 1-5, \
@@ -76,19 +75,16 @@ def pending_dir():
 
 
 def load_events():
-    return sc.load_events(LOG_PATTERN)
+    return sc.load_events("code-log-*.jsonl")
 
 
 def has_scored(url):
     return any(e.get("event") == "scored" and e.get("url") == url for e in load_events())
 
 
-def pr_from_output(text):
-    """(url, "owner/repo", number) for the first PR URL in `gh pr create`'s output, else None."""
-    m = PR_URL_RE.search(text or "")
-    if not m:
-        return None
-    return m.group(0), f"{m.group(1)}/{m.group(2)}".lower(), int(m.group(3))
+def prs_from_output(text):
+    """Every distinct PR URL in a command's output, in order."""
+    return list(dict.fromkeys(PR_URL_RE.findall(text or "")))
 
 
 # --- the PR ---
@@ -167,40 +163,60 @@ def _now():
     return datetime.datetime.now().astimezone()
 
 
+def _log_failure(url, error):
+    sc._append_event({"event": "score-failed", "v": 1, "ts": _now().isoformat(),
+                      "machine": socket.gethostname(), "url": url, "error": error[:500]}, log_path())
+
+
 def record_pr_open(meta):
-    """The review gate's call for every PR that opened. `meta` carries url, repo, number,
-    session_id, session_kind, and transcript_path. Appends a `staged` event and, when the PR has
-    no scored row yet, launches the detached scorer. Returns the job path when a scorer
-    launched, else None."""
+    """The review gate's call for every PR that opened. `meta` carries url, session_id,
+    session_kind, transcript_path, and transcript_bytes (the transcript's size when the PR
+    opened, so the scorer reads nothing Russell said after). Appends a `staged` event and
+    launches the detached scorer, one per PR however often it's recorded. Returns the job path
+    when a scorer launched, else None. A launch that fails frees the job and logs the failure.
+    `SEND_CONFIDENCE_SPAWN=off` stages without launching, for tests."""
     sc._append_event({"event": "staged", "v": 1, "ts": _now().isoformat(),
                       "machine": socket.gethostname(), "message_type": CODE,
-                      **{k: meta.get(k) for k in ("url", "repo", "number", "session_id", "session_kind")}},
+                      **{k: meta.get(k) for k in ("url", "session_id", "session_kind")}},
                      log_path())
-    if has_scored(meta.get("url")):
+    if os.environ.get("SEND_CONFIDENCE_SPAWN") == "off":
         return None
     key = hashlib.sha256(meta["url"].encode("utf-8")).hexdigest()
     path = os.path.join(pending_dir(), f"{key}.json")
     if not sc._claim_job(path, meta):
         return None
-    sc._spawn_detached([sys.executable, os.path.abspath(__file__), "auto-score", path])
+    try:
+        sc._spawn_detached([sys.executable, os.path.abspath(__file__), "auto-score", path])
+    except Exception as e:
+        os.remove(path)
+        _log_failure(meta["url"], f"launch failed: {type(e).__name__}: {e}")
+        return None
     return path
 
 
-def score_and_log(meta, pr, diff, ctx):
+def score_and_log(meta, pr, diff, ctx, errors=()):
     """Judge and measure one PR, append its scored event, and return its id. `pr` is the
-    `gh pr view` JSON."""
+    `gh pr view` JSON; its totals count every file, while `gh` lists at most the first 100, so
+    the areas, tests, and prose share read from the listed ones and `files_listed` says how many.
+    `errors` carries any earlier step's failure into the row."""
     files = [{"path": f["path"], "additions": f.get("additions"), "deletions": f.get("deletions")}
              for f in pr.get("files") or []]
     ctx = {**ctx, "title": pr.get("title"), "files": files}
     aspects, aspects_sha = sc._load_aspects(ASPECTS_PATH)
-    readings, errors = sc.run_judges(ctx, diff, aspects, sc._anthropic_api_key(), judge=run_judge)
-    attributes = measure_attributes(diff_stats(files), ctx, readings)
+    readings, judge_errors = sc.run_judges(ctx, diff, aspects, sc._anthropic_api_key(), judge=run_judge)
+    errors = [*errors, *judge_errors]
+    stats = diff_stats(files)
+    stats.update({"lines_added": pr.get("additions", stats["lines_added"]),
+                  "lines_deleted": pr.get("deletions", stats["lines_deleted"]),
+                  "files_changed": pr.get("changedFiles", stats["files_changed"]),
+                  "files_listed": len(files)})
+    attributes = measure_attributes(stats, ctx, readings)
     ts = _now()
     draft_id = f"c-{(pr.get('headRefOid') or '')[:12]}-{ts.strftime('%Y%m%d%H%M%S')}"
     sc._append_event({
         "event": "scored", "v": 1, "draft_id": draft_id, "ts": ts.isoformat(),
         "machine": socket.gethostname(), "message_type": CODE,
-        **{k: meta.get(k) for k in ("url", "repo", "number", "session_id")},
+        **{k: meta.get(k) for k in ("url", "session_id")},
         "branch": pr.get("headRefName"), "base": pr.get("baseRefName"), "head": pr.get("headRefOid"),
         "session_kind": ctx.get("session_kind") or meta.get("session_kind"),
         "turns_before_draft": ctx.get("turns_before_draft"),
@@ -220,20 +236,24 @@ def cmd_auto_score(job_path):
             meta = json.load(fh)
         if not has_scored(meta["url"]):
             pr = json.loads(_gh(["pr", "view", meta["url"], "--json",
-                                 "title,headRefName,headRefOid,baseRefName,files"]))
-            diff = _gh(["pr", "diff", meta["url"]])
+                                 "title,headRefName,headRefOid,baseRefName,files,"
+                                 "additions,deletions,changedFiles"]))
+            errors = []
             try:
-                found = sc.transcript_context(meta.get("transcript_path"))
+                diff = _gh(["pr", "diff", meta["url"]])
+            except Exception as e:
+                diff = ""
+                errors.append(f"diff unavailable: {type(e).__name__}: {e}"[:500])
+            try:
+                found = sc.transcript_context(meta.get("transcript_path"), meta.get("transcript_bytes"))
             except Exception:
                 found = {}
             ctx = {"ask": found.get("ask"), "turns_before_draft": found.get("turns_before_draft"),
                    "session_kind": found.get("session_kind")}
-            score_and_log(meta, pr, diff, ctx)
+            score_and_log(meta, pr, diff, ctx, errors)
     except Exception as e:
         try:
-            sc._append_event({"event": "score-failed", "v": 1, "ts": _now().isoformat(),
-                              "machine": socket.gethostname(), "url": meta.get("url"),
-                              "error": f"{type(e).__name__}: {e}"[:500]}, log_path())
+            _log_failure(meta.get("url"), f"{type(e).__name__}: {e}")
         except Exception:
             pass
     finally:

@@ -876,25 +876,22 @@ def run_post_hook():
     declined, or opened nothing printed no URL, so nothing is recorded. Fail-open and silent."""
     try:
         data = json.load(sys.stdin)
-        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off" or data.get("tool_name") != "Bash":
+        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
             return 0
         if not find_gh_pr_action((data.get("tool_input") or {}).get("command") or ""):
             return 0
-        response = data.get("tool_response")
-        output = response.get("stdout") if isinstance(response, dict) else response
         sys.path.insert(0, os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
         import code_confidence
-        found = code_confidence.pr_from_output(output if isinstance(output, str) else "")
-        if not found:
-            return 0
-        url, repo, number = found
-        code_confidence.record_pr_open({
-            "url": url, "repo": repo, "number": number,
-            "session_id": data.get("session_id"),
-            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
-            "transcript_path": data.get("transcript_path"),
-        })
+        transcript = data.get("transcript_path")
+        size = os.path.getsize(transcript) if transcript and os.path.isfile(transcript) else None
+        for url in code_confidence.prs_from_output((data.get("tool_response") or {}).get("stdout")):
+            code_confidence.record_pr_open({
+                "url": url,
+                "session_id": data.get("session_id"),
+                "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
+                "transcript_path": transcript, "transcript_bytes": size,
+            })
     except Exception:
         pass
     return 0

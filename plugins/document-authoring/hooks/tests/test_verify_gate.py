@@ -23,6 +23,7 @@ def _isolated_send_confidence(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO", raising=False)
     monkeypatch.delenv("SEND_CONFIDENCE_AUTO_DELAY", raising=False)
+    monkeypatch.setenv("SEND_CONFIDENCE_SPAWN", "off")
 
 
 def run(args, stdin=None, cwd=None, receipt_dir=None):
@@ -376,8 +377,7 @@ def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
     (log,) = list(data.glob("code-log-*.jsonl"))
     staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
     assert staged["event"] == "staged" and staged["message_type"] == "code"
-    assert (staged["url"], staged["repo"], staged["number"], staged["session_id"]) == (
-        url, "owner/repo", 7, "sess-1")
+    assert (staged["url"], staged["session_id"]) == (url, "sess-1")
     assert not list(data.glob("log-*.jsonl"))
 
 

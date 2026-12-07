@@ -5,7 +5,7 @@ This file describes the two aspects a model rates on a scale for a PR, and close
 The scoring judge reads the whole file for every PR it rates.
 
 Every aspect here describes the situation a change is in: what the ask left open and what the change touches.
-Correctness belongs to the reviewers, so a clear defect is a review finding and leaves these ratings alone.
+Correctness belongs to the code and writing reviews, so rate each aspect as though the code were correct.
 
 ## Content latitude
 
@@ -24,7 +24,8 @@ The scale:
 
 ## Stakes
 
-How much harm a wrong merge does before anyone notices, which makes Russell read it closely whatever the reviews found.
+How much harm merging a wrong change does before anyone notices.
+High stakes make Russell read a PR closely whatever the reviews found.
 Stakes come from what the change touches, whatever its size.
 
 The signals of stakes:
