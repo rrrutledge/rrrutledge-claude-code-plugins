@@ -20,6 +20,11 @@ normal prompt.** Two things are "safe":
    revert it), creating a branch or label (you can delete it), an MCP "create"
    (you can delete it). These get approved even though they write.
 
+Reversibility turns on who sees the change.
+A change only you see - local files, a throwaway folder, a setting on your own machine - costs little to undo.
+A change others see or act on - a sent message, a published page, shared state - can't be pulled back, so it isn't surely reversible.
+A small, deletable side effect others might see (an empty workspace) doesn't change a read-only call's standing, but a call whose purpose is to change what others see stays a prompt.
+
 What is *not* safe - irreversible or unknowable - is never auto-approved. It
 isn't forbidden; it just falls through to a manual prompt so you decide. The
 hook is deliberately **deny-by-default**: it approves from an allowlist of
