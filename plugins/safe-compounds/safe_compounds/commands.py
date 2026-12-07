@@ -477,7 +477,7 @@ def _git_mktree_ok(args):
     return not any(_names_option(a, ('--missing',)) for a in args)
 
 
-_GIT_APPLY_REPORT_FLAGS ={'--check', '--stat', '--numstat', '--summary'}
+_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
 _GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
 _GIT_APPLY_FLAG = '|'.join(sorted(_GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS))
 _PLAIN_PATH = r'[\w./:][\w./:~-]*'
