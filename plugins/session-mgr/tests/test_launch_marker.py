@@ -110,6 +110,21 @@ def test_flags_choose_mode():
     with_temp_dir(body)
 
 
+def test_side_quests_accumulate():
+    print("test: every keep-open launch joins side_quests, once each; other modes add nothing")
+
+    def body(tmp):
+        sr = launch_marker.session_registry
+        launch_marker.write(GUID, "keep-open", "A", "aaa")
+        launch_marker.write(GUID, "handoff", "B", "bbb")
+        check("handoff adds no side quest", sr.load_registry()[GUID]["side_quests"] == [{"title": "A", "short_id": "aaa"}])
+        check("declared keep-open joins", launch_marker.declare_keep_open(GUID) is True)
+        launch_marker.write(GUID, "keep-open", "A", "aaa")
+        quests = sr.load_registry()[GUID]["side_quests"]
+        check("both listed once, latest last", quests == [{"title": "B", "short_id": "bbb"}, {"title": "A", "short_id": "aaa"}], str(quests))
+    with_temp_dir(body)
+
+
 def test_nothing_recorded_outside_a_session_handoff():
     print("test: no marker without a launching session")
 
@@ -140,6 +155,7 @@ if __name__ == "__main__":
     test_default_records_handoff_and_says_close()
     test_unregistered_session_gets_a_warning()
     test_flags_choose_mode()
+    test_side_quests_accumulate()
     test_nothing_recorded_outside_a_session_handoff()
     test_declare_and_registry_removal()
     print(f"\n{len(failures)} failure(s)" if failures else "\nall passed")
