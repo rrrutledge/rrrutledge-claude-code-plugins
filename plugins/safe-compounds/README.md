@@ -245,6 +245,7 @@ When main, or a rule you chose that is still waiting to reach main, already hand
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
 A repeat of a shape starts an investigation too, and the session's brief lists that shape's earlier verdicts.
+The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis.
 Every investigation goes through session-mgr's duplicate check, so a repeat that arrives while one of its shape is still running is handed to that one; the `explain.py launch` docstring says how.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
