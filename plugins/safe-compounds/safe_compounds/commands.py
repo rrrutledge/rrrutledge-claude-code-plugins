@@ -813,7 +813,10 @@ def is_browser_open_safe(seg):
     closed, on no page, about:blank, or a web URL. A new --profile-directory
     name creates an empty profile, which can be deleted. The browser is named
     bare or by a path only an administrator can write, so another file of the
-    same name prompts. The words are judged as bash hands them over, so an
+    same name prompts. A local `file:///` page opens when its path is one
+    `start` would open (a folder or a viewable extension, per
+    `is_launch_target_safe`); a host, a percent escape, or a `?query` prompts.
+    The words are judged as bash hands them over, so an
     unquoted variable that could split into another switch prompts."""
     tokens = bash_words(seg)
     if not tokens:
@@ -821,7 +824,14 @@ def is_browser_open_safe(seg):
     program, args = tokens[0], tokens[1:]
     if ('/' in program or '\\' in program) and not is_admin_only_program(program):
         return False
-    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a) for a in args)
+    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a)
+               or _is_local_file_page(a) for a in args)
+
+
+def _is_local_file_page(arg):
+    if not re.match(r'file:///', arg, re.IGNORECASE) or re.search(r'[%?\s{}$`*]', arg):
+        return False
+    return is_launch_target_safe(_file_url_to_path(arg))
 
 
 # ---------------------------------------------------------- powershell --------
