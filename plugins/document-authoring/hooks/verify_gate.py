@@ -21,7 +21,7 @@ Two surfaces reach Russell, and the hook gates both against one receipt store:
     `gh pr merge`, which act on an already-open PR he has already seen - readying and
     merging are the time-to-merge step, not a fresh reaches-Russell moment.
 
-Five modes in one file (single source of truth for the hash + receipt layout, so the
+Six modes in one file (single source of truth for the hash + receipt layout, so the
 minting side and the gating side can never drift apart):
 
   * hook mode  - no args, reads a PreToolUse payload on stdin. Vetoes (deny) a stage
@@ -40,6 +40,8 @@ minting side and the gating side can never drift apart):
   * stage <f> --meta <m.json>
                - the hook's stage recording, for a script that sends from inside itself
                  where the hook can't see it: logs the stage and scores it before returning.
+  * post       - PostToolUse mode, reads the payload on stdin: records a PR that a
+                 `gh pr create` just opened for ship confidence. Never decides anything.
 
 The gate is also the one place send-confidence
 (`plugins/document-authoring/send-confidence/send_confidence.py`) scores a draft. For every
@@ -49,9 +51,9 @@ hash has no `scored` row yet it launches a detached scorer and returns at once. 
 takes the reviewer's rule coverage and uncertain spots off the receipt and the ask and inputs
 from the session transcript the payload names. Both steps are fail-open and add no API call to
 the hook itself; the score never surfaces per draft, only in the weekly trend.
-A PR open the gate lets through is scored the same way, as a code draft, by
-`send-confidence/code_confidence.py`: the hook hands it the repo, branch, merge base, and head
-commit, and a detached scorer reads the diff and the transcript.
+A PR is scored the same way, as a code draft, by `send-confidence/code_confidence.py`, once it
+has opened: the `post` mode, a PostToolUse hook, hands it the URL a `gh pr create` printed, and
+a detached scorer reads the PR from GitHub and the ask from the transcript.
 `SEND_CONFIDENCE_AUTO=off` switches all of it off.
 
 Why the binding is exact: the reviewer reviews a file, the flow mints on that file, and the
@@ -868,37 +870,34 @@ def pr_review_deny_reason(command):
     return None
 
 
-def record_pr_open(command, payload):
-    """Hand a PR open the gate lets through to ship confidence (`code_confidence.py`), with the
-    repo, branch, merge base, and head commit it opens on. Fail-open, like `record_stage`."""
-    if os.environ.get("SEND_CONFIDENCE_AUTO") == "off":
-        return
+def run_post_hook():
+    """PostToolUse: hand each PR that a `gh pr create` just opened to ship confidence
+    (`code_confidence.py`), by the PR URL the command printed. A command that failed, was
+    declined, or opened nothing printed no URL, so nothing is recorded. Fail-open and silent."""
     try:
-        action = find_gh_pr_action(command)
-        if not action or repo_flag_targets_other_repo(action[1]):
-            return
-        args = action[1]
-        base, head = resolve_pr_base(args), resolve_pr_head(args)
-        if not base or not head:
-            return
-        branch = head if head != "HEAD" else git_output(["rev-parse", "--abbrev-ref", "HEAD"]).strip()
-        meta = {
-            "repo": normalize_repo(git_output(["remote", "get-url", "origin"]).strip()),
-            "root": head_checkout_root(head),
-            "branch": branch.split("/", 1)[1] if branch.startswith("origin/") else branch,
-            "base": git_output(["merge-base", base, head]).strip(),
-            "head": git_output(["rev-parse", head]).strip(),
-            "title": extract_flag_value(args, "--title") or extract_flag_value(args, "-t"),
-            "session_id": payload.get("session_id"),
-            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
-            "transcript_path": payload.get("transcript_path"),
-        }
+        data = json.load(sys.stdin)
+        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off" or data.get("tool_name") != "Bash":
+            return 0
+        if not find_gh_pr_action((data.get("tool_input") or {}).get("command") or ""):
+            return 0
+        response = data.get("tool_response")
+        output = response.get("stdout") if isinstance(response, dict) else response
         sys.path.insert(0, os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
         import code_confidence
-        code_confidence.record_pr_open(meta)
+        found = code_confidence.pr_from_output(output if isinstance(output, str) else "")
+        if not found:
+            return 0
+        url, repo, number = found
+        code_confidence.record_pr_open({
+            "url": url, "repo": repo, "number": number,
+            "session_id": data.get("session_id"),
+            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
+            "transcript_path": data.get("transcript_path"),
+        })
     except Exception:
         pass
+    return 0
 
 
 def run_hook():
@@ -920,7 +919,6 @@ def run_hook():
                 deny(reason)
             for stage in stages:
                 record_stage(stage, data)
-            record_pr_open(command, data)
             defer()
         elif tool.startswith("mcp__"):
             if tool in GMAIL_MCP_WRITE:
@@ -1085,6 +1083,8 @@ def main():
                           values.get("--uncertain-spots-file"), kind))
     if argv and argv[0] == "pending":
         sys.exit(cmd_pending(argv[1:]))
+    if argv and argv[0] == "post":
+        sys.exit(run_post_hook())
     if argv and argv[0] == "stage":
         rest = argv[1:]
         meta_path = None

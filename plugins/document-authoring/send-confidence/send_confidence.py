@@ -171,9 +171,9 @@ def _load_weights():
         return json.loads(json.dumps(DEFAULT_WEIGHTS))
 
 
-def _load_aspects():
+def _load_aspects(path=ASPECTS_PATH):
     try:
-        with open(ASPECTS_PATH, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
     except Exception:
         text = ""
@@ -264,11 +264,13 @@ def run_judge(ctx, body, aspects, api_key):
     return parsed, None
 
 
-def run_judges(ctx, body, aspects, api_key):
+def run_judges(ctx, body, aspects, api_key, judge=None):
     """JUDGE_RUNS independent judge readings, made in parallel. Returns (readings, errors):
-    the readings that succeeded in run order, and each distinct error the failed runs hit."""
+    the readings that succeeded in run order, and each distinct error the failed runs hit.
+    `judge` is the one-reading call, `run_judge` unless a caller scores another artifact."""
+    judge = judge or run_judge
     with ThreadPoolExecutor(max_workers=JUDGE_RUNS) as pool:
-        results = list(pool.map(lambda _: run_judge(ctx, body, aspects, api_key), range(JUDGE_RUNS)))
+        results = list(pool.map(lambda _: judge(ctx, body, aspects, api_key), range(JUDGE_RUNS)))
     readings = [r for r, _ in results if r]
     errors = list(dict.fromkeys(e for _, e in results if e))
     return readings, errors
@@ -524,22 +526,25 @@ def score_draft(body, ctx, *, weights, aspects, api_key):
 
 # --- the log ---
 
-def _append_event(event):
+def _append_event(event, path=None):
+    """Append one event to this machine's log, or to `path` for another artifact's log."""
     os.makedirs(data_dir(), exist_ok=True)
-    with open(log_path(), "a", encoding="utf-8") as fh:
+    with open(path or log_path(), "a", encoding="utf-8") as fh:
         fh.write(json.dumps(event) + "\n")
 
 
-def _iter_log_files():
+def _iter_log_files(pattern="log-*.jsonl"):
     d = data_dir()
     if not os.path.isdir(d):
         return []
-    return sorted(glob.glob(os.path.join(d, "log-*.jsonl")))
+    return sorted(glob.glob(os.path.join(d, pattern)))
 
 
-def load_events():
+def load_events(pattern="log-*.jsonl"):
+    """Every event in the logs matching `pattern`, the message logs unless a caller reads
+    another artifact's."""
     events = []
-    for path in _iter_log_files():
+    for path in _iter_log_files(pattern):
         try:
             with open(path, "r", encoding="utf-8") as fh:
                 for line in fh:

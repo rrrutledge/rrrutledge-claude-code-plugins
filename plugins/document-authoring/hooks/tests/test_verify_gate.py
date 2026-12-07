@@ -362,24 +362,39 @@ def test_pr_create_after_mint_passes(tmp_path):
     assert decision(r.stdout) == "DEFER"
 
 
-def test_pr_create_that_passes_is_staged_as_a_code_draft(tmp_path):
-    receipts = str(tmp_path / "receipts")
-    repo = make_repo(tmp_path)
-    git(str(repo), "remote", "add", "origin", "https://github.com/Owner/Repo.git")
-    body = commit_file(repo, "docs/guide.md", "# Guide\n\nReviewed prose.\n")
-    run(["mint", str(body)], receipt_dir=receipts)
-    r = run([], stdin=bash_payload("gh pr create --base main --title 'The title' --body B"),
-            cwd=str(repo), receipt_dir=receipts)
-    assert decision(r.stdout) == "DEFER"
-    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
-                          text=True).stdout.strip()
+def post_payload(command, stdout):
+    return json.dumps({"tool_name": "Bash", "tool_input": {"command": command},
+                       "tool_response": {"stdout": stdout, "stderr": "", "interrupted": False},
+                       "session_id": "sess-1"})
+
+
+def test_post_hook_stages_an_opened_pr_as_a_code_draft(tmp_path):
+    url = "https://github.com/Owner/Repo/pull/7"
+    r = run(["post"], stdin=post_payload("gh pr create --base main --title T --body B", url + "\n"))
+    assert r.returncode == 0 and r.stdout == ""
     data = tmp_path / "sc-data"
     (log,) = list(data.glob("code-log-*.jsonl"))
     staged = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
     assert staged["event"] == "staged" and staged["message_type"] == "code"
-    assert staged["repo"] == "owner/repo" and staged["branch"] == "feature"
-    assert staged["head"] == head
+    assert (staged["url"], staged["repo"], staged["number"], staged["session_id"]) == (
+        url, "owner/repo", 7, "sess-1")
     assert not list(data.glob("log-*.jsonl"))
+
+
+@pytest.mark.parametrize("command,stdout", [
+    ("gh pr create --base main", "pull request create failed: no commits\n"),
+    ("gh pr view 7", "https://github.com/o/r/pull/7\n"),
+    ("echo 'gh pr create' https://github.com/o/r/pull/7", "https://github.com/o/r/pull/7\n"),
+])
+def test_post_hook_records_only_a_pr_that_opened(tmp_path, command, stdout):
+    r = run(["post"], stdin=post_payload(command, stdout))
+    assert r.returncode == 0 and r.stdout == ""
+    assert not list((tmp_path / "sc-data").glob("code-log-*.jsonl"))
+
+
+def test_post_hook_survives_a_malformed_payload():
+    r = run(["post"], stdin="not json")
+    assert r.returncode == 0 and r.stdout == ""
 
 
 def test_pr_create_reblocks_after_edit(tmp_path):
