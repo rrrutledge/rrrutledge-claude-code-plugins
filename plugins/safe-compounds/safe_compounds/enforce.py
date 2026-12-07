@@ -129,7 +129,11 @@ STANDARD_BASH_VARS = {
     'LC_ALL', 'LC_CTYPE', 'DISPLAY', 'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE',
     'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'CLAUDE_CWD', 'PROFILE',
 }
-SIMPLE_VAR_PATTERN = re.compile(r'^([A-Z][A-Z0-9_]{2,})')
+# An all-caps name of three or more characters, or a lowercase name of any length
+# (`$top` in an OData URL). A lowercase name outside single quotes is still a
+# shell variable, so bash swaps in its value (empty when unset) and the program
+# gets different text from what is written.
+SIMPLE_VAR_PATTERN = re.compile(r'^([A-Z][A-Z0-9_]{2,}|[a-z_][a-z0-9_]*)')
 
 
 def strip_heredocs(command):
@@ -481,6 +485,10 @@ def detect_variable_assignment(command):
 
 
 def detect_simple_expansion(command):
+    """Return the name of the first `$NAME` outside single quotes that isn't a
+    standard bash variable, or None. A lowercase name counts (`$top` in a quoted
+    URL): bash expands it to nothing when unset, so the program receives
+    different text from what is written. `\\$name` or single quotes pass."""
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.consume_escape():

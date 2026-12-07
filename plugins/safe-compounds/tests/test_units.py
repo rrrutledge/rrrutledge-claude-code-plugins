@@ -1348,6 +1348,12 @@ class TestSimpleExpansion:
     def test_single_quote_ignored(self):
         assert detect_simple_expansion("echo '$MYTOKEN'") is None
 
+    def test_lowercase_var(self):
+        assert detect_simple_expansion('curl "https://example.com/a?$top=50"') == "top"
+
+    def test_escaped_lowercase_var_ignored(self):
+        assert detect_simple_expansion('curl "https://example.com/a?\\$top=50"') is None
+
 
 class TestPositionalExpansion:
     @pytest.mark.parametrize('command, found', [
