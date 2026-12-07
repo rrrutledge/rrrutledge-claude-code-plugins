@@ -520,6 +520,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Russell doesn't use these, and they read as AI, so write the plain alternative.
   - "nudge", as a noun or a verb: name what the message does - "follow up", "check back", "reminder", or "pointing that out" when thanking someone.
   - "flag" for raising something: the rule in `authoring-rules` ("Plain words over corporate and AI filler") holds the alternatives; a literal command-line flag keeps the word.
+  - "Wishing you all the best" and other stock well-wishes closing a reply that already thanks them: they read impersonal, so close on the thanks itself (**Warm sandwich**); a well-wish the situation calls for keeps its own rule.
   - "Happy to" opening an offer, and "I'm on it": their own rules ("Never open an offer with" and "type a casual bare acknowledgment") hold the detail.
 - **Open with warmth** — open on a short thanks or positive reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
@@ -621,7 +622,7 @@ The specifics that most often separate a message that reads as Russell's from on
   A delivered favor that puts their name behind Russell takes the naming thanks in **Brevity** as that acknowledgment.
   **The reply asks nothing further of them, even when a further point is accurate.**
   The test is whether a line asks something of them, not whether it looks forward.
-  A line that only names your own next step is fine to add; a stock well-wish is not, since it reads impersonal and the thanks is this reply's close per **Warm sandwich**.
+  A line that only names your own next step, or plain warmth expecting nothing back, is fine to add.
   A follow-on concern, another question still open with them, or a forward-looking line that hands them new work stays out.
   A concern or open question that still matters goes in its own later message.
   A concern about a temporary fix waits until the fix has been in use long enough to show the problem.
