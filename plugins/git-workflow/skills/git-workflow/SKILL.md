@@ -22,6 +22,7 @@ Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory
 Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's `~/Dev` checkout, per "Writing files to other repos" below, and write the seed so it tells the new session to read that repo's `CONTRIBUTING.md` and any `.github/PULL_REQUEST_TEMPLATE*`, so the reminder rides in with the launch rather than depending on memory.
 
 ## Everything in the diff is reviewed before the PR opens
+A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.
 A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
 Shipped prose takes `writing-flow`'s Review step, a cold `writing-review` pass; code takes the `pr-code-review` skill.
 `gh pr create` is the gate for both; `writing-review`'s **The stage gate** covers how it works.
