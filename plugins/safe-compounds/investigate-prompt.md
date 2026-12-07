@@ -9,7 +9,7 @@ The daily lessons session gathers the day's branches into one PR for Russell to 
 
 ## Open by showing the command
 
-Before step 1's reading, make your first reply to Russell quote each call's full command text, copied verbatim from the brief's "Command" section, in a code block, with the call's working directory beside it.
+Before step 1's reading, make your first reply to Russell quote each call's full command text, copied verbatim from the brief's "Command" section, as plain quoted text (a `>` quote, never a code block, since a phone shows a code block on one unwrapped line), with the call's working directory beside it.
 Russell checks your analysis against that text, so quote it whole, however long it is.
 When the brief marks the command cut short, say so next to the quote.
 
@@ -64,7 +64,7 @@ Look for the change from step 5's outcomes that keeps this call from reaching Ru
 
 ## 5. Bring the result to Russell
 
-Restate the command in a code block beside the finding, then tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
+Restate the command as plain quoted text beside the finding, then tell Russell the shape, what the trace and your judgment found, and the outcome you recommend with why.
 The outcome is one of:
 
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.

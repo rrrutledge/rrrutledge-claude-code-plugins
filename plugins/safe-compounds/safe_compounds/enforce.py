@@ -375,12 +375,19 @@ def detect_function_definition(command):
 
 
 def detect_cd_cwd_prefix(command):
+    """True when a command opens with a `cd` to the working directory (any
+    spelling, `.` included) joined to the next command by `&&` or `;`. A
+    redirection after the target (`cd . 2>/dev/null;`) doesn't hide it: the
+    cd still does nothing, and left in place it makes the hook distrust the
+    folder every later command runs in."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    m = re.match(r'^cd\s+("([^"]+)"|\'([^\']+)\'|(\S+))\s*(?:&&|;)', command.strip())
+    m = re.match(r'^cd\s+("([^"]+)"|\'([^\']+)\'|([^\s;&|<>]+))(?:\s+\d*[<>]+&?\S*)*\s*(?:&&|;)',
+                 command.strip())
     if not m:
         return False
     target = m.group(2) or m.group(3) or m.group(4)
-    return os.path.normpath(os.path.expanduser(target)).lower() == os.path.normpath(cwd).lower()
+    return (path_under(target, cwd) and
+            path_under(cwd, resolve_against_cwd(target), resolve_cwd=False))
 
 
 def detect_cd_compound(command):
