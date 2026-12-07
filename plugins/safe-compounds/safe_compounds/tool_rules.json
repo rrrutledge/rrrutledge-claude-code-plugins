@@ -2,6 +2,9 @@
   "docx2pdf": {
     "paths_inside_repo": true
   },
+  "ffmpeg": {
+    "paths_inside_repo": true
+  },
   "gofmt": {
     "unless_flags": [
       "-w"
