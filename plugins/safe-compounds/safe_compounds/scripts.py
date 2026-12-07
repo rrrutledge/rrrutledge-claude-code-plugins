@@ -300,6 +300,20 @@ def is_env_chdir_script_safe(seg):
     return bool(found) and _runs_unread(found[1])
 
 
+def is_unread_script_call(seg):
+    """True for `<python or node> script args` where the script, as bash passes
+    it, sits in a trusted script folder (_runs_unread), so it runs without a
+    read of its contents."""
+    words = command_words(seg)
+    if not words:
+        return False
+    command = os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe')
+    if command not in ('node', 'python', 'python3', 'py'):
+        return False
+    script = extract_script_filename(seg, command)
+    return bool(script) and _runs_unread(script)
+
+
 def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the form is_env_chdir_script_safe describes, else None."""
