@@ -22,7 +22,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code Russell's words and the note leave alone, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words nor the note's consistency refactor reaches, and a longer construction where a shorter one reads as clearly.
 
 ## Output
 
