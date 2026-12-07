@@ -566,9 +566,38 @@ def _glab_mr_update_safe(args):
     return True
 
 
+# `glab api -X POST groups` creates a group or subgroup. It is additive: a new
+# group starts empty, and deleting it undoes the call. Only these fields pass; a
+# group's description runs no quick actions. Every other field (membership,
+# sharing, settings) and every other `groups/...` path keeps prompting, since
+# those change who can reach code.
+_GLAB_NEW_GROUP_FIELDS = {'name', 'path', 'parent_id', 'visibility', 'description'}
+_GLAB_GROUP_VISIBILITY = {'private', 'internal'}
+
+
+def _glab_new_group_ok(flags):
+    """True for a group-creating POST whose fields are all in
+    `_GLAB_NEW_GROUP_FIELDS`, written out in the command (no `@file` value), and
+    whose visibility, if given, is not public."""
+    seen = set()
+    for name, value in flags:
+        if name == '--output':
+            return False
+        if name not in _API_FIELD_FLAGS:
+            continue
+        key, sep, text = value.partition('=')
+        if not sep or key not in _GLAB_NEW_GROUP_FIELDS or key in seen or text.startswith('@'):
+            return False
+        seen.add(key)
+        if key == 'visibility' and text not in _GLAB_GROUP_VISIBILITY:
+            return False
+    return {'name', 'path'} <= seen
+
+
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
-    closed. Its other writes prompt, and the AI judges every other glab command,
+    closed, and so is creating a group (`_glab_new_group_ok`), which can be
+    deleted. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
@@ -606,6 +635,8 @@ def is_glab_command_safe(seg):
         allowed = _graphql_reads_only(flags)
     else:
         allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+    if method == 'POST' and endpoint.strip('/') == 'groups':
+        return _glab_new_group_ok(flags)
     return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 
