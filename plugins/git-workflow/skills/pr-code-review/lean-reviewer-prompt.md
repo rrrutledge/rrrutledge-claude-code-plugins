@@ -11,7 +11,7 @@ Read the change with `git diff <base>...<head> -- <files>`, or `git diff <range>
 The note names the design and its rough size.
 Net lines added well beyond the note's count, or mechanism the note doesn't name (stored state, refs, files, config, tracking), is a finding: name what the note's design would do in its place.
 Code that does a technical job differently from how the rest of the project does it, or leaves a sibling place the note names doing it the old way, is a finding too: name the project's existing way and the files that use it.
-When no note was given, sketch the smallest change that does what Russell's words ask, joined to the existing feature and built the project's existing way, with a line count, and measure the diff against that sketch.
+When no note was given, sketch the smallest change that does what Russell's words ask, joined to the existing feature and built the project's existing way, with a net line count, and measure the diff's net lines added against that sketch.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use.
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 

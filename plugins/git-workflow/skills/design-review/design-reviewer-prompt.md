@@ -40,5 +40,5 @@ When your sketch turns out bigger than the note's design, the note's design wins
 
 ## Output
 
-Your sketch, in a few sentences with its line count, then one entry per finding.
+Your sketch, in a few sentences with its net line count, then one entry per finding.
 When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
