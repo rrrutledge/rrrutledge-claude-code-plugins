@@ -893,14 +893,14 @@ def detect_spec_block(command):
     split as written, for engine.spelling_block."""
     segments = command_segments(command)
     for seg in segments:
-        text = strip_redirections(split_leading_assignments(seg)[1]).strip()
+        text = (strip_redirections(split_leading_assignments(seg)[1]) or seg).strip()
         words = engine.segment_words(text)
         readable = words is not None
         words = strip_command_prefixes(words if readable else shell_tokenize(text))
         if not words:
             continue
         if _program(words[0]) in engine.PROGRAMS:
-            runs, alone = [words], len(segments) == 1
+            runs, alone = [words], len(split_segments(command, process_substitution=True)) == 1
         else:
             runs, alone = [run.tokens for run in unwrap(words) or []], False
         for run in runs:

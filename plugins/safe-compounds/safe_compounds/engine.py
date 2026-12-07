@@ -70,12 +70,16 @@ The roles:
 The config rule: a key must be in `config_keys.settable` (matched without
 case, `*` as a wildcard), and its value must be one the entry allows: "*"
 for any, a list of values, or `{"role": "writes"}` to judge the value as a
-path.
+path, one with no wildcard.
+
+Every chdir in the call is read before any role judges a path, since the
+program reads each path from the last folder `-C` names, wherever the path
+stands.
 
 Where a call lands, in this order:
 - A spelling the shapes don't read blocks with the standard spelling: an
-  abbreviated long option, a brace group bash would expand (or a wildcard at
-  or before the subcommand), and any `on_use: block` form. A block form
+  abbreviated long option, a brace group or unquoted wildcard bash would
+  expand, and any `on_use: block` form. A block form
   anywhere in the call blocks it, whatever else the call carries, so the
   words are read a second time past anything unlisted to find one.
 - A call whose approval needs a live check blocks when it doesn't run alone,
@@ -265,6 +269,10 @@ def _parse(spec, marked, lenient=False):
         if _BRACE_GROUP.search(word) and not lenient:
             raise _Stop('block', f'BLOCKED: `{_literal(word)}` is a brace group bash expands into more words '
                         'before the program reads them. Write each word out, and re-run.')
+        if any(mark in word for mark in _GLOB_MARKS) and not lenient:
+            raise _Stop('block', f'BLOCKED: bash expands the wildcard in `{_literal(word)}` into file names '
+                        f'before {spec["program"]} reads them. Quote it so the program matches the '
+                        'pattern itself, or write the names out, and re-run.')
     words = [_literal(word) for word in marked]
     call = Call()
     i = _read_options(spec, _Table(spec, {'options': spec.get('global_options', {})}), words, 1, True, call, spec,
@@ -273,14 +281,9 @@ def _parse(spec, marked, lenient=False):
     first = True
     while i < len(words) and group:
         word = words[i]
-        if any(mark in marked[i] for mark in _GLOB_MARKS) and not lenient:
-            raise _Stop('block', f'BLOCKED: `{word}` stands where {spec["program"]} reads its '
-                        'subcommand, and bash would expand its wildcard into file names. Write the '
-                        'subcommand out, and re-run.')
         if word not in group and entry.get('default_subcommand') and not first:
             entry = group[entry['default_subcommand']]
             call.entries.append(entry)
-            i = _read_options(spec, _Table(spec, entry), words, i, False, call, entry, lenient)
             break
         if word not in group:
             if first and lenient:
@@ -331,7 +334,7 @@ def _setting_ok(spec, key, value, call):
     if value is None or allowed == '*':
         return None
     if isinstance(allowed, dict) and allowed.get('role') == 'writes':
-        return None if _dest_allowed(call.located(value)) else f'{key} names a place outside where a command may write'
+        return None if not re.search(r'[*?\[]', value) and _dest_allowed(call.located(value)) else f'{key} names a place outside where a command may write'
     if isinstance(allowed, list) and value in allowed:
         return None
     return f'{key}={value} is not a value config_keys.settable allows'
@@ -376,8 +379,6 @@ def _judge_form(spec, form, value, call, pending, kind):
         refusal = _setting_ok(spec, key, setting if eq else 'true', call)
         if refusal:
             raise _Stop('prompt', refusal)
-    elif role == 'chdir':
-        call.chdirs.append(value or '')
 
 
 def _config_changed(call):
@@ -387,6 +388,7 @@ def _config_changed(call):
 
 def _judge(spec, call, alone, run_checks):
     pending = []
+    call.chdirs = [use.value or '' for use, _ in call.uses if use.entry.get('role') == 'chdir']
     for use, _ in call.uses + call.shadow_uses:
         for form in _forms(use.entry):
             _judge_form(spec, form, use.value, call, pending, 'option')

@@ -305,7 +305,7 @@
    "--no-negotiation-tip": {"value": "none"},
    "--show-forced-updates --no-show-forced-updates": {"value": "none"}
   },
-  "shortlog'": {
+  "revision-range": {
    "--since": {"value": "required"},
    "--after": {"value": "required"},
    "--until": {"value": "required"},
@@ -436,7 +436,7 @@
     "--no-prefix": {"value": "none"},
     "--max-depth": {"value": "required"}
    },
-   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "shortlog'", "decorate"]
+   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
   },
   "diff": {
    "options": {
@@ -685,7 +685,7 @@
     "--show-object-format": {"value": "optional"},
     "--show-ref-format": {"value": "none"}
    },
-   "option_sets": ["shortlog'"]
+   "option_sets": ["revision-range"]
   },
   "rev-list": {
    "options": {
@@ -738,7 +738,7 @@
     "--commit-header": {"value": "none"},
     "--timestamp": {"value": "none"}
    },
-   "option_sets": ["revisions", "rev-list", "shortlog'"]
+   "option_sets": ["revisions", "rev-list", "revision-range"]
   },
   "ls-files": {
    "options": {
@@ -831,7 +831,7 @@
     "--stdin": {"value": "none"},
     "--merge": {"value": "none"}
    },
-   "option_sets": ["revisions", "shortlog'"]
+   "option_sets": ["revisions", "revision-range"]
   },
   "blame": {
    "options": {
@@ -2860,7 +2860,7 @@
    "credential.interactive": "*",
    "gc.auto": "*",
    "http.sslverify": ["true"],
-   "safe.directory": "*",
+   "safe.directory": {"role": "writes"},
    "init.defaultbranch": "*",
    "color.*": "*",
    "log.showsignature": "*",

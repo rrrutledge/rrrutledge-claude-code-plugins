@@ -117,7 +117,7 @@ def is_run_trusted(run, trusted, words):
     program is judged on its rebuilt text (`wrappers.join`)."""
     if run.env_set:
         return False
-    if run.tokens and run.tokens[0] in engine.PROGRAMS:
+    if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)

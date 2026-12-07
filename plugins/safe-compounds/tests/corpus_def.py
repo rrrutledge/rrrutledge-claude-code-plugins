@@ -140,6 +140,15 @@ CASES = [
     {"id": "git_apply_check_as_exclude_value_prompts", "tool": "Bash", "command": "git apply --exclude --check p.diff", "expect": "PROMPT"},
     {"id": "git_clean_dry_run_as_exclude_value_prompts", "tool": "Bash", "command": "git clean -e -n -fd", "expect": "PROMPT"},
     {"id": "git_clean_dry_run_turned_off_prompts", "tool": "Bash", "command": "git clean -n --no-dry-run -fd", "expect": "PROMPT"},
+    # An unquoted wildcard anywhere in the call blocks; a quoted one is git's own pattern.
+    {"id": "git_push_unquoted_wildcard_blocks", "tool": "Bash", "command": "git push origin *", "expect": "BLOCK"},
+    {"id": "git_add_quoted_pathspec", "tool": "Bash", "command": "git add '*.py'", "expect": "ALLOW"},
+    # A path is read from the last -C folder wherever it stands.
+    {"id": "git_output_dir_before_chdir_prompts", "tool": "Bash", "command": "git -c format.outputDirectory=out -C ../.. format-patch -1", "expect": "PROMPT"},
+    # A live-checked call beside a process substitution is not approved.
+    {"id": "git_push_delete_in_process_substitution_prompts", "tool": "Bash", "command": "diff <(git branch -f feat main) <(git push origin --delete feat)", "expect": "PROMPT"},
+    # safe.directory takes only a path where a command may write.
+    {"id": "git_safe_directory_any_prompts", "tool": "Bash", "command": "git -c 'safe.directory=*' status", "expect": "PROMPT"},
     # Common read-only forms.
     {"id": "git_diff_cached_stat", "tool": "Bash", "command": "git diff --cached --stat", "expect": "ALLOW"},
     {"id": "git_diff_stat_width", "tool": "Bash", "command": "git diff --stat=200", "expect": "ALLOW"},
