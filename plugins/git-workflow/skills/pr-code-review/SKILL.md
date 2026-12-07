@@ -26,6 +26,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    The reviewer must come to the diff cold, for the same reason `writing-review` gives for its own reviewer.
    Write its reply to a `.tmp/` file and log it with `<review_miss> log --kind lean --file <file>`.
 4. Apply the findings you accept from both passes, run the repo's build and tests (the commands its `CLAUDE.md` or `CONTRIBUTING.md` names), and commit once they pass.
+   These commits stay local until squashed per `git-workflow`'s "Each round of review feedback".
    A failure from a fix is a new finding for this round: fix it the same way before committing.
    **A finding whose fix adds code to mechanism this branch itself adds reopens the design.**
    Run `design-review` again with the finding added to the note; when it settles on a smaller design, cut a fresh branch from main and run `design-review` there on the smaller design before building it.
