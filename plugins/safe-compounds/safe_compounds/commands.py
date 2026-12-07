@@ -296,6 +296,8 @@ GIT_TRUSTED_SUBCOMMANDS = {
     # reversible writes (the effect can be undone)
     'add', 'branch', 'commit', 'mv', 'rm', 'stash', 'fetch', 'pull', 'merge', 'rebase', 'revert', 'cherry-pick',
     'worktree', 'config', 'init', 'clone', 'update-ref', 'restore', 'sparse-checkout',
+    # unreferenced objects only (gc prunes them); mktree and mktag have a checker in GIT_SPEC
+    'write-tree', 'commit-tree',
 }
 
 GIT_CONDITIONAL_SUBCOMMANDS = {
@@ -477,7 +479,13 @@ def _git_mktree_ok(args):
     return not any(_names_option(a, ('--missing',)) for a in args)
 
 
-_GIT_APPLY_REPORT_FLAGS ={'--check', '--stat', '--numstat', '--summary'}
+def _git_mktag_ok(args):
+    # mktag writes an unreferenced tag object; --no-strict skips its checks
+    # on the tag's contents, and git accepts it abbreviated.
+    return not any(_names_option(a, ('--no-strict',)) for a in args)
+
+
+_GIT_APPLY_REPORT_FLAGS = {'--check', '--stat', '--numstat', '--summary'}
 _GIT_APPLY_MODIFIER_FLAGS = {'-3', '--3way', '-v', '--verbose', '--cached', '--index', '-R', '--reverse'}
 _GIT_APPLY_FLAG = '|'.join(sorted(_GIT_APPLY_REPORT_FLAGS | _GIT_APPLY_MODIFIER_FLAGS))
 _PLAIN_PATH = r'[\w./:][\w./:~-]*'
@@ -671,7 +679,7 @@ GIT_SPEC = {
     'conditional': GIT_CONDITIONAL_SUBCOMMANDS,
     'specials': {'checkout': _git_checkout_ok, 'clean': _git_clean_ok, 'reset': _git_reset_ok,
                  'read-tree': _git_read_tree_ok, 'hash-object': _git_hash_object_ok,
-                 'mktree': _git_mktree_ok},
+                 'mktree': _git_mktree_ok, 'mktag': _git_mktag_ok},
     'segment_specials': {'apply': _git_apply_ok, 'push': _git_push_ok},
     'global_opts': GIT_GLOBAL_OPTS_WITH_ARG,
     'allow_empty': True,
