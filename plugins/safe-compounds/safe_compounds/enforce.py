@@ -21,7 +21,8 @@ import re
 import shlex
 import string
 
-from .cloud import _program
+from .approve import runs_unvetted_copy
+from .cloud import _program, cloud_tool_name
 from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
@@ -33,7 +34,7 @@ from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, find_redirections, first_word,
+    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -313,6 +314,34 @@ def detect_own_batch_file(command):
         folder = os.path.dirname(os.path.normpath(resolve_against_cwd(path)))
         if os.path.basename(folder).lower() == '.tmp':
             return path
+    return None
+
+
+def detect_cloud_batch_spelling(command):
+    """Return the bare tool name when a segment runs a cloud, container,
+    infrastructure, or database CLI (a tool with a spec in `cloud.CLOUD_SPECS`)
+    through its batch-file spelling (`gcloud.cmd`, or a full path ending in
+    `az.cmd`), else None.
+
+    A batch file always prompts, since `&` chains, `%`-expansion and `call`
+    hide what it runs, while the bare name (`gcloud`) finds the same wrapper
+    on PATH and is judged by the tool's subcommand rules. Asking for the bare
+    name lets a read-only call pass, and a call the rules refuse still
+    prompts there. A wrapper's command (`timeout 5 gcloud.cmd ...`) is read
+    the same way. A relative path (`.tmp/az.cmd`, `./scripts/az.cmd`)
+    is the project's own script, so it is left to the own-batch-file check
+    and the normal prompt."""
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(strip_redirections(seg).strip()))
+        runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
+        for run in runs:
+            word = run[0] if run else ''
+            relative = (('/' in word or '\\' in word) and ':' not in word
+                        and not word.startswith(('/', '\\', '~')))
+            if word.lower().endswith(('.cmd', '.bat')) and not relative:
+                name = cloud_tool_name(word)
+                if name:
+                    return name
     return None
 
 
@@ -862,6 +891,18 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+def detect_tofu_by_path(command):
+    """True if a segment runs `tofu` or `terraform` by a path that is neither a
+    trusted location nor an admin-only folder. The hook's rules for the tool
+    apply to the bare name, and a folder that is not admin-only could hold any
+    program under that name, so the path is blocked with a request for the
+    bare name, which resolves through PATH."""
+    for seg in command_segments(command):
+        if _program(command_token(seg)) in ('tofu', 'terraform') and runs_unvetted_copy(seg):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -1070,6 +1111,18 @@ def enforce_bash(command, written=None):
                 'trello_request for anything without one -- e.g. add_comment for a card comment) and '
                 'run it with `python .tmp/script.py`. See the `trello` skill\'s SKILL.md for the '
                 'import pattern.')
+
+    cloud_batch = detect_cloud_batch_spelling(command)
+    if cloud_batch:
+        return (f'BLOCKED: `{cloud_batch}` is run through its batch file. A batch file always '
+                'prompts, since it can chain commands and expand variables the hook can\'t read. '
+                f'Run the same call as plain `{cloud_batch}` (no path, no .cmd): PATH finds the '
+                'same tool, and the hook judges it by the tool\'s own rules.')
+
+    if detect_tofu_by_path(command):
+        return ('BLOCKED: `tofu`/`terraform` is run by a path into a folder that is not admin-only. '
+                'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
+                'PATH to the installed program and which the hook can judge.')
 
     spec_block = detect_spec_block(command)
     if spec_block:

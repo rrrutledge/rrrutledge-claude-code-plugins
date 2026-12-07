@@ -29,11 +29,16 @@ The trace shows one of three results:
 - **Timing**: the refusal turned on a path an earlier command in the same turn created.
 - **Main covers it**: a rule on main says allow or deny.
 - **Main refuses it**: any other result, including an allow from the AI judge.
-  Run `explain.py trace-waiting <call file>` to replay the call against the rules waiting to reach main.
+  Run `explain.py trace-waiting <call file> --shape "<shape from the brief>"` to replay the call against the rules waiting to reach main and against each earlier investigation of this shape that pushed a branch but recorded no verdict.
 
 The brief's "Earlier investigations of this shape" section lists every earlier launch and verdict for the shape.
 When it lists any, step 3 tells whether one of their rules already handles this call and is waiting to reach main.
 For an unhandled call, read each earlier verdict's reason and lesson branch against it to find what those outcomes missed, and build on any earlier lesson branch the brief marks as still on origin.
+
+### A call handed to you
+
+A note can hand you another call of your shape while you work, pointing at that call's own brief.
+From the moment it arrives, treat the handed call as one of your brief's calls in every step, tracing it on your own branch in place of the one its brief names, so your branch, what you bring Russell, and your verdict cover it too.
 
 ## 3. Close when the call is already handled
 
@@ -43,14 +48,22 @@ A call is handled when either of these holds:
 - **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under that branch intends.
   A branch from another command shape counts.
   `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
+- **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, no verdict recorded" and its replay allows or denies the call.
+  What you do depends on the state it prints for that session:
+  - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
+    Stand down: record nothing, tell Russell in one line which session holds it, and close.
+  - **gone** or **unknown**: you adopt the branch.
+    Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it), then
+    run `explain.py record --shape "<shape from the brief>" --verdict <allow-rule or block-rule, whichever the rule is> --branch <that branch> --reason "<one line>"` and close.
+    A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
 
 - **The refusal turned on timing**: the path exists by now, so a replay can allow a call that will prompt again.
 - **The brief marks the input cut short**: a replay sees only its start.
-- **An earlier investigation is the only cover**, with no recorded verdict.
+- **An earlier investigation is the only cover** and `trace-waiting` did not list its branch, so nothing shows a rule exists.
 
-When every call in the brief is handled:
+When every call in the brief is handled by main or a waiting branch:
 
 1. For each waiting branch that covers a call, run `explain.py to-main --branch <branch> --shape "<shape from the brief>"`.
 2. Run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`.

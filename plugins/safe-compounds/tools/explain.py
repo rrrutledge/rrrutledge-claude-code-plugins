@@ -13,6 +13,8 @@ launch CALL_FILE
     its lesson branch, and the new session's id in the ledger. The brief lists
     the earlier launches and verdicts on the call's command shape
     (`shape_key`), and which of their lesson branches origin still holds.
+    A repeat of a shape whose investigation is still running goes to that
+    session instead of a new one (the `launch` docstring says how).
     Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q]
@@ -32,7 +34,10 @@ trace-waiting CALL_FILE
     `waiting_branches` picks, it runs this plugin as origin/main would hold it
     with that branch merged, with the AI off, so only code can decide. Prints
     each branch's decision, and for a branch that decides, its hook log and the
-    rule verdicts that could stand behind the decision.
+    rule verdicts that could stand behind the decision. With `--shape S`, also
+    traces each earlier launch of shape S whose lesson branch origin holds
+    unmerged with no verdict recorded (`earlier_branches`), and prints whether
+    that launch's session is live, gone, or unknown.
 
 to-main --branch B --shape S
     Gets the rule on waiting branch B to main now: a second call it handles
@@ -102,6 +107,9 @@ BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
 DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
 TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
+# A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
+# launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
+HANDED_OVER = 'handed-over'
 # A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
 TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
 # How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
@@ -365,42 +373,77 @@ def write_brief(repo, shape, call, launch_id, history):
     return brief
 
 
+HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of that shape is still running, '
+                 'so it comes to you. Its brief is `{brief}`. '
+                 'Take its call into your investigation as `plugins/safe-compounds/investigate-prompt.md` '
+                 'says under "A call handed to you".')
+
+
+class Handed(str):
+    """start_session's result when session-mgr handed the brief to a live
+    session already on the same work instead of starting one: that session's id."""
+
+
 def spawn(repo, shape, brief):
-    """Start the session; return its full session id, or None when the launch failed."""
-    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief)
+    """Start the session on the shape's work, or hand the brief to the running
+    session already on it; return start_session's result."""
+    # Forward slashes, so the relay that sends the note has no backslash to mangle.
+    note = HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/'))
+    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief,
+                         f'safe-compounds:{shape}', note)
 
 
-def start_session(repo, title, brief):
+def start_session(repo, title, brief, work=None, note=None):
     """Start a Sonnet session in `repo` on the brief; return its full session id
-    (empty when it can't be read), or None when the launch failed."""
+    (empty when it can't be read), or None when the launch failed. Given the
+    `work` it is for and a `note`, session-mgr hands the note to a running
+    session already on that work instead (spawn-session.py --work); then this
+    returns that session's id as Handed."""
     script = session_mgr.script_path('spawn-session.py')
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
+    args = [sys.executable, script, '--title', title,
+            '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open']
+    if work:
+        with open(f'{brief}.note', 'w', encoding='utf-8') as f:
+            f.write(note)
+        args += ['--work', work, '--note', f'{brief}.note']
     # Without the prompting session's id, spawn-session's duplicate check lists that session as a live
     # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
-    result = subprocess.run(
-        [sys.executable, script, '--title', title,
-         '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open'],
-        env=env, capture_output=True, text=True, timeout=300)
-    if result.returncode != 0:
+    try:
+        result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=300)
+        if work and result.returncode == 2:
+            # An installed session-mgr older than --work rejects the flag, so the call gets a session of its own.
+            result = subprocess.run(args[:args.index('--work')], env=env, capture_output=True, text=True,
+                                    timeout=300)
+    finally:
+        if work and os.path.exists(f'{brief}.note'):
+            os.remove(f'{brief}.note')
+    if result.returncode not in (0, 3):
         log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
         return None
     try:
         with open(f'{brief}.session', encoding='utf-8') as f:
-            return f.read().strip()
+            session = f.read().strip()
     except OSError:
-        return ''
+        session = ''
+    return Handed(session) if result.returncode == 3 else session
 
 
 def launch_shape(repo, shape, call, history):
     launch_id = secrets.token_hex(3)
     try:
-        session = spawn(repo, shape, write_brief(repo, shape, call, launch_id, history))
+        brief = write_brief(repo, shape, call, launch_id, history)
+        session = spawn(repo, shape, brief)
     except Exception as e:
         log_debug(f'explain: launch failed for {shape}: {type(e).__name__}: {e}')
         session = None
+    if isinstance(session, Handed):
+        append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': HANDED_OVER,
+                               'session_id': str(session), 'brief': brief})
+        return
     entry = {'time': int(time.time()), 'shape': shape,
              'status': 'launch-failed' if session is None else 'launched',
              'branch': lesson_branch(shape, launch_id)}
@@ -411,15 +454,24 @@ def launch_shape(repo, shape, call, history):
 
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
-    even after a failure. Every prompt starts one, whatever verdicts or running
-    investigations its shape already has, and the brief lists them for the new
-    session (investigate-prompt.md says what it does with them).
-    Each launch gets its own brief and lesson branch, so investigations of one
-    shape never write over each other.
-    A repeat that arrives while an investigation of its shape is still live is
-    settled by session-mgr's duplicate check (duplicate-sessions.md), which
-    lists the session whose call prompted as a live peer. Also removes call files an earlier launcher left
-    behind when it was killed."""
+    even after a failure. Every prompt gets an investigation, a new one or the
+    running one of its shape, whatever verdicts its shape already has, and the
+    brief lists them for the session (investigate-prompt.md says what it does
+    with them).
+    Each call gets its own brief, and each launch its own lesson branch, so
+    investigations of one shape never write over each other.
+    The launch names its work, the shape (`safe-compounds:<shape>`), to
+    session-mgr, which knows the sessions launched on it: when one is running
+    (or one it resumed or handed off as), that session gets a note pointing at
+    the brief and nothing starts, and the ledger records `handed-over` in place
+    of a launch. That includes an investigation that already recorded its
+    verdict but is still open, and one whose own command of its shape prompted;
+    either folds the call into what it has. When none is running, or the note
+    can't be delivered, a new session starts on the brief as usual. A repeat
+    that arrives within session-mgr's WORK_STARTING of the first launch, before
+    that session can take a note, starts a session of its own, and
+    session-mgr's duplicate check in its brief settles the pair. Also removes
+    call files an earlier launcher left behind when it was killed."""
     try:
         for name in os.listdir(calls_dir()):
             old = os.path.join(calls_dir(), name)
@@ -434,7 +486,7 @@ def launch(call_file):
             return
         shape = shape_key(entry)
         history = [e for e in read_lines(ledger_path())
-                   if e.get('shape') == shape and e.get('status') != 'launch-failed']
+                   if e.get('shape') == shape and e.get('status') not in ('launch-failed', HANDED_OVER)]
         launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
@@ -729,6 +781,28 @@ def waiting_branches(repo, ledger, heads, live):
                  or git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', lessons).returncode != 0)]
 
 
+def earlier_branches(repo, ledger, shape, live):
+    """The shape's earlier launches whose lesson branch origin still holds unmerged with no verdict
+    recorded for it, as (branch, session id, state) with state `live`, `gone`, or `unknown`
+    (no session list). Such a launch pushed a rule and ended, or is still running, before recording."""
+    judged = {e.get('branch') for e in ledger if e.get('status') in VERDICTS and e.get('branch')}
+    found = {}
+    for e in ledger:
+        branch = e.get('branch') or ''
+        if e.get('shape') == shape and e.get('status') == 'launched' and branch.startswith(LESSON_PREFIX):
+            found[branch] = e.get('session_id') or ''
+    result = []
+    for branch, session in sorted(found.items()):
+        if branch in judged or not unmerged(repo, f'origin/{branch}'):
+            continue
+        if live is None or not session:
+            state = 'unknown'
+        else:
+            state = 'live' if any(s.startswith(session) for s in live) else 'gone'
+        result.append((branch, session, state))
+    return result
+
+
 def trace_branch(repo, name, call_file):
     """What `trace` prints for the call when run from this plugin as origin/main
     would hold it with origin/`name` merged."""
@@ -763,19 +837,28 @@ def trace_waiting(args):
     if fetched.returncode != 0:
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
-    names = waiting_branches(repo, ledger, open_pr_heads(repo), live_session_ids())
-    if not names:
+    live = live_session_ids()
+    names = waiting_branches(repo, ledger, open_pr_heads(repo), live)
+    earlier = {}
+    if getattr(args, 'shape', None):
+        earlier = {b: (s, st) for b, s, st in earlier_branches(repo, ledger, args.shape, live) if b not in names}
+    if not names and not earlier:
         print('No branch is waiting to reach main.')
-    for name in names:
+    for name in names + sorted(earlier):
         try:
             output = trace_branch(repo, name, os.path.abspath(args.call_file))
         except Exception as e:  # one branch's failure leaves the others to trace
             output = f'Trace failed: {type(e).__name__}'
         print(f'## {name}')
+        if name in earlier:
+            session, state = earlier[name]
+            print(f'Earlier investigation of this shape, no verdict recorded: session `{session or "unknown"}` is {state}.')
         if not output.startswith(('Decision: allow', 'Decision: deny')):
             print(output.split('\n', 1)[0])
             continue
         print(output)
+        if name in earlier:
+            continue
         print('Recorded rule verdicts:')
         # The lessons branch's merge commits name the lesson branches it gathered, which then leave origin.
         gathered = (git(repo, 'log', '--format=%B', f'origin/main..origin/{name}').stdout
@@ -898,7 +981,9 @@ def main():
     rec.add_argument('--question')
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
-    sub.add_parser('trace-waiting').add_argument('call_file')
+    tw = sub.add_parser('trace-waiting')
+    tw.add_argument('call_file')
+    tw.add_argument('--shape')
     tm = sub.add_parser('to-main')
     tm.add_argument('--branch', required=True)
     tm.add_argument('--shape', required=True)

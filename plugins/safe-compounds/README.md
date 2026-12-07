@@ -145,6 +145,8 @@ For each tool call the hook produces one of:
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
+  So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
+  So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   Each returns a message pointing at the validatable alternative.
@@ -245,15 +247,15 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers to a prompt starts an investigation on its own.
+With `auto_explain_repo` set in your config, every call the hook defers to a prompt is investigated automatically.
 The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
-A repeat of a shape starts an investigation too, and the session's brief lists that shape's earlier verdicts.
+A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
-Every investigation goes through session-mgr's duplicate check, so a repeat that arrives while one of its shape is still running is handed to that one; the `explain.py launch` docstring says how.
+Each launch names its shape to session-mgr as the work it is for, so a repeat that arrives while an investigation of its shape is still running is handed to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
@@ -352,7 +354,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         starts an investigation per deferred call, the daily lessons run, and the to-main session; its ledger and trace
+tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
 to-main-prompt.md        what a session taking a waiting rule to main does

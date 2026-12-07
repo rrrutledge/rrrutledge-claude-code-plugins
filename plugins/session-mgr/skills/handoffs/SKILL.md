@@ -40,9 +40,9 @@ Two rules make the choice concrete:
 ## Blocked on another in-flight session -> spawn the blocker now, resume when it's done
 
 When a session's remaining work is blocked on a **specific other session finishing**, don't sit open waiting.
-The test: when this session's next step cannot start until a session it launched or a named peer finishes, it hands that session the resume command and closes paused now.
+The test, and when it fires, is `resume-on-completion.md`'s "When this pattern applies" (linked below).
 Launch a session to do the blocking work right now with `--resume-me`, so the launcher writes this session's resume command into its brief; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
-The session doing the blocking work is usually one this session spawns for it; sometimes it's a peer session already doing that work (find it with `ListAgents`), which gets the same resume instruction.
+The session doing the blocking work is usually one this session spawns for it; it can also be one already running that work, per the variants in `resume-on-completion.md`.
 An idle session clutters Russell's session list and, for a drainer worker, holds one of the limited drain slots for nothing - which is exactly what this avoids.
 Full pattern, both delivery cases, and the safety reasoning: `${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/resume-on-completion.md`.
 Splitting one job across several worker sessions that report back to a coordinator is the `session-mgr:coordinate-workers` skill.
