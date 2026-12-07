@@ -12,19 +12,28 @@ Context only grows within a session and only falls on a reset, so "I already hav
 Weigh a reset on cost, not just capability: the question under every reset is how much of this session's loaded context the next chunk of work actually needs.
 
 Four levers, by how completely each drops the loaded context:
-- **Subagent** - runs a heavy one-off read or investigation in an isolated context and returns only the distilled result, so the main cache never bloats. Pre-emptive: it stops the prefix from ever growing. It costs the subagent's detailed reasoning, so phrase the delegation narrowly.
-- **Handoff / fresh session** - throws everything away except the seed you write, so the new session starts near zero. Best when the next work is a different task or a fresh phase that a short seed captures. You author the seed by hand, so anything left out is gone.
-- **`/compact`** - summarizes the conversation in place and continues the same session with a smaller prefix. Best when the same task continues but the context is bloated with dead references or failed tries. The summary is lossy and one-way; steer it with `/compact <instructions>`.
-- **`/clear`** - wipes the session with no summary carried forward. Rarely the best tool, since a fresh session is cleaner and keeps a seed.
+- **Subagent** - runs a heavy one-off read or investigation in an isolated context and returns only the distilled result, so the main cache never bloats.
+  Pre-emptive: it stops the prefix from ever growing.
+  It costs the subagent's detailed reasoning, so phrase the delegation narrowly.
+- **Handoff / fresh session** - throws everything away except the seed you write, so the new session starts near zero.
+  Best when the next work is a different task or a fresh phase that a short seed captures.
+  You author the seed by hand, so anything left out is gone.
+- **`/compact`** - summarizes the conversation in place and continues the same session with a smaller prefix.
+  Best when the same task continues but the context is bloated with dead references or failed tries.
+  The summary is lossy and one-way; steer it with `/compact <instructions>`.
+- **`/clear`** - wipes the session with no summary carried forward.
+  Rarely the best tool, since a fresh session is cleaner and keeps a seed.
 
 Reach for one of these at a phase boundary - a deliverable shipping, a phase changing, or a long idle wait coming up - rather than carrying a bloated context onward, since those are the moments a reset pays for itself.
-The session-lifecycle hook makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
+Russell's session-lifecycle hook (`~/OneDrive/Claude/scripts/session-lifecycle.py`, wired in his `settings.json`) makes the check automatic, at the moment input arrives, since an incoming message that takes the work in a new direction is the natural break.
 Once a session's context reaches 200K tokens, every turn opens with a one-line call on the incoming message: a new line of work, or a new step along the same one, hands off with the message in the brief, and a refinement that still needs the loaded detail carries on.
 Past 400K the call is made: hand off this turn, after handling any result the session was waiting on; when a short brief can't carry the remaining work, ask Russell to type `/compact <what to keep>` instead.
 
 Two rules make the choice concrete:
-1. **Is the state the next work needs cleanly expressible in a short seed?** If yes, hand off - the reset is total and the seed is cheap. If it is a big fuzzy working state on the same task, compact instead, since a summary preserves that where a seed would lose fidelity.
-2. **Can the heavy read be foreseen before it pollutes the prefix?** If yes, delegate it to a subagent so it never enters the main context. A subagent's result stays available as normal context where a compact summary is unrecoverable, so prefer the subagent for foreseeable one-off work.
+1. **Is the state the next work needs cleanly expressible in a short seed?** If yes, hand off - the reset is total and the seed is cheap.
+   If it is a big fuzzy working state on the same task, compact instead, since a summary preserves that where a seed would lose fidelity.
+2. **Can the heavy read be foreseen before it pollutes the prefix?** If yes, delegate it to a subagent so it never enters the main context.
+   A subagent's result stays available as normal context where a compact summary is unrecoverable, so prefer the subagent for foreseeable one-off work.
 
 **A chained session inherits this same discipline.** A handoff starts fresh but grows just as large if it runs unbounded, so the new session compacts at its own phase boundaries and re-hands-off when it crosses into a different task.
 
@@ -35,17 +44,18 @@ The test: when this session's next step cannot start until a session it launched
 Launch a session to do the blocking work right now with `--resume-me`, so the launcher writes this session's resume command into its brief; when that work is genuinely done (Russell has confirmed/submitted/merged it), that session runs the resume command and the blocked session comes back with full history to finish the rest.
 The session doing the blocking work is usually one this session spawns for it; sometimes it's a peer session already doing that work (find it with `ListAgents`), which gets the same resume instruction.
 An idle session clutters Russell's session list and, for a drainer worker, holds one of the limited drain slots for nothing - which is exactly what this avoids.
-Full pattern, both delivery cases, and the safety reasoning: `resume-sessions/resume-on-completion.md` in this plugin.
+Full pattern, both delivery cases, and the safety reasoning: `${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/resume-on-completion.md`.
 Splitting one job across several worker sessions that report back to a coordinator is the `session-mgr:coordinate-workers` skill.
 This is only for an identifiable session to resume against.
-When the blocker is a third party, park the rest on a tracker card and close, per `resume-sessions/third-party-wait.md` in this plugin.
+When the blocker is a third party, park the rest on a tracker card and close, per `${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/third-party-wait.md`.
 
 ## Choosing the model when creating or launching a handoff
 
 Select the model based on the residual work the handoff leaves, not the raw task.
 Name it by family alias (`opus`, `sonnet`): Claude Code resolves the alias to the newest model in that family, so every launch moves up with a new release on its own.
 
-**Opus** (`opus`) - use when the next session will implement across multiple files or touch unfamiliar areas, debug or investigate with unclear scope, make architecture or design decisions, or hold significant cross-file context simultaneously. Already reports a 1M context window on its own - no `[1m]` suffix needed.
+**Opus** (`opus`) - use when the next session will implement across multiple files or touch unfamiliar areas, debug or investigate with unclear scope, make architecture or design decisions, or hold significant cross-file context simultaneously.
+Already reports a 1M context window on its own - no `[1m]` suffix needed.
 
 **Sonnet** (`sonnet`) - use when the next session will execute a single well-specified, bounded change, perform a mechanical task with a clear narrow plan already in place, or make a small isolated fix with no exploration required.
 
@@ -68,7 +78,9 @@ It launches as a background session whose cwd is the relevant repo, pre-loaded w
 
 Every handoff launches as a headless background session through this plugin's `spawn-session.py`.
 The session runs with Remote Control on, so Russell reaches it from the Claude app on his phone, from claude.ai/code, or from any terminal here with `claude attach <short id>`.
-**Handoff documents live in `.tmp/`** - never commit them or open a PR for them. They are temporary session seeds. Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
+**Handoff documents live in `.tmp/`** - never commit them or open a PR for them.
+They are temporary session seeds.
+Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
 
 **Two steps - the brief lives in its own file, and the launcher writes the one-line seed.**
 1. Write the full brief as its own handoff doc at `<REPO_DIR>/.tmp/handoff-<slug>.md`, with the chosen `model:` in its frontmatter.

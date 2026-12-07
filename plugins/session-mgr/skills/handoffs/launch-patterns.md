@@ -9,7 +9,7 @@ The pattern is the launch's own flag, so the choice is made in the launch comman
 | 2 - Launch and continue | `--keep-open` | carries on with its own work |
 | 3 - Launch, close, and resume | `--resume-me` | closes paused |
 
-The launcher records the choice, and the `Stop` hook blocks a session's turn from ending while a launch marked "none" or `--resume-me` is unresolved.
+The launcher records the choice, and the `Stop` hook blocks a session's turn from ending while a plain handoff (no flag) or a `--resume-me` launch is unresolved.
 The session resolves it by closing, or by running the `launch_marker.py keep-open` command the launcher printed when Russell asked it to carry on.
 
 **Russell talks to the launched session directly, so the launching session never stands in between.**

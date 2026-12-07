@@ -221,7 +221,7 @@ def main(argv=None):
     ap.add_argument("--resume", help="full guid of an existing session to continue in the background")
     ap.add_argument("--report-file", help="with --resume and --prompt-file: a report to append to the "
                     "prompt file first, deleted once the launch succeeds (the command --resume-me builds names it)")
-    ap.add_argument("--model", help="explicit model id, per the handoffs skill's model-choice rule")
+    ap.add_argument("--model", help="model alias (opus/sonnet), per the handoffs skill's model-choice rule")
     ap.add_argument("--worker-of", metavar="JOB_FOLDER",
                     help="launch this session as a worker of the coordinator whose job folder "
                          "(holding job.json) this is: appends the worker contract to the seed file "
