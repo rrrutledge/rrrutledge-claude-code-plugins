@@ -6,7 +6,7 @@ import json
 import os
 import re
 
-from . import ai, config, curl_judge
+from . import ai, config, curl_judge, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
@@ -190,7 +190,14 @@ def judge_command(program, full_segment):
     tools/sync_learned.py proposes rules in the daily lessons PR for a person
     to review. The judge applies the README's Philosophy as standard.py states
     it.
+
+    A shape transcript_approval.py may approve skips the judge and is refused
+    without an AI call, so it always reaches that check, whatever the judge
+    would have said.
     """
+    if transcript_approval.matches_segment(full_segment):
+        log_debug(f"{program}: left to the transcript check, not the judge")
+        return False
     prompt = judge_prompt(full_segment, os.environ.get('CLAUDE_CWD', os.getcwd()))
     verdict, reason = ai.call_ai(prompt, effort=JUDGE_EFFORT)
     journal.record(program, full_segment, verdict, reason)
@@ -283,9 +290,12 @@ WEVTUTIL_TRUSTED_SUBCOMMANDS = {
 
 
 # ------------------------------------------------------------------ gh --------
+# `pr comment`, `pr review` and `issue comment` post where others see and act
+# on them, so they are left out: they reach the transcript check
+# (transcript_approval.py), which approves one Russell asked for.
 GH_TRUSTED_SUBCOMMANDS = {
-    'pr':       {'view', 'list', 'diff', 'checks', 'create', 'edit', 'close', 'reopen', 'ready', 'comment', 'review', 'checkout'},
-    'issue':    {'view', 'list', 'create', 'edit', 'close', 'reopen', 'comment'},
+    'pr':       {'view', 'list', 'diff', 'checks', 'create', 'edit', 'close', 'reopen', 'ready', 'checkout'},
+    'issue':    {'view', 'list', 'create', 'edit', 'close', 'reopen'},
     'repo':     {'view'},
     'run':      {'view', 'list', 'cancel', 'rerun'},
     'release':  {'view', 'list', 'create', 'edit'},

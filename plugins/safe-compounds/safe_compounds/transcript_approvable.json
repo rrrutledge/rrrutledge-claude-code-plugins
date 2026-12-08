@@ -1,0 +1,54 @@
+{
+  "glab mr note draft publish": {
+    "program": "glab",
+    "words": ["mr", "note", "draft", "publish"],
+    "options": {"-R": "value", "--repo": "value"},
+    "target_positionals": [0],
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "glab mr approve": {
+    "program": "glab",
+    "words": ["mr", "approve"],
+    "options": {"-R": "value", "--repo": "value", "-s": "value", "--sha": "value"},
+    "target_positionals": [0],
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "gh pr comment": {
+    "program": "gh",
+    "words": ["pr", "comment"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "--edit-last": "switch"},
+    "target_positionals": [0],
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "gh pr review": {
+    "program": "gh",
+    "words": ["pr", "review"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "-a": "switch", "--approve": "switch",
+                "-c": "switch", "--comment": "switch", "-r": "switch", "--request-changes": "switch"},
+    "target_positionals": [0],
+    "target_options": ["-R", "--repo"],
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "gh issue comment": {
+    "program": "gh",
+    "words": ["issue", "comment"],
+    "global_options": ["-R", "--repo"],
+    "options": {"-R": "value", "--repo": "value", "-b": "value", "--body": "value",
+                "-F": "value", "--body-file": "value", "--edit-last": "switch"},
+    "target_positionals": [0],
+    "target_options": ["-R", "--repo"],
+    "required_positionals": 1,
+    "tier": "standard"
+  }
+}

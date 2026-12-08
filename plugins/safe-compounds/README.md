@@ -88,6 +88,7 @@ For each tool call the hook produces one of:
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
   The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
+  A call that would prompt runs instead when it is an eligible shape and your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -
@@ -242,6 +243,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -262,6 +264,21 @@ A rule takes the widest scope that keeps every form it approves read-only or sur
 
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
+
+## Calls you ask for
+
+An irreversible call you asked for in the current turn runs without a prompt.
+The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
+
+Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible: today the calls that publish GitLab draft notes, approve a merge request, comment on a PR or issue, or review a PR.
+A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
+Only your messages in the current turn authorize the call; the three exchanges before it tell the check what "yes, looks good, do it" refers to.
+A script checks that the call's target appears in the conversation, then one Sonnet call must quote your words, and the script checks the quote is in one of your current-turn messages.
+Each approval runs once, and anything that goes wrong prompts.
+The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.
+
+Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, and the [daily lessons PR](#daily-lessons-pr) lists the day's approvals by shape, so a misfire can drop its shape from the list.
+`tools/judge_eval.py --judge transcript` measures the Sonnet step against labeled cases.
 
 ## Investigating prompts
 
@@ -343,6 +360,8 @@ safe_compounds/
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
   prompts.py             records each deferred call and starts its investigation
+  transcript_approval.py approves an eligible call you asked for in the current turn
+  transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
@@ -372,7 +391,7 @@ safe_compounds/
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
-tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
+tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does

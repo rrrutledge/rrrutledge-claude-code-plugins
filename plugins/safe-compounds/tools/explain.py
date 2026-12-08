@@ -63,8 +63,10 @@ daily
     deletes the merged lesson branches from origin and appends a `daily` marker
     holding the session's id to the ledger, so a failed launch leaves the work
     to retry. The next run reports the ledger's questions and its verdicts
-    other than `covered` after the last marker. Starts nothing when there is no
-    lesson branch, proposal, question, or verdict other than `covered`.
+    other than `covered` after the last marker, and the calls the hook approved
+    on Russell's word since then (`approvals_since`). Starts nothing when there
+    is no lesson branch, proposal, question, verdict other than `covered`, or
+    such approval.
 
 delete-merged
     Deletes from origin every lesson branch origin's lessons branch holds,
@@ -96,11 +98,13 @@ sys.path.insert(0, PLUGIN_DIR)
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
+from safe_compounds.transcript_approval import approvals_path  # noqa: E402
 
 STALE_CALL_SECONDS = 3600
 HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
-RULE_VERDICTS = ('allow-rule', 'block-rule')
+# `transcript-rule`: the shape joins transcript_approvable.json, approved when Russell asks for the call.
+RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
@@ -630,7 +634,14 @@ def since_last_marker(ledger):
     return ledger[last + 1:]
 
 
-def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
+def approvals_since(ledger):
+    """The calls the hook approved on Russell's word (transcript_approval.py) since the last daily marker."""
+    since = max((e.get('time', 0) for e in ledger if e.get('status') == 'daily'), default=0)
+    return [e for e in read_lines(approvals_path()) if e.get('time', 0) > since]
+
+
+def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries,
+                      approvals=()):
     by_branch = {e['branch']: e for e in new_entries
                  if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
     lines = [
@@ -660,6 +671,8 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
     lines += ['', '## Questions for Russell']
     asked = [e for e in new_entries if e.get('question')]
     lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
+    lines += ['', '## Calls approved on Russell\'s word (private: name only their shapes in the PR)']
+    lines += [f'- `{e.get("shape")}`: `{e.get("command")}` - "{e.get("quote")}"' for e in approvals]
     folder = os.path.join(repo, DAILY_BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(folder, f'{date}.md')
@@ -684,7 +697,8 @@ def daily():
     lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads(repo), live_session_ids()))
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
-    if not (lessons or carried or proposed or verdicts):
+    approvals = approvals_since(ledger)
+    if not (lessons or carried or proposed or verdicts or approvals):
         return
     path = fresh_worktree(repo, LESSONS_BRANCH, date)
     merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
@@ -693,7 +707,7 @@ def daily():
     if pushed.returncode != 0:
         raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
     brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
-                              conflicting, carried, sync_output, new_entries)
+                              conflicting, carried, sync_output, new_entries, approvals)
     session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
     if session is None:
         return

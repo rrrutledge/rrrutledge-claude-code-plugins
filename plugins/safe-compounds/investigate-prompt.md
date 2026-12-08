@@ -93,6 +93,8 @@ The outcome is one of:
 
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
+- **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
+  A shape the `transcript_approval.py` docstring names as always prompting joins only by Russell's explicit decision, as a `strict` entry recording that decision.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so neither an allow rule nor a block that redirects to an approved form can work; give the reason each of those two fails.
 - **Timing**: step 2's first result.
 
@@ -100,9 +102,9 @@ Talk it through with him in this session and stay open until he decides or says 
 
 ## 6. Carry out his decision
 
-When he picks an allow or block rule:
+When he picks an allow rule, a block rule, or approvable on his word:
 
-1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, or in `enforce.py` for a block rule, and document the behavior where the repo's `CLAUDE.md` says.
+1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, in `enforce.py` for a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
 3. Commit and push the branch.
    Write the commit, comments, and corpus cases with generic commands and paths, since the repo is public.
@@ -110,7 +112,7 @@ When he picks an allow or block rule:
 ## 7. Record the verdict
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
-The verdict is `allow-rule`, `block-rule`, `stays-prompt`, or `timing`; step 3 records `covered`.
+The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
 When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
 
 Then close with the `session-mgr:close` skill.

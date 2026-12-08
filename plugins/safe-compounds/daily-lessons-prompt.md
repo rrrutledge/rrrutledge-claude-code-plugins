@@ -20,7 +20,7 @@ The investigation sessions wrote this code unreviewed, so read each lesson again
 
 ## 3. Open the PR
 
-When the branch holds no change from main (the brief lists only verdicts), open no PR: tell Russell the verdicts and questions in the chat and close with the `session-mgr:close` skill.
+When the branch holds no change from main (the brief lists only verdicts and approvals), open no PR: tell Russell the verdicts, approvals, and questions in the chat and close with the `session-mgr:close` skill.
 
 Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
 When one is open, today's lessons are already pushed to it: add a comment with the body parts below, covering today's lessons, and skip the rest of this step.
@@ -34,6 +34,8 @@ The body has these parts, in order, leaving out an empty one, with generic examp
   - **Rules you have not yet seen**: a section for each rule on the branch that Russell has not approved in an investigation chat, with the rule, why it is safe, and an example command.
 - **Rules you have already approved**: one line for each approved lesson that steps 1 and 2 left unchanged, naming what it approves or blocks.
 - **Stays a prompt**: each shape the investigations recorded as `stays-prompt`, with the one-line reason.
+- **Approved on your word**: each shape in the brief's "Calls approved on Russell's word" section, with how many calls it approved.
+  The commands and his quoted words stay out of the public PR: put the full list in your chat reply with the PR link, so he can spot a call the check should have left to a prompt.
 
 When the brief says the rolling `safe-compounds-learned` PR was carried onto the branch, close that PR with `gh pr close <n> --delete-branch` and link the new one in its closing comment.
 

@@ -24,6 +24,10 @@ Decision order (preserved from the original single-file hook):
                        trust (allow)
   anything else    -> defer (no output)
 
+A Bash or MCP call headed for a defer is first offered to
+transcript_approval.approves, which allows it when it is an eligible shape and
+Russell's own words in the current turn asked for it.
+
 Output uses the current hook schema: an allow, deny, or ask permissionDecision,
 or no decision at all to defer to the normal permission flow (a manual prompt).
 The README's "Three decisions" says which calls deny, ask, and defer. A defer
@@ -40,7 +44,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, paths, prompts, scripts  # noqa: E402
+from safe_compounds import config, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted  # noqa: E402
 from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import enforce_bash  # noqa: E402
@@ -63,6 +67,9 @@ POWERSHELL_TOOL_REASON = (
 )
 
 
+_call = {}  # this run's hook input, for the transcript check in defer()
+
+
 def allow():
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'allow'}}))
@@ -76,10 +83,17 @@ def deny(reason):
     sys.exit(0)
 
 
-def defer(reason='', segment=None, context=None, ask=None):
+def defer(reason='', segment=None, context=None, ask=None, refused=None):
     """Leave the call to a prompt: no decision, or an `ask` decision when `ask`
     holds text to show the user, which only an `ask` can put in the prompt. With auto_explain_repo set, the call is
-    recorded for an investigation first (prompts.py). `context` is told to Claude."""
+    recorded for an investigation first (prompts.py). `context` is told to Claude.
+
+    First, a call Russell's own words in the current turn asked for is approved
+    instead (transcript_approval.py); `refused` lists a Bash command's refused
+    segments for that check, and an MCP call needs none."""
+    if (refused or (_call.get('tool_name') or '').startswith('mcp__')) and transcript_approval.approves(_call, refused):
+        log_debug("DECISION: Allow (Russell asked for this call in the current turn)")
+        allow()
     if reason:
         prompts.record_defer(reason, segment)
     output = {}
@@ -90,6 +104,18 @@ def defer(reason='', segment=None, context=None, ask=None):
     if output:
         print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', **output}}))
     sys.exit(0)
+
+
+def refused_segments(segments, untrusted, trusted):
+    """Every refused segment, when the first one, `untrusted`, is a shape
+    transcript_approval.py may approve; else None. The segments after it are
+    judged only then, so a command headed for a plain prompt is judged as
+    before, and one whose later segment sets a block reason is left to prompt."""
+    if not transcript_approval.matches_segment(untrusted):
+        return None
+    rest = segments[segments.index(untrusted) + 1:]
+    refused = [untrusted] + [seg for seg in rest if not is_segment_trusted(seg, trusted)]
+    return None if scripts.get_block_reason() else refused
 
 
 def handle_bash(command):
@@ -126,7 +152,8 @@ def handle_bash(command):
         unsafe = scripts.get_unsafe_reason()
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
-              untrusted, context=unsafe, ask=describe_taskkill(non_empty))
+              untrusted, context=unsafe, ask=describe_taskkill(non_empty),
+              refused=refused_segments(non_empty, untrusted, trusted))
 
     # No $()-substitution re-check is needed here: enforce_bash() blocks any
     # command containing a $() / backtick substitution before this point, so by
@@ -152,6 +179,8 @@ def main():
 
 
 def dispatch(data):
+    global _call
+    _call = data
     config.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()
