@@ -509,10 +509,19 @@ class TestGitEngine:
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
 
-    def test_apply_needs_a_report_option(self):
+    def test_apply_outside_a_work_tree_needs_a_report_option(self, tmp_path, monkeypatch):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
         assert git_decision("git apply --check p.diff") == 'allow'
         for cmd in ("git apply p.diff", "git apply --check --apply p.diff", "git apply --stat --no-stat p.diff",
                     "git apply --check --build-fake-ancestor=/etc/x p.diff"):
+            assert git_decision(cmd) != 'allow', cmd
+
+    def test_apply_in_a_work_tree_needs_no_report_option(self, tmp_path, monkeypatch):
+        (tmp_path / '.git').mkdir()
+        (tmp_path / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision("git apply p.diff") == 'allow'
+        for cmd in ("git apply --unsafe-paths p.diff", "git apply --build-fake-ancestor=/etc/x p.diff"):
             assert git_decision(cmd) != 'allow', cmd
 
     def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
