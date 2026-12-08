@@ -137,6 +137,9 @@ For each tool call the hook produces one of:
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
 - **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
+- **`--help`** - `<program> --help` is approved for a program the hook has a checker or rule for, run by its bare name, and `<program> <sub>... --help` for `gh`, `glab`, `git`, `gcloud`, `bq`, `gsutil`, `az`, `aws`, `kubectl`, `terraform` and `tofu`, whose `--help` at any depth only prints usage.
+  Every word before `--help` must be a plain lowercase name.
+  Left out: interpreters, shells and wrappers (`python script --help` runs the script), and programs where a word before `--help` names something to run that then receives the flag (`docker run <image>`, `yarn run <script>`); those follow their own rules (`is_help_request` in `approve.py`).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
