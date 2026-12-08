@@ -24,14 +24,16 @@ The new code decides from the artifact a decision is about, what landed, before 
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
+A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
 ## Step 2 - compare the note to your sketch
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, or adds stored state, refs, files, config, tracking, a model call, a read of a process record, a second recording path, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size, or adds stored state, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement the note marks as coming from the brief or from inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
+  A requirement the note sources to a plan or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
   Quote the constraint and the code it drives.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
