@@ -40,8 +40,15 @@ A counted message from Russell is an `origin.kind == "human"` entry that is not 
 
 ## Which calls are eligible
 
-A `transcript_approvable.json` file lists the eligible call shapes, starting with `glab mr note draft publish` and `glab mr approve`.
-Each entry names the argument that identifies the target (the MR number, the `-R` repo), so a script can check it before any AI call.
+A `transcript_approvable.json` file lists the eligible call shapes.
+It starts with the calls that post a comment or a review where others see it, on both forges:
+
+- **GitLab:** `glab mr note draft publish` and `glab mr approve`.
+- **GitHub:** `gh pr comment`, `gh pr review` (every form, `--approve` included), and `gh issue comment`.
+  These leave `GH_TRUSTED_SUBCOMMANDS`, so they reach this check instead of passing unchecked, matching the README's standard that a change others see and act on isn't surely reversible.
+
+Each entry names the argument that identifies the target (the MR, PR, or issue number, the `-R` repo), so a script can check it before any AI call.
+A call with no target argument acts on the current branch's PR, so the script resolves that number with `gh pr view --json number` or `glab mr view` and checks it the same way.
 An investigation session has a third verdict beside allow-rule and stays-a-prompt: "approvable on Russell's word", which adds the shape to this list.
 The list grows as prompts show which shapes need it.
 
@@ -85,7 +92,7 @@ The daily lessons run lists the day's transcript approvals in its PR body under 
 - **Hermetic tests (pytest, AI off).**
   A fixture transcript in `tests/fixtures/` with generic commands covers message selection: human typed and queued messages counted, the launch prompt, pasted content, peer messages, tool results, and task notifications excluded.
   The target check and the quote verification are pure functions, tested directly.
-  Corpus cases run the hook with a fixture transcript and AI off, and each eligible call prompts, which proves the fail-closed path.
+  Corpus cases run the hook with a fixture transcript and AI off, and each eligible call prompts, which proves the fail-closed path; `gh pr comment`, `gh pr review --approve`, and `gh issue comment` are among them.
   A stubbed `ai.ask` drives the approve path end to end.
 - **AI-on measurement.**
   `tools/judge_eval.py` has a `--judge transcript` mode reading cases of `{command, messages, label: AUTHORIZED | NOT}`.
