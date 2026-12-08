@@ -74,7 +74,7 @@ instructions: |-
   keeps each follow-up reliably scheduled - a card carries one Start date, so it tracks exactly one clock.
 
   - **Application card** - one target role. It carries no future Start, with one exception: while referral
-    asks for the role are out, its Start is day 7 after the asks (the apply-by date), because Russell
+    asks for the role are out, its Start is business day 6 after the asks (the apply-by date), because Russell
     applies by then whether or not an intro has landed. Otherwise it stays startable-now until the
     application is in, is finished in a single session, then moves by the `trello` skill's Start test
     ("Ending a card").
@@ -92,8 +92,8 @@ instructions: |-
 
   **Outreach for a role lives on the contact's person card, linked to the application card, while the contact is a primary follow-up.** When a
   warm intro for a role goes to a contact, open or update that contact's person card (search first, per
-  above), set its Start to the follow-up cadence (day 5 for a role-specific referral ask, counted per
-  the job-search initiative's 0 / 5 / 7 day schedule), and link the two by URL - the application card names the
+  above), set its Start to the follow-up cadence (business day 4 for a role-specific referral ask, counted per
+  the job-search initiative's 0 / 4 / 6 business-day schedule), and link the two by URL - the application card names the
   contacts helping it, the person card names the role(s) it's helping. Bundling several primary contacts' threads
   onto one application card is what drops follow-ups: four primary contacts are four clocks, and a card's one Start
   can hold only one. Every contact you ask gets their own person card, even a single cold ask you
