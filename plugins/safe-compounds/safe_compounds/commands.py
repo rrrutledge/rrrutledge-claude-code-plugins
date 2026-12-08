@@ -496,16 +496,20 @@ def _glab_field_ok(flag, field):
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
 # bare ones. `--attach` uploads a file at once, so it is left out and prompts.
-_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo'}
-_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list'}
+# `--output` picks the print format (text or json), so it only changes what is shown.
+_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo',
+                           '--output'}
+_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update'}
 
 
 def _glab_draft_note_safe(words):
-    """True for `glab mr note draft create|list <id|branch> [flags]`. A draft
+    """True for `glab mr note draft create|list <id|branch> [flags]` and
+    `glab mr note draft update <draft-note-id> [<id|branch>] [flags]`. A draft
     (pending review) comment is visible only to its author until `publish`, so
-    adding one is surely reversible; `publish`, `update` and `delete` prompt.
+    adding or rewording one is surely reversible; `publish` and `delete` prompt.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
-    line starts with `/`, which GitLab runs as a quick action once published."""
+    line starts with `/`, which GitLab runs as a quick action once published.
+    `update` takes one more positional (the draft note id) than the others."""
     if len(words) < 5 or words[4] not in _GLAB_DRAFT_SUBCOMMANDS:
         return False
     rest = words[5:]
@@ -525,7 +529,7 @@ def _glab_draft_note_safe(words):
         else:
             positionals += 1
             i += 1
-    return positionals <= 1
+    return positionals <= (2 if words[4] == 'update' else 1)
 
 
 # `glab mr update` flags. Three of its flags stay unlisted, so they prompt:
