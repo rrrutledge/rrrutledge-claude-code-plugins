@@ -275,7 +275,7 @@ A shape joins the list by a data entry, which an investigation proposes with the
 Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
 The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.
 
-Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, and the [daily lessons PR](#daily-lessons-pr) lists the day's approvals by shape, so a misfire can drop its shape from the list.
+Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, which is how the check knows a turn's approval was already used.
 `tools/judge_eval.py --judge transcript` measures the AI step against labeled cases.
 
 ## Investigating prompts

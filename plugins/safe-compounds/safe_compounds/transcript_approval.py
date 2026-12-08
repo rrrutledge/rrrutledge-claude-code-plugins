@@ -75,9 +75,9 @@ How it decides
    must appear in one of his current-turn messages, or the call prompts.
 
 A turn approves a shape on a target once: a second such call in the same turn
-prompts, whatever its other words. Every approval is appended to a machine-local file, which is both the
-consumption record and what the daily lessons run lists for review
-(tools/explain.py). A missing or unreadable transcript, AI off or unavailable,
+prompts, whatever its other words. Every approval is appended to a
+machine-local file, which the once-per-turn rule reads to see an approval was
+already used. A missing or unreadable transcript, AI off or unavailable,
 a reply that is not one of the two forms, a quote that fails verification, or
 a resolver that fails: each one prompts.
 """

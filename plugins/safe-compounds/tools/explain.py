@@ -63,10 +63,8 @@ daily
     deletes the merged lesson branches from origin and appends a `daily` marker
     holding the session's id to the ledger, so a failed launch leaves the work
     to retry. The next run reports the ledger's questions and its verdicts
-    other than `covered` after the last marker, and the calls the hook approved
-    on Russell's word since then (`approvals_since`). Starts nothing when there
-    is no lesson branch, proposal, question, verdict other than `covered`, or
-    such approval.
+    other than `covered` after the last marker. Starts nothing when there is no
+    lesson branch, proposal, question, or verdict other than `covered`.
 
 delete-merged
     Deletes from origin every lesson branch origin's lessons branch holds,
@@ -98,7 +96,6 @@ sys.path.insert(0, PLUGIN_DIR)
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
-from safe_compounds.transcript_approval import approvals_path  # noqa: E402
 
 STALE_CALL_SECONDS = 3600
 HISTORY_LINES = 15
@@ -634,15 +631,7 @@ def since_last_marker(ledger):
     return ledger[last + 1:]
 
 
-def approvals_since(ledger, started):
-    """The calls the hook approved on Russell's word (transcript_approval.py) after the last daily
-    marker's time and up to `started`, the time this run stamps on its own marker."""
-    since = max((e.get('time', 0) for e in ledger if e.get('status') == 'daily'), default=0)
-    return [e for e in read_lines(approvals_path()) if since < e.get('time', 0) <= started]
-
-
-def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries,
-                      approvals):
+def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
     by_branch = {e['branch']: e for e in new_entries
                  if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
     lines = [
@@ -672,8 +661,6 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
     lines += ['', '## Questions for Russell']
     asked = [e for e in new_entries if e.get('question')]
     lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
-    lines += ['', '## Calls approved on Russell\'s word']
-    lines += [f'- `{e.get("shape")}`: `{e.get("command")}` - "{e.get("quote")}"' for e in approvals]
     folder = os.path.join(repo, DAILY_BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
     brief = os.path.join(folder, f'{date}.md')
@@ -689,7 +676,6 @@ def daily():
         return
     repo = os.path.abspath(os.path.expanduser(repo))
     date = datetime.date.today().isoformat()
-    started = int(time.time())
     sync_output = run_sync(LESSONS_BRANCH)
     fetched = git(repo, 'fetch', 'origin', '--prune')
     if fetched.returncode != 0:
@@ -699,8 +685,7 @@ def daily():
     lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads(repo), live_session_ids()))
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
-    approvals = approvals_since(ledger, started)
-    if not (lessons or carried or proposed or verdicts or approvals):
+    if not (lessons or carried or proposed or verdicts):
         return
     path = fresh_worktree(repo, LESSONS_BRANCH, date)
     merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
@@ -709,7 +694,7 @@ def daily():
     if pushed.returncode != 0:
         raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
     brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
-                              conflicting, carried, sync_output, new_entries, approvals)
+                              conflicting, carried, sync_output, new_entries)
     session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
     if session is None:
         return
@@ -718,7 +703,7 @@ def daily():
     for branch in merged:
         if branch in lessons and branch.removeprefix('origin/') not in taken:
             git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
-    marker = {'status': 'daily', 'time': started, 'branch': LESSONS_BRANCH}
+    marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
     if session:
         marker['session_id'] = session
     append(ledger_path(), marker)
