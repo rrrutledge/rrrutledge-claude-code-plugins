@@ -216,18 +216,23 @@ def detect_powershell_cmdlet(command):
 def detect_inline_script(command):
     """The inline-code flag a python or node segment uses, with its rewrite.
     Words after python's `-m <module>` belong to the module, so a `-c` there
-    (pytest's config file) is not inline code."""
+    (pytest's config file) is not inline code.
+    A wrapper segment (`timeout 100 python -c ...`) is read by the command it
+    launches."""
     for seg in command_segments(command):
-        word = first_word(seg.strip())
-        if word in ('python', 'python3', 'py'):
-            words = seg.strip().split()
-            if '-m' in words:
-                words = words[:words.index('-m')]
-            if '-c' in words:
-                return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-        elif word == 'node':
-            if '-e' in seg.strip().split():
-                return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
+        launched = [seg.strip().split()]
+        for run in unwrap(shell_tokenize(seg.strip())) or []:
+            launched.append(list(run.tokens))
+        for words in launched:
+            word = first_word(' '.join(words))
+            if word in ('python', 'python3', 'py'):
+                if '-m' in words:
+                    words = words[:words.index('-m')]
+                if '-c' in words:
+                    return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
+            elif word == 'node':
+                if '-e' in words:
+                    return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
     return None, None
 
 

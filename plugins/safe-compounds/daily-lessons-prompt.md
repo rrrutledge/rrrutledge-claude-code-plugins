@@ -25,7 +25,7 @@ When the branch holds no change from main (the brief lists only verdicts), open 
 Otherwise look for an open PR on the branch with `gh pr list --head <branch>`.
 When one is open, today's lessons are already pushed to it: add a comment with the body parts below, covering today's lessons, and skip the rest of this step.
 When none is open, open one draft PR from the branch to main, titled `safe-compounds: lessons from <date>`.
-Russell approved each investigation's `allow-rule` or `block-rule` lesson in that investigation's chat.
+Russell approved each investigation's `allow-rule`, `block-rule`, or `transcript-rule` lesson in that investigation's chat.
 The body has these parts, in order, leaving out an empty one, with generic example commands since the repo is public:
 
 - **For you to decide now**:

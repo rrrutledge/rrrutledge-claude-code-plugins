@@ -84,4 +84,8 @@ def setup_case(root, case):
         payload["tool_input"]["name"] = case["name"]
     if "script" in case:
         payload["tool_input"]["script"] = case["script"]
+    if "transcript" in case:
+        payload["transcript_path"] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures",
+                                                  case["transcript"])
+        payload["session_id"] = "corpus"
     return cwd_path, payload

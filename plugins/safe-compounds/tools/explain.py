@@ -100,7 +100,8 @@ from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E
 STALE_CALL_SECONDS = 3600
 HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
-RULE_VERDICTS = ('allow-rule', 'block-rule')
+# `transcript-rule`: the shape joins transcript_approvable.json, approved when Russell asks for the call.
+RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')

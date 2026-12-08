@@ -15,8 +15,8 @@ for path in (TESTS_DIR, PLUGIN_DIR):
 
 @pytest.fixture(autouse=True)
 def isolated_ai_and_learned_store(tmp_path, monkeypatch):
-    """Every test runs with the AI off, the learned store and debug log in temp
-    files, and no investigation launched for a deferred call, so no test reads or
+    """Every test runs with the AI off, the learned store, debug log, and
+    transcript approvals in temp files, and no investigation launched for a deferred call, so no test reads or
     writes this machine's ~/.claude files. A test that exercises the AI or the
     launch turns it back on itself.
 
@@ -31,6 +31,7 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
     monkeypatch.setenv("SAFE_COMPOUNDS_LOG", str(tmp_path / "hook-debug.log"))
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_LAUNCH", "1")
+    monkeypatch.setenv("SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS", str(tmp_path / "transcript-approvals.jsonl"))
 
 
 @pytest.fixture(scope="session")
