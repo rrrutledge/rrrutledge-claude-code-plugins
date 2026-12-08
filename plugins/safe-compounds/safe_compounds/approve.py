@@ -79,10 +79,11 @@ def runs_unvetted_copy(seg):
     return not (is_admin_only_program(token) or is_trusted_location_program(seg))
 
 
-# Built-in command groups of `gh` and `glab`. A word before `--help` is trusted
-# only when it is one of these: the CLI will not let an alias or an extension
-# take a built-in's name, so `--help` reaches the built-in and only prints
-# usage. Any other word could name an alias, extension or plugin that runs.
+# Built-in command groups of `gh` and `glab`. The first word after the program
+# is trusted only when it is one of these: the CLI will not let an alias or an
+# extension take a built-in's name, so `--help` reaches the built-in and only
+# prints usage. Any other first word could name an alias or extension that
+# runs. Later words go to the group's own subcommand tree.
 HELP_GROUPS = {
     'gh': frozenset({'pr', 'issue', 'repo', 'run', 'release', 'workflow', 'label', 'gist', 'search'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
@@ -92,8 +93,8 @@ _HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
 
 def is_help_request(seg):
     """True for `gh` or `glab` `<group> [<sub>...] --help` with <group> in
-    HELP_GROUPS: a request that only prints usage text. The program is run by
-    its bare name, every word before `--help` is a plain lowercase name, so no
+    HELP_GROUPS: a request that only prints usage text. The program is exactly
+    `gh` or `glab`, every word before `--help` is a plain lowercase name, so no
     variable, wildcard, quote or option can change what is asked, and `--help`
     is the last word, so it takes no value."""
     tokens = shell_tokenize(seg)
