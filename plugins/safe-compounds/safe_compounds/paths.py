@@ -407,6 +407,14 @@ def read_script_file(filename):
         return None
 
 
+def scratch_text(path):
+    """The text of a `.tmp` file a command is to send to a server, or None for
+    any other file, whose content could be anything on disk. `.tmp` has to be
+    written in the path: a working directory under a `.tmp` folder would
+    otherwise pass every file in it."""
+    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
+
+
 def system_temp_roots():
     """System temp: the OS temp dir, /tmp, and CLAUDE_CODE_TMPDIR when set.
     Each entry pairs the dir with whether to resolve it against the cwd: /tmp

@@ -291,6 +291,20 @@ CASES = [
     {"id": "gh_repo_sync", "tool": "Bash", "command": "gh repo sync owner/repo --source owner/repo --branch main", "expect": "ALLOW"},
     {"id": "gh_repo_sync_force", "tool": "Bash", "command": "gh repo sync owner/repo --branch main --force", "expect": "PROMPT"},
 
+    # --- posting where others see it: approved only on Russell's word -------
+    # With the AI off, the transcript check fails closed, so each prompts even
+    # with a transcript in which Russell asked for it (transcript_approval.py).
+    {"id": "gh_pr_comment_prompts", "tool": "Bash", "command": "gh pr comment 12 --body 'Thanks'", "expect": "PROMPT"},
+    {"id": "gh_pr_review_approve_prompts", "tool": "Bash", "command": "gh pr review 12 --approve", "expect": "PROMPT"},
+    {"id": "gh_issue_comment_prompts", "tool": "Bash", "command": "gh issue comment 3 --body done", "expect": "PROMPT"},
+    {"id": "transcript_ai_off_draft_publish", "tool": "Bash", "command": "glab mr note draft publish 42 -R example/widgets",
+     "transcript": "transcript_session.jsonl", "expect": "PROMPT"},
+    {"id": "transcript_ai_off_gh_review", "tool": "Bash", "command": "gh -R example/widgets pr review 42 --approve",
+     "transcript": "transcript_session.jsonl", "expect": "PROMPT"},
+    {"id": "transcript_ai_off_with_trusted_segment", "tool": "Bash",
+     "command": "glab mr note draft publish 42 -R example/widgets && git status", "transcript": "transcript_session.jsonl",
+     "expect": "PROMPT"},
+
     # --- glab mr merge ------------------------------------------------------
     {"id": "glab_mr_merge", "tool": "Bash", "command": "glab mr merge 5 -R group/repo --yes", "expect": "ALLOW"},
     {"id": "glab_mr_accept", "tool": "Bash", "command": "glab mr accept 5 --squash --remove-source-branch", "expect": "ALLOW"},
