@@ -150,6 +150,7 @@ For each tool call the hook produces one of:
   Any other field, a `groups/...` path such as members or sharing, and a `$` word prompt.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
+  `tofu apply -auto-approve` is approved only when the configuration in its folder declares nothing but `terraform_data`, `random`, and `null` resources, which touch no cloud account (the `_config_is_local_only` and `_apply_is_safe` docstrings in `cloud.py`).
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e`, `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
