@@ -47,13 +47,30 @@ It starts with the calls that post a comment or a review where others see it, on
 - **GitHub:** `gh pr comment`, `gh pr review` (every form, `--approve` included), and `gh issue comment`.
   These leave `GH_TRUSTED_SUBCOMMANDS`, so they reach this check instead of passing unchecked, matching the README's standard that a change others see and act on isn't surely reversible.
 
-Each entry names the argument that identifies the target (the MR, PR, or issue number, the `-R` repo), so a script can check it before any AI call.
-A call with no target argument acts on the current branch's PR, so the script resolves that number with `gh pr view --json number` or `glab mr view` and checks it the same way.
 An investigation session has a third verdict beside allow-rule and stays-a-prompt: "approvable on Russell's word", which adds the shape to this list.
 The list grows as prompts show which shapes need it.
 
-The always-prompt list stays a prompt regardless of the transcript and never enters the opt-in list: deletes (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of messages to other people (email, Slack, Teams), which the `document-authoring` skill gates on its own.
+The always-prompt list holds the shapes that stay a prompt whatever the transcript says: deletes (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of messages to other people (email, Slack, Teams), which the `document-authoring` skill gates on its own.
+A shape on it joins the opt-in list only by Russell's explicit decision, at the `strict` tier, recorded with the entry.
+
 A Bash command approves when exactly one segment was refused, that segment is eligible, and every other segment passed the normal checks.
+
+## One mechanism for every shape
+
+The check holds nothing specific to comments, reviews, or either forge, so a later shape, a destructive one included, joins by adding a data entry.
+Each entry in `transcript_approvable.json` carries:
+
+- **A matcher for the call.**
+  A Bash program and its leading subcommand words, or an MCP tool's full name, the same keys `tool_rules.json` reads.
+- **Its target arguments.**
+  The flags or positions that name what the call acts on (the MR, PR, or issue number, the `-R` repo), checked by the script layer; an MCP entry names input fields instead.
+- **An optional target resolver.**
+  A named function in code that finds the target a call acts on by default; the first one resolves the current branch's PR or MR number for a `gh` or `glab` call that names none.
+- **A tier.**
+  `standard` runs the two layers below.
+  `strict`, for a destructive shape, also requires the target to appear in Russell's own current-turn words rather than only in Claude's proposal, and asks the AI for the exact action verb in his words.
+
+A new tier, resolver, or tool kind is a code addition the entries then name; the transcript reading, the layers, the consumption record, and the journal stay shared.
 
 ## How the check decides "literally what he asked for"
 
