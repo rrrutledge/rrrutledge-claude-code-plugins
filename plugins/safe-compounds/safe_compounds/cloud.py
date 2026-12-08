@@ -4,9 +4,7 @@ These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
-`init` in a working or trusted folder (`_init_is_safe` says which forms), and Terraform/OpenTofu
-`apply -auto-approve` in a folder whose configuration touches only local state
-(`_config_is_local_only` says which). Everything else
+`init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
@@ -35,7 +33,7 @@ import itertools
 import os
 import re
 
-from .paths import is_in_trusted_location, is_path_within_cwd, resolve_against_cwd
+from .paths import is_in_trusted_location, is_path_within_cwd
 from .shell import shell_tokenize
 
 _EXECUTABLE_SUFFIX = re.compile(r'\.(exe|cmd|bat)$')
@@ -142,7 +140,7 @@ def _kubectl_guard(words, args):
 # ----------------------------------------------------- terraform / tofu --------
 TERRAFORM_TRUSTED = {
     'version', 'validate', 'plan', 'show', 'graph', 'help', 'fmt', 'providers', 'state list',
-    'workspace list', 'workspace show', 'init', 'apply',
+    'workspace list', 'workspace show', 'init',
 }
 _PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
 _INIT_FLAGS = {
@@ -171,115 +169,6 @@ def _init_is_safe(args):
     rest = [a for a in args if not a.startswith('-chdir=')]
     return (set(rest) <= _INIT_FLAGS
             and _writable_target('.', chdirs[-1] if chdirs else ''))
-
-
-_APPLY_FLAGS = {'apply', '-auto-approve', '-no-color', '-input=false', '-compact-warnings'}
-_APPLY_TOP_BLOCKS = {'variable', 'output', 'locals', 'terraform', 'resource', 'data',
-                     'provider', 'moved', 'check'}
-_HCL_TOKEN = re.compile(
-    r'#[^\n]*|//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"|<<-?\s*(\w+)\n.*?\n\s*\1\b|[{}]|[^\s{}"#/<]+|.',
-    re.S)
-
-
-def _hcl_top_level(text):
-    """Top-level blocks of one HCL file as (words, body-text) pairs, or None when the
-    braces don't balance. Comments are dropped, and strings and heredocs are read as
-    one token each, so a brace inside one doesn't count."""
-    tokens = [m.group(0) for m in _HCL_TOKEN.finditer(text)
-              if not m.group(0).startswith(('#', '//', '/*'))]
-    blocks, words, depth, body = [], [], 0, []
-    for tok in tokens:
-        if tok == '{':
-            if depth:
-                body.append(tok)
-            depth += 1
-        elif tok == '}':
-            depth -= 1
-            if depth < 0:
-                return None
-            if depth:
-                body.append(tok)
-            else:
-                blocks.append((words, ' '.join(body)))
-                words, body = [], []
-        elif depth:
-            body.append(tok)
-        elif tok.strip():
-            words.append(tok)
-    return blocks if depth == 0 and not words else None
-
-
-def _config_is_local_only(folder):
-    """True when every configuration file in `folder` can touch nothing but local
-    state in that folder, so `apply` there reaches no cloud account. Only the
-    `terraform_data`, `random` and `null` providers qualify: they make no network
-    call and write no file. The folder prompts when it has a `.tf.json` or an
-    override file, a `module`, `backend`, `cloud` or `provisioner`, a provider
-    block or `required_providers` source outside those three, a resource or data
-    source of another provider, or any top-level block this doesn't know. Whatever
-    the parser can't read as expected prompts, as it does without this rule."""
-    try:
-        names = os.listdir(folder)
-    except OSError:
-        return False
-    if any(n.endswith('.tf.json') or n.startswith('override.')
-           or n.endswith('_override.tf') for n in names):
-        return False
-    files = [n for n in names if n.endswith('.tf')]
-    if not files:
-        return False
-    for name in files:
-        try:
-            with open(os.path.join(folder, name), encoding='utf-8') as fh:
-                blocks = _hcl_top_level(fh.read())
-        except (OSError, UnicodeDecodeError):
-            return False
-        if blocks is None:
-            return False
-        for words, body in blocks:
-            kind = words[0]
-            if kind not in _APPLY_TOP_BLOCKS:
-                return False
-            if re.search(r'\b(provisioner|backend|cloud|module|source|local-exec)\b', body) \
-                    and kind != 'terraform':
-                return False
-            if kind in ('resource', 'data', 'provider'):
-                label = words[1].strip('"') if len(words) > 1 else ''
-                if kind == 'provider':
-                    if label not in ('random', 'null'):
-                        return False
-                elif not label.startswith(('terraform_data', 'random_', 'null_')):
-                    return False
-            if kind == 'terraform':
-                if re.search(r'\b(backend|cloud)\b', body):
-                    return False
-                for src in re.findall(r'source\s*=\s*"([^"]*)"', body):
-                    if src.split('/')[-1] not in ('random', 'null'):
-                        return False
-    return True
-
-
-def _apply_is_safe(args):
-    """`apply -auto-approve` changes whatever the configuration declares, so it is
-    approved only for a folder the working directory or a trusted location holds
-    (the `-chdir` folder, or `.`) whose configuration `_config_is_local_only`
-    reads as touching nothing outside it. The state it writes sits in that folder.
-    Passing flags: `-chdir`, `-auto-approve`, `-no-color`, `-input=false`,
-    `-compact-warnings`, and `-var name=value`. A plan file, `-var-file`, `-target`,
-    `-replace`, `-destroy`, `-state`, `-lock=false` and any other flag prompt."""
-    chdirs = [a.partition('=')[2] for a in args if a.startswith('-chdir=')]
-    chdir = chdirs[-1] if chdirs else ''
-    rest = [a for a in args if not a.startswith('-chdir=')]
-    i = 0
-    while i < len(rest):
-        if rest[i] == '-var':
-            i += 2
-        elif rest[i] in _APPLY_FLAGS:
-            i += 1
-        else:
-            return False
-    return (_writable_target('.', chdir)
-            and _config_is_local_only(resolve_against_cwd(chdir or '.')))
 
 
 _LOCK_PLATFORM = re.compile(r'-platform=[a-z0-9]+_[a-z0-9]+')
@@ -328,8 +217,6 @@ def _terraform_guard(words, args):
     word after the first file or folder is unreviewed and prompts."""
     if words[0] == 'init':
         return '-help' in args or _init_is_safe(args)
-    if words[0] == 'apply':
-        return _apply_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
     if words[0] == 'providers' and 'mirror' in words:
@@ -365,7 +252,7 @@ TERRAFORM_SPEC = _spec(
     TERRAFORM_TRUSTED,
     _flags('-chdir -out -generate-config-out -var -var-file -target -replace -lock-timeout '
            '-parallelism -state -id -platform'),
-    _flags('-auto-approve -check -recursive -diff -write=false -no-color -json -compact-warnings '
+    _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
     info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
