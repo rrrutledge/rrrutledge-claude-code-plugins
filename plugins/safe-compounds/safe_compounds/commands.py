@@ -612,6 +612,29 @@ def _glab_endpoint_question_mark(words):
     return fixed, (marked[0].replace(question, '?') if marked else '')
 
 
+# Command prefixes that only read, in every form, whatever words follow them.
+# Each `glab ci` subcommand below was judged from its `--help` flags:
+# `trace`, `get`, `list`, `status`, `lint` (a `--dry-run` only simulates) and
+# `config compile` read a pipeline, a job log or a CI file and write nothing.
+# The rest of `glab ci` prompts: `artifact` writes downloaded files into the
+# working directory, `cancel`, `delete`, `retry`, `run`, `run-trig` and
+# `trigger` change or start pipelines and jobs, and `view` is an interactive
+# screen that can run, retry and cancel jobs.
+READS_WHATEVER_IT_IS_GIVEN = frozenset({
+    ('glab', 'ci', 'trace'), ('glab', 'ci', 'get'), ('glab', 'ci', 'list'),
+    ('glab', 'ci', 'status'), ('glab', 'ci', 'lint'), ('glab', 'ci', 'config', 'compile'),
+})
+
+
+def reads_whatever_it_is_given(seg):
+    """True when a segment starts with a prefix in READS_WHATEVER_IT_IS_GIVEN.
+    No word after the prefix can turn the call into a write, so words the hook
+    never sees (xargs input, find's file names) are safe to append to it, which
+    `is_run_trusted` in approve.py relies on."""
+    tokens = tuple(shell_tokenize(seg))
+    return any(tokens[:len(prefix)] == prefix for prefix in READS_WHATEVER_IT_IS_GIVEN)
+
+
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
     closed, and so is creating a group (`_glab_new_group_ok`), which can be
@@ -629,6 +652,8 @@ def is_glab_command_safe(seg):
     in the endpoint word is fine (`_glab_endpoint_question_mark`); any other
     unquoted wildcard prompts."""
     tokens = shell_tokenize(seg)
+    if reads_whatever_it_is_given(seg):
+        return True
     if tokens[1:4] == ['mr', 'note', 'draft']:
         words = bash_words(seg)
         if words and not any('$' in word for word in words):

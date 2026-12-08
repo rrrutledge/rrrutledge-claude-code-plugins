@@ -282,6 +282,24 @@ CASES = [
     {"id": "glab_mr_accept", "tool": "Bash", "command": "glab mr accept 5 --squash --remove-source-branch", "expect": "ALLOW"},
     {"id": "glab_mr_approve", "tool": "Bash", "command": "glab mr approve 5", "expect": "PROMPT"},
 
+    # --- glab ci reads (every form reads, so xargs input may follow) ---------
+    {"id": "glab_ci_trace", "tool": "Bash", "command": "glab ci trace 123 -R group/repo", "expect": "ALLOW"},
+    {"id": "glab_ci_list", "tool": "Bash", "command": "glab ci list --status=failed -F json", "expect": "ALLOW"},
+    {"id": "glab_ci_get", "tool": "Bash", "command": "glab ci get -R group/repo -p 12345", "expect": "ALLOW"},
+    {"id": "glab_ci_status", "tool": "Bash", "command": "glab ci status --live", "expect": "ALLOW"},
+    {"id": "glab_ci_lint", "tool": "Bash", "command": "glab ci lint --dry-run --ref main", "expect": "ALLOW"},
+    {"id": "glab_ci_config_compile", "tool": "Bash", "command": "glab ci config compile", "expect": "ALLOW"},
+    {"id": "glab_ci_run", "tool": "Bash", "command": "glab ci run -b main", "expect": "PROMPT"},
+    {"id": "glab_ci_retry", "tool": "Bash", "command": "glab ci retry 123", "expect": "PROMPT"},
+    {"id": "glab_ci_cancel", "tool": "Bash", "command": "glab ci cancel pipeline 5", "expect": "PROMPT"},
+    {"id": "glab_ci_artifact", "tool": "Bash", "command": "glab ci artifact main build", "expect": "PROMPT"},
+    {"id": "glab_ci_trace_xargs", "tool": "Bash", "command": "echo 1 2 | xargs -I{} glab ci trace {} -R group/repo 2>&1 | grep -E \"Plan:|No changes\"", "expect": "ALLOW"},
+    {"id": "glab_ci_trace_xargs_pipeline", "tool": "Bash", "command": "glab api \"projects/group%2Frepo/pipelines/1/jobs\" | jq -r '.[] | .id' | xargs -I{} glab ci trace {} -R group/repo 2>&1 | grep Plan:", "expect": "ALLOW"},
+    {"id": "glab_ci_trace_xargs_bare", "tool": "Bash", "command": "echo 1 | xargs glab ci trace", "expect": "ALLOW"},
+    {"id": "glab_ci_retry_xargs", "tool": "Bash", "command": "echo 1 | xargs -I{} glab ci retry {}", "expect": "PROMPT"},
+    {"id": "glab_mr_merge_xargs", "tool": "Bash", "command": "echo 1 | xargs -I{} glab mr merge {}", "expect": "PROMPT"},
+    {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
+
     # --- glab mr update -----------------------------------------------------
     {"id": "glab_update_description_file", "tool": "Bash", "command": "glab mr update 10 -R group/repo --description-file .tmp/mr-body.md 2>&1", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
     {"id": "glab_update_flags", "tool": "Bash", "command": "glab mr update 10 -t \"New title\" -d 'One line' --ready -a user1 --reviewer=user2 -l bug -u old -m v1 --target-branch main --remove-source-branch --squash-before-merge --lock-discussion -y", "expect": "ALLOW"},

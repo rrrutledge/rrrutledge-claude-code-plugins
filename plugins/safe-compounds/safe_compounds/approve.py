@@ -28,6 +28,14 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'tail', 'test', 'true', 'wc',
 })
 
+
+def takes_unseen_args(seg):
+    """True when the segment's command may be given arguments the hook can't
+    see: a bare command in READ_ONLY_FOR_UNSEEN_ARGS, or one that starts with a
+    prefix in `commands.READS_WHATEVER_IT_IS_GIVEN` (`glab ci trace`), whose
+    every form reads."""
+    return first_word(seg) in READ_ONLY_FOR_UNSEEN_ARGS or commands.reads_whatever_it_is_given(seg)
+
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
 # script dispatch in is_segment_trusted does.
@@ -154,7 +162,7 @@ def is_run_trusted(run, trusted, words):
     if run.env_set and not (
             sets_only_inert_variables(run.env_set) and not run.appended and is_unread_script_call(text)):
         return False
-    if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_trusted_location_program(text)):
+    if run.appended and (not takes_unseen_args(text) or is_trusted_location_program(text)):
         return False
     return is_segment_trusted(text, trusted)
 
@@ -203,7 +211,7 @@ def _is_written_segment_trusted(seg, trusted):
     if not commands.is_output_redirection_safe(seg):
         return False
     # Input fed on stdin, as the README's "What it does" Bash bullet says.
-    if any(r.feeds_input() for r in find_redirections(seg)) and first_word(seg) not in READ_ONLY_FOR_UNSEEN_ARGS:
+    if any(r.feeds_input() for r in find_redirections(seg)) and not takes_unseen_args(seg):
         return False
 
     # With its write targets judged, every redirection comes out before any
