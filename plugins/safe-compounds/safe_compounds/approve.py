@@ -22,11 +22,12 @@ from .wildcards import write_out_wildcards
 # form, whatever words follow. A wrapper may run such a command when it adds
 # arguments the hook never sees (xargs input, find's file names), since no unseen
 # argument can make it write, and a prefix is approved run by itself too.
-# Of `glab ci`, only the subcommands that read a pipeline or job log are here;
-# `lint` and `config compile` send a file path's contents to the server, so a
-# credential file could ride along, `artifact` writes files, `cancel`, `delete`,
-# `retry`, `run`, `run-trig` and `trigger` change pipelines and jobs, and `view`
-# can run, retry and cancel.
+# Of `glab ci`, only the subcommands that read a pipeline or job log are here.
+# The rest prompt, each for its own reason:
+# - `lint` and `config compile` send a file's contents to the server, so a credential file's contents could be sent.
+# - `artifact` writes files.
+# - `cancel`, `delete`, `retry`, `run`, `run-trig` and `trigger` change pipelines and jobs.
+# - `view` can run, retry and cancel.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
@@ -43,8 +44,6 @@ def _read_only_entry(seg):
     then needs each later word to match exactly, so a quoted word holding
     spaces never stands for several."""
     program = first_word(seg)
-    if program in READ_ONLY_FOR_UNSEEN_ARGS and ' ' not in program:
-        return program
     _, body = split_leading_assignments(strip_redirections(seg) or seg)
     words = shell_tokenize(body)[1:]
     return next((entry for entry in READ_ONLY_FOR_UNSEEN_ARGS
@@ -246,7 +245,7 @@ def _is_written_segment_trusted(seg, trusted):
     word = first_word(seg)
 
     # A multi-word entry (`glab ci trace`) reads in every form, so the segment is
-    # approved here with any words after it.
+    # approved at this point, once the redirection and variable checks above have passed.
     if ' ' in (_read_only_entry(seg) or ''):
         return True
 
