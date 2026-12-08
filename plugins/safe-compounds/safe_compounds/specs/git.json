@@ -655,7 +655,7 @@
     "-q --quiet --no-quiet": {"value": "none"},
     "--no-upload-pack": {"value": "none"},
     "-t --tags --no-tags": {"value": "none"},
-    "-b --branches --no-branches": {"value": "none"},
+    "-b --branches --no-branches --heads": {"value": "none"},
     "--refs --no-refs": {"value": "none"},
     "--get-url --no-get-url": {"value": "none"},
     "--sort": {"value": "required"},
