@@ -10,6 +10,7 @@ from .go_tests import is_go_test_safe
 from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
     is_env_chdir_script_safe,
+    is_unread_script_call,
 )
 from .shell import (
     SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
@@ -103,11 +104,38 @@ def has_own_checker(word):
         or archives.tool_name(word) or cloud_tool_name(word))
 
 
+CODE_LOADING_VARIABLES = frozenset({
+    'PATH', 'PATHEXT', 'BASH_ENV', 'ENV', 'SHELL', 'IFS', 'PS4', 'PROMPT_COMMAND', 'COMSPEC', 'SYSTEMROOT',
+    'WINDIR', 'CLASSPATH', 'EDITOR', 'VISUAL', 'PAGER', 'BROWSER', 'CC', 'CXX', 'AR', 'LD', 'CFLAGS', 'CXXFLAGS',
+    'LDFLAGS', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'GOFLAGS', 'GOROOT', 'GOPATH', 'GOENV',
+    'GOTOOLCHAIN',
+})
+CODE_LOADING_PREFIXES = (
+    'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA', 'DOTNET_',
+    'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
+)
+
+
+def sets_only_inert_variables(names):
+    """True when no variable in `names` is one that changes which code a
+    program loads or runs: the exact names in CODE_LOADING_VARIABLES
+    (PATH, BASH_ENV, HOME, ...) and any name starting with a
+    CODE_LOADING_PREFIXES entry (NODE_OPTIONS, LD_PRELOAD, PYTHONPATH,
+    GIT_SSH_COMMAND, ...). Names compare in upper case, since Windows reads
+    them that way. Any other name is read only by the script it is given to."""
+    return not any(
+        name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
     variable set before a plain command is blocked (PATH, GIT_SSH_COMMAND and
-    LD_PRELOAD can each run another program). Given arguments the hook can't
+    LD_PRELOAD can each run another program), except a python or node script
+    that runs unread from a trusted script folder (is_unread_script_call)
+    given only variables outside the code-loading set
+    (sets_only_inert_variables): that script is trusted code, and a variable
+    no interpreter reads reaches only it. Given arguments the hook can't
     see, so does any command outside READ_ONLY_FOR_UNSEEN_ARGS, and any
     program run by its path in a trusted location, whatever its name says it
     reads (`find -execdir` also resolves its path in another folder).
@@ -115,13 +143,16 @@ def is_run_trusted(run, trusted, words):
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds; any other
     program is judged on its rebuilt text (`wrappers.join`)."""
-    if run.env_set:
-        return False
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
+        if run.env_set:
+            return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
     text = wrappers.join(run.tokens)
     if enforce_bash(text):
+        return False
+    if run.env_set and not (
+            sets_only_inert_variables(run.env_set) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended and (first_word(text) not in READ_ONLY_FOR_UNSEEN_ARGS or is_trusted_location_program(text)):
         return False

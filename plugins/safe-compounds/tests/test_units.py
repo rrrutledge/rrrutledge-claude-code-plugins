@@ -413,7 +413,7 @@ class TestGitEngine:
         assert git_decision(cmd) == 'allow', cmd
 
     @pytest.mark.parametrize("cmd", [
-        "git clean -fd", "git reset --hard", "git reset --hard origin/main -- x", "git checkout .",
+        "git clean -fd", "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
         "git checkout -f main", "git push --mirror origin", "git push --prune origin",
         "git tag -d v1", "git switch -f main",
     ])
@@ -543,13 +543,18 @@ class TestGitEngine:
         commit_on("landed")
         git(work, "push", "-q", "origin", "landed:trunky")
         git(work, "branch", "-D", "landed")
+        # `closed-pr` is in no local branch, but a pull request's head ref on the remote holds its tip.
+        commit_on("closed-pr")
+        git(work, "push", "-q", "origin", "closed-pr:refs/pull/7/head")
+        git(work, "branch", "-D", "closed-pr")
         subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
         # The check reads the folder the command runs in, not the hook's own.
         monkeypatch.setenv('CLAUDE_CWD', str(work))
         monkeypatch.chdir(tmp_path)
 
         for cmd in ("git push origin --delete kept", "git push origin -d kept renamed merged",
-                    "git push -q origin --delete refs/heads/merged", "git push origin --delete landed"):
+                    "git push -q origin --delete refs/heads/merged", "git push origin --delete landed",
+                    "git push origin --delete closed-pr"):
             assert git_decision(cmd) == 'allow', cmd
         for cmd in ("git push origin --delete behind", "git push origin --delete gone",
                     "git push origin --delete remote-only", "git push origin --delete kept gone",
@@ -1347,6 +1352,12 @@ class TestSimpleExpansion:
 
     def test_single_quote_ignored(self):
         assert detect_simple_expansion("echo '$MYTOKEN'") is None
+
+    def test_lowercase_var(self):
+        assert detect_simple_expansion('curl "https://example.com/a?$top=50"') == "top"
+
+    def test_escaped_lowercase_var_ignored(self):
+        assert detect_simple_expansion('curl "https://example.com/a?\\$top=50"') is None
 
 
 class TestPositionalExpansion:

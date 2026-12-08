@@ -19,6 +19,7 @@ import fnmatch
 import os
 import re
 import shlex
+import shutil
 import string
 
 from .approve import runs_unvetted_copy
@@ -27,14 +28,16 @@ from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_new_loose_project_file, is_within_claude_jobs_dir,
-    normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
+    is_within_claude_jobs_dir,
+    local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
-    CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, command_segments, command_token, find_redirections, first_word,
+    ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
+    find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
@@ -129,7 +132,11 @@ STANDARD_BASH_VARS = {
     'LC_ALL', 'LC_CTYPE', 'DISPLAY', 'XDG_RUNTIME_DIR', 'XDG_SESSION_TYPE',
     'SSH_AUTH_SOCK', 'SSH_AGENT_PID', 'CLAUDE_CWD', 'PROFILE',
 }
-SIMPLE_VAR_PATTERN = re.compile(r'^([A-Z][A-Z0-9_]{2,})')
+# An all-caps name of three or more characters, or a lowercase name of any length
+# (`$top` in an OData URL). A lowercase name outside single quotes is still a
+# shell variable, so bash swaps in its value (empty when unset) and the program
+# gets different text from what is written.
+SIMPLE_VAR_PATTERN = re.compile(r'^([A-Z][A-Z0-9_]{2,}|[a-z_][a-z0-9_]*)')
 
 
 def strip_heredocs(command):
@@ -481,6 +488,10 @@ def detect_variable_assignment(command):
 
 
 def detect_simple_expansion(command):
+    """Return the name of the first `$NAME` outside single quotes that isn't a
+    standard bash variable, or None. A lowercase name counts (`$top` in a quoted
+    URL): bash expands it to nothing when unset, so the program receives
+    different text from what is written. `\\$name` or single quotes pass."""
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.consume_escape():
@@ -903,6 +914,58 @@ def detect_tofu_by_path(command):
     return False
 
 
+def detect_tofu_show_json(command):
+    """True if a segment runs `tofu` or `terraform` with `show` and `-json`.
+    The JSON form prints every sensitive value in plaintext, so it would put
+    secrets in the session's context, and a prompt asks Russell to judge a plan
+    he can't read for secrets. The call is blocked with a pointer to
+    tools/tofu_plan_view.py, which prints the same plan with each value the plan
+    marks sensitive replaced."""
+    for seg in command_segments(command):
+        if _program(command_token(seg)) not in ('tofu', 'terraform'):
+            continue
+        words = bash_words(seg) or seg.split()
+        if 'show' in words and '-json' in words:
+            return True
+    return False
+
+
+_GIT_VALUE_GLOBALS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace'}
+_STAGE_FLAGS = {'--ours', '--theirs', '-2', '-3'}
+_WHOLE_TREE = {'.', './', ':/'}
+
+
+def detect_checkout_stage_whole_tree(command):
+    """True if a `git checkout` segment, with or without `-C <dir>`, takes one
+    side of a conflict (`--ours`, `--theirs`) for the whole tree (`-- .`).
+    That overwrites the hand-resolved text of every conflicted file at once,
+    with nothing committed to get it back. The same call naming each
+    conflicted file (`git diff --name-only --diff-filter=U` lists them) is
+    judged by the git spec, so this is blocked with a pointer to that form.
+
+    A call acting in a trusted location (a temp folder or a git work tree, by
+    `-C` or the working directory) is left to the git spec, which allows it
+    there, as it does `git reset --hard`."""
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if not tokens or tokens[0] != 'git':
+            continue
+        i = 1
+        folder = os.environ.get('CLAUDE_CWD', os.getcwd())
+        while i < len(tokens) and tokens[i].startswith('-'):
+            if tokens[i] == '-C' and i + 1 < len(tokens):
+                folder = os.path.join(folder, os.path.expanduser(tokens[i + 1]))
+            i += 2 if tokens[i] in _GIT_VALUE_GLOBALS else 1
+        if i >= len(tokens) or tokens[i] != 'checkout':
+            continue
+        rest = tokens[i + 1:]
+        before = rest[:rest.index('--')] if '--' in rest else rest
+        after = rest[rest.index('--') + 1:] if '--' in rest else []
+        if _STAGE_FLAGS & set(before) and _WHOLE_TREE & set(after) and not is_in_trusted_location(folder):
+            return True
+    return False
+
+
 _TRELLO_API_HOST = 'api.trello.com'
 _CURL_BODY_FLAGS = {
     '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
@@ -1016,6 +1079,40 @@ def _claude_runs(command):
                 yield words
 
 
+_BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
+
+
+def detect_full_path_program(command):
+    """Return `(path, name)` for the first segment that runs a program by a path
+    when its bare name, looked up on PATH, runs that same file, else None.
+
+    The bare name is judged by its own rules, while a path into a folder any
+    program running as the user can write can't be told from a planted file
+    (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
+    unjudged where the rules trust the folder. Asking for the bare name sends
+    the same program through the rules built for it, with nothing lost.
+    Only a program with no extension or `.exe` counts (a script or batch file
+    has its own rules), and PATH is searched without the working directory,
+    as bash does."""
+    search = os.environ.get('PATH', '')
+    for seg in command_segments(command):
+        token = command_token(seg.strip())
+        if not token or token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
+            continue
+        base = re.split(r'[/\\]', token)[-1]
+        name = base[:-4] if base.lower().endswith('.exe') else base
+        if '.' in name or not _BARE_PROGRAM_NAME.match(name):
+            continue
+        found = shutil.which(name, path=search)
+        local = local_script_path(token)
+        try:
+            if found and local and os.path.samefile(found, local):
+                return token, name
+        except OSError:
+            continue
+    return None
+
+
 def detect_claude_launch(command):
     """Return the flag if a segment runs `claude` with a flag in
     `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
@@ -1102,6 +1199,13 @@ def enforce_bash(command, written=None):
                 'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
                 'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
 
+    if detect_checkout_stage_whole_tree(command):
+        return ('BLOCKED: `git checkout --ours/--theirs -- .` overwrites every conflicted file with one '
+                'side at once, discarding the text you resolved by hand, and nothing committed brings '
+                'it back. Name each file instead: list them with `git diff --name-only --diff-filter=U`, '
+                'then run `git checkout --ours -- <file> <file>` (or `--theirs`). Add `-C <dir>` '
+                'in front for another repo.')
+
     if detect_raw_trello_write(command):
         return ('BLOCKED: This curl writes to the Trello REST API (api.trello.com). Every Trello '
                 'mutation -- card, comment, label, checklist, list -- goes through the `trello` '
@@ -1124,9 +1228,24 @@ def enforce_bash(command, written=None):
                 'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
                 'PATH to the installed program and which the hook can judge.')
 
+    if detect_tofu_show_json(command):
+        return ('BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. '
+                'Read the plan through the redacting viewer instead, which prints the same plan '
+                'with every value the plan marks sensitive replaced by "(sensitive)": '
+                '`python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py '
+                '[-chdir=<dir>] <planfile>` (in a checkout of this repo, '
+                '`python plugins/safe-compounds/tools/tofu_plan_view.py ...`).')
+
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    full_path = detect_full_path_program(command)
+    if full_path:
+        return (f'BLOCKED: `{full_path[0]}` runs `{full_path[1]}` by its full path, and `{full_path[1]}` on '
+                f'PATH is that same program. Re-send the command with the bare name `{full_path[1]}` in '
+                'place of the path: the hook judges the bare name by its own rules, and cannot tell a '
+                'program at a path in a user-writable folder from a planted file.')
 
     launch_flag = detect_claude_launch(command)
     if launch_flag:

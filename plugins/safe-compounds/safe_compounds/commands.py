@@ -17,7 +17,7 @@ from .paths import (
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
 )
 from .shell import (
-    bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -566,9 +566,56 @@ def _glab_mr_update_safe(args):
     return True
 
 
+# `glab api -X POST groups` creates a group or subgroup. It is additive: a new
+# group starts empty, and deleting it undoes the call. Only these fields pass; a
+# group's description runs no quick actions. Every other field (membership,
+# sharing, settings) and every other `groups/...` path prompts, since
+# those change who can reach code.
+_GLAB_NEW_GROUP_FIELDS = {'name', 'path', 'parent_id', 'visibility', 'description'}
+_GLAB_GROUP_VISIBILITY = {'private', 'internal'}
+
+
+def _glab_new_group_ok(flags):
+    """True for a group-creating POST whose fields are all in
+    `_GLAB_NEW_GROUP_FIELDS`, written out in the command (no `@file` value), and
+    whose visibility is given and not public (an omitted one takes the
+    instance default, which may be public)."""
+    seen = set()
+    for name, value in flags:
+        if name == '--output':
+            return False
+        if name not in _API_FIELD_FLAGS:
+            continue
+        key, sep, text = value.partition('=')
+        if not sep or key not in _GLAB_NEW_GROUP_FIELDS or key in seen or text.startswith('@'):
+            return False
+        seen.add(key)
+        if key == 'visibility' and text not in _GLAB_GROUP_VISIBILITY:
+            return False
+    return {'name', 'path', 'visibility'} <= seen
+
+
+def _glab_endpoint_question_mark(words):
+    """(`words` with a `?` in place of its wildcard mark, that word), or
+    (None, None) when the words hold any other unquoted wildcard or a `?` outside
+    one word. An unquoted `?` is how a query string is usually written
+    (`members/all?user_ids=0`). Bash can swap it for a local file's name, but that
+    names another endpoint, and the method check still allows only a read, the new-group POST, or the
+    new-merge-request POST. The caller checks that the word is the endpoint."""
+    star, question = WILDCARDS['*'], WILDCARDS['?']
+    if any(star in word for word in words):
+        return None, None
+    marked = [word for word in words if question in word]
+    if len(marked) > 1:
+        return None, None
+    fixed = [word.replace(question, '?') for word in words]
+    return fixed, (marked[0].replace(question, '?') if marked else '')
+
+
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
-    closed. Its other writes prompt, and the AI judges every other glab command,
+    closed, and so is creating a group (`_glab_new_group_ok`), which can be
+    deleted. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
@@ -578,7 +625,9 @@ def is_glab_command_safe(seg):
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
     with such a word quoted, so a `$` outside a GraphQL query prompts too. So
-    does `api` behind a leading flag, which nothing here reads."""
+    does `api` behind a leading flag, which nothing here reads. An unquoted `?`
+    in the endpoint word is fine (`_glab_endpoint_question_mark`); any other
+    unquoted wildcard prompts."""
     tokens = shell_tokenize(seg)
     if tokens[1:4] == ['mr', 'note', 'draft']:
         words = bash_words(seg)
@@ -594,18 +643,23 @@ def is_glab_command_safe(seg):
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
         return judge_command('glab', seg)
-    words = bash_words(seg)
+    words = bash_words(seg, wildcards=True)
     if not words or any('$' in word and not (word.startswith('query=') and _GRAPHQL_READ_START.match(word[6:]))
                         for word in words):
         return False
+    words, endpoint_glob = _glab_endpoint_question_mark(words)
+    if words is None:
+        return False
     parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
-    if parsed is None or '://' in parsed[1]:
+    if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
     if endpoint.strip('/') == 'graphql':
         allowed = _graphql_reads_only(flags)
     else:
         allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
+    if method == 'POST' and endpoint.strip('/') == 'groups':
+        return _glab_new_group_ok(flags)
     return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 
@@ -813,7 +867,10 @@ def is_browser_open_safe(seg):
     closed, on no page, about:blank, or a web URL. A new --profile-directory
     name creates an empty profile, which can be deleted. The browser is named
     bare or by a path only an administrator can write, so another file of the
-    same name prompts. The words are judged as bash hands them over, so an
+    same name prompts. A local `file:///` page opens when its path is one
+    `start` would open (a folder or a viewable extension, per
+    `is_launch_target_safe`); a host, a percent escape, or a `?query` prompts.
+    The words are judged as bash hands them over, so an
     unquoted variable that could split into another switch prompts."""
     tokens = bash_words(seg)
     if not tokens:
@@ -821,7 +878,14 @@ def is_browser_open_safe(seg):
     program, args = tokens[0], tokens[1:]
     if ('/' in program or '\\' in program) and not is_admin_only_program(program):
         return False
-    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a) for a in args)
+    return all(_BROWSER_OPEN_SWITCH.fullmatch(a) or _BROWSER_OPEN_PAGE.fullmatch(a)
+               or _is_local_file_page(a) for a in args)
+
+
+def _is_local_file_page(arg):
+    if not re.match(r'file:///', arg, re.IGNORECASE) or re.search(r'[%?\s{}$`*]', arg):
+        return False
+    return is_launch_target_safe(_file_url_to_path(arg))
 
 
 # ---------------------------------------------------------- powershell --------
