@@ -370,6 +370,8 @@ CASES = [
     {"id": "glab_draft_update_attach", "tool": "Bash", "command": "glab mr note draft update 3 7 --attach secret.txt", "expect": "PROMPT"},
     {"id": "glab_draft_update_quick_action", "tool": "Bash", "command": "glab mr note draft update 3 7 -m 'Body\n/merge'", "expect": "PROMPT"},
     {"id": "glab_draft_list","tool": "Bash", "command": "glab mr note draft list 3", "expect": "ALLOW"},
+    {"id": "glab_draft_list_output_json", "tool": "Bash",
+     "command": "glab mr note draft list 3 -R group/project --output json", "expect": "ALLOW"},
     {"id": "glab_draft_quick_action_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m 'Body\n/merge'", "expect": "PROMPT"},
     {"id": "glab_draft_attach", "tool": "Bash", "command": "glab mr note draft create 3 --attach secret.txt -m hi", "expect": "PROMPT"},
     {"id": "glab_draft_publish", "tool": "Bash", "command": "glab mr note draft publish 3", "expect": "PROMPT"},

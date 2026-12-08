@@ -494,7 +494,9 @@ def _glab_field_ok(flag, field):
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
 # bare ones. `--attach` uploads a file at once, so it is left out and prompts.
-_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo'}
+# `--output` picks the print format (text or json), so it only changes what is shown.
+_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo',
+                           '--output'}
 _GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update'}
 
 
