@@ -28,7 +28,7 @@ from . import engine
 from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_temp_location, is_new_loose_project_file,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
     is_within_claude_jobs_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
@@ -943,9 +943,9 @@ def detect_checkout_stage_whole_tree(command):
     conflicted file (`git diff --name-only --diff-filter=U` lists them) is
     judged by the git spec, so this is blocked with a pointer to that form.
 
-    A call acting in a temp folder (`-C .tmp/x`, or the working directory when
-    it is one) is left to the git spec, which allows it there: the tree is
-    throwaway files."""
+    A call acting in a trusted location (a temp folder or a git work tree, by
+    `-C` or the working directory) is left to the git spec, which allows it
+    there, as it does `git reset --hard`."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if not tokens or tokens[0] != 'git':
@@ -961,7 +961,7 @@ def detect_checkout_stage_whole_tree(command):
         rest = tokens[i + 1:]
         before = rest[:rest.index('--')] if '--' in rest else rest
         after = rest[rest.index('--') + 1:] if '--' in rest else []
-        if _STAGE_FLAGS & set(before) and _WHOLE_TREE & set(after) and not is_in_temp_location(folder):
+        if _STAGE_FLAGS & set(before) and _WHOLE_TREE & set(after) and not is_in_trusted_location(folder):
             return True
     return False
 

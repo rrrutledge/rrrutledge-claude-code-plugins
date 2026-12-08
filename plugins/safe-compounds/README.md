@@ -72,7 +72,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
   `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` still prompts.
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
-- **Whole-tree `git checkout .` passes in a temp folder**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp location, since the path reaches only throwaway files; `:/` and any other folder still prompt (`allowed_in_temp` in the `engine.py` docstring).
+- **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
 - **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to `~/.claude/jobs` are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
 

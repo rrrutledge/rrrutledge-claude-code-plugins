@@ -81,11 +81,12 @@ CASES = [
     {"id": "git_read_tree_index_output", "tool": "Bash", "command": "git read-tree --index-output=/some/path HEAD", "expect": "PROMPT"},
     {"id": "git_read_tree_index_output_space", "tool": "Bash", "command": "git read-tree --index-output /some/path HEAD", "expect": "PROMPT"},
     {"id": "git_read_tree_index_output_abbrev", "tool": "Bash", "command": "git read-tree --index-out=/some/path HEAD", "expect": "BLOCK"},
-    {"id": "git_checkout_dot", "tool": "Bash", "command": "git checkout .", "expect": "PROMPT"},
+    {"id": "git_checkout_dot", "tool": "Bash", "command": "git checkout .", "expect": "ALLOW"},
+    {"id": "git_checkout_dot_outside_trusted", "tool": "Bash", "command": "git -C /etc/other checkout .", "expect": "PROMPT"},
     {"id": "git_checkout_ours_dot_in_tmp_repo", "tool": "Bash", "command": "git -C .tmp/scratch checkout --ours -- .", "expect": "ALLOW"},
     {"id": "git_checkout_dot_in_tmp_repo", "tool": "Bash", "command": "git -C .tmp/scratch checkout .", "expect": "ALLOW"},
     {"id": "git_checkout_root_pathspec_in_tmp_repo", "tool": "Bash", "command": "git -C .tmp/scratch checkout -- :/", "expect": "PROMPT"},
-    {"id": "git_checkout_dot_out_of_tmp_repo", "tool": "Bash", "command": "git -C .tmp/scratch/../../other checkout .", "expect": "PROMPT"},
+    {"id": "git_checkout_dot_out_of_tmp_repo", "tool": "Bash", "command": "git -C /etc/other checkout .", "expect": "PROMPT"},
     {"id": "git_branch_delete", "tool": "Bash", "command": "git branch -D old", "expect": "ALLOW"},
     {"id": "git_hash_object_write", "tool": "Bash", "command": "git hash-object -w notes.md", "expect": "ALLOW"},
     {"id": "git_hash_object_literally", "tool": "Bash", "command": "git hash-object -w --literally notes.md", "expect": "PROMPT"},
@@ -370,9 +371,9 @@ CASES = [
 
     # Taking one side of a conflict for the whole tree is blocked; naming the files is judged by the git spec.
     {"id": "git_checkout_ours_whole_tree_blocked", "tool": "Bash",
-     "command": "git -C src/repo checkout --ours -- .", "expect": "BLOCK"},
+     "command": "git -C /etc/other checkout --ours -- .", "expect": "BLOCK"},
     {"id": "git_checkout_theirs_whole_tree_blocked", "tool": "Bash",
-     "command": "git checkout --theirs -- .", "expect": "BLOCK"},
+     "command": "git -C /etc/other checkout --theirs -- .", "expect": "BLOCK"},
     {"id": "git_checkout_ours_named_file", "tool": "Bash",
      "command": "git checkout --ours -- src/a.py", "expect": "ALLOW"},
 
