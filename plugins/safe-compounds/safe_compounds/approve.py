@@ -91,28 +91,15 @@ _HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
 
 
 def is_help_request(seg):
-    """True for `<program> --help`, and for `gh`/`glab` also
-    `<group> [<sub>...] --help` with <group> in HELP_GROUPS: a request that
-    only prints usage text. The program must be one the hook knows (its own
-    checker or a rule) and run by its bare name; interpreters, shells and
-    wrappers are left out, since `python script --help` runs the script.
-    Every word before `--help` is a plain lowercase name, so no variable,
-    wildcard, quote or option can change what is asked, and `--help` is the
-    last word, so it takes no value."""
+    """True for `gh` or `glab` `<group> [<sub>...] --help` with <group> in
+    HELP_GROUPS: a request that only prints usage text. The program is run by
+    its bare name, every word before `--help` is a plain lowercase name, so no
+    variable, wildcard, quote or option can change what is asked, and `--help`
+    is the last word, so it takes no value."""
     tokens = shell_tokenize(seg)
-    if len(tokens) < 2 or tokens[-1] != '--help':
+    if len(tokens) < 3 or tokens[-1] != '--help' or tokens[1] not in HELP_GROUPS.get(tokens[0], ()):
         return False
-    name = tokens[0]
-    program = _program(name)
-    if (name != program or program in OWN_CHECKER_NAMES - {'curl', 'sed'} or program in wrappers.SHELLS
-            or program in wrappers.WRAPPERS):
-        return False
-    if not (has_own_checker(name) or rules.has_rule(name)):
-        return False
-    middle = tokens[1:-1]
-    if not middle:
-        return True
-    return middle[0] in HELP_GROUPS.get(program, ()) and all(_HELP_WORD.fullmatch(w) for w in middle)
+    return all(_HELP_WORD.fullmatch(word) for word in tokens[1:-1])
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
