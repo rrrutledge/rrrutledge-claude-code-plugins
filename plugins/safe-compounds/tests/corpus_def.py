@@ -25,8 +25,18 @@ CASES = [
     {"id": "trusted_compound", "tool": "Bash", "command": "cd plugins && grep -r x . 2>/dev/null", "expect": "BLOCK"},
 
     # --- background `&` and comments ----------------------------------------
-    {"id": "background_all_trusted", "tool": "Bash", "command": "ls & wc -l x & wait", "expect": "ALLOW"},
+    # A trusted command that starts jobs with `&` and then waits is blocked: Claude Code's
+    # own background-operator check can prompt anyway (BACKGROUND_JOB_REASON in hook.py).
+    {"id": "background_all_trusted", "tool": "Bash", "command": "ls & wc -l x & wait", "expect": "BLOCK"},
     {"id": "background_then_disown", "tool": "Bash", "command": "ls & disown", "expect": "ALLOW"},
+    {"id": "background_lone_job", "tool": "Bash", "command": "ls &", "expect": "ALLOW"},
+    {"id": "background_trusted_script_fanout", "tool": "Bash",
+     "command": "node .tmp/poll.js --out=\".tmp/a.json\" >/dev/null 2>&1 &\n"
+                "node .tmp/poll.js --out=\".tmp/b.json\" >/dev/null 2>&1 &\nwait",
+     "files": {".tmp/poll.js": "console.log(1)\n"}, "expect": "BLOCK"},
+    {"id": "ampersand_in_quoted_url_not_background", "tool": "Bash",
+     "command": "node .tmp/poll.js --url=\"https://x.test/?a=1&b=2\" 2>&1",
+     "files": {".tmp/poll.js": "console.log(1)\n"}, "expect": "ALLOW"},
     {"id": "background_then_untrusted", "tool": "Bash", "command": "ls & shutdown /s", "expect": "PROMPT"},
     {"id": "comment_quote_then_untrusted", "tool": "Bash", "command": "ls # it's fine\nshutdown /s", "expect": "PROMPT"},
     {"id": "background_comment_quote_then_force_push", "tool": "Bash", "command": "git push & # it's\ngit push --force", "expect": "BLOCK"},

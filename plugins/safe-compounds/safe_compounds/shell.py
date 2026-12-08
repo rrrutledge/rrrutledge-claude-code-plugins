@@ -412,11 +412,12 @@ def _is_plain_data_argument(before, opener, inner):
 
 
 def rewrite_for_judging(cmd):
-    """Return `(text, unsure)`, where `text` is `cmd` with comments removed and
-    each `&` control operator, which backgrounds the command before it, written
-    as `;`. Quoted and escaped text is kept as it is, and so are the other
-    operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects (`2>&1`,
-    `<&0`, `&>file`).
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with comments
+    removed and each `&` control operator, which backgrounds the command before
+    it, written as `;`. Quoted and escaped text is kept as it is, and so are the
+    other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
+    (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
+    rewritten.
 
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
     right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
@@ -424,6 +425,7 @@ def rewrite_for_judging(cmd):
     left open. A `#` or `&` in doubt stays as written."""
     rewritten = list(cmd)
     unsure = False
+    backgrounded = False
     nested = False  # past an opener that the `unsure` cases above list
     tok = ShellTokenizer(cmd)
     prev = ' '
@@ -452,9 +454,10 @@ def rewrite_for_judging(cmd):
                 continue
             elif background:
                 rewritten[tok.pos] = ';'
+                backgrounded = True
         prev = ch
         tok.advance()
-    return ''.join(rewritten), unsure or tok.in_quotes()
+    return ''.join(rewritten), unsure or tok.in_quotes(), backgrounded
 
 
 def split_segments(cmd, process_substitution=False):
