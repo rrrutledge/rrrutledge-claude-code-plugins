@@ -18,9 +18,10 @@ from .shell import (
 )
 from .wildcards import write_out_wildcards
 
-# Command names, or leading words of one, that only read in every form, whatever
-# words follow. A wrapper may run one when it adds arguments the hook never sees
-# (xargs input, find's file names), since no unseen argument can make it write.
+# Command names, and command-plus-subcommand prefixes, that only read in every
+# form, whatever words follow. A wrapper may run such a command when it adds
+# arguments the hook never sees (xargs input, find's file names), since no unseen
+# argument can make it write, and a prefix is approved run by itself too.
 # Of `glab ci`, only the subcommands that read a pipeline or job log are here;
 # `lint` and `config compile` send a file path's contents to the server, so a
 # credential file could ride along, `artifact` writes files, `cancel`, `delete`,
@@ -36,9 +37,18 @@ READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
 
 
 def _read_only_entry(seg):
-    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with, else None."""
-    words = shell_tokenize(strip_redirections(seg))
-    return next((entry for n in range(1, 4) if (entry := ' '.join(words[:n])) in READ_ONLY_FOR_UNSEEN_ARGS), None)
+    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with, else None.
+    The program is read as `first_word` reads it (a path or `.exe` dropped,
+    leading assignments and redirections ignored); an entry of several words
+    then needs each later word to match exactly, so a quoted word holding
+    spaces never stands for several."""
+    program = first_word(seg)
+    if program in READ_ONLY_FOR_UNSEEN_ARGS and ' ' not in program:
+        return program
+    _, body = split_leading_assignments(strip_redirections(seg) or seg)
+    words = shell_tokenize(body)[1:]
+    return next((entry for entry in READ_ONLY_FOR_UNSEEN_ARGS
+                 if entry.split()[0] == program and words[:len(entry.split()) - 1] == entry.split()[1:]), None)
 
 
 def takes_unseen_args(seg):
@@ -154,9 +164,10 @@ def is_run_trusted(run, trusted, words):
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
     no interpreter reads reaches only it. Given arguments the hook can't
-    see, so does any command `takes_unseen_args` rejects, and any
-    program run by its path in a trusted location, whatever its name says it
-    reads (`find -execdir` also resolves its path in another folder).
+    see, so does any command that doesn't start with an entry of
+    READ_ONLY_FOR_UNSEEN_ARGS, and any program run by its path in a trusted
+    location, whatever its name says it reads (`find -execdir` also resolves
+    its path in another folder).
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds; any other
@@ -234,7 +245,8 @@ def _is_written_segment_trusted(seg, trusted):
 
     word = first_word(seg)
 
-    # An entry of several words (`glab ci trace`) reads in every form, run by itself too.
+    # A multi-word entry (`glab ci trace`) reads in every form, so the segment is
+    # approved here with any words after it.
     if ' ' in (_read_only_entry(seg) or ''):
         return True
 
