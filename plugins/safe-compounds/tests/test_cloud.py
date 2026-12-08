@@ -24,6 +24,8 @@ APPROVED = [
     'gcloud beta run services list --format=json',
     'gcloud config get-value project',
     'gcloud projects get-iam-policy demo',
+    'gcloud essential-contacts list --project=demo',
+    'gcloud essential-contacts describe c1 --project=demo',
     'gcloud logging read "severity>=ERROR" --limit 5',
     'gcloud projects delete --help',
     '/usr/bin/gcloud projects list',
@@ -96,6 +98,9 @@ APPROVED = [
 
 PROMPTED = [
     'gcloud projects delete example',
+    'gcloud essential-contacts delete c1 --project=demo',
+    'gcloud essential-contacts create --email=a@example.com --project=demo',
+    'gcloud essential-contacts send-test-message c1 --project=demo',
     'gcloud projects delete list',
     'gcloud compute instances delete web-1 --quiet',
     'gcloud compute ssh list',
