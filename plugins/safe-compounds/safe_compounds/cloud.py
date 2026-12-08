@@ -54,7 +54,9 @@ GCLOUD_GROUPS = {
     'compute disks', 'compute firewall-rules', 'compute images', 'compute instances',
     'compute machine-types', 'compute networks', 'compute networks subnets', 'compute regions',
     'compute snapshots', 'compute zones', 'config configurations', 'container clusters',
-    'container node-pools', 'dns managed-zones', 'dns record-sets', 'functions', 'iam roles',
+    'container node-pools', 'dns managed-zones', 'dns record-sets',
+    'essential-contacts',  # notification email addresses; only list and describe are read-only
+    'functions', 'iam roles',
     'iam service-accounts', 'iam service-accounts keys', 'logging logs', 'logging sinks',
     'organizations', 'projects', 'pubsub subscriptions', 'pubsub topics', 'resource-manager folders',
     'run jobs', 'run revisions', 'run services', 'scheduler jobs', 'secrets', 'secrets versions',
