@@ -6,7 +6,7 @@ import json
 import os
 import re
 
-from . import ai, config, curl_judge
+from . import ai, config, curl_judge, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
 from . import journal
 from .log import log_debug
@@ -14,7 +14,7 @@ from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
     is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
+    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
@@ -190,7 +190,14 @@ def judge_command(program, full_segment):
     tools/sync_learned.py proposes rules in the daily lessons PR for a person
     to review. The judge applies the README's Philosophy as standard.py states
     it.
+
+    A shape transcript_approval.py may approve skips the judge and is refused
+    without an AI call, so it always reaches that check, whatever the judge
+    would have said.
     """
+    if transcript_approval.matches_segment(full_segment):
+        log_debug(f"{program}: left to the transcript check, not the judge")
+        return False
     prompt = judge_prompt(full_segment, os.environ.get('CLAUDE_CWD', os.getcwd()))
     verdict, reason = ai.call_ai(prompt, effort=JUDGE_EFFORT)
     journal.record(program, full_segment, verdict, reason)
@@ -283,9 +290,12 @@ WEVTUTIL_TRUSTED_SUBCOMMANDS = {
 
 
 # ------------------------------------------------------------------ gh --------
+# `pr comment`, `pr review` and `issue comment` post where others see and act
+# on them, so they are left out: they reach the transcript check
+# (transcript_approval.py), which approves one Russell asked for.
 GH_TRUSTED_SUBCOMMANDS = {
-    'pr':       {'view', 'list', 'diff', 'checks', 'create', 'edit', 'close', 'reopen', 'ready', 'comment', 'review', 'checkout'},
-    'issue':    {'view', 'list', 'create', 'edit', 'close', 'reopen', 'comment'},
+    'pr':       {'view', 'list', 'diff', 'checks', 'create', 'edit', 'close', 'reopen', 'ready', 'checkout'},
+    'issue':    {'view', 'list', 'create', 'edit', 'close', 'reopen'},
     'repo':     {'view'},
     'run':      {'view', 'list', 'cancel', 'rerun'},
     'release':  {'view', 'list', 'create', 'edit'},
@@ -469,14 +479,6 @@ def _has_quick_action(text):
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _glab_scratch_text(path):
-    """The text of a `.tmp` file glab is to send to the server, or None for any
-    other file, whose content could be anything on disk. `.tmp` has to be written
-    in the path: a working directory under a `.tmp` folder would otherwise pass
-    every file in it."""
-    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
-
-
 def _glab_field_ok(flag, field):
     """True for a field whose text can be checked. A description passes only from
     a file, where it can be read for a quick action. A `--field` value `@file`
@@ -486,7 +488,7 @@ def _glab_field_ok(flag, field):
         return False
     if flag != '--field' or not value.startswith('@'):
         return name != 'description'
-    text = _glab_scratch_text(value[1:])
+    text = scratch_text(value[1:])
     if text is None:
         return False
     return name != 'description' or not _has_quick_action(text)
@@ -494,16 +496,20 @@ def _glab_field_ok(flag, field):
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
 # bare ones. `--attach` uploads a file at once, so it is left out and prompts.
-_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo'}
-_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list'}
+# `--output` picks the print format (text or json), so it only changes what is shown.
+_GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo',
+                           '--output'}
+_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update'}
 
 
 def _glab_draft_note_safe(words):
-    """True for `glab mr note draft create|list <id|branch> [flags]`. A draft
+    """True for `glab mr note draft create|list <id|branch> [flags]` and
+    `glab mr note draft update <draft-note-id> [<id|branch>] [flags]`. A draft
     (pending review) comment is visible only to its author until `publish`, so
-    adding one is surely reversible; `publish`, `update` and `delete` prompt.
+    adding or rewording one is surely reversible; `publish` and `delete` prompt.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
-    line starts with `/`, which GitLab runs as a quick action once published."""
+    line starts with `/`, which GitLab runs as a quick action once published.
+    `update` takes one more positional (the draft note id) than the others."""
     if len(words) < 5 or words[4] not in _GLAB_DRAFT_SUBCOMMANDS:
         return False
     rest = words[5:]
@@ -523,7 +529,7 @@ def _glab_draft_note_safe(words):
         else:
             positionals += 1
             i += 1
-    return positionals <= 1
+    return positionals <= (2 if words[4] == 'update' else 1)
 
 
 # `glab mr update` flags. Three of its flags stay unlisted, so they prompt:
@@ -560,7 +566,7 @@ def _glab_mr_update_safe(args):
         if name in ('-d', '--description') and (value == '-' or _has_quick_action(value)):
             return False
         if name == '--description-file':
-            text = _glab_scratch_text(value)
+            text = scratch_text(value)
             if text is None or _has_quick_action(text):
                 return False
     return True

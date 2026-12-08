@@ -25,11 +25,10 @@ A change only you see - local files, a throwaway folder, a setting on your own m
 A change others see or act on - a sent message, a published page, shared state - can't be pulled back, so it isn't surely reversible.
 A small, deletable side effect others might see (an empty workspace) doesn't change a read-only call's standing, but a call whose purpose is to change what others see stays a prompt.
 
-What is *not* safe - irreversible or unknowable - is never auto-approved. It
-isn't forbidden; it just falls through to a manual prompt so you decide. The
-hook is deliberately **deny-by-default**: it approves from an allowlist of
-known-safe forms rather than trying to enumerate everything dangerous.
-What happens in a [trusted location](#trusted-locations) is the exception, approved by where it sits.
+What is *not* safe - irreversible or unknowable - is never auto-approved by the allowlist.
+It isn't forbidden; it just falls through to a manual prompt so you decide.
+The hook is deliberately **deny-by-default**: it approves from an allowlist of known-safe forms rather than trying to enumerate everything dangerous.
+Two exceptions approve outside the allowlist: what happens in a [trusted location](#trusted-locations), approved by where it sits, and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
 
 Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
 
@@ -88,6 +87,7 @@ For each tool call the hook produces one of:
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
   The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
+  A call that would prompt runs instead when it is an eligible shape and your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the command is in a form whose safety can't be
   statically determined, so the hook asks for an equivalent form it can validate -
@@ -135,16 +135,20 @@ For each tool call the hook produces one of:
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+- **`git apply`** - a report option (`--check`, `--stat`, `--numstat`, `--summary`) is approved anywhere unless the same command turns the report off (`--apply`, `--no-check`, `--no-stat`, `--no-numstat`, `--no-summary`), which prompts.
+  A plain `git apply <patch>` is approved inside a git work tree, where a patch reverses with `-R` and git refuses one whose context doesn't match.
+  `--unsafe-paths` always prompts, and `--build-fake-ancestor` prompts when its path is outside the places a command may write (the `why` text in `specs/git.json` gives the reason for each flag).
 - **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
-- **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
+- **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
+- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create` and `list` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `update`, `delete` and `--attach`.
+- **`glab` draft review comments** - `glab mr note draft create`, `list` and `update` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `delete` and `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
@@ -243,6 +247,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -264,6 +269,19 @@ A rule takes the widest scope that keeps every form it approves read-only or sur
 A name in your `trusted_commands` or `learned_sync_exclude` config is never proposed, as a program or a subcommand, so internal tool names stay out of the public repo.
 The `curl` judge remembers its verdicts on this machine instead, per exact endpoint, as the `curl_judge.py` docstring explains.
 
+## Calls you ask for
+
+An irreversible call you asked for in the current turn runs without a prompt.
+The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
+
+Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible.
+A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
+Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
+The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.
+
+Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, which is how the check knows a turn's approval was already used.
+`tools/judge_eval.py --judge transcript` measures the AI step against labeled cases.
+
 ## Investigating prompts
 
 With `auto_explain_repo` set in your config, every call the hook defers to a prompt is investigated automatically.
@@ -271,7 +289,7 @@ The hook records the call with why it deferred and starts `tools/explain.py` on 
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
-Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
+Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
 A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
@@ -344,6 +362,8 @@ safe_compounds/
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
   prompts.py             records each deferred call and starts its investigation
+  transcript_approval.py approves an eligible call you asked for in the current turn
+  transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds session-mgr's scripts for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
@@ -373,7 +393,7 @@ safe_compounds/
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
-tools/judge_eval.py      measures the command judge against labeled cases, with real AI calls
+tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
