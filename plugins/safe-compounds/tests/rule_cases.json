@@ -220,5 +220,29 @@
   "tool": "Bash",
   "command": "mktemp ../outside-XXXXXX",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ffmpeg_allow_1",
+  "tool": "Bash",
+  "command": "ffmpeg -i in.mp4 -c:v libx264 .tmp/out.mp4",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ffmpeg_allow_2",
+  "tool": "Bash",
+  "command": "ffmpeg -i in.mp4 -f null -",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ffmpeg_prompt_1",
+  "tool": "Bash",
+  "command": "ffmpeg -i in.mp4 ../outside.mp4",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ffmpeg_prompt_2",
+  "tool": "Bash",
+  "command": "ffmpeg -y -i in.mp4 ../outside.txt",
+  "expect": "PROMPT"
  }
 ]
