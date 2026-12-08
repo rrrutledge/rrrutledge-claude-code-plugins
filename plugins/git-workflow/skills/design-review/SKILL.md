@@ -26,5 +26,5 @@ Run each step with the work's branch checked out, since the log is kept per bran
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
    Refactoring and migration that keep the project one consistent whole are part of the design and go ahead without a question.
-   A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's wording of it; the design waits on his answer.
+   A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.
