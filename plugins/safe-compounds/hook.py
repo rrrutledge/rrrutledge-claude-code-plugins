@@ -21,7 +21,9 @@ Decision order (preserved from the original single-file hook):
                        started, the same own-descendant standard the kill rule applies
   Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
                        then a defer if the rewrite is unsure, then per-segment
-                       trust (allow)
+                       trust (allow), except that a trusted command that
+                       starts jobs with `&` and then `wait`s is denied
+                       (BACKGROUND_JOB_REASON gives the reason)
   anything else    -> defer (no output)
 
 Output uses the current hook schema: an allow, deny, or ask permissionDecision,
@@ -47,7 +49,7 @@ from safe_compounds.enforce import enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
-    rewrite_for_judging, set_variables_may_change, sets_variables, split_segments,
+    first_word, rewrite_for_judging, set_variables_may_change, sets_variables, split_segments,
 )
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -60,6 +62,25 @@ POWERSHELL_TOOL_REASON = (
     '("Always use Bash tool, never PowerShell tool"). Re-issue this command using the Bash tool. '
     'For Windows-specific operations, use bash equivalents or a Python script in .tmp/. '
     'Running pwsh or powershell from Bash is blocked too.'
+)
+
+# A command this hook would otherwise approve can still prompt when it starts
+# jobs with `&` and then `wait`s for them: Claude Code runs its own
+# background-operator safety check after the hook and can ask for approval on
+# such a fan-out whatever the hook decided (the transcript records reasonCode
+# "safetyCheck", circuitBreaker "backgroundOperator"). That prompt stalls a
+# background session until someone answers it, and no `tools/explain.py`
+# investigation would start, because an approved call is never deferred
+# (prompts.py). The Bash tool's own
+# run_in_background runs each job without the operator, so such a call is
+# blocked with a redirect to it. A lone `&` with no `wait` detaches a process to
+# outlive the call, which run_in_background can't replace, so it stays approved.
+BACKGROUND_JOB_REASON = (
+    'BLOCKED: this command starts jobs with `&` and then `wait`s for them, and Claude Code\'s '
+    'own background-operator safety check can ask the user to approve it even when this hook '
+    'approves it, which stalls the session until someone answers. Run each job as its own Bash '
+    'call with `run_in_background: true` (you are notified as each one finishes), or run the '
+    'jobs one after another in a single call.'
 )
 
 
@@ -98,7 +119,7 @@ def handle_bash(command):
 
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
-    judged, unsure = rewrite_for_judging(command)
+    judged, unsure, backgrounded = rewrite_for_judging(command)
     reason = enforce_bash(judged, written=command)
     if reason:
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
@@ -133,6 +154,10 @@ def handle_bash(command):
     # the time a command reaches approval it provably has none. (The original
     # single-file hook carried a substitution-trust loop here that was therefore
     # unreachable; extract_substitutions remains in shell.py as a tested helper.)
+
+    if backgrounded and any(first_word(s) == 'wait' for s in non_empty):
+        log_debug("DECISION: Deny (background jobs then wait): Claude Code's own check can prompt anyway")
+        deny(BACKGROUND_JOB_REASON)
 
     log_debug("DECISION: Allow")
     allow()
