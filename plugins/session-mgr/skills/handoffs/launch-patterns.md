@@ -1,6 +1,6 @@
 # Handoff Launch Patterns
 
-Choose one of three patterns before launching a background session with this plugin's `spawn-session.py` (the launcher in [SKILL.md](SKILL.md)), based on whether the launched session is a full handover, a side quest, or a dependency.
+Choose one of three patterns before launching a background session with this plugin's `ensure-session.py` (the launcher in [SKILL.md](SKILL.md)), based on whether the launched session is a full handover, a side quest, or a dependency.
 The pattern is the launch's own flag, so the choice is made in the launch command and cannot be skipped:
 
 | Pattern | Flag | This session afterwards |

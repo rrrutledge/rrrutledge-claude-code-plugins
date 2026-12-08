@@ -40,12 +40,12 @@ bg = sys.modules.get("bg_session")
 want_path = os.path.join(PLUGINS, "session-mgr", "skills", "resume-sessions", "scripts", "bg_session.py")
 check("registered as sys.modules['bg_session']", bg is provider_base.bg_session, True)
 check("loaded from the session-mgr sibling", os.path.normcase(bg.__file__), os.path.normcase(want_path))
-for name in ("spawn_bg", "launch", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
+for name in ("spawn_bg", "ensure_session", "write_receipt", "prompt_seed", "session_name", "claude_agents"):
     check(f"provider_base.{name} is bg_session's", getattr(provider_base, name) is getattr(bg, name), True)
-check("the poller launches through the same launch", poller.launch is bg.launch, True)
-check("session_mgr_script finds spawn-session.py",
-      os.path.normcase(provider_base.session_mgr_script("spawn-session.py") or ""),
-      os.path.normcase(os.path.join(os.path.dirname(want_path), "spawn-session.py")))
+check("the poller launches through the same ensure_session", poller.ensure_session is bg.ensure_session, True)
+check("session_mgr_script finds ensure-session.py",
+      os.path.normcase(provider_base.session_mgr_script("ensure-session.py") or ""),
+      os.path.normcase(os.path.join(os.path.dirname(want_path), "ensure-session.py")))
 
 print("\nfind_skill_script takes a skill name that differs from the plugin name (installed-cache layout)")
 with tempfile.TemporaryDirectory() as tmp:

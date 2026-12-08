@@ -1,4 +1,4 @@
-"""Test for scripts/bg_session.py (the one session launcher) and spawn-session.py (its CLI).
+"""Test for scripts/bg_session.py (the one session launcher) and ensure-session.py (its CLI).
 
 Every subprocess call is stubbed (bg_session.run_bounded, shutil.which), the registry read is
 stubbed (bg_session._user_env), and the Claude accounts are fake dirs in a temp dir, so no real
@@ -21,9 +21,9 @@ sys.path.insert(0, SCRIPTS)
 import bg_session  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # not the machine's record
-_spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
-spawn_session = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(spawn_session)
+_spec = importlib.util.spec_from_file_location("ensure_session_cli", os.path.join(SCRIPTS, "ensure-session.py"))
+ensure_session_cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(ensure_session_cli)
 
 GUID = "1a2b3c4d-1111-2222-3333-444455556666"
 SHORT = "1a2b3c4d"
@@ -324,7 +324,7 @@ def test_resume_adds_report_to_note():
         report = os.path.join(s.tmp, "handoff-x.md.report.md")
         with open(report, "w", encoding="utf-8") as f:
             f.write("Russell replied to Jagannathan.\n")
-        rc = spawn_session.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
+        rc = ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
         check("resume -> 0", rc == 0, f"rc {rc}")
         with open(note, encoding="utf-8") as f:
             body = f.read()
@@ -333,12 +333,12 @@ def test_resume_adds_report_to_note():
         check("report consumed after the launch", not os.path.exists(report))
         with open(report, "w", encoding="utf-8") as f:
             f.write("A retry's report.\n")
-        spawn_session.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
+        ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note, "--report-file", report])
         with open(note, encoding="utf-8") as f:
             body = f.read()
         check("a retried resume carries only the latest report",
               body.count("## Report") == 1 and "A retry's report." in body, body)
-        rc = spawn_session.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note,
+        rc = ensure_session_cli.main(["--resume", GUID, "--cwd", s.tmp, "--prompt-file", note,
                                  "--report-file", report + ".missing"])
         check("missing report -> still resumes", rc == 0 and len(s.calls) == 3, f"rc {rc}")
 
@@ -436,7 +436,7 @@ def test_short_id_parsing():
 
 
 def test_failed_launch_says_why():
-    print("test: a failed launch leaves claude's own words in last_launch_error, and spawn-session prints them")
+    print("test: a failed launch leaves claude's own words in last_launch_error, and ensure-session prints them")
     cases = {
         "stderr and exit code": (dict(returncode=1, stdout="noise", stderr="\x1b[31mWorkspace not trusted.\x1b[0m\n"),
                                  "claude exited 1: Workspace not trusted."),
@@ -465,8 +465,8 @@ def test_failed_launch_says_why():
             f.write("brief")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            rc = spawn_session.main(["--brief", brief, "--title", "t", "--model", "m", "--cwd", s.tmp])
-        check("spawn-session prints an OSError's reason",
+            rc = ensure_session_cli.main(["--brief", brief, "--title", "t", "--model", "m", "--cwd", s.tmp])
+        check("ensure-session prints an OSError's reason",
               rc == 1 and "could not run claude: claude not found" in out.getvalue(), out.getvalue())
 
 
@@ -544,17 +544,17 @@ def test_is_background_session():
     check("no job dir -> False", bg_session.is_background_session({"CLAUDE_HOST_PID": "4242"}) is False)
 
 
-def test_spawn_session_cli():
-    print("test: spawn-session.py main()")
+def test_ensure_session_cli():
+    print("test: ensure-session.py main()")
     with sandbox(agents=None) as s:
-        rc = spawn_session.main(["--brief", os.path.join(s.tmp, "missing.md"), "--title", "t",
+        rc = ensure_session_cli.main(["--brief", os.path.join(s.tmp, "missing.md"), "--title", "t",
                                  "--model", "m", "--cwd", s.tmp])
         check("missing file -> 1, nothing launched", rc == 1 and not s.calls, f"rc {rc}, calls {s.calls}")
 
         brief = os.path.join(s.tmp, "handoff.md")
         with open(brief, "w", encoding="utf-8") as f:
             f.write("brief")
-        rc = spawn_session.main(["--brief", brief, "--title", "t", "--cwd", s.tmp])
+        rc = ensure_session_cli.main(["--brief", brief, "--title", "t", "--cwd", s.tmp])
         check("fresh launch without --model -> 1, nothing launched", rc == 1 and not s.calls,
               f"rc {rc}, calls {s.calls}")
 
@@ -564,7 +564,7 @@ def test_spawn_session_cli():
             f.write("instructions")
         with open(summary, "w", encoding="utf-8") as f:
             f.write("Daily digest\n  for today\n")
-        rc = spawn_session.main(["--prompt-file", prompt, "--summary-file", summary,
+        rc = ensure_session_cli.main(["--prompt-file", prompt, "--summary-file", summary,
                                  "--model", "claude-sonnet-5", "--cwd", s.tmp])
         check("prompt-file launch -> 0", rc == 0, f"rc {rc}")
         args = s.calls[-1][0] if s.calls else []
@@ -600,7 +600,7 @@ if __name__ == "__main__":
     test_write_receipt()
     test_claude_agents_merges_accounts()
     test_is_background_session()
-    test_spawn_session_cli()
+    test_ensure_session_cli()
     print()
     if failures:
         print(f"{len(failures)} FAILED: {failures}")

@@ -1,5 +1,5 @@
 """Tests for a handed-off item's hold: a worker that hands its item's work to a new session through
-spawn-session.py leaves a handoff link, and the drainer reads that session as holding the item for as
+ensure-session.py leaves a handoff link, and the drainer reads that session as holding the item for as
 long as it is live - reconcile leaves the item alone, and its correspondent and conversation stay held -
 while a handoff session that has ended releases the item within one cycle, as a dead worker does.
 

@@ -1251,7 +1251,7 @@ def enforce_bash(command, written=None):
     if launch_flag:
         return (f'BLOCKED: `claude` with `{launch_flag}` starts a session by hand. Hand off instead: '
                 'write a brief in .tmp/ and launch it with the session-mgr plugin\'s '
-                'skills/resume-sessions/scripts/spawn-session.py (`--title`, `--cwd`, `--brief`). '
+                'skills/resume-sessions/scripts/ensure-session.py (`--title`, `--cwd`, `--brief`). '
                 'When you need an answer back, a one-off probe included, add `--keep-open`, have the '
                 'brief ask the new session to report to you with SendMessage, and send it follow-ups '
                 'the same way. The session-mgr:resume-sessions skill reopens an existing session. '

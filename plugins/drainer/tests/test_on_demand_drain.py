@@ -75,7 +75,7 @@ check("the wake note sits beside the seed", os.path.exists(seed + ".resume-note.
 
 print("\nspawn_worker with --resume-me: a worker that can't carry the resume instruction never launches")
 launches, marks = [], []
-poller.launch = lambda **k: launches.append(k) or ("bg-1", "bg-1")
+poller.ensure_session = lambda **k: launches.append(k) or ("bg-1", "bg-1")
 poller._append_resume_launcher = lambda *a: None
 poller._mark_launcher_resume = lambda *a: marks.append(a)
 item_json = os.path.join(rt, "items", "item-c.json")
@@ -87,7 +87,7 @@ got = poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, 
                           resume_launcher="launcher-guid")
 check("spawn_worker reports no launch", got, False)
 check("nothing launched", launches, [])
-poller._append_resume_launcher = lambda *a: "python spawn-session.py --resume launcher-guid"
+poller._append_resume_launcher = lambda *a: "python ensure-session.py --resume launcher-guid"
 got = poller.spawn_worker("item-c", item_json, rt, rt, "sonnet", local_dir, rt, {"_source": "slack"},
                           resume_launcher="launcher-guid")
 check("with the instruction in place it launches", (got, len(launches)), (True, 1))

@@ -128,7 +128,7 @@ def cmd_record(args):
     brief = os.path.join(BRIEF_DIR, name + ".md")
     with open(brief, "w", encoding="utf-8") as fh:
         fh.write(build_brief(pr, slug, feedback, entries))
-    spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "spawn-session.py")
+    spawn = os.path.join(CLONE, "plugins", "session-mgr", "skills", "resume-sessions", "scripts", "ensure-session.py")
     print(f"brief: {brief}")
     print(f'spawn: python "{spawn}" --title "Review miss: {slug.split("/")[1]} PR {pr["number"]}" '
           f'--cwd "{CLONE}" --brief "{brief}" --model opus --keep-open')

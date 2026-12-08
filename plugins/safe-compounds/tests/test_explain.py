@@ -231,12 +231,12 @@ def test_an_investigations_own_prompts_each_start_an_investigation(env, monkeypa
 
 
 def test_start_session_leaves_the_prompting_session_out_as_parent(env, monkeypatch, tmp_path):
-    """spawn-session names $CLAUDE_CODE_SESSION_ID as the parent its duplicate check skips; an
+    """ensure-session names $CLAUDE_CODE_SESSION_ID as the parent its duplicate check skips; an
     investigation must list the prompting session as a peer instead, so a repeat can hand back to it."""
     seen = {}
     brief = tmp_path / 'b.md'
     brief.write_text('# b\n', encoding='utf-8')
-    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'ensure-session.py')
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'prompting-session')
 
     def run(args, env=None, **kw):
@@ -253,7 +253,7 @@ def test_start_session_names_the_work_and_reads_a_hand_over(env, monkeypatch, tm
     seen = {}
     brief = tmp_path / 'b.md'
     brief.write_text('# b\n', encoding='utf-8')
-    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'ensure-session.py')
 
     def run(args, env=None, **kw):
         seen['args'] = args
@@ -273,7 +273,7 @@ def test_start_session_launches_plainly_when_session_mgr_predates_work_keys(env,
     runs = []
     brief = tmp_path / 'b.md'
     brief.write_text('# b\n', encoding='utf-8')
-    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'spawn-session.py')
+    monkeypatch.setattr(explain.session_mgr, 'script_path', lambda name: 'ensure-session.py')
 
     def run(args, env=None, **kw):
         runs.append(args)

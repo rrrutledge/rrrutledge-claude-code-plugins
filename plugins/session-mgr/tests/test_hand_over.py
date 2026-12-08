@@ -1,6 +1,6 @@
 """Tests for the work record and the launch-time hand-over: a launch names its work by a key, session-mgr
 records it there, answers who holds each key now (following resumes and handoffs), hands a note to a
-running holder instead of launching, and launches as usual otherwise. Also spawn-session's --work /
+running holder instead of launching, and launches as usual otherwise. Also ensure-session's --work /
 --note front end and its exit code.
 
 Run directly: python plugins/session-mgr/tests/test_hand_over.py
@@ -17,9 +17,9 @@ sys.path.insert(0, SCRIPTS)
 import bg_session  # noqa: E402
 
 bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # not the machine's record
-spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
-spawn_session = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(spawn_session)
+spec = importlib.util.spec_from_file_location("ensure_session_cli", os.path.join(SCRIPTS, "ensure-session.py"))
+ensure_session_cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ensure_session_cli)
 
 failures = []
 
@@ -80,7 +80,7 @@ def receipt(path):
 
 
 def go(**kw):
-    return bg_session.launch(cwd=tmp, model="sonnet", name="t", prompt_file=brief, **kw)
+    return bg_session.ensure_session(cwd=tmp, model="sonnet", name="t", prompt_file=brief, **kw)
 
 
 tmp = tempfile.mkdtemp(prefix="hand-over-")
@@ -154,21 +154,21 @@ try:
     reset(LAUNCHED)
     check("no work -> no note, a launch, nothing recorded", (go(note="N")[0], sent, holders()), (NEW, [], {}))
 
-    print("\nspawn-session --work: exit 3 on a hand-over, 0 on a launch")
+    print("\nensure-session --work: exit 3 on a hand-over, 0 on a launch")
     note = os.path.join(tmp, "note.txt")
     with open(note, "w", encoding="utf-8") as f:
         f.write("Take this call.\n")
     args = ["--title", "t", "--cwd", tmp, "--prompt-file", brief, "--model", "sonnet", "--keep-open",
             "--work", KEY, "--note", note]
     reset(HANDOFF, work=[(HANDOFF, False)])
-    check("handed -> 3", spawn_session.main(args), 3)
+    check("handed -> 3", ensure_session_cli.main(args), 3)
     check("the note file's text was sent", sent[-1][1], "Take this call.")
     reset()
-    check("launched -> 0", spawn_session.main(args), 0)
-    check("--note without --work is refused", spawn_session.main(args[:-4] + args[-2:]), 1)
+    check("launched -> 0", ensure_session_cli.main(args), 0)
+    check("--note without --work is refused", ensure_session_cli.main(args[:-4] + args[-2:]), 1)
     check("--note with --resume-me is refused",
-          spawn_session.main([a for a in args if a != "--keep-open"] + ["--resume-me"]), 1)
-    check("--work with --resume is refused", spawn_session.main(["--resume", LAUNCHED, "--work", KEY]), 1)
+          ensure_session_cli.main([a for a in args if a != "--keep-open"] + ["--resume-me"]), 1)
+    check("--work with --resume is refused", ensure_session_cli.main(["--resume", LAUNCHED, "--work", KEY]), 1)
 finally:
     for n, f in real.items():
         setattr(bg_session, n, f)
