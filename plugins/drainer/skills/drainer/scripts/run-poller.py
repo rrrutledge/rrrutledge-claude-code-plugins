@@ -79,7 +79,7 @@ from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, Provider
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
-                           resolve_skill_dirs, session_mgr_script, session_mgr_launcher, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
+                           resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
 from drainer_config import read_config, find_provider_file, provider_search_dirs, ensure_main_worktree  # noqa: E402  (shared reader + provider resolution + main-pinned config worktree)
 import usage_limit  # noqa: E402  (recognises the background account refusing a call, and when to retry)
@@ -1400,7 +1400,7 @@ def _ensure_session_cli():
     """session-mgr's ensure-session.py, loaded once as a module: the one home of --resume-me's
     instruction text, and the module that imports launch_marker, whose marker the launcher's Stop hook
     reads. None when session-mgr isn't installed."""
-    path = session_mgr_launcher()
+    path = session_mgr_script("ensure-session.py")
     if not path:
         return None
     spec = importlib.util.spec_from_file_location("ensure_session_cli", path)

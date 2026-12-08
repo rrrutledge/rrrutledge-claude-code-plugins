@@ -12,11 +12,11 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from provider_base import session_mgr_launcher  # noqa: E402
+from provider_base import session_mgr_script  # noqa: E402
 
 
 def main():
-    real = session_mgr_launcher()
+    real = session_mgr_script("ensure-session.py")
     if not real:
         print("spawn-handoff: could not locate the session-mgr plugin's ensure-session.py.")
         return 1

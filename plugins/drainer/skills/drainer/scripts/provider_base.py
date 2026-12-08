@@ -363,11 +363,6 @@ def session_mgr_script(name):
     return find_skill_script(__file__, "session-mgr", os.path.join("scripts", name), skill="resume-sessions")
 
 
-def session_mgr_launcher():
-    """session-mgr's ensure-session.py, or the spawn-session.py an install from before the rename holds."""
-    return session_mgr_script("ensure-session.py") or session_mgr_script("spawn-session.py")
-
-
 def _load_session_mgr(name):
     """session-mgr's `<name>` module, loaded once under that name."""
     if name in sys.modules:
@@ -389,8 +384,7 @@ def _load_session_mgr(name):
 
 bg_session = _load_session_mgr("bg_session")
 spawn_bg = bg_session.spawn_bg
-# An installed session-mgr from before the rename names the same function `launch`.
-ensure_session = getattr(bg_session, "ensure_session", None) or bg_session.launch
+ensure_session = bg_session.ensure_session
 if "scratch_only" not in inspect.signature(ensure_session).parameters:
     # An installed session-mgr whose launch takes no scratch_only: start the session with spawn_bg, then
     # write the receipt, adding no before-you-start section beyond the one a caller writes itself.

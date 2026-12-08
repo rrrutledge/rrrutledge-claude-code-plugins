@@ -399,7 +399,7 @@ def start_session(repo, title, brief, work=None, note=None):
     `work` it is for and a `note`, session-mgr hands the note to a running
     session already on that work instead (ensure-session.py --work); then this
     returns that session's id as Handed."""
-    script = session_mgr.script_path('ensure-session.py') or session_mgr.script_path('spawn-session.py')
+    script = session_mgr.script_path('ensure-session.py')
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
