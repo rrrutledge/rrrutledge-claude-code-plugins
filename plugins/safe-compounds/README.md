@@ -168,6 +168,7 @@ For each tool call the hook produces one of:
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
+  So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
   Each returns a message pointing at the validatable alternative.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
