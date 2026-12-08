@@ -14,7 +14,7 @@ from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
     is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, read_script_file,
+    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
@@ -479,14 +479,6 @@ def _has_quick_action(text):
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _glab_scratch_text(path):
-    """The text of a `.tmp` file glab is to send to the server, or None for any
-    other file, whose content could be anything on disk. `.tmp` has to be written
-    in the path: a working directory under a `.tmp` folder would otherwise pass
-    every file in it."""
-    return read_script_file(path) if '.tmp' in os.path.normpath(path).split(os.sep) else None
-
-
 def _glab_field_ok(flag, field):
     """True for a field whose text can be checked. A description passes only from
     a file, where it can be read for a quick action. A `--field` value `@file`
@@ -496,7 +488,7 @@ def _glab_field_ok(flag, field):
         return False
     if flag != '--field' or not value.startswith('@'):
         return name != 'description'
-    text = _glab_scratch_text(value[1:])
+    text = scratch_text(value[1:])
     if text is None:
         return False
     return name != 'description' or not _has_quick_action(text)
@@ -570,7 +562,7 @@ def _glab_mr_update_safe(args):
         if name in ('-d', '--description') and (value == '-' or _has_quick_action(value)):
             return False
         if name == '--description-file':
-            text = _glab_scratch_text(value)
+            text = scratch_text(value)
             if text is None or _has_quick_action(text):
                 return False
     return True

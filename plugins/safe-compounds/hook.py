@@ -67,9 +67,6 @@ POWERSHELL_TOOL_REASON = (
 )
 
 
-_call = {}  # this run's hook input, for the transcript check in defer()
-
-
 def allow():
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'allow'}}))
@@ -91,7 +88,8 @@ def defer(reason='', segment=None, context=None, ask=None, refused=None):
     First, a call Russell's own words in the current turn asked for is approved
     instead (transcript_approval.py); `refused` lists a Bash command's refused
     segments for that check, and an MCP call needs none."""
-    if (refused or (_call.get('tool_name') or '').startswith('mcp__')) and transcript_approval.approves(_call, refused):
+    call = prompts.current_call()
+    if (refused or (call.get('tool_name') or '').startswith('mcp__')) and transcript_approval.approves(call, refused):
         log_debug("DECISION: Allow (Russell asked for this call in the current turn)")
         allow()
     if reason:
@@ -109,8 +107,9 @@ def defer(reason='', segment=None, context=None, ask=None, refused=None):
 def refused_segments(segments, untrusted, trusted):
     """Every refused segment, when the first one, `untrusted`, is a shape
     transcript_approval.py may approve; else None. The segments after it are
-    judged only then, so a command headed for a plain prompt is judged as
-    before, and one whose later segment sets a block reason is left to prompt."""
+    judged only then, so a command headed for a plain prompt has only its
+    first refused segment judged, and one whose later segment sets a block
+    reason is left to prompt."""
     if not transcript_approval.matches_segment(untrusted):
         return None
     rest = segments[segments.index(untrusted) + 1:]
@@ -179,8 +178,6 @@ def main():
 
 
 def dispatch(data):
-    global _call
-    _call = data
     config.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()

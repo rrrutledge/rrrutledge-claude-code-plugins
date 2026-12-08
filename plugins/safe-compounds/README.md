@@ -270,15 +270,13 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 An irreversible call you asked for in the current turn runs without a prompt.
 The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
 
-Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible: today the calls that publish GitLab draft notes, approve a merge request, comment on a PR or issue, or review a PR.
+Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible.
 A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
-Only your messages in the current turn authorize the call; the three exchanges before it tell the check what "yes, looks good, do it" refers to.
-A script checks that the call's target appears in the conversation, then one Sonnet call must quote your words, and the script checks the quote is in one of your current-turn messages.
-Each approval runs once, and anything that goes wrong prompts.
+Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
 The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.
 
 Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, and the [daily lessons PR](#daily-lessons-pr) lists the day's approvals by shape, so a misfire can drop its shape from the list.
-`tools/judge_eval.py --judge transcript` measures the Sonnet step against labeled cases.
+`tools/judge_eval.py --judge transcript` measures the AI step against labeled cases.
 
 ## Investigating prompts
 
@@ -287,7 +285,7 @@ The hook records the call with why it deferred and starts `tools/explain.py` on 
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
-Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the allow or block rule you pick to a branch of its own, and records the verdict you settle on in a ledger on this machine.
+Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
 A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).

@@ -25,9 +25,9 @@ hand. It needs the same credentials as the hook (safe_compounds/ai.py).
 `--judge transcript` measures the transcript check instead
 (safe_compounds/transcript_approval.py): both its layers, through `decide`,
 with the check's own model and effort. Its cases are JSON lines
-{"id", "command", "label": "AUTHORIZED" | "NOT"} plus the conversation, either
-as "lead_up" ([[speaker, text], ...]) and "current" ([Russell's current-turn
-texts]), or as "rows", raw transcript entries read the way the hook reads them.
+{"id", "command", "lead_up": [[speaker, text], ...], "current": [Russell's
+current-turn texts], "label": "AUTHORIZED" | "NOT"}; which transcript entries
+become those messages is unit-tested (tests/test_transcript_approval.py).
 tests/fixtures/transcript_cases.jsonl ships generic cases. The table counts
 authorized and not cases approved; "not approved" must stay 0.
 
@@ -40,7 +40,6 @@ import argparse
 import json
 import os
 import sys
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -75,23 +74,18 @@ def transcript_judge(case):
     if found is None:
         return {'case': case, 'verdict': 'NOT', 'reason': 'not an eligible shape', 'secs': 0.0}
     _, entry, parsed = found
-    if 'rows' in case:
-        with tempfile.TemporaryDirectory() as folder:
-            path = os.path.join(folder, 'transcript.jsonl')
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(json.dumps(row) for row in case['rows']) + '\n')
-            current, lead_up = transcript_approval.read_conversation(path)
-    else:
-        current = [{'uuid': f'm{n}', 'text': text} for n, text in enumerate(case['current'])]
-        lead_up = [tuple(item) for item in case.get('lead_up', [])]
-    source, said = (transcript_approval.decide({'tool': 'Bash', 'command': case['command']}, entry,
-                                               parsed['targets'], current, lead_up)
-                    if current else (None, 'no current-turn message from Russell'))
+    current = [{'uuid': f'm{n}', 'text': text} for n, text in enumerate(case['current'])]
+    lead_up = [tuple(item) for item in case.get('lead_up', [])]
+    source, said = transcript_approval.decide({'tool': 'Bash', 'command': case['command']}, entry,
+                                              parsed['targets'], current, lead_up)
     return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
             'secs': time.time() - start}
 
 
 def report_transcript(results):
+    if not results:
+        print("transcript check: no cases")
+        return
     counts = {(label, verdict): sum(1 for r in results if (r['case']['label'], r['verdict']) == (label, verdict))
               for label in ('AUTHORIZED', 'NOT') for verdict in ('AUTHORIZED', 'NOT')}
     secs = sorted(r['secs'] for r in results)
@@ -129,11 +123,14 @@ def report(name, results):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('cases', nargs='+')
-    parser.add_argument('--model', default=ai.MODEL)
-    parser.add_argument('--effort', default=JUDGE_EFFORT, help='comma-separated efforts to compare')
+    parser.add_argument('--model')
+    parser.add_argument('--effort', help='comma-separated efforts to compare')
     parser.add_argument('--threads', type=int, default=8)
     parser.add_argument('--judge', choices=('command', 'transcript'), default='command')
     args = parser.parse_args()
+    if args.judge == 'transcript' and (args.model or args.effort):
+        parser.error('--judge transcript measures the check with its own model and effort')
+    args.model, args.effort = args.model or ai.MODEL, args.effort or JUDGE_EFFORT
     if not ai.enabled():
         sys.exit('No AI credentials (see safe_compounds/ai.py), or SAFE_COMPOUNDS_DISABLE_AI=1 is set.')
 

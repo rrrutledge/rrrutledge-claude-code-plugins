@@ -634,14 +634,15 @@ def since_last_marker(ledger):
     return ledger[last + 1:]
 
 
-def approvals_since(ledger):
-    """The calls the hook approved on Russell's word (transcript_approval.py) since the last daily marker."""
+def approvals_since(ledger, started):
+    """The calls the hook approved on Russell's word (transcript_approval.py) after the last daily
+    marker's time and up to `started`, the time this run stamps on its own marker."""
     since = max((e.get('time', 0) for e in ledger if e.get('status') == 'daily'), default=0)
-    return [e for e in read_lines(approvals_path()) if e.get('time', 0) > since]
+    return [e for e in read_lines(approvals_path()) if since < e.get('time', 0) <= started]
 
 
 def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries,
-                      approvals=()):
+                      approvals):
     by_branch = {e['branch']: e for e in new_entries
                  if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
     lines = [
@@ -671,7 +672,7 @@ def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sy
     lines += ['', '## Questions for Russell']
     asked = [e for e in new_entries if e.get('question')]
     lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
-    lines += ['', '## Calls approved on Russell\'s word (private: name only their shapes in the PR)']
+    lines += ['', '## Calls approved on Russell\'s word']
     lines += [f'- `{e.get("shape")}`: `{e.get("command")}` - "{e.get("quote")}"' for e in approvals]
     folder = os.path.join(repo, DAILY_BRIEF_DIR)
     os.makedirs(folder, exist_ok=True)
@@ -688,6 +689,7 @@ def daily():
         return
     repo = os.path.abspath(os.path.expanduser(repo))
     date = datetime.date.today().isoformat()
+    started = int(time.time())
     sync_output = run_sync(LESSONS_BRANCH)
     fetched = git(repo, 'fetch', 'origin', '--prune')
     if fetched.returncode != 0:
@@ -697,7 +699,7 @@ def daily():
     lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads(repo), live_session_ids()))
     proposed = sync_output.startswith('Proposed:')
     verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
-    approvals = approvals_since(ledger)
+    approvals = approvals_since(ledger, started)
     if not (lessons or carried or proposed or verdicts or approvals):
         return
     path = fresh_worktree(repo, LESSONS_BRANCH, date)
@@ -716,7 +718,7 @@ def daily():
     for branch in merged:
         if branch in lessons and branch.removeprefix('origin/') not in taken:
             git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
-    marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
+    marker = {'status': 'daily', 'time': started, 'branch': LESSONS_BRANCH}
     if session:
         marker['session_id'] = session
     append(ledger_path(), marker)

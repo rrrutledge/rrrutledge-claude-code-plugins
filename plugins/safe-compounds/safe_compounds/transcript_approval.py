@@ -17,28 +17,33 @@ shape, holds:
                          in `options`
     options              every option the call may carry, "value" or "switch";
                          any other option makes the call ineligible
-    target_positionals   the positionals (after `words`) that name what the call
-                         acts on; a call with more positionals is ineligible
+    max_positionals      how many positionals (after `words`) the call may
+                         carry, each naming what it acts on (default 0)
     required_positionals how many positionals the call must carry (default 0)
     target_options       the options whose value names what the call acts on
     tool                 an MCP entry instead: the tool's full name
     target_fields        an MCP entry's input fields that name what it acts on
+    body_file_options    options whose value is a file the call posts; only a
+                         `.tmp` file passes (paths.scratch_text), and its text
+                         goes to the AI with the call
     resolver             a name in RESOLVERS: finds the target a call naming
                          none acts on, such as the current branch's PR
+
+A call that reads a body file or uses a resolver must be the whole command,
+since an earlier `cd` or `git checkout` would change what it reads.
     tier                 "standard" or "strict", below
 
 A Bash call is eligible when exactly one of its segments was refused, that
 segment matches an entry, and every other segment passed the normal checks. A
 word holding a `$`, a wrapper, a leading variable, or an option outside the
 entry's list makes it ineligible. `matches_segment` also lets the command judge
-skip an eligible segment (commands.judge_command), so whether one reaches this
-check never turns on the judge's verdict.
+skip an eligible segment (the `commands.judge_command` docstring says why).
 
 A new shape, a destructive one included, joins by adding an entry; a new tier,
 resolver, or tool kind is a code addition the entries then name.
 
-These shapes always prompt, whatever the transcript says, and join the list
-only by Russell's explicit decision, as a `strict` entry recording it: deletes
+These shapes always prompt, whatever the transcript says (investigate-prompt.md
+step 5 says how one joins the list): deletes
 (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching
 credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of
 messages to other people (email, Slack, Teams), which the `document-authoring`
@@ -46,8 +51,9 @@ skill gates on its own.
 
 Which messages authorize
 ------------------------
-Russell's messages in the current turn: the user entries after the last
-assistant entry that ended a turn, whose `origin.kind` is "human" and which are
+Russell's messages in the current turn: the user entries after the last turn's
+end (an assistant entry stopping for any reason other than a tool call, or an
+interruption), whose `origin.kind` is "human" and which are
 not `isMeta`, sidechain, or tool results. A background session's first message
 is a launch brief a script or another session wrote, so it is left out, and so
 is any text inside a `<pasted_content>` block. The three exchanges before the
@@ -65,8 +71,8 @@ How it decides
    messages and answers `AUTHORIZED: <his words>` or `NOT: <reason>`. The quote
    must appear in one of his current-turn messages, or the call prompts.
 
-An approval is consumed once: a second identical call under the same message
-prompts. Every approval is appended to a machine-local file, which is both the
+A turn approves a shape on a target once: a second such call in the same turn
+prompts, whatever its other words. Every approval is appended to a machine-local file, which is both the
 consumption record and what the daily lessons run lists for review
 (tools/explain.py). A missing or unreadable transcript, AI off or unavailable,
 a reply that is not one of the two forms, a quote that fails verification, or
@@ -80,7 +86,8 @@ import time
 
 from . import ai
 from .log import log_debug
-from .shell import bash_words, split_leading_assignments, strip_redirections
+from .paths import scratch_text
+from .shell import bash_words, split_leading_assignments, split_segments, strip_redirections
 
 ENTRIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transcript_approvable.json')
 APPROVALS_FILE = os.path.expanduser('~/.claude/safe-compounds-transcript-approvals.jsonl')
@@ -91,7 +98,7 @@ RESOLVER_TIMEOUT = 5
 LEAD_UP_EXCHANGES = 3
 _LEAD_UP_CHARS = 12000
 _MESSAGE_CHARS = 4000
-_TURN_ENDS = ('end_turn', 'stop_sequence')
+_INTERRUPTED = '[Request interrupted by user'
 _STRIPPED_BLOCKS = re.compile(
     r'<(pasted_content|system-reminder)\b[^>]*>.*?</\1>', re.DOTALL)
 
@@ -116,9 +123,8 @@ def load_entries():
 # ------------------------------------------------------------ the call -------
 
 def _parse_bash(segment):
-    """(shape, entry, targets) for a segment matching an entry, else None.
-    `targets` maps each target the call names to its kind ('positional' or
-    'repo'); `resolve` is True when the call names no positional target."""
+    """(shape, entry, parsed) for a segment matching an entry, else None;
+    `parsed` is what `_read_args` returns."""
     names, rest = split_leading_assignments(segment)
     if names:
         return None
@@ -143,9 +149,9 @@ def _parse_bash(segment):
 
 def _read_args(args, entry):
     """{'targets': [(value, kind)], 'positionals': [...]} for args the entry
-    allows, or None."""
+    allows, or None; `kind` is 'positional' or 'repo' (a target option's value)."""
     options = entry.get('options', {})
-    targets, positionals = [], []
+    targets, positionals, body_files = [], [], []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -165,13 +171,14 @@ def _read_args(args, entry):
                 i += 1
             if name in entry.get('target_options', []):
                 targets.append((value, 'repo'))
+            if name in entry.get('body_file_options', []):
+                body_files.append(value)
             continue
         positionals.append(arg)
-    slots = entry.get('target_positionals', [])
-    if len(positionals) > len(slots) or len(positionals) < entry.get('required_positionals', 0):
+    if not entry.get('required_positionals', 0) <= len(positionals) <= entry.get('max_positionals', 0):
         return None
     targets += [(word, 'positional') for word in positionals]
-    return {'targets': targets, 'positionals': positionals}
+    return {'targets': targets, 'positionals': positionals, 'body_files': body_files}
 
 
 def matches_segment(segment):
@@ -242,12 +249,15 @@ def read_conversation(path):
             text = _text(message.get('content')).strip()
             if text:
                 items.append(('Claude', text, None))
-            if message.get('stop_reason') in _TURN_ENDS:
+            if message.get('stop_reason') not in (None, 'tool_use'):
                 items.append(('end', '', None))
+            continue
+        content = message.get('content')
+        if r.get('type') == 'user' and _text(content).startswith(_INTERRUPTED):
+            items.append(('end', '', None))
             continue
         if r.get('type') != 'user' or r.get('isMeta') or (r.get('origin') or {}).get('kind') != 'human':
             continue
-        content = message.get('content')
         if isinstance(content, list) and any(isinstance(b, dict) and b.get('type') == 'tool_result'
                                              for b in content):
             continue
@@ -284,11 +294,17 @@ def target_named(value, kind, text):
 
 
 def quote_source(quote, current):
-    """The current-turn message the quote comes from, or None."""
-    quote = _normal(quote.strip().strip('"\'“”‘’`*'))
-    if len(quote) < 2:
+    """The current-turn message the quote comes from, as whole words, or None.
+    A one-word quote counts only as a whole message ("Yes.")."""
+    quote = _normal(quote).strip('"\'“”‘’`* ')
+    if not re.search(r'\w', quote):
         return None
-    return next((m for m in current if quote in _normal(m['text'])), None)
+    found = re.compile(rf'(?<!\w){re.escape(quote)}(?!\w)')
+    for m in current:
+        text = _normal(m['text'])
+        if found.search(text) and (len(quote.split()) > 1 or re.sub(r'\W', '', text) == re.sub(r'\W', '', quote)):
+            return m
+    return None
 
 
 # ------------------------------------------------------------- the AI --------
@@ -339,7 +355,8 @@ def parse_reply(text):
 
 # ----------------------------------------------------------- records ---------
 
-def _consumed(session_id, uuid, command):
+def _consumed(use):
+    """True when this turn already approved this shape on these targets."""
     try:
         with open(approvals_path(), encoding='utf-8') as f:
             for line in f:
@@ -347,7 +364,7 @@ def _consumed(session_id, uuid, command):
                     e = json.loads(line)
                 except ValueError:
                     continue
-                if (e.get('session_id'), e.get('message_uuid'), e.get('command')) == (session_id, uuid, command):
+                if all(e.get(key) == value for key, value in use.items()):
                     return True
     except OSError:
         pass
@@ -422,24 +439,33 @@ def _approves(data, refused):
         return False
     current, lead_up = conversation
     targets = list(parsed['targets'])
-    if not parsed['positionals'] and entry.get('resolver'):
+    call = {'tool': tool, 'command': command} if tool == 'Bash' else {'tool': tool, 'input': tool_input}
+    resolve = not parsed['positionals'] and entry.get('resolver')
+    if (resolve or parsed.get('body_files')) and len([s for s in split_segments(command) if s.strip()]) != 1:
+        log_debug(f'transcript approval: {shape}: reads live state, so it must run alone')
+        return False
+    for n, path in enumerate(parsed.get('body_files', []), 1):
+        text = scratch_text(path)
+        if text is None:
+            log_debug(f'transcript approval: {shape}: body file {path} is not a readable .tmp file')
+            return False
+        call[f'body_file_{n}'] = text[:_MESSAGE_CHARS]
+    if resolve:
         resolved = RESOLVERS[entry['resolver']](entry, parsed, data.get('cwd'))
         if not resolved:
             log_debug(f'transcript approval: {shape}: resolver found no target')
             return False
         targets.append((resolved, 'positional'))
-    call = {'tool': tool, 'command': command} if tool == 'Bash' else {'tool': tool, 'input': tool_input}
-    if not parsed['positionals'] and entry.get('resolver'):
-        call['acts_on'] = targets[-1][0]
+        call['acts_on'] = resolved
+    use = {'session_id': data.get('session_id', ''), 'turn': current[0]['uuid'], 'shape': shape,
+           'acts_on': sorted(value for value, kind in targets if kind == 'positional')}
+    if _consumed(use):
+        log_debug(f'transcript approval: {shape}: already used this turn on {use["acts_on"]}')
+        return False
     source, said = decide(call, entry, targets, current, lead_up)
     if source is None:
         log_debug(f'transcript approval: {shape}: prompting: {said[:200]}')
         return False
-    session_id = data.get('session_id', '')
-    if _consumed(session_id, source['uuid'], command):
-        log_debug(f'transcript approval: {shape}: already used under this message')
-        return False
     log_debug(f'transcript approval: {shape}: authorized by "{said[:200]}"')
-    return _record({'time': int(time.time()), 'session_id': session_id, 'message_uuid': source['uuid'],
-                    'shape': shape, 'tool': tool, 'command': command, 'quote': said,
-                    'verdict': 'transcript-authorized'})
+    return _record({'time': int(time.time()), **use, 'message_uuid': source['uuid'], 'tool': tool,
+                    'command': command, 'quote': said, 'verdict': 'transcript-authorized'})

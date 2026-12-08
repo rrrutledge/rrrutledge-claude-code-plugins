@@ -60,6 +60,11 @@ def set_call(data):
     _call = data
 
 
+def current_call():
+    """The hook input set_call remembered for this run, or {}."""
+    return _call or {}
+
+
 def record_defer(reason, segment=None):
     """Record the current call with why it deferred (and, for Bash, the segment
     that wasn't trusted), and start the launcher on it."""

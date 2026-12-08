@@ -2,7 +2,7 @@
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
 When the call is already handled, finish it the way step 3 says and close on your own.
-Otherwise bring Russell the result of tracing the call and judging its shape; when he picks an allow or block rule, make it on a branch, push the branch, and stop there.
+Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it on a branch, push the branch, and stop there.
 The daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
@@ -54,7 +54,7 @@ A call is handled when either of these holds:
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it), then
-    run `explain.py record --shape "<shape from the brief>" --verdict <allow-rule or block-rule, whichever the rule is> --branch <that branch> --reason "<one line>"` and close.
+    run `explain.py record --shape "<shape from the brief>" --verdict <allow-rule, block-rule, or transcript-rule, whichever the rule is> --branch <that branch> --reason "<one line>"` and close.
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -95,7 +95,7 @@ The outcome is one of:
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
   A shape the `transcript_approval.py` docstring names as always prompting joins only by Russell's explicit decision, as a `strict` entry recording that decision.
-- **Stays a prompt**: the shape needs Russell's judgment on every call, so neither an allow rule nor a block that redirects to an approved form can work; give the reason each of those two fails.
+- **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, or entry approvable on his word can work; give the reason each of those three fails.
 - **Timing**: step 2's first result.
 
 Talk it through with him in this session and stay open until he decides or says to leave a question open.
