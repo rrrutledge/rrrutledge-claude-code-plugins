@@ -304,6 +304,8 @@ CASES = [
     {"id": "glab_draft_create_repo_reply", "tool": "Bash", "command": "glab mr note draft create 3 -R group/repo --reply abcd1234 -m \"Done\"", "expect": "ALLOW"},
     {"id": "glab_draft_create_piped_file", "tool": "Bash", "command": "cat .tmp/reply.md | glab mr note draft create 3", "files": {".tmp/reply.md": "Body\n"}, "expect": "ALLOW"},
     {"id": "glab_draft_list", "tool": "Bash", "command": "glab mr note draft list 3", "expect": "ALLOW"},
+    {"id": "glab_draft_list_output_json", "tool": "Bash",
+     "command": "glab mr note draft list 3 -R group/project --output json", "expect": "ALLOW"},
     {"id": "glab_draft_quick_action_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m 'Body\n/merge'", "expect": "PROMPT"},
     {"id": "glab_draft_attach", "tool": "Bash", "command": "glab mr note draft create 3 --attach secret.txt -m hi", "expect": "PROMPT"},
     {"id": "glab_draft_publish", "tool": "Bash", "command": "glab mr note draft publish 3", "expect": "PROMPT"},
