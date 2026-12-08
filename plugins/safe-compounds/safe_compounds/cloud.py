@@ -3,7 +3,7 @@
 These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
-directory or .tmp/) and one local setup step that validation needs,
+directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
 `init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
@@ -169,6 +169,29 @@ def _init_is_safe(args):
             and _writable_target('.', chdirs[-1] if chdirs else ''))
 
 
+_LOCK_PLATFORM = re.compile(r'-platform=[a-z0-9]+_[a-z0-9]+')
+_LOCK_PROVIDER = re.compile(r'[a-z0-9.-]+(/[a-z0-9._-]+){1,2}')
+
+
+def _providers_lock_is_safe(args):
+    """`providers lock` downloads provider checksums from the registry for the named
+    platforms and writes `.terraform.lock.hcl` into the `-chdir` folder: the file
+    `init -backend=false` already writes, tracked in Git, so a checkout undoes it.
+    It touches no state, backend or cloud resource and runs no provider code.
+
+    Only `-no-color`, `-chdir`, `-platform=<os>_<arch>` and provider addresses
+    (`hashicorp/google`) pass, and the `-chdir` folder must pass `_writable_target`,
+    as for `init`. The other forms prompt: `-fs-mirror` and `-net-mirror` read
+    providers from a folder or host this can't check, `-enable-plugin-cache` and
+    any unreviewed flag change what is fetched, and a variable, brace group or glob
+    in `-chdir` is expanded to a place this can't see."""
+    chdirs = [a.partition('=')[2] for a in args if a.startswith('-chdir=')]
+    rest = [a for a in args if not a.startswith('-chdir=')
+            and a not in ('providers', 'lock', '-no-color')]
+    return (all(_LOCK_PLATFORM.fullmatch(a) or _LOCK_PROVIDER.fullmatch(a) for a in rest)
+            and _writable_target('.', chdirs[-1] if chdirs else ''))
+
+
 def _writable_target(target, chdir):
     """Terraform resolves a relative path against -chdir. A variable, brace group
     or glob in either is expanded by the shell to a place this can't see, so it
@@ -180,24 +203,35 @@ def _writable_target(target, chdir):
 
 
 def _terraform_guard(words, args):
-    """Veto `fmt` that rewrites files, `providers lock` and `mirror`, `show -json`
-    (which prints sensitive values), output files outside the working directory
-    and .tmp/, and any `init` that neither asks for `-help` nor passes
-    `_init_is_safe`."""
+    """Veto `providers mirror` (it writes provider binaries to any folder), a
+    `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
+    prints sensitive values), output files outside the working directory and
+    .tmp/, and any `init` that neither asks for `-help` nor passes
+    `_init_is_safe`.
+
+    `fmt` rewrites whitespace in the .tf files of the folders or files it names,
+    so it passes when each one (the `-chdir` folder when none is named) is in the
+    working directory or a trusted location, where Git keeps the original. A dash
+    word after the first file or folder is unreviewed and prompts."""
     if words[0] == 'init':
         return '-help' in args or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
-    if words[0] == 'providers' and {'lock', 'mirror'} & set(words):
+    if words[0] == 'providers' and 'mirror' in words:
         return False
-    if words[0] == 'fmt':
-        # Flag parsing stops at the first directory or file argument.
-        after = args[args.index('fmt') + 1:]
-        leading = set(itertools.takewhile(lambda a: a.startswith('-'), after))
-        if not {'-check', '-write=false'} & leading:
-            return False
+    if words[0] == 'providers' and 'lock' in words:
+        return _providers_lock_is_safe(args)
     chdir = ''
     targets = []
+    if words[0] == 'fmt':
+        # Flag parsing stops at the first directory or file argument, so a dash
+        # word after it names a file and is unreviewed.
+        after = args[args.index('fmt') + 1:]
+        leading = list(itertools.takewhile(lambda a: a.startswith('-'), after))
+        files = after[len(leading):]
+        if any(a.startswith('-') for a in files):
+            return False
+        targets = [] if {'-check', '-write=false'} & set(leading) else (files or ['.'])
     for i, arg in enumerate(args):
         name, eq, value = arg.partition('=')
         if name == '-chdir':
@@ -215,7 +249,7 @@ def _spec(trusted, value_flags=frozenset(), bare_flags=frozenset(), **rules):
 TERRAFORM_SPEC = _spec(
     TERRAFORM_TRUSTED,
     _flags('-chdir -out -generate-config-out -var -var-file -target -replace -lock-timeout '
-           '-parallelism -state -id'),
+           '-parallelism -state -id -platform'),
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),

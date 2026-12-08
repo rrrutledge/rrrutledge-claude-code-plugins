@@ -14,7 +14,8 @@ trusted folder, is judged before this (`scripts.is_env_chdir_script_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`), and
-`env_set` when a variable is set for it (`env FOO=1 x`).
+`env_set`, the names of the variables set for it (`env FOO=1 x` gives `('FOO',)`;
+empty when none), which approve.py judges.
 """
 import collections
 import itertools
@@ -67,7 +68,7 @@ def unwrap(tokens):
     option hides what it launches, or None when the segment is no wrapper.
     A `find` with no -exec is no wrapper."""
     command = list(itertools.dropwhile(lambda t: '=' in t and not t.startswith('-'), tokens))
-    return _unwrap(command, appended=False, env_set=len(command) < len(tokens))
+    return _unwrap(command, appended=False, env_set=tuple(t.partition('=')[0] for t in tokens[:len(tokens) - len(command)]))
 
 
 def _unwrap(tokens, appended, env_set):
@@ -99,7 +100,8 @@ def _unwrap(tokens, appended, env_set):
                 replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
             i += span
         elif program == 'env' and (token == '-' or '=' in token):
-            env_set = env_set or token != '-'
+            if token != '-':
+                env_set = env_set + (token.partition('=')[0],)
             i += 1
         else:
             break

@@ -35,6 +35,7 @@ APPROVED = [
     'yt-dlp --print title https://e.com/v', 'yt-dlp --print-to-file "%(duration)s" meta.txt https://e.com/v',
     'yt-dlp -P .tmp/run -o opening --print-to-file "%(id)s %(chapters)s" meta.txt https://e.com/v',
     'yt-dlp -P temp:part -o "subtitle:%(id)s" https://e.com/v',
+    'yt-dlp --no-playlist --skip-download --print "%(channel)s,%(id)s" https://example.com/v',
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
     'find . -name "*.py"', 'find . -type f -newer x',

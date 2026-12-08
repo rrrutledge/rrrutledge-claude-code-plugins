@@ -2396,7 +2396,7 @@
     "-f --force": {"value": "none", "role": "forces", "why": "discards local changes"}
    },
    "positionals": [
-    {"name": "branch-or-path", "repeat": true, "refuse_match": "^(\\.|\\./|:/)$", "why": "checking out the whole tree discards every local change"}
+    {"name": "branch-or-path", "repeat": true, "refuse_match": "^(\\.|\\./|:/)$", "allowed_in_trusted": "\\.|\\./", "why": "checking out the whole tree discards every local change; in a trusted location that is only throwaway files or edits Git keeps a copy of the rest of"}
    ]
   },
   "clean": {
@@ -2434,7 +2434,7 @@
     "--pathspec-file-nul --no-pathspec-file-nul": {"value": "none"},
     "-z": {"value": "none"},
     "--stdin --no-stdin": {"value": "none"},
-    "--hard": {"value": "none", "role": "deletes", "unless_first_positional": "origin/\\S+", "why": "discards uncommitted work; resetting to a remote branch keeps every commit reachable"}
+    "--hard": {"value": "none", "role": "deletes", "unless_first_positional": "origin/\\S+", "check": "work_tree_discard", "with_only": ["-C", "--hard", "-q", "--quiet"], "why": "discards uncommitted work; resetting to a remote branch keeps every commit reachable"}
    }
   },
   "read-tree": {
@@ -2584,6 +2584,18 @@
     "--no-path": {"value": "none"},
     "--no-literally": {"value": "none"},
     "--literally": {"value": "none", "role": "prompts", "why": "lets a malformed object into the object store"}
+   }
+  },
+  "write-tree": {
+   "options": {
+    "--missing-ok": {"value": "none"},
+    "--prefix": {"value": "required"}
+   }
+  },
+  "mktag": {
+   "options": {
+    "--strict": {"value": "none"},
+    "--no-strict": {"value": "none", "role": "prompts", "why": "skips the checks on the tag's contents"}
    }
   },
   "mktree": {
