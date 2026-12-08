@@ -48,6 +48,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **This step applies every time this skill is used to draft or edit a message, in every caller** — a provider doc or another skill that says "invoke document-authoring" gets Verify as part of that, with no separate reminder needed at the call site.
 4. **Stage** - a draft that survives verify is staged where Russell reviews it, and **When a message sends**, below, decides whether it goes out from there.
    Put the text where it'll be sent, so he sees it in context, edits inline, and clicks the app's own Send: an email draft through its stage script, a Slack draft or the Teams compose box through `message-draft`, a ticket comment box through `browser-chauffeur`.
+   A GitLab merge-request comment stages as a pending review comment (a draft note), visible only to its author until the review is submitted: `cat <body file> | glab mr note draft create <iid> -R <group/repo>`, with no browser.
    A reaction has its own command: for Slack, the proposal in `send-confidence.md`, **Reactions**, which adds the reaction at once when send-confidence releases it, and for Gmail, the `gmail` skill's `gmail.js --react`, which stages a draft.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in a plain fenced code block rather than a blockquote - a blockquote's per-line `>` prefix rides along when Russell copies the text and corrupts the paste into the destination composer.
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
@@ -66,6 +67,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    - **Personal Outlook:** `mail.js --show=<draft-id> --html`, with the full id from `--list-drafts`.
    - **Work Outlook:** `outlook-mail.js get <draft-id>`.
    - **Slack:** `slack.js --list-drafts --channel=<C> --json`, whose `blocks` hold the links and styles.
+   - **GitLab MR comment:** `glab mr note draft list <iid> -R <group/repo>`.
    - **Teams:** the composer, per `message-draft`'s composer invariants.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
    The learning session it spawns does the rest, filling any gap in the rules in one PR.
@@ -79,7 +81,7 @@ A staged message waits for Russell, and by default he sends it himself.
 A session sends it in two cases:
 
 - **When Russell says to send.**
-  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, and Slack through the `slack` skill's `slack.js --send` for a message and `--react` for a reaction).
+  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send` for a message and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
   For a proposed Slack reaction, his approval, or his pick of another emoji, is that instruction, carried out through the commands `send-confidence.md`, **Reactions**, points to.
   His answer to a batch counts for exactly the entries it names.
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
