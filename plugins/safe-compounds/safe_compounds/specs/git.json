@@ -2469,7 +2469,8 @@
     "--index --no-index": {"value": "none"},
     "-N --intent-to-add --no-intent-to-add": {"value": "none"},
     "--cached --no-cached": {"value": "none"},
-    "--unsafe-paths --no-unsafe-paths": {"value": "none"},
+    "--unsafe-paths": {"value": "none", "role": "prompts", "why": "lets the patch write outside the work tree"},
+    "--no-unsafe-paths": {"value": "none"},
     "-3 --3way --no-3way": {"value": "none"},
     "--ours": {"value": "none"},
     "--theirs": {"value": "none"},
@@ -2507,7 +2508,8 @@
     "--build-fake-ancestor": {"value": "required", "role": "writes", "why": "git writes an index to this file"}
    },
    "requires_any": ["--check", "--stat", "--numstat", "--summary"],
-   "why": "a report option makes git describe the patch and leave the files and the index as they are"
+   "unless_in_work_tree": true,
+   "why": "a report option makes git describe the patch and leave the files and the index as they are. In a git work tree a patch is reversible with -R, and git refuses a patch whose context doesn't match, so a mismatched patch can't clobber uncommitted edits"
   },
   "push": {
    "options": {
