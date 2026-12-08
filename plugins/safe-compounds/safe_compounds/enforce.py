@@ -25,7 +25,8 @@ import string
 from .approve import runs_unvetted_copy
 from .cloud import _program, cloud_tool_name
 from . import engine
-from .commands import _dest_allowed, parse_gh_api, sed_has_inplace_flag
+from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
+                       sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
@@ -849,17 +850,39 @@ def detect_gh_api_contents_write(command):
     the approve-layer's reversibility check -- there's no version of this
     endpoint call that should go through, only a different way to make the
     same edit."""
+    return any(method in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(endpoint)
+               for method, endpoint in _gh_api_calls(command))
+
+
+def detect_gh_api_comment_post(command):
+    """True if a `gh api` call POSTs a top-level comment on an issue or pull
+    request (repos/.../issues/<n>/comments). `gh pr comment` and `gh issue
+    comment` post the same comment under a name that says what it does, and
+    the transcript check approves them when Russell asked for the comment,
+    so the hand-built call is blocked with a pointer to them."""
+    return any(method == 'POST' and GH_ISSUE_COMMENTS_PATTERN.fullmatch(gh_api_path(endpoint))
+               for method, endpoint in _gh_api_calls(command))
+
+
+def _gh_api_calls(command):
+    """Each `gh api` segment as (its method, its endpoint), read the way gh does."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         if len(tokens) < 3 or tokens[0] != 'gh' or tokens[1] != 'api':
             continue
         parsed = parse_gh_api(tokens[2:])
-        if parsed and parsed[0] in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(parsed[1]):
-            return True
-    return False
+        if parsed:
+            yield parsed[0], parsed[1]
 
 
 GLAB_DRAFT_NOTES_PATTERN = re.compile(r'merge_requests/[^\s/]+/draft_notes\b')
+# The endpoints that post a comment (POST) or edit one (PUT): a merge
+# request's or an issue's notes, and a new discussion or a reply in one.
+_GLAB_NOTE = r'/?projects/[^\s/]+/(?:merge_requests|issues)/\d+/(?:discussions/[^\s/]+/)?notes'
+GLAB_NOTE_WRITES = {
+    'POST': re.compile(rf'{_GLAB_NOTE}|/?projects/[^\s/]+/(?:merge_requests|issues)/\d+/discussions'),
+    'PUT': re.compile(rf'{_GLAB_NOTE}/\d+'),
+}
 _GLAB_WRITE_FLAGS = {'-f', '-F', '--field', '--raw-field', '--input'}
 _GLAB_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/?')
 
@@ -892,6 +915,22 @@ def detect_glab_api_draft_note_write(command):
             continue
         writes = any(t in _GLAB_WRITE_FLAGS for t in args)
         if method not in ('GET', 'HEAD') and (method is not None or writes):
+            return True
+    return False
+
+
+def detect_glab_api_note_write(command):
+    """True if a `glab api` call posts or edits a comment on a merge request
+    or an issue (GLAB_NOTE_WRITES; a field with no method is a POST). The
+    transcript check approves `glab mr note create` and `glab issue note` when
+    Russell asked for the comment, so the hand-built call is blocked with a
+    pointer to the CLI commands (the message in `enforce_bash`). A delete, a
+    thread resolve, and an emoji reaction have other endpoints, so they
+    prompt."""
+    for args, _ in _glab_api_calls(command):
+        parsed = parse_glab_api(args)
+        pattern = parsed and GLAB_NOTE_WRITES.get(parsed[0])
+        if pattern and pattern.fullmatch(parsed[1].split('?')[0].rstrip('/')):
             return True
     return False
 
@@ -1196,6 +1235,21 @@ def enforce_bash(command, written=None):
                 '<mr-id>` (no -m; it reads stdin). Add `-R group/repo` for another project. The '
                 'comment stays visible only to you until `glab mr note draft publish`, which '
                 'still asks for approval.')
+
+    if detect_gh_api_comment_post(command):
+        return ('BLOCKED: "gh api" is posting a comment on an issue or pull request by hand. Use '
+                '`gh pr comment <n> --body "text"` or `gh issue comment <n> --body "text"` instead, or '
+                'write the body to .tmp/ with the Write tool and pass `--body-file .tmp/<file>.md`. '
+                'Add `-R owner/repo` for another repo. `gh pr comment` and `gh issue comment` run when '
+                'Russell asked for the comment in his current message, and ask him otherwise.')
+
+    if detect_glab_api_note_write(command):
+        return ('BLOCKED: "glab api" is writing a merge request or issue comment by hand. Use '
+                '`glab mr note create <mr-id> -m "text"` instead: add `--reply <discussion-id>` to '
+                'answer a thread, or `--file <path> --line <n>` for a diff comment. Edit one with '
+                '`glab mr note update`, and comment on an issue with `glab issue note <id> -m "text"`. '
+                'Add `-R group/project` for another project. `glab mr note create` and `glab issue note` '
+                'run when Russell asked for the comment in his current message, and ask him otherwise.')
 
     if detect_glab_api_mr_edit(command):
         return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
