@@ -91,7 +91,7 @@ def test_launch_resumes_the_latest():
     try:
         note = os.path.join(TMP, "note.md")
         open(note, "w").close()
-        short, receipt = bg_session.launch(cwd=TMP, prompt_file=note, resume=A)
+        short, receipt = bg_session.ensure_session(cwd=TMP, prompt_file=note, resume=A)
     finally:
         bg_session.run_bounded, bg_session._wake_account, bg_session.session_guid, bg_session.transcript_account = real
     resumed = calls[0][calls[0].index("--resume") + 1] if calls else None
@@ -132,18 +132,18 @@ def test_duplicate_check_lists_paused():
 
 
 def test_resume_cwd_defaults_to_paused_record():
-    print("test: spawn-session --resume with no --cwd uses the paused session's own directory")
+    print("test: ensure-session --resume with no --cwd uses the paused session's own directory")
     reset()
     repo = tempfile.mkdtemp()
     bg_session.record_pause(A, "x", repo)
-    spawn_session = load("spawn-session")
+    ensure_session_cli = load("ensure-session")
     seen = []
-    spawn_session.launch = lambda **kw: seen.append(kw) or ("deadbeef", "receipt")
+    ensure_session_cli.ensure_session = lambda **kw: seen.append(kw) or ("deadbeef", "receipt")
     note = os.path.join(TMP, "note.md")
     open(note, "w").close()
     saved = os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
     try:
-        rc = spawn_session.main(["--resume", A, "--prompt-file", note])
+        rc = ensure_session_cli.main(["--resume", A, "--prompt-file", note])
     finally:
         if saved:
             os.environ["CLAUDE_CODE_SESSION_ID"] = saved
@@ -154,20 +154,20 @@ def test_resume_cwd_defaults_to_paused_record():
 def test_handoff_launch_records_link():
     print("test: a handoff or resume-me launch from a session links it to the new session; a side quest doesn't")
     reset()
-    spawn_session = load("spawn-session")
+    ensure_session_cli = load("ensure-session")
     D, E, F = "dddddddd-0000-0000-0000-000000000004", "eeeeeeee", "ffffffff-0000-0000-0000-000000000006"
     launched = iter([B, D, F])
-    spawn_session.launch = lambda **kw: ("short", next(launched))
-    spawn_session.bg_session.claude_agents = lambda: None
-    spawn_session.launch_marker.write = lambda *a, **kw: True
-    spawn_session._append_resume_me = lambda brief, sid, cwd, title: "resume command"
+    ensure_session_cli.ensure_session = lambda **kw: ("short", next(launched))
+    ensure_session_cli.bg_session.claude_agents = lambda: None
+    ensure_session_cli.launch_marker.write = lambda *a, **kw: True
+    ensure_session_cli._append_resume_me = lambda brief, sid, cwd, title: "resume command"
     brief = os.path.join(TMP, "handoff.md")
     saved = os.environ.get("CLAUDE_CODE_SESSION_ID")
     try:
         for sid, extra in ((A, []), (C, ["--keep-open"]), (E, ["--resume-me"])):
             open(brief, "w").close()
             os.environ["CLAUDE_CODE_SESSION_ID"] = sid
-            spawn_session.main(["--title", "Apply", "--model", "opus", "--cwd", TMP, "--brief", brief] + extra)
+            ensure_session_cli.main(["--title", "Apply", "--model", "opus", "--cwd", TMP, "--brief", brief] + extra)
     finally:
         if saved is None:
             os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
@@ -187,11 +187,11 @@ def test_handoff_launch_records_link():
     check("a link past the keep bound is dropped", bg_session.holder_resolver()(A) == [(A, 0), (D, 0)])
     with open(bg_session.PAUSED_PATH, "w", encoding="utf-8") as f:  # a hand edit, past _update_paused's prune
         json.dump({"handoffs": {C: "not a list"}}, f)
-    spawn_session.launch = lambda **kw: ("short", F)
+    ensure_session_cli.ensure_session = lambda **kw: ("short", F)
     os.environ["CLAUDE_CODE_SESSION_ID"] = C
     try:
         open(brief, "w").close()
-        rc = spawn_session.main(["--title", "Apply", "--model", "opus", "--cwd", TMP, "--brief", brief])
+        rc = ensure_session_cli.main(["--title", "Apply", "--model", "opus", "--cwd", TMP, "--brief", brief])
     finally:
         if saved is None:
             os.environ.pop("CLAUDE_CODE_SESSION_ID", None)

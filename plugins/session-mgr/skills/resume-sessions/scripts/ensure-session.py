@@ -15,9 +15,9 @@ the command line:
                         add --brief or --prompt-file to hand it a follow-up, or neither to just reopen it
 
 Usage (via the Bash tool):
-    python "<session-mgr>/skills/resume-sessions/scripts/spawn-session.py" --title "<short title>" \
+    python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --title "<short title>" \
         --cwd "<repo dir>" --brief "<repo dir>/.tmp/handoff-<slug>.md" --model sonnet
-    python "<session-mgr>/skills/resume-sessions/scripts/spawn-session.py" --resume <session guid> \
+    python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --resume <session guid> \
         --cwd "<its cwd>"
 
 --worker-of <job folder> (fresh launches only) makes the session a worker of a coordinator: a copy of
@@ -45,7 +45,7 @@ duplicate-sessions.md.
 --work KEY with --note FILE (fresh launches only) names the work the session is for, such as one
 investigation per command shape: when a running session already holds that work, it gets the note and
 nothing starts. The receipt then names that session, and the exit code is 3. Otherwise the launch goes
-ahead as usual and is recorded on the key (bg_session.launch says how).
+ahead as usual and is recorded on the key (bg_session.ensure_session says how).
 
 What the launching session does next is the launch's third answer, and a fresh launch from inside a
 session records it (launch_marker.py) so the Stop hook can hold the session to it:
@@ -70,7 +70,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
-from bg_session import (add_duplicate_check, launch, paused_record, record_handoff,  # noqa: E402
+from bg_session import (add_duplicate_check, ensure_session, paused_record, record_handoff,  # noqa: E402
                         session_name)
 import launch_marker  # noqa: E402
 import worker_job  # noqa: E402
@@ -193,7 +193,7 @@ def _add_report(prompt_file, report_file):
         with open(report_file, encoding="utf-8") as f:
             report = f.read().strip()
     except OSError:
-        print(f"spawn-session: no report at {os.path.abspath(report_file)}; resuming without one.")
+        print(f"ensure-session: no report at {os.path.abspath(report_file)}; resuming without one.")
         return
     with open(prompt_file, encoding="utf-8") as f:
         note = f.read().split("\n## Report\n", 1)[0]
@@ -245,71 +245,71 @@ def main(argv=None):
     a = ap.parse_args(argv)
     a.cwd = a.cwd or (a.resume and (paused_record(a.resume) or {}).get("cwd")) or os.getcwd()
     if a.keep_open and a.resume_me:
-        print("spawn-session: --keep-open and --resume-me contradict each other: one stays open, "
+        print("ensure-session: --keep-open and --resume-me contradict each other: one stays open, "
               "the other closes paused.")
         return 1
     if a.work and a.resume:
-        print("spawn-session: --work names a fresh launch's work; a resume carries on its own.")
+        print("ensure-session: --work names a fresh launch's work; a resume carries on its own.")
         return 1
     note = None
     if a.note:
         if not a.work or a.resume_me or a.worker_of:
-            print("spawn-session: --note needs --work, without --resume-me or --worker-of (a hand-over "
+            print("ensure-session: --note needs --work, without --resume-me or --worker-of (a hand-over "
                   "starts no session to resume this one or report to a coordinator).")
             return 1
         try:
             with open(a.note, encoding="utf-8") as f:
                 note = f.read().strip()
         except OSError as e:
-            print(f"spawn-session: could not read --note ({e}).")
+            print(f"ensure-session: could not read --note ({e}).")
             return 1
 
     brief = os.path.abspath(a.brief) if a.brief else None
     prompt_file = os.path.abspath(a.prompt_file) if a.prompt_file else None
     anchor = brief or prompt_file
     if anchor and not os.path.isfile(anchor):
-        print(f"spawn-session: file not found: {anchor}")
+        print(f"ensure-session: file not found: {anchor}")
         return 1
     if not anchor and not a.resume:
-        print("spawn-session: give --brief, --prompt-file, or --resume <session guid>.")
+        print("ensure-session: give --brief, --prompt-file, or --resume <session guid>.")
         return 1
     if not os.path.isdir(a.cwd):
-        print(f"spawn-session: working directory not found: {a.cwd}")
+        print(f"ensure-session: working directory not found: {a.cwd}")
         return 1
 
     summary = _read_summary(a.summary_file)
     name = session_name(a.title or summary, "") or None
     if not a.resume and not (a.model and name):
-        print("spawn-session: a fresh launch needs --model and a name (--title or --summary-file).")
+        print("ensure-session: a fresh launch needs --model and a name (--title or --summary-file).")
         return 1
 
     resume_me = None
     launcher_id = os.environ.get("CLAUDE_CODE_SESSION_ID")
     if a.resume_me:
         if a.resume or not brief or a.worker_of:
-            print("spawn-session: --resume-me needs a fresh launch with --brief (a coordinator's "
+            print("ensure-session: --resume-me needs a fresh launch with --brief (a coordinator's "
                   "workers resume it through --worker-of instead).")
             return 1
         if not launcher_id:
-            print("spawn-session: --resume-me runs from inside the launching session via the Bash tool, "
+            print("ensure-session: --resume-me runs from inside the launching session via the Bash tool, "
                   "so $CLAUDE_CODE_SESSION_ID names the session to resume; it is not set here.")
             return 1
         add_duplicate_check(brief, parent_id=launcher_id)
         resume_me = _append_resume_me(brief, launcher_id, os.getcwd(), name)
         if not resume_me:
-            print("spawn-session: --resume-me could not locate spawn-session.py to build the resume command.")
+            print("ensure-session: --resume-me could not locate ensure-session.py to build the resume command.")
             return 1
 
     slug = folder = None
     if a.worker_of:
         folder = os.path.abspath(a.worker_of)
         if a.resume or not anchor:
-            print("spawn-session: --worker-of needs a fresh launch with --brief or --prompt-file.")
+            print("ensure-session: --worker-of needs a fresh launch with --brief or --prompt-file.")
             return 1
         try:
             job = worker_job.read_job(folder)
         except (OSError, ValueError) as e:
-            print(f"spawn-session: no readable job.json in {folder} ({e}).")
+            print(f"ensure-session: no readable job.json in {folder} ({e}).")
             return 1
         slug = worker_job.unique_slug(job, a.title or summary)
         seed_file = _worker_seed_file(folder, slug, anchor, job)
@@ -320,15 +320,15 @@ def main(argv=None):
 
     if a.report_file and a.resume and prompt_file:
         _add_report(prompt_file, a.report_file)
-    short_id, receipt = launch(cwd=a.cwd, model=a.model, name=name, brief=brief,
+    short_id, receipt = ensure_session(cwd=a.cwd, model=a.model, name=name, brief=brief,
                                prompt_file=prompt_file, lead=summary, resume=a.resume,
                                work=a.work, note=note)
     if short_id == bg_session.HANDED:
         print(f"Handed to the running session {receipt}, which already holds this work; nothing was launched.")
         return 3
     if not short_id:
-        print("spawn-session: `claude --bg` launch failed or returned no session id; nothing was launched.")
-        print(f"spawn-session: {bg_session.last_launch_error}")
+        print("ensure-session: `claude --bg` launch failed or returned no session id; nothing was launched.")
+        print(f"ensure-session: {bg_session.last_launch_error}")
         return 1
     if a.report_file and a.resume and prompt_file and os.path.isfile(a.report_file):
         os.remove(a.report_file)  # consumed, so a later run of a brief with the same name never picks it up

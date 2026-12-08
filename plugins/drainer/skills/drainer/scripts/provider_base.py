@@ -384,18 +384,18 @@ def _load_session_mgr(name):
 
 bg_session = _load_session_mgr("bg_session")
 spawn_bg = bg_session.spawn_bg
-launch = bg_session.launch
-if "scratch_only" not in inspect.signature(launch).parameters:
+ensure_session = bg_session.ensure_session
+if "scratch_only" not in inspect.signature(ensure_session).parameters:
     # An installed session-mgr whose launch takes no scratch_only: start the session with spawn_bg, then
     # write the receipt, adding no before-you-start section beyond the one a caller writes itself.
-    def launch(*, cwd, model, name, prompt_file, lead, scratch_only=False):
+    def ensure_session(*, cwd, model, name, prompt_file, lead, scratch_only=False):
         short_id = bg_session.spawn_bg(bg_session.prompt_seed(prompt_file, lead), model, cwd, name,
                                        scratch_only=scratch_only)
         return (short_id, bg_session.write_receipt(prompt_file, short_id)) if short_id else (None, None)
 # Whether the installed session-mgr keeps the work record (a launch names its `work`, and work_holders
-# says who holds each key), and the short id launch returns when it handed an item to a running holder.
+# says who holds each key), and the short id ensure_session returns when it handed an item to a running holder.
 # An older one keeps none, so no conversation has a holder and each follow-up gets its own worker.
-WORK_KEYS = "work" in inspect.signature(launch).parameters
+WORK_KEYS = "work" in inspect.signature(ensure_session).parameters
 HANDED = getattr(bg_session, "HANDED", "handed")
 work_holders = getattr(bg_session, "work_holders", lambda prefix="", agents=None: {})
 write_receipt = bg_session.write_receipt

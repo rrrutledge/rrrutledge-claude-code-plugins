@@ -1,6 +1,6 @@
 """Tests for the duplicate-session check every fresh launch gets: the brief or prompt file ends with the
 before-you-start section, listing the live sessions (the launcher left out and named as the parent),
-whichever way the launch comes in (spawn-session.py's flags or bg_session.launch called directly), and a
+whichever way the launch comes in (ensure-session.py's flags or bg_session.ensure_session called directly), and a
 resume of an existing session is left alone.
 
 Runs in-process with `claude agents` and the `claude --bg` launch stubbed, so nothing is scanned or launched.
@@ -21,9 +21,9 @@ bg_session.PAUSED_PATH = os.path.join(tempfile.mkdtemp(), "paused.json")  # no m
 launch_marker.session_registry.REGISTRY_DIR = tempfile.mkdtemp()
 launch_marker.session_registry.REGISTRY_PATH = os.path.join(launch_marker.session_registry.REGISTRY_DIR, "live-sessions.json")
 
-spec = importlib.util.spec_from_file_location("spawn_session", os.path.join(SCRIPTS, "spawn-session.py"))
-spawn_session = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(spawn_session)
+spec = importlib.util.spec_from_file_location("ensure_session_cli", os.path.join(SCRIPTS, "ensure-session.py"))
+ensure_session_cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(ensure_session_cli)
 
 HEADING = bg_session.DUPLICATE_CHECK_HEADING
 GUID = "11111111-2222-3333-4444-555555555555"
@@ -69,9 +69,9 @@ class Stubbed:
 
 
 def run(argv, agents):
-    """spawn_session.main with the scan and the launch stubbed; returns (exit code, spawned seeds)."""
+    """ensure_session_cli.main with the scan and the launch stubbed; returns (exit code, spawned seeds)."""
     with Stubbed(agents) as s:
-        rc = spawn_session.main(argv)
+        rc = ensure_session_cli.main(argv)
     return rc, s.spawned
 
 
@@ -115,7 +115,7 @@ def test_resume_me_tail_stays_last():
         brief = write(os.path.join(tmp, "handoff.md"), "# Do the thing\n")
         run(fresh(tmp, brief, "--resume-me"), agents)
         text = read(brief)
-        dup, res = text.find(HEADING), text.find(spawn_session.RESUME_ME_HEADING)
+        dup, res = text.find(HEADING), text.find(ensure_session_cli.RESUME_ME_HEADING)
         check("duplicate section precedes resume tail", 0 <= dup < res, f"{dup} {res}")
         check("appended once", text.count(HEADING) == 1)
         check("kind shown", "- Mine (interactive, idle)" in text, text)
@@ -184,11 +184,11 @@ def test_resume_is_left_alone():
 
 
 def test_direct_launch_gets_it():
-    print("test: bg_session.launch called directly adds the section to a fresh launch's file")
+    print("test: bg_session.ensure_session called directly adds the section to a fresh launch's file")
     with tempfile.TemporaryDirectory() as tmp:
         prompt = write(os.path.join(tmp, "p.txt"), "Do the thing.\n")
         with Stubbed(AGENTS) as s:
-            short, _ = bg_session.launch(cwd=tmp, model="m", name="n", prompt_file=prompt, lead="Lead",
+            short, _ = bg_session.ensure_session(cwd=tmp, model="m", name="n", prompt_file=prompt, lead="Lead",
                                          scratch_only=True)
         text = read(prompt)
         check("launched", short == "deadbeef" and len(s.spawned) == 1)
@@ -199,7 +199,7 @@ def test_direct_launch_gets_it():
         placed = write(os.path.join(tmp, "q.txt"), "Body\n" + bg_session.duplicate_check_section([])
                        + "\n## Tail that stays last\n")
         with Stubbed(AGENTS):
-            bg_session.launch(cwd=tmp, model="m", name="n", prompt_file=placed)
+            bg_session.ensure_session(cwd=tmp, model="m", name="n", prompt_file=placed)
         text = read(placed)
         check("a section the launcher placed is kept where it is",
               text.count(HEADING) == 1 and text.rstrip().endswith("## Tail that stays last"), text)

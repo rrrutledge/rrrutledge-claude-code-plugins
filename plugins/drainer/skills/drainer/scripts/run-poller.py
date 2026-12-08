@@ -35,7 +35,7 @@ conversation dispatches:
     --now        dispatch its item without waiting for a free worker slot (a failed session scan still holds).
     --resume-me  the launching Claude session's next step waits on this drain: a launched worker's seed
                  gets session-mgr's resume-the-launcher instruction and the launcher's Stop hook gets the
-                 launch marker, as spawn-session.py --resume-me gives them.
+                 launch marker, as ensure-session.py --resume-me gives them.
 The run ends with `on-demand:` lines, one per outcome:
     nothing to drain in <C>.
     launched worker for <id> [with <n> more in its batch] / launched auto-handle worker for <id>
@@ -75,7 +75,7 @@ PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
-                           spawn_bg, launch, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
+                           spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
                            load_providers as base_load_providers, load_seen,
@@ -1215,7 +1215,7 @@ def _spawn_diagnostic(slug_prefix, title, summary_text, body, repo, runtime_dir,
     summary_file = os.path.join(seeds, f"{slug_prefix}-{ts}.summary.txt")
     with open(summary_file, "w", encoding="utf-8") as f:
         f.write(summary_text)
-    bg_id, _ = launch(cwd=repo, model=worker_model, name=_session_title(title, slug_prefix),
+    bg_id, _ = ensure_session(cwd=repo, model=worker_model, name=_session_title(title, slug_prefix),
                       prompt_file=prompt_file, lead=summary_text)
     if not bg_id:
         print(f"diagnostic {slug_prefix}: headless `claude --bg` launch returned no id.")
@@ -1396,16 +1396,16 @@ def _skill_dirs_block():
 
 
 @functools.lru_cache(maxsize=None)
-def _spawn_session():
-    """session-mgr's spawn-session.py, loaded once as a module: the one home of --resume-me's
+def _ensure_session_cli():
+    """session-mgr's ensure-session.py, loaded once as a module: the one home of --resume-me's
     instruction text, and the module that imports launch_marker, whose marker the launcher's Stop hook
     reads. None when session-mgr isn't installed."""
-    path = session_mgr_script("spawn-session.py")
+    path = session_mgr_script("ensure-session.py")
     if not path:
         return None
-    spec = importlib.util.spec_from_file_location("spawn_session", path)
+    spec = importlib.util.spec_from_file_location("ensure_session_cli", path)
     module = importlib.util.module_from_spec(spec)
-    saved_path = list(sys.path)  # spawn-session.py puts its own dir first; the drainer's imports keep theirs
+    saved_path = list(sys.path)  # ensure-session.py puts its own dir first; the drainer's imports keep theirs
     try:
         spec.loader.exec_module(module)
     finally:
@@ -1418,14 +1418,14 @@ def _append_resume_launcher(prompt_file, launcher_id, done_title):
     session that ran this on-demand drain once the item is done. The launcher resumes in this process's
     cwd, the directory it ran the poller from. Returns the resume command, or None when session-mgr
     can't build one."""
-    module = _spawn_session()
+    module = _ensure_session_cli()
     return module._append_resume_me(prompt_file, launcher_id, os.getcwd(), done_title) if module else None
 
 
 def _mark_launcher_resume(launcher_id, title, short_id):
-    """Record the launch for the launcher's Stop hook, as spawn-session.py --resume-me does, so the hook
+    """Record the launch for the launcher's Stop hook, as ensure-session.py --resume-me does, so the hook
     holds the launching session to closing paused this turn."""
-    module = _spawn_session()
+    module = _ensure_session_cli()
     if not (module and module.launch_marker.write(launcher_id, "resume", title, short_id)):
         print(f"on-demand: warning - no launch marker for session {launcher_id}, so its Stop hook "
               "cannot hold it to closing paused; close it paused by hand.")
@@ -1554,7 +1554,7 @@ def spawn_worker(iid, json_file, repo, runtime_dir, worker_model, local_dir, con
         named = {"work": WORK_PREFIX + work, "own_only": own_only}
         if item.get("_handTo"):
             named["note"] = forward_note(iid, json_file, item["_bucket"])
-    bg_id, ident = launch(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
+    bg_id, ident = ensure_session(cwd=repo, model=worker_model, name=title, prompt_file=prompt_file,
                           lead=summary_text, scratch_only=True, **named)
     if bg_id == HANDED:
         return HANDED

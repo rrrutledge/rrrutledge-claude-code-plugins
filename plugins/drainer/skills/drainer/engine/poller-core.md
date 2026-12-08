@@ -199,7 +199,7 @@ When the conversation's worker launched in the last few minutes and may not take
 Each provider names the conversation (`conversation_key()`), and each worker's launch names that conversation to session-mgr as its work.
 session-mgr keeps the record of which session holds which work and answers who holds a conversation now, following resumes and handoffs (`bg_session.work_holders`).
 The drainer's hold policy lives in `run-poller.py` (`open_conversations`, `conversation_route`, and `routed` in its dispatch).
-The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.launch` documents both), so the worst case is a duplicate.
+The hand-over itself is session-mgr's too: an item routed to a live worker launches with a note, which goes to that worker, and a note that can't be delivered launches the item's own worker (`bg_session.ensure_session` documents both), so the worst case is a duplicate.
 
 **A batch launches as one worker.**
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.

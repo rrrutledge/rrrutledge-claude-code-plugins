@@ -59,7 +59,7 @@ instructions: |-
   not apply Step 2's `last_user_text` exclusion rules to them (those are for the fallback scan
   only, next section) - the registry or the job record already proved they were still open.
 
-  Registry entries are self-healing: a resume through `spawn-session.py` drops the old session
+  Registry entries are self-healing: a resume through `ensure-session.py` drops the old session
   id from the registry, the resumed session registers its new id at `SessionStart`, and a later
   clean exit fires `SessionEnd` (removing it) - so nothing needs manual pruning beyond what the
   script already does for self-closed sessions.
@@ -185,7 +185,7 @@ instructions: |-
   de-duplicated by session ID. For each session in that list, run:
 
   ```bash
-  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py" \
+  python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py" \
     --resume "<session_id>" --cwd "<its cwd>"
   ```
 
@@ -207,8 +207,8 @@ instructions: |-
 
   ## Notes
 
-  - `spawn-session.py` lives inside this plugin at
-    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/spawn-session.py`
+  - `ensure-session.py` lives inside this plugin at
+    `~/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/ensure-session.py`
     (the command above points there), backed by `bg_session.py` beside it. It is the one launcher
     for every automated session: a fresh session seeded with `--brief <handoff doc>` or
     `--prompt-file <instructions file>`, or an existing one continued with `--resume <guid>`. Every
@@ -239,7 +239,7 @@ instructions: |-
   - **Resume-on-completion** (`resume-on-completion.md`, with `scripts/schedule-resume.py`) is the
     pattern for a session whose remaining work is blocked on another specific session finishing -
     a peer already doing that work, or a fresh session it spawns. The blocked session runs
-    `schedule-resume.py` to capture the `spawn-session.py --resume` command that brings it back,
+    `schedule-resume.py` to capture the `ensure-session.py --resume` command that brings it back,
     hands that to the session doing the blocking work (a `SendMessage` to a peer, or a line in a
     spawned session's handoff doc), and closes now via `end-session.py --pause`; the other session runs the
     captured command when its work is done. Read that doc when a session needs to pause on a

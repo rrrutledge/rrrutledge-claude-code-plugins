@@ -9,7 +9,7 @@ plugins/safe-compounds), says when it runs.
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
     `<repo>/.tmp/safe-compounds-investigations/`, starts a Sonnet session on
-    the brief through session-mgr's spawn-session.py, and records the launch,
+    the brief through session-mgr's ensure-session.py, and records the launch,
     its lesson branch, and the new session's id in the ledger. The brief lists
     the earlier launches and verdicts on the call's command shape
     (`shape_key`), and which of their lesson branches origin still holds.
@@ -112,7 +112,7 @@ TO_MAIN = 'to-main'
 HANDED_OVER = 'handed-over'
 # A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
 TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
-# How long a `to-main` launch still waiting on spawn-session (start_session's timeout, with margin) blocks another.
+# How long a `to-main` launch still waiting on ensure-session (start_session's timeout, with margin) blocks another.
 PENDING_SECONDS = 420
 WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
 LESSONS_BRANCH = 'safe-compounds-lessons'
@@ -397,9 +397,9 @@ def start_session(repo, title, brief, work=None, note=None):
     """Start a Sonnet session in `repo` on the brief; return its full session id
     (empty when it can't be read), or None when the launch failed. Given the
     `work` it is for and a `note`, session-mgr hands the note to a running
-    session already on that work instead (spawn-session.py --work); then this
+    session already on that work instead (ensure-session.py --work); then this
     returns that session's id as Handed."""
-    script = session_mgr.script_path('spawn-session.py')
+    script = session_mgr.script_path('ensure-session.py')
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
@@ -409,7 +409,7 @@ def start_session(repo, title, brief, work=None, note=None):
         with open(f'{brief}.note', 'w', encoding='utf-8') as f:
             f.write(note)
         args += ['--work', work, '--note', f'{brief}.note']
-    # Without the prompting session's id, spawn-session's duplicate check lists that session as a live
+    # Without the prompting session's id, ensure-session's duplicate check lists that session as a live
     # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
@@ -944,7 +944,7 @@ def to_main(args):
         print(f'`{args.branch}` is on its way to main: {taker}.')
         return
     # Recorded before the launch, so a second investigation, or the daily run, reading the ledger
-    # while spawn-session runs counts the branch as taken.
+    # while ensure-session runs counts the branch as taken.
     entry = {'time': int(time.time()), 'shape': args.shape, 'status': TO_MAIN, 'branch': args.branch}
     append(ledger_path(), entry)
     try:
@@ -952,7 +952,7 @@ def to_main(args):
         brief = write_to_main_brief(repo, args.branch, args.shape, ledger, worktree, conflicts)
         session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
     except subprocess.TimeoutExpired:
-        # spawn-session may still have started the session, so the pending entry stays until the next daily run.
+        # ensure-session may still have started the session, so the pending entry stays until the next daily run.
         print(f'The launch for `{args.branch}` timed out; its session may still start.')
         return
     except Exception as e:

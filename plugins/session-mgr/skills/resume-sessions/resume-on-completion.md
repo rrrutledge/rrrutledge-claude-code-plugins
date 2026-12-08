@@ -19,7 +19,7 @@ A step of his that waits on your own work, or that he puts off to later, comes b
 
 Reach for resume-on-completion only when a **specific, identifiable session** is doing the blocking work, so there is an exact session to resume against:
 
-- **A fresh session this session spawns** to do the blocking work now, launched as a background session through session-mgr's `spawn-session.py` (a drainer worker reaches it through `<skill>/scripts/spawn-handoff.py`, per `worker-core.md` step 3).
+- **A fresh session this session spawns** to do the blocking work now, launched as a background session through session-mgr's `ensure-session.py` (a drainer worker reaches it through `<skill>/scripts/spawn-handoff.py`, per `worker-core.md` step 3).
 - **A session already running the blocking work** is the variant: a peer (find it with `ListAgents`), as when Russell redirects a worker to let that pre-existing session finish first, or this session's own `--keep-open` side quest.
   It gets the same resume instruction.
 
@@ -28,7 +28,7 @@ Resume-on-completion supplements that pattern for the identifiable-session case,
 
 ## The steps
 
-**A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `spawn-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
+**A fresh spawn does steps 1 and 2 in the launch itself: add `--resume-me` to the `ensure-session.py` call (a drainer worker's `spawn-handoff.py` forwards it).**
 The launcher appends the resume command and the "run it once this is done" instruction to the end of the brief, where the new session reads it with the Read tool (a seed line truncates on the command's quotes), then prints the remaining steps; record the paper trail (step 3) and close paused (step 4) in that same turn.
 It also writes the wake note that step 1 describes, beside the brief (`<brief>.resume-note.md`).
 Steps 1 and 2 below are the by-hand path for a session already running the blocking work, called the peer there.
@@ -39,7 +39,7 @@ Steps 1 and 2 below are the by-hand path for a session already running the block
    python "$HOME/Dev/rrrutledge/rrrutledge-claude-code-plugins/plugins/session-mgr/skills/resume-sessions/scripts/schedule-resume.py" \
        --note-file ".tmp/resume-note-<slug>.md" --done-title "<the peer session's title>"
    ```
-   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the peer's work is done), and prints the exact `python "<spawn-session.py>" --resume <guid> --cwd "<cwd>" --prompt-file "<note>"` line that brings this session back as a background session, told why it woke.
+   It reads this session's id from `$CLAUDE_CODE_SESSION_ID` and its working directory from the current directory (override either with `--session-id` / `--cwd`), writes the wake note to `--note-file` (the cue that the peer's work is done), and prints the exact `python "<ensure-session.py>" --resume <guid> --cwd "<cwd>" --prompt-file "<note>"` line that brings this session back as a background session, told why it woke.
    The command carries only paths and a guid, so it drops verbatim into a message or a doc without anything mangling it.
 
 2. **Hand that command to the peer with `SendMessage`.**

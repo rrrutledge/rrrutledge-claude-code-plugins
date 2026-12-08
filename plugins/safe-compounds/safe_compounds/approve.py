@@ -264,7 +264,7 @@ def _is_written_segment_trusted(seg, trusted):
         # Windows Terminal runs whatever command line follows it in a new tab,
         # and nothing here validates that inner command's arguments, so it
         # always goes to a manual prompt. Claude sessions launch in the
-        # background through session-mgr's spawn-session.py, not in a tab.
+        # background through session-mgr's ensure-session.py, not in a tab.
         return False
 
     program = program_forms.checked_program(word)

@@ -143,10 +143,10 @@ launch_calls = []
 
 def seed_for(item, result=("abc12345", "abc12345"), **kw):
     """The seed spawn_worker writes for `item`, with the launch stubbed out to return `result`."""
-    real_spawn, bg = poller.launch, sys.modules["bg_session"]
+    real_spawn, bg = poller.ensure_session, sys.modules["bg_session"]
     real_agents = bg.claude_agents
     seed_for.returned = None
-    poller.launch = lambda **k: launch_calls.append(k) or result
+    poller.ensure_session = lambda **k: launch_calls.append(k) or result
     bg.claude_agents = lambda: []
     try:
         with tempfile.TemporaryDirectory() as tmp:
@@ -162,7 +162,7 @@ def seed_for(item, result=("abc12345", "abc12345"), **kw):
             with open(os.path.join(tmp, "rt", "seeds", "item-x1.prompt.txt"), encoding="utf-8") as f:
                 return f.read()
     finally:
-        poller.launch, bg.claude_agents = real_spawn, real_agents
+        poller.ensure_session, bg.claude_agents = real_spawn, real_agents
 
 
 print("\nspawn_worker seed: the live sessions to compare against, and a conversation holder it couldn't reach")
