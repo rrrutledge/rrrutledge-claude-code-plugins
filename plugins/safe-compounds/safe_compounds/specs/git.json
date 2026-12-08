@@ -2509,7 +2509,7 @@
    },
    "requires_any": ["--check", "--stat", "--numstat", "--summary"],
    "unless_in_work_tree": true,
-   "why": "a report option makes git describe the patch and leave the files and the index as they are; in a git work tree a patch is reversible with -R, and git refuses one whose context doesn't match, so it can't overwrite uncommitted edits"
+   "why": "a report option makes git describe the patch and leave the files and the index as they are. In a git work tree a patch is reversible with -R, and git refuses a patch whose context doesn't match, so a mismatched patch can't clobber uncommitted edits"
   },
   "push": {
    "options": {

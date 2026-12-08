@@ -135,6 +135,8 @@ For each tool call the hook produces one of:
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+- **`git apply`** - a report option (`--check`, `--stat`, `--numstat`, `--summary`) is approved anywhere, and a plain `git apply <patch>` is approved inside a git work tree, where a patch reverses with `-R` and git refuses one whose context doesn't match.
+  `--unsafe-paths` and `--build-fake-ancestor` to a path outside the places a command may write prompt (the `why` text in `specs/git.json` gives the reason for each flag).
 - **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
