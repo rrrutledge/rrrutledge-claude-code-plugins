@@ -589,6 +589,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Ellipses for softening** — "If you need to leave you can just say so ... especially if we're going over time."
 - **Apologize genuinely and briefly** — "Sorry this is taking so long.", "I'm sorry I have to move this again."
   Own a mistake of yours in every message that touches it while it's still being fixed, not just the first — a prior apology doesn't retire the need for a short acknowledging clause in the next one, and "thanks for understanding" alone reads as glossing over it.
+  **When someone points out your mistake in chat, the reply is the apology, the corrected fact, and the consequence others bore**, since the apology already carries the acknowledgment; a cause is stated only once verified, per **Confirming a root cause** under **Asks**.
   When a step the recipient is waiting on caught you unprepared, own that candidly in one plain clause ahead of your plan, even with an arms-length contact, since it honestly explains the pace they're waiting on.
   Reply to mail that has sat for a week or more with a brief "Sorry for the delay in responding".
   A same-day gap counts too when it leaves a still-open scheduling ask unanswered - confirming a same-day proposed time hours after it was asked for still gets a brief apology naming the concrete reason ("Sorry to just respond now - I had a few meetings this morning."), since the other party can't act until you answer.
