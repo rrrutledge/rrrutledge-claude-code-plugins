@@ -160,7 +160,7 @@ class TestRewriteForJudging:
         ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
     ])
     def test_background_ampersands_and_comments(self, cmd, rewritten):
-        assert rewrite_for_judging(cmd) == (rewritten, False)
+        assert rewrite_for_judging(cmd) == (rewritten, False, '&' in cmd)
 
     @pytest.mark.parametrize("cmd", [
         "ls missing 2>&1",
@@ -176,7 +176,7 @@ class TestRewriteForJudging:
         "echo ${HOME} && ls",
     ])
     def test_other_ampersands_and_hashes_are_kept(self, cmd):
-        assert rewrite_for_judging(cmd) == (cmd, False)
+        assert rewrite_for_judging(cmd) == (cmd, False, False)
 
     @pytest.mark.parametrize("cmd", [
         "(ls -a)# it's\nshutdown /s",
