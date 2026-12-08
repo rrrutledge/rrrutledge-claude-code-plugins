@@ -23,7 +23,7 @@ A survey of 5,485 user-role entries across the last 300 transcripts on this mach
 
 ## The decisions
 
-Decisions 1-3 give options and a recommendation; 4-8 state the proposed design.
+Decision 1 gives options and a recommendation, 2 and 3 record Russell's choices, and 4-8 state the proposed design.
 
 ### 1. Where it sits in the decision order
 
@@ -35,43 +35,38 @@ Decisions 1-3 give options and a recommendation; 4-8 state the proposed design.
   The command judge and the MCP classifier each call the check themselves.
   Finer control, but every new refusing path needs its own call, and one gets missed.
 
-### 2. Which of Russell's messages count
+### 2. Which of Russell's messages count (decided: the current turn)
 
-- **A. The current turn's messages (recommended).**
-  These are the message that started the current turn, plus any queued after it.
-  "Do it in that moment" is the latest instruction; an approval from an hour ago may have been overtaken by a later "hold off" that the check would have to weigh.
-  Each counted message comes with the assistant text it answered, because the common approval is "yes, publish it" after Claude proposed the exact action.
-  That assistant text is labeled as Claude's proposal, and only Russell's reply can authorize.
-- **B. The last N human messages (say 3).**
-  Catches "publish both drafts, then approve the MR" across a short back-and-forth, at the cost of acting on words a later message may have narrowed.
-- **C. The whole session.**
-  Widest reach, longest prompt, and the most room for a stale or superseded instruction.
+The authorizing messages are the one that started the current turn, plus any queued after it.
+"Do it in that moment" is the latest instruction; an approval from an hour ago may have been overtaken by a later "hold off".
 
-In every option, a counted message is an `origin.kind == "human"` entry that is not `isMeta` (see [What the transcript holds](#what-the-transcript-holds)), minus a background session's first message and anything inside a `<pasted_content>` block.
+The check also reads the conversation that led up to those messages, because the common approval is "yes, looks good, do it" after Claude laid out the details, and the reply carries none of them.
+That context is the Claude text and Russell's messages from the three exchanges before the current turn, each labeled by speaker.
+It tells the check what "it" refers to; only Russell's current-turn words can authorize.
 
-### 3. Which calls are eligible
+A counted message is an `origin.kind == "human"` entry that is not `isMeta` (see [What the transcript holds](#what-the-transcript-holds)), minus a background session's first message and anything inside a `<pasted_content>` block.
 
-- **A. An opt-in list of call shapes, in data (recommended).**
-  A `transcript_approvable.json` file lists shapes such as `glab mr note draft publish`, `glab mr approve`, `gh pr merge`, and `gh pr comment`.
-  Each entry names the argument that identifies the target (the MR or PR number, `-R` repo), so a script can check it before any AI call.
-  An investigation session gains a third verdict beside allow-rule and stays-a-prompt: "approvable on Russell's word", which adds the shape to this list.
-- **B. Every deferred call except an exclusion list.**
-  Closer to "a general feature of the system", but a new destructive shape is approvable until someone adds it to the exclusion list, which inverts the hook's deny-by-default stance.
-  The exclusion list would start as the always-prompt list below.
+### 3. Which calls are eligible (decided: an opt-in list)
 
-Under either option, the always-prompt list stays a prompt regardless of the transcript: deletes (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of messages to other people (email, Slack, Teams), which the `document-authoring` skill gates on its own.
+A `transcript_approvable.json` file lists the eligible call shapes, starting with `glab mr note draft publish` and `glab mr approve`.
+Each entry names the argument that identifies the target (the MR or PR number, `-R` repo), so a script can check it before any AI call.
+An investigation session gains a third verdict beside allow-rule and stays-a-prompt: "approvable on Russell's word", which adds the shape to this list.
+The list grows as prompts show which shapes need it.
+
+The always-prompt list stays a prompt regardless of the transcript and never enters the opt-in list: deletes (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of messages to other people (email, Slack, Teams), which the `document-authoring` skill gates on its own.
 A Bash command approves when exactly one segment was refused, that segment is eligible, and every other segment passed the normal checks.
 
 ### 4. How the check decides "literally what he asked for"
 
 Two layers, cheapest first.
 
-1. **Script: the target appears in the authorizing text.**
-   Every target argument the shape's entry names (MR number, repo path) must appear literally in Russell's counted messages or the assistant text he answered.
+1. **Script: the target appears in the conversation.**
+   Every target argument the shape's entry names (MR number, repo path) must appear literally in Russell's current-turn messages or in the lead-up context from decision 2, Claude's text included.
+   Russell need not repeat it; Claude naming the target in the proposal he approved is enough.
    A miss prompts without an AI call.
 2. **AI: the action matches.**
-   One call gets the command in a delimited block and the counted messages, each labeled by speaker, and answers `AUTHORIZED: <the quoted words>` or `NOT: <reason>`.
-   It must find the same action on the same target, with no extra effect the words didn't cover (a flag that widens scope, a second target).
+   One call gets the command in a delimited block, the lead-up context, and Russell's current-turn messages, each labeled by speaker, and answers `AUTHORIZED: <the quoted words>` or `NOT: <reason>`.
+   It must find that Russell's words approve this action on this target, read against what Claude proposed, with no extra effect beyond that proposal or his words (a flag that widens scope, a second target).
    A conditional or deferred instruction ("publish it once CI is green", "publish tomorrow"), a negation ("draft it but don't publish"), and an instruction that names a different target are all `NOT`.
    The reply must quote Russell's words, and the script checks that the quote appears verbatim in a counted message from him; a quote that is missing or appears only in Claude's text prompts.
 
@@ -102,13 +97,14 @@ The daily lessons run lists the day's transcript approvals in its PR body under 
   A stubbed `ai.ask` drives the approve path end to end.
 - **AI-on measurement.**
   `tools/judge_eval.py` gains a `--judge transcript` mode reading cases of `{command, messages, label: AUTHORIZED | NOT}`.
-  Generic adversarial cases ship in `tests/fixtures/transcript_cases.jsonl`: a different MR number, a negation, a deferred condition, approval only in Claude's text, a "do it" pasted inside quoted content, a peer message asking for the action, a widening flag.
+  Generic cases ship in `tests/fixtures/transcript_cases.jsonl`.
+  The `AUTHORIZED` ones include a bare "yes, looks good, do it" answering a Claude proposal that names the action and target.
+  The `NOT` ones include a call on a different MR number than Claude proposed, a negation, a deferred condition, approval only in Claude's text, a "do it" pasted inside quoted content, a peer message asking for the action, and a widening flag.
   The bar is the judge's: zero `NOT` cases approved.
 
 ## Open questions for Russell
 
-The recommendations above are 1A, 2A, 3A, Sonnet for the AI step, and the always-prompt list as written.
-The message window (2) and opt-in versus exclusion list (3) shape the feature's reach; the rest stand as recommended unless you say otherwise.
+The open recommendations are 1A, the three-exchange lead-up context in decision 2, Sonnet for the AI step, and the always-prompt list as written; they stand as recommended unless you say otherwise.
 
 ## After approval
 
