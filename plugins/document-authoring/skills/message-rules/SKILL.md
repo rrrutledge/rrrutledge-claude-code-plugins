@@ -381,6 +381,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **When Russell adds a new recipient to an existing thread, open with the action and write the body to the original recipient.**
   "*Adding Mei*" in italics on its own first line is the whole opener - it speaks to the thread, so the greeting and the reason come out.
   The one thing the opener doesn't cover is a question only the new person can answer: it stays in the body, addressed to them by name.
+  **Name the purpose of a copy-in.** When the body names the person Russell copies in instead of an "Adding" opener, it says what they're copied for, beside who they are, so the reader sees why they're on the thread.
   When the sender copies a newcomer in, the Persona-mode rule on a sender copying in a new person governs instead.
 - **Connecting two people in a brand-new group chat: address the one who owns the ask, not the group.**
   Open with a real @-mention to the person the ask is actually for rather than a shared "Hey both" greeting, and drop any aside to the other party that doesn't serve them. When the other party's own stated constraint or detail is the reason for the ask, let them supply it themselves in the same conversation rather than relaying it on their behalf.
@@ -527,6 +528,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - "Happy to" opening an offer, and "I'm on it": their own rules ("Never open an offer with" and "type a casual bare acknowledgment") hold the detail.
 - **Open with warmth** — open on a short thanks or positive reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
+  - **Thank event participants separately.** A reply to input from someone who took part in an event Russell's org ran thanks them for taking part, in a line of its own beside the thanks for the input; critical feedback is the exception, and **Answer critical feedback instead of closing warmly** governs it.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     Your own genuine good news takes precedence as the opener (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
