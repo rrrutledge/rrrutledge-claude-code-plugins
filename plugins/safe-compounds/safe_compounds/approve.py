@@ -52,6 +52,40 @@ def runs_unvetted_copy(seg):
     return not (is_admin_only_program(token) or is_trusted_location_program(seg))
 
 
+# Programs whose nested `<sub> <sub> --help` only prints usage: each reads
+# `--help` as its own option at any depth. Left out are the programs where a
+# word before `--help` can name something to run, which then receives the flag
+# (`docker run <image>`, `yarn run <script>`, `npm exec <pkg>`, `go run <file>`).
+HELP_NESTED_PROGRAMS = frozenset({
+    'gh', 'glab', 'git', 'gcloud', 'bq', 'gsutil', 'az', 'aws', 'kubectl', 'terraform', 'tofu',
+})
+_HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
+
+
+def is_help_request(seg):
+    """True for `<program> --help` and, for a program in HELP_NESTED_PROGRAMS,
+    `<program> <sub> [<sub>...] --help`: a request that only prints usage text.
+    The program must be one the hook knows (its own checker or a rule) and run
+    by its bare name; interpreters, shells and wrappers are left out, since
+    `python script --help` runs the script. Every word before `--help` is a
+    plain lowercase name, so no variable, wildcard, quote or option can change
+    what is asked, and `--help` is the last word, so it takes no value."""
+    tokens = shell_tokenize(seg)
+    if len(tokens) < 2 or tokens[-1] != '--help':
+        return False
+    name = tokens[0]
+    program = _program(name)
+    if (name != program or program in OWN_CHECKER_NAMES - {'curl', 'sed'} or program in wrappers.SHELLS
+            or program in wrappers.WRAPPERS or program == 'env'):
+        return False
+    if not (has_own_checker(name) or rules.has_rule(name)):
+        return False
+    middle = tokens[1:-1]
+    if middle and program not in HELP_NESTED_PROGRAMS:
+        return False
+    return all(_HELP_WORD.fullmatch(word) for word in middle)
+
+
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
 
 
@@ -215,6 +249,9 @@ def _is_written_segment_trusted(seg, trusted):
         return False
 
     word = first_word(seg)
+
+    if is_help_request(seg):
+        return True
 
     if word.lower().endswith(('.cmd', '.bat')):
         # A batch file can hide what it runs behind & chains, %-expansion and

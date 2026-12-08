@@ -135,6 +135,9 @@ For each tool call the hook produces one of:
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+- **`--help`** - `<program> --help` is approved for a program the hook has a checker or rule for, run by its bare name, and `<program> <sub>... --help` for `gh`, `glab`, `git`, `gcloud`, `bq`, `gsutil`, `az`, `aws`, `kubectl`, `terraform` and `tofu`, whose `--help` at any depth only prints usage.
+  Every word before `--help` must be a plain lowercase name.
+  Left out: interpreters, shells and wrappers (`python script --help` runs the script), and programs where a word before `--help` names something to run that then receives the flag (`docker run <image>`, `yarn run <script>`); those follow their own rules (`is_help_request` in `approve.py`).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
   A merge through `glab api` prompts.
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
