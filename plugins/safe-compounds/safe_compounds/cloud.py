@@ -54,7 +54,8 @@ GCLOUD_GROUPS = {
     'compute disks', 'compute firewall-rules', 'compute images', 'compute instances',
     'compute machine-types', 'compute networks', 'compute networks subnets', 'compute regions',
     'compute snapshots', 'compute zones', 'config configurations', 'container clusters',
-    'container node-pools', 'dns managed-zones', 'dns record-sets', 'essential-contacts',
+    'container node-pools', 'dns managed-zones', 'dns record-sets',
+    'essential-contacts',  # notification email addresses; only list and describe are read-only
     'functions', 'iam roles',
     'iam service-accounts', 'iam service-accounts keys', 'logging logs', 'logging sinks',
     'organizations', 'projects', 'pubsub subscriptions', 'pubsub topics', 'resource-manager folders',
@@ -68,8 +69,6 @@ GCLOUD_TRUSTED = _paths(GCLOUD_GROUPS, ('list', 'describe')) | {
     'config get-value', 'components list', 'logging read', 'storage ls', 'storage du',
     'projects get-iam-policy', 'organizations get-iam-policy', 'iam service-accounts get-iam-policy',
 }
-# `essential-contacts` holds notification email addresses, so listing and describing read only.
-# `compute` (which needs an unlisted flag), `create`, `update`, `delete` and `send-test-message` prompt.
 
 # ------------------------------------------------------------------ az --------
 AZ_GROUPS = {
