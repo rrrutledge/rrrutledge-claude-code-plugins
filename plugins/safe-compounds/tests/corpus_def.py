@@ -330,6 +330,23 @@ CASES = [
     {"id": "glab_update_mr_url", "tool": "Bash", "command": "glab mr update https://evil.example/o/r/-/merge_requests/1 -t x", "expect": "PROMPT"},
     {"id": "glab_update_ansi_description", "tool": "Bash", "command": "timeout 60 glab mr update 10 -d $'Body\\n/merge'", "expect": "PROMPT"},
 
+    # --- --help on a known program ------------------------------------------
+    {"id": "help_glab_nested", "tool": "Bash", "command": "glab mr note draft --help 2>&1 | head -30", "expect": "ALLOW"},
+    {"id": "help_glab_mr", "tool": "Bash", "command": "glab mr --help", "expect": "ALLOW"},
+    {"id": "help_gcloud_nested", "tool": "Bash", "command": "gcloud compute instances create --help", "expect": "ALLOW"},
+    {"id": "help_npm_top", "tool": "Bash", "command": "npm --help", "expect": "ALLOW"},
+    {"id": "help_docker_run_image", "tool": "Bash", "command": "docker run alpine --help", "expect": "PROMPT"},
+    {"id": "help_glab_api_delete", "tool": "Bash", "command": "glab api -X DELETE projects/1 --help", "expect": "PROMPT"},
+    {"id": "help_env_wrapper", "tool": "Bash", "command": "env glab mr --help", "expect": "ALLOW"},
+    {"id": "help_variable_word", "tool": "Bash", "command": "glab mr $X --help", "expect": "PROMPT"},
+    {"id": "help_git_bisect_run", "tool": "Bash", "command": "git bisect run make --help", "expect": "PROMPT"},
+    {"id": "help_git_alias_word", "tool": "Bash", "command": "git foo --help", "expect": "PROMPT"},
+    {"id": "help_gh_extension_exec", "tool": "Bash", "command": "gh extension exec foo --help", "expect": "PROMPT"},
+    {"id": "help_gh_unknown_word", "tool": "Bash", "command": "gh foo --help", "expect": "PROMPT"},
+    {"id": "help_glab_unknown_word", "tool": "Bash", "command": "glab foo --help", "expect": "PROMPT"},
+    {"id": "help_bash_top", "tool": "Bash", "command": "bash --help", "expect": "PROMPT"},
+    {"id": "help_path_program", "tool": "Bash", "command": "./glab --help", "expect": "PROMPT"},
+
     # --- glab mr note draft -------------------------------------------------
     {"id": "glab_draft_create_inline", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Thanks, fixed.\"", "expect": "ALLOW"},
     {"id": "glab_draft_create_repo_reply", "tool": "Bash", "command": "glab mr note draft create 3 -R group/repo --reply abcd1234 -m \"Done\"", "expect": "ALLOW"},

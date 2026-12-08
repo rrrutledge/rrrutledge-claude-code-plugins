@@ -79,6 +79,42 @@ def runs_unvetted_copy(seg):
     return not (is_admin_only_program(token) or is_trusted_location_program(seg))
 
 
+# Built-in command groups of `gh` and `glab`. A word before `--help` is trusted
+# only when it is one of these: the CLI will not let an alias or an extension
+# take a built-in's name, so `--help` reaches the built-in and only prints
+# usage. Any other word could name an alias, extension or plugin that runs.
+HELP_GROUPS = {
+    'gh': frozenset({'pr', 'issue', 'repo', 'run', 'release', 'workflow', 'label', 'gist', 'search'}),
+    'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
+}
+_HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
+
+
+def is_help_request(seg):
+    """True for `<program> --help`, and for `gh`/`glab` also
+    `<group> [<sub>...] --help` with <group> in HELP_GROUPS: a request that
+    only prints usage text. The program must be one the hook knows (its own
+    checker or a rule) and run by its bare name; interpreters, shells and
+    wrappers are left out, since `python script --help` runs the script.
+    Every word before `--help` is a plain lowercase name, so no variable,
+    wildcard, quote or option can change what is asked, and `--help` is the
+    last word, so it takes no value."""
+    tokens = shell_tokenize(seg)
+    if len(tokens) < 2 or tokens[-1] != '--help':
+        return False
+    name = tokens[0]
+    program = _program(name)
+    if (name != program or program in OWN_CHECKER_NAMES - {'curl', 'sed'} or program in wrappers.SHELLS
+            or program in wrappers.WRAPPERS):
+        return False
+    if not (has_own_checker(name) or rules.has_rule(name)):
+        return False
+    middle = tokens[1:-1]
+    if not middle:
+        return True
+    return middle[0] in HELP_GROUPS.get(program, ()) and all(_HELP_WORD.fullmatch(w) for w in middle)
+
+
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
 
 
@@ -247,6 +283,9 @@ def _is_written_segment_trusted(seg, trusted):
     # A multi-word entry (`glab ci trace`) reads in every form, so the segment is
     # approved at this point, once the redirection and variable checks above have passed.
     if ' ' in (_read_only_entry(seg) or ''):
+        return True
+
+    if is_help_request(seg):
         return True
 
     if word.lower().endswith(('.cmd', '.bat')):
