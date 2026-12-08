@@ -94,7 +94,7 @@ The outcome is one of:
 - **Allow rule**: the shape is safe and provable from its text, so a rule at the place the "Adding a safe command" table gives approves it.
 - **Block rule**: the session's goal has an approved form, so a BLOCK whose message names that form rewrites the next call into it.
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
-  A shape the `transcript_approval.py` docstring names as always prompting joins only by Russell's explicit decision, as a `strict` entry recording that decision.
+  The `transcript_approval.py` docstring lists the shapes that join only by Russell's explicit decision.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, or entry approvable on his word can work; give the reason each of those three fails.
 - **Timing**: step 2's first result.
 

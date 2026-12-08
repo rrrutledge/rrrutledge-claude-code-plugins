@@ -121,6 +121,8 @@ def test_eligible_shapes(segment, shape):
     "gh pr comment 12 13 --body x",            # a second target
     "gh issue comment --body x",               # no issue named, and no resolver
     "gh pr comment $N --body x",               # a word bash fills in
+    "gh pr comment {12,13} --body x",          # a brace bash expands
+    "gh pr comment 12 --body done?",           # a glob bash expands
     "timeout 30 gh pr comment 12 --body x",    # a wrapper
     "gh --hostname h pr comment 12",           # a flag before the group gh's entry doesn't list
     "gh pr merge 12",
@@ -212,6 +214,32 @@ def test_resolver_needs_the_command_alone(ai_on, monkeypatch):
     monkeypatch.setitem(ta.RESOLVERS, "current_change", lambda entry, parsed, cwd: "42")
     command = "cd ../other && glab mr note draft publish"
     assert ta.approves(data(command), ["glab mr note draft publish"]) is False
+
+
+def test_bare_number_needs_the_command_alone(ai_on):
+    assert ta.approves(data("cd ../other && glab mr note draft publish 42"),
+                       ["glab mr note draft publish 42"]) is False
+    assert ta.approves(data("cd ../other && " + COMMAND), [COMMAND]) is True   # -R names the repo
+    bare = "glab mr note draft publish 42"
+    assert ta.approves(data(bare, session="s2"), [bare]) is True
+    assert f'"cwd": {json.dumps(FIX)}' in ai_on["prompts"][-1][0]
+
+
+def test_long_body_file_prompts(ai_on, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
+    (tmp_path / ".tmp").mkdir()
+    (tmp_path / ".tmp" / "body.md").write_text("x" * (ta._MESSAGE_CHARS + 1), encoding="utf-8")
+    command = "gh pr comment 42 -R example/widgets -F .tmp/body.md"
+    assert ta.approves(data(command), [command]) is False
+    assert ai_on["prompts"] == []
+
+
+def test_a_torn_line_is_skipped(tmp_path):
+    path = write_transcript(tmp_path, [human("u1", "publish MR 42")])
+    with open(path, "a", encoding="utf-8") as f:
+        f.write('{"type": "assist')
+    assert [m["uuid"] for m in ta.read_conversation(path)[0]] == ["u1"]
 
 
 def test_ai_saying_not_prompts(ai_on):
