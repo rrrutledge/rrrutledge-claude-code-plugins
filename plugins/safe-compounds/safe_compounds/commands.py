@@ -318,6 +318,19 @@ GH_REVERSIBLE_API_PATTERNS = [
     re.compile(r'/?repos/[^/]+/[^/]+/git/refs(?:/|$)'),
     re.compile(r'/?repos/[^/]+/[^/]+/projects(?:/|$)'),
 ]
+# Comments, reviews, and team discussions, which post where others see and
+# act on them, so a write to one is not approved as reversible, though its
+# path sits under a reversible one above; the README's `gh api` comments
+# bullet gives what each write does. Reactions and other paths under these
+# stay reversible.
+GH_ISSUE_COMMENTS_PATTERN = re.compile(r'repos/[^/]+/[^/]+/issues/\d+/comments')
+GH_COMMENT_API_PATTERNS = [GH_ISSUE_COMMENTS_PATTERN] + [re.compile(r'repos/[^/]+/[^/]+/' + p) for p in (
+    r'issues/comments/\d+',
+    r'pulls/\d+/comments(?:/\d+/replies)?',
+    r'pulls/comments/\d+',
+    r'pulls/\d+/reviews(?:/\d+(?:/events|/dismissals)?)?',
+    r'comments/\d+',
+)] + [re.compile(r'orgs/[^/]+/teams/[^/]+/discussions(?:/\d+(?:/comments(?:/\d+)?)?)?')]
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
@@ -374,6 +387,13 @@ def _graphql_reads_only(flags):
     return all(_GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query) for query in queries)
 
 
+def gh_api_path(endpoint):
+    """A `gh api` endpoint's path alone, so a query string can't pose as part of
+    it and a full github.com URL reads like the short form."""
+    path = endpoint.split('?')[0].split('#')[0].removeprefix('https://api.github.com')
+    return re.sub('/+', '/', path).strip('/')
+
+
 def _gh_api_safe(args):
     """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
     reads and writes alike as a POST, so its query document decides. A word that
@@ -383,9 +403,7 @@ def _gh_api_safe(args):
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
     method, endpoint, flags = parsed
-    # The path alone, so a query string can't pose as part of it and a full
-    # github.com URL reads like the short form.
-    path = endpoint.split('?')[0].split('#')[0].removeprefix('https://api.github.com').strip('/')
+    path = gh_api_path(endpoint)
     if path == 'graphql':
         return _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
@@ -394,6 +412,10 @@ def _gh_api_safe(args):
         return False
     if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
         return True
+    # A percent-encoded spelling could name a comment path the patterns above
+    # don't read as one.
+    if '%' in path or any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
+        return False
     return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
 
@@ -473,6 +495,11 @@ _GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 
 
+def parse_glab_api(args):
+    """_parse_api_call with glab's flags."""
+    return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
+
+
 def _has_quick_action(text):
     """GitLab runs a line starting `/` in a description or comment as a quick
     action, such as `/merge`."""
@@ -480,14 +507,15 @@ def _has_quick_action(text):
 
 
 def _glab_field_ok(flag, field):
-    """True for a field whose text can be checked. A description passes only from
-    a file, where it can be read for a quick action. A `--field` value `@file`
-    sends that file's content, so only a `.tmp` file passes."""
+    """True for a field whose text can be checked. A description passes when no
+    line of it is a quick action, written in the command or read from a file,
+    as `_glab_mr_update_safe` allows for `-d`. A `--field` value `@file` sends
+    that file's content, so only a `.tmp` file passes."""
     name, _, value = field.partition('=')
     if not _GLAB_FIELD_NAME.fullmatch(name):
         return False
     if flag != '--field' or not value.startswith('@'):
-        return name != 'description'
+        return name != 'description' or not _has_quick_action(value)
     text = scratch_text(value[1:])
     if text is None:
         return False
@@ -642,6 +670,8 @@ def is_glab_command_safe(seg):
         return False
     if tokens[1:3] in (['mr', 'merge'], ['mr', 'accept']):
         return True
+    if tokens[1:3] == ['mr', 'note'] and tokens[3:4] != ['list']:
+        return False    # posts, edits, or deletes a comment: the transcript check or a prompt
     if tokens[1:3] == ['mr', 'update']:
         words = bash_words(seg)
         return bool(words) and not any('$' in word for word in words) and _glab_mr_update_safe(words[3:])
@@ -656,7 +686,7 @@ def is_glab_command_safe(seg):
     words, endpoint_glob = _glab_endpoint_question_mark(words)
     if words is None:
         return False
-    parsed = _parse_api_call(words[2:], _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
+    parsed = parse_glab_api(words[2:])
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed

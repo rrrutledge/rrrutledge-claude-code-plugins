@@ -26,9 +26,34 @@ shape, holds:
     body_file_options    options whose value is a file the call posts; only a
                          `.tmp` file passes (paths.scratch_text), and its text
                          goes to the AI with the call
+    body_options         options whose value is the text the call posts; the
+                         call must carry one, so the text it posts is in
+                         the command where the AI reads it
+    refuse_quick_actions true for a GitLab post: a line of its text (a body
+                         option's value or a body file) starting `/` is run
+                         as a quick action, so the call is ineligible
+    id_options           options whose value names the thread or comment the
+                         call answers; like an <id> below, it counts toward
+                         "once per turn" and need not be in the conversation
     resolver             a name in RESOLVERS: finds the target a call naming
                          none acts on, such as the current branch's PR
     tier                 "standard" or "strict", below
+
+An API entry names a REST call instead of `words` and `options`:
+
+    api                  {"methods": [...], "path": template}; the template
+                         spells the endpoint with placeholders: <repo> (a
+                         repo target), <number> (a PR or issue number, a
+                         target), <id> (a comment or review id, which goes
+                         to the AI and counts toward "once per turn" but
+                         need not appear in the conversation, since ids are
+                         opaque); a call whose only target is an <id> is
+                         ineligible, since the script check would have
+                         nothing to find
+
+How a program's API is read is API_PROGRAMS, keyed by `program`; the comment
+above it lists what each entry holds. A query string, a URL, or a field read from
+stdin also makes the call ineligible.
 
 A Bash call that reads a body file, uses a resolver, or names no repo must be
 the whole command, since an earlier `cd` or `git checkout` would change what
@@ -38,9 +63,11 @@ characters prompts, so the AI sees every word the call posts.
 
 A Bash call is eligible when exactly one of its segments was refused, that
 segment matches an entry, and every other segment passed the normal checks. A
-word holding a `$`, a wrapper, a leading variable, or an option outside the
-entry's list makes it ineligible. `matches_segment` also lets the command judge
-skip an eligible segment (the `commands.judge_command` docstring says why).
+word holding a `$`, a word bash could expand (the `_words` docstring lists
+which), a wrapper, a leading variable, or an option outside the entry's
+list makes it ineligible. `matches_segment` also keeps the command judge
+off any segment running an entry's words (the `commands.judge_command`
+docstring says why), so an ineligible form of one prompts.
 
 A new shape joins by adding an entry; a new tier, resolver, or tool kind is a
 code addition the entries then name.
@@ -65,8 +92,8 @@ tells the check what "yes, do it" refers to, and authorizes nothing itself.
 
 How it decides
 --------------
-1. Script: every target the call names (or its resolver finds) appears as a
-   whole word in Russell's current-turn messages or the lead-up, Claude's text
+1. Script: every target the call names (or its resolver finds) other than
+   an <id> appears as a whole word in Russell's current-turn messages or the lead-up, Claude's text
    included, so a proposal Claude made and Russell approved names it. A repo
    path also matches by its last part. A `strict` entry needs every target in
    Russell's own current-turn words.
@@ -90,7 +117,8 @@ import time
 from . import ai
 from .log import log_debug
 from .paths import scratch_text
-from .shell import bash_words, split_leading_assignments, split_segments, strip_redirections
+from .shell import (EXPANSIONS, bash_words, shell_tokenize, split_leading_assignments, split_options,
+                    split_segments, strip_command_prefixes, strip_redirections)
 
 ENTRIES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'transcript_approvable.json')
 APPROVALS_FILE = os.path.expanduser('~/.claude/safe-compounds-transcript-approvals.jsonl')
@@ -125,36 +153,69 @@ def load_entries():
 
 # ------------------------------------------------------------ the call -------
 
+def _words(segment):
+    """The words bash passes for `segment`, or None when bash could rewrite
+    one: a `$`, an unquoted wildcard or `[`, or a brace list. A brace pair
+    holding no `,` or `..` stays literal in bash, so it passes."""
+    words = bash_words(segment, expansions=True)
+    if not words:
+        return None
+    marks = {mark: char for char, mark in EXPANSIONS.items()}
+    out = []
+    for word in words:
+        if '$' in word or any(marks.get(c) in ('*', '?', '[') for c in word):
+            return None
+        literal = ''.join(marks.get(c, c) for c in word)
+        if literal != word and (',' in literal or '..' in literal):
+            return None
+        out.append(literal)
+    return out
+
+
 def _parse_bash(segment):
     """(shape, entry, parsed) for a segment matching an entry, else None;
     `parsed` is what `_read_args` returns."""
     names, rest = split_leading_assignments(segment)
     if names:
         return None
-    words = bash_words(strip_redirections(rest).strip())
-    if not words or any('$' in word for word in words):
+    words = _words(strip_redirections(rest).strip())
+    if not words:
         return None
     for shape, entry in load_entries().items():
         if 'program' not in entry or words[0] != entry['program']:
             continue
-        before, i = [], 1
-        while i < len(words) and words[i] in entry.get('global_options', []):
-            before += words[i:i + 2]
-            i += 2
-        lead = entry.get('words', [])
-        if words[i:i + len(lead)] != lead:
+        if 'api' in entry:
+            parsed = _read_api(words, entry)
+            if parsed is not None:
+                return shape, entry, parsed
             continue
-        parsed = _read_args(before + words[i + len(lead):], entry)
+        end = _after_words(words, entry)
+        if end is None:
+            continue
+        before = words[1:end - len(entry['words'])]
+        parsed = _read_args(before + words[end:], entry)
         if parsed is not None:
             return shape, entry, parsed
     return None
+
+
+def _after_words(words, entry):
+    """The index just past the entry's program, global options, and words in
+    `words`, or None when they don't lead it."""
+    if 'words' not in entry or words[:1] != [entry['program']]:
+        return None
+    i = 1
+    while i < len(words) and words[i] in entry.get('global_options', []):
+        i += 2
+    lead = entry['words']
+    return i + len(lead) if words[i:i + len(lead)] == lead else None
 
 
 def _read_args(args, entry):
     """{'targets': [(value, kind)], 'positionals': [...]} for args the entry
     allows, or None; `kind` is 'positional' or 'repo' (a target option's value)."""
     options = entry.get('options', {})
-    targets, positionals, body_files = [], [], []
+    targets, positionals, body_files, bodies = [], [], [], []
     i = 0
     while i < len(args):
         arg = args[i]
@@ -176,17 +237,97 @@ def _read_args(args, entry):
                 targets.append((value, 'repo'))
             if name in entry.get('body_file_options', []):
                 body_files.append(value)
+            if name in entry.get('body_options', []):
+                bodies.append(value)
+            if name in entry.get('id_options', []):
+                targets.append((value, 'id'))
             continue
         positionals.append(arg)
     if not entry.get('required_positionals', 0) <= len(positionals) <= entry.get('max_positionals', 0):
+        return None
+    if entry.get('body_options') and not bodies:
+        return None
+    if entry.get('refuse_quick_actions') and any(_commands()._has_quick_action(text) for text in bodies):
         return None
     targets += [(word, 'positional') for word in positionals]
     return {'targets': targets, 'positionals': positionals, 'body_files': body_files}
 
 
+def _commands():
+    from . import commands   # imported late: commands imports this module
+    return commands
+
+
+# How each program's REST API is read for an `api` entry: the flags an
+# eligible call may carry (the method, the fields, output-only flags, and a
+# body file), the endpoint's repo spelling, and the one the CLI fills in from
+# the working directory. Only gh has `api` entries, so the call is parsed by
+# `commands.parse_gh_api`, the way gh reads it.
+API_PROGRAMS = {
+    'gh': {
+        'allowed': {'--method', '--raw-field', '--field', '--input', '--jq', '--template',
+                    '--silent', '-i', '--include'},
+        'repo': r'[\w.-]+/[\w.-]+|\{owner\}/\{repo\}',
+        'current_repo': '{owner}/{repo}',
+    },
+}
+_PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)'}
+
+
+def _read_api(words, entry):
+    """`_read_args`'s result for an `api` entry's call, or None. The endpoint
+    fills the entry's path template. A `--field name=@file` or `--input file`
+    sends that file, so it is a body file."""
+    if words[1:2] != ['api']:
+        return None
+    spec = API_PROGRAMS[entry['program']]
+    commands = _commands()
+    args = words[2:]
+    if len(split_options(args, commands._GH_API_VALUE_FLAGS)[1]) != 1:
+        return None
+    parsed = commands.parse_gh_api(args)
+    if parsed is None:
+        return None
+    method, endpoint, flags = parsed
+    if method not in entry['api']['methods'] or any(name not in spec['allowed'] for name, _ in flags):
+        return None
+    pattern = re.escape(entry['api']['path']).replace(re.escape('<repo>'), f'(?P<repo>{spec["repo"]})')
+    for name, regex in _PLACEHOLDERS.items():
+        pattern = pattern.replace(re.escape(name), regex)
+    m = re.fullmatch(pattern, endpoint.lstrip('/'))
+    if not m:
+        return None
+    targets = []
+    repo = m.groupdict().get('repo')
+    if repo and repo != spec['current_repo']:
+        targets.append((repo, 'repo'))
+    if m.groupdict().get('number'):
+        targets.append((m['number'], 'positional'))
+    if m.groupdict().get('id'):
+        targets.append((m['id'], 'id'))
+    if all(kind == 'id' for _, kind in targets):
+        return None     # nothing the script check could find in the conversation
+    body_files = []
+    for name, value in flags:
+        if name == '--input':
+            body_files.append(value)
+        elif name == '--field' and value.partition('=')[2].startswith('@'):
+            body_files.append(value.partition('=')[2][1:])
+    return {'targets': targets, 'positionals': [v for v, kind in targets if kind == 'positional'],
+            'body_files': body_files}
+
+
 def matches_segment(segment):
-    """True when a Bash segment has an entry, so it is left to this check."""
-    return _parse_bash(segment) is not None
+    """True when a Bash segment runs an entry's program and words, whatever
+    its arguments, so it is left to this check. A form the entry turns away
+    (a quick action, a missing body, an option outside its list) then
+    prompts rather than reaching the command judge. An `api` entry matches
+    only an eligible call, since the gh check refuses the rest."""
+    if _parse_bash(segment) is not None:
+        return True
+    _, rest = split_leading_assignments(segment)
+    words = strip_command_prefixes(shell_tokenize(strip_redirections(rest).strip()))
+    return any(_after_words(words, entry) is not None for entry in load_entries().values())
 
 
 def _mcp_call(tool, tool_input):
@@ -397,7 +538,7 @@ def decide(call, entry, targets, current, lead_up):
     strict = entry.get('tier') == 'strict'
     own = '\n'.join(m['text'] for m in current)
     seen = own if strict else own + '\n' + '\n'.join(text for _, text in lead_up)
-    missing = [value for value, kind in targets if not target_named(value, kind, seen)]
+    missing = [value for value, kind in targets if kind != 'id' and not target_named(value, kind, seen)]
     if missing:
         return None, f'target {missing[0]} is not in the conversation'
     reply = ai.ask(prompt_for(call, lead_up, current, strict), max_tokens=200, model=MODEL,
@@ -461,6 +602,9 @@ def _approves(data, refused):
             log_debug(f'transcript approval: {shape}: body file {path} is not a readable .tmp file '
                       f'of at most {_MESSAGE_CHARS} characters')
             return False
+        if entry.get('refuse_quick_actions') and _commands()._has_quick_action(text):
+            log_debug(f'transcript approval: {shape}: body file {path} holds a quick action')
+            return False
         call[f'body_file_{n}'] = text
     if resolve:
         resolved = RESOLVERS[entry['resolver']](entry, parsed, data.get('cwd'))
@@ -470,7 +614,7 @@ def _approves(data, refused):
         targets.append((resolved, 'positional'))
         call['acts_on'] = resolved
     use = {'session_id': data.get('session_id', ''), 'turn': current[0]['uuid'], 'shape': shape,
-           'acts_on': sorted(value for value, kind in targets if kind == 'positional')}
+           'acts_on': sorted(value for value, kind in targets if kind in ('positional', 'id'))}
     if _consumed(use):
         log_debug(f'transcript approval: {shape}: already used this turn on {use["acts_on"]}')
         return False
