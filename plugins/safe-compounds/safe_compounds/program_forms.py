@@ -530,6 +530,10 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
 # recover when it starts again:
 _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
+# `daemon stop` is approved only with `--keep-workers` (and `--any`, which adds a transient daemon): the
+# supervisor restarts on demand and the detached sessions keep running, so the effect is local and
+# recoverable. Without `--keep-workers` it terminates every background session, so it prompts:
+_CLAUDE_DAEMON_STOP_FLAGS = {'--keep-workers', '--any'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
 #   rm                                      removes a session and deletes its worktree
@@ -540,7 +544,7 @@ _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
-#   daemon run|stop|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
+#   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review the user starts deliberately
@@ -598,6 +602,8 @@ def _claude_ok(args):
         return True
     if words[0] in _CLAUDE_STOP_COMMANDS:
         return len(words) == 2 and not opts
+    if words == ('daemon', 'stop'):
+        return '--keep-workers' in names and names <= _CLAUDE_DAEMON_STOP_FLAGS and all(v == '' for _, v in opts)
     if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
         return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
                 and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
