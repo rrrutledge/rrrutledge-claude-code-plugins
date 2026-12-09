@@ -192,7 +192,7 @@ def is_within_claude_jobs_dir(path):
     whose home directory the job lives under, mirroring the "anywhere" scope
     is_within_any_tmp_dir() already gives `.tmp`."""
     segs = _canonical(_abs_against_cwd(path)).split('/')
-    return any(segs[i].startswith('.claude') and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
+    return any((segs[i] == '.claude' or segs[i].startswith('.claude-')) and segs[i + 1] == 'jobs' for i in range(len(segs) - 1))
 
 
 def _on_disk(path):

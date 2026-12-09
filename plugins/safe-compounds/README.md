@@ -73,7 +73,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
-- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to `~/.claude/jobs` are BLOCKed, since Claude Code confirms writes under `~/.claude` itself (`writes.py`).
+- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself (`writes.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
