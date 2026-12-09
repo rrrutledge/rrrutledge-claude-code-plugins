@@ -394,6 +394,19 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
+_GH_REVIEW_DELETE_PATH = re.compile(r'repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+')
+_GH_REVIEW_DELETE_FLAGS = {'--method', '--jq', '--silent'}
+
+
+def _gh_pending_review_delete(path, flags):
+    """True for DELETE on one review of a pull request, with no field or body.
+    GitHub deletes only a pending review (a draft visible to its author alone)
+    and answers 422 for a submitted one, so the call discards an unsubmitted
+    draft, as `glab mr note draft delete` does."""
+    return bool(_GH_REVIEW_DELETE_PATH.fullmatch(path)) and all(
+        name in _GH_REVIEW_DELETE_FLAGS for name, _ in flags)
+
+
 def _gh_api_safe(args):
     """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
     reads and writes alike as a POST, so its query document decides. A word that
@@ -411,6 +424,8 @@ def _gh_api_safe(args):
     if method not in GH_WRITE_METHODS:
         return False
     if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
+        return True
+    if method == 'DELETE' and _gh_pending_review_delete(path, flags):
         return True
     # A percent-encoded spelling could name a comment path the patterns above
     # don't read as one.
@@ -527,14 +542,14 @@ def _glab_field_ok(flag, field):
 # `--output` picks the print format (text or json), so it only changes what is shown.
 _GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo',
                            '--output'}
-_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update'}
+_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update', 'delete'}
 
 
 def _glab_draft_note_safe(words):
     """True for `glab mr note draft create|list <id|branch> [flags]` and
-    `glab mr note draft update <draft-note-id> [<id|branch>] [flags]`. A draft
+    `glab mr note draft update|delete <draft-note-id> [<id|branch>] [flags]`. A draft
     (pending review) comment is visible only to its author until `publish`, so
-    adding or rewording one is surely reversible; `publish` and `delete` prompt.
+    adding, rewording or discarding one changes nothing others see; `publish` prompts.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
     line starts with `/`, which GitLab runs as a quick action once published.
     `update` takes one more positional (the draft note id) than the others."""
@@ -557,7 +572,7 @@ def _glab_draft_note_safe(words):
         else:
             positionals += 1
             i += 1
-    return positionals <= (2 if words[4] == 'update' else 1)
+    return positionals <= (2 if words[4] in ('update', 'delete') else 1)
 
 
 # `glab mr update` flags. Three of its flags stay unlisted, so they prompt:

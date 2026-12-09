@@ -143,6 +143,7 @@ For each tool call the hook produces one of:
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (`GH_COMMENT_API_PATTERNS` in `commands.py`); reading them, and an emoji reaction, stay approved.
+  A DELETE of one review (`pulls/<n>/reviews/<id>`, no fields) is approved, since GitHub deletes only a pending review, a draft visible to its author alone (`_gh_pending_review_delete` in `commands.py`).
   The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)); every other such write prompts.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
@@ -154,7 +155,7 @@ For each tool call the hook produces one of:
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create`, `list` and `update` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `delete` and `--attach`.
+- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
