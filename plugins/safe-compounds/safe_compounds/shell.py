@@ -190,11 +190,34 @@ def strip_command_prefixes(words):
     return words
 
 
+def _is_node_path_in_trusted_location(words):
+    """True for `export NODE_PATH=<one absolute folder>` where the folder sits
+    in a trusted location (paths.is_in_trusted_location, the one definition
+    the README's Trusted locations section gives). NODE_PATH only adds a place
+    node looks for modules, so a folder in a trusted location adds no code
+    from outside one. A value naming several folders (a `:` beyond a leading
+    drive letter, or a `;`, node's separator on Windows) can reach outside,
+    so it doesn't pass."""
+    if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
+        return False
+    value = bash_words(words[1].partition('=')[2])
+    if value is None or len(value) != 1 or not os.path.isabs(value[0]):
+        return False
+    path = value[0]
+    if ';' in path or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
+        return False
+    from .paths import is_in_trusted_location
+    return is_in_trusted_location(path)
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it."""
+    for the segments after it. `export NODE_PATH=<folder in a trusted
+    location>` doesn't count (_is_node_path_in_trusted_location)."""
     words = strip_command_prefixes(segment.split())
     if not words:
+        return False
+    if _is_node_path_in_trusted_location(words):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
@@ -218,8 +241,8 @@ def variables_may_change():
 
 
 def _variable_value(name):
-    from .paths import HOOK_ONLY_VARS
-    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS:
+    from .paths import HOOK_ONLY_VARS, assigned_vars
+    if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS or name in assigned_vars():
         return None
     if name == 'PWD':
         return os.environ.get('CLAUDE_CWD', os.getcwd())
