@@ -2205,6 +2205,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert sets_variables(f'export NODE_PATH={folder}') is False
         assert sets_variables(f'export NODE_PATH="{folder}"') is False
         assert sets_variables(f'export NODE_PATH={folder}:/elsewhere') is True
+        assert sets_variables(f'export NODE_PATH="{folder};/elsewhere"') is True
         assert sets_variables('export NODE_PATH=/usr/lib/node_modules') is True
         assert sets_variables('export NODE_PATH=relative/node_modules') is True
         assert sets_variables(f'export NODE_PATH={folder} NODE_OPTIONS=x') is True

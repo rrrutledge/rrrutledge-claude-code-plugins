@@ -196,14 +196,15 @@ def _is_node_path_in_trusted_location(words):
     the README's Trusted locations section gives). NODE_PATH only adds a place
     node looks for modules, so a folder in a trusted location adds no code
     from outside one. A value naming several folders (a `:` beyond a leading
-    drive letter) can reach outside, so it doesn't pass."""
+    drive letter, or a `;`, node's separator on Windows) can reach outside,
+    so it doesn't pass."""
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
-    if not value or len(value) != 1 or not os.path.isabs(value[0]):
+    if value is None or len(value) != 1 or not os.path.isabs(value[0]):
         return False
     path = value[0]
-    if ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
+    if ';' in path or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
         return False
     from .paths import is_in_trusted_location
     return is_in_trusted_location(path)
