@@ -229,10 +229,12 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
   **A question to a recruiter about preparing for an upcoming round, once rapport is warm, gets a warm open and close.** Open with one line of genuine looking-forward to that round, then ask, and close with the single "Thank you!" from **A single closing "Thank you!" when nothing was thanked at the open**.
   **A reply to a recruiter's rejection that asks for feedback, once rapport is warm, gets a warm open and the single closing "Thank you!".**
   This decline, and the same news told to the referrer below, may carry a new ask (the accept-and-stop rule under **Asks** otherwise holds), and the neutral exception below governs a rejection from someone with no rapport on record.
-  Thank them for the news, name their specific effort on his behalf, and add one gracious line about the fit or the team.
-  Then ask, scoped to their own evaluation of his skills and fit, with a one-clause human reason the insight helps him, and close on the single "Thank you!".
-  **The same shape covers telling the referrer who vouched for him about the rejection and asking them to pass along whatever they hear, once rapport with them is warm.**
-  The opener's thanks names the vouching as the bigger-favor rule requires, so the close is the single "Thank you!" for the ask alone.
+  The opener depends on who delivered the news.
+  When the recipient delivered the rejection, thank them for the news, name their specific effort on his behalf, and add one gracious line about the fit or the team.
+  **When someone else delivered it, open on one warm line acknowledging where the recipient is right now.**
+  Either way, ask next, scoped to their own evaluation of his skills and fit (addressed to "you all" when a team did the evaluating), with a one-clause human reason the insight helps him, and close on the single "Thank you!".
+  **Telling the referrer who vouched for him about the rejection and asking them to pass along whatever they hear, once rapport with them is warm, is its own opener.**
+  That opener's thanks names the vouching as the bigger-favor rule requires, so the close is the single "Thank you!" for the ask alone.
   Phrase the ask as "how they evaluated me", which asks for their read without claiming what they saw in his skills and fit.
 - **The exceptions to warm by default** — a superior you aren't building rapport with, someone holding a decision over Russell (a recruiter or interviewer on a role he's pursuing, where warmth waits on genuine rapport instead of starting at the first exchange because the power runs their way), and a one-off transactional or arms-length contact with no ongoing relationship (HR processing a routine request, a former employer, an adversarial counterparty) → brief and neutral: acknowledge and close with no added enthusiasm, even when the news is good (a measured word of gladness at most) and even after a firm no or a long negotiation. Don't recap the answer you were given or praise how they handled it — "Thanks for getting back to me. Sounds good." is the whole reply (execute per **Brevity**).
   - **Keep a superior at a single-word thanks** - never extra positivity (see the superior-address rule below), until warmth is actually established.
