@@ -31,6 +31,7 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
     is_within_claude_jobs_dir,
+    is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
@@ -759,8 +760,9 @@ def detect_claude_jobs_write(command):
     `.claude` config folder (~/.claude/jobs, ~/.claude-backup/jobs; the
     paths _written_paths lists). Claude Code always shows its own confirmation
     for its config folder's paths, so the hook can't suppress it; scratch
-    belongs in `.tmp/` instead."""
-    return any(is_within_claude_jobs_dir(dest) for _, dest, _ in _written_paths(command))
+    belongs in `.tmp/` instead. is_within_alt_job_tmp_dir paths are exempt."""
+    return any(is_within_claude_jobs_dir(dest) and not is_within_alt_job_tmp_dir(dest)
+               for _, dest, _ in _written_paths(command))
 
 
 def detect_loose_project_file_write(command):
@@ -1385,7 +1387,8 @@ def enforce_bash(command, written=None):
                 'jobs folder of another .claude-* config folder). Claude Code always shows its own '
                 'confirmation for any path in its config folder, no matter what this hook decides '
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
-                'directory (or the session scratchpad dir) instead, never under ~/.claude.')
+                'directory (or the session scratchpad dir) instead. A background job under a '
+                '.claude-* config folder may also use its own jobs/<id>/tmp.')
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '

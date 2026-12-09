@@ -956,6 +956,9 @@ CASES = [
      "files": {".tmp/stuff": "x"}, "expect": "BLOCK"},
     {"id": "mv_to_claude_star_jobs_tmp", "tool": "Bash",
      "command": 'mv .tmp/stuff "{HOME}/.claude-alt/jobs/1008c8c0/tmp/"', "files": {".tmp/stuff": "x"},
+     "expect": "ALLOW"},
+    {"id": "mv_to_claude_star_jobs_not_tmp", "tool": "Bash",
+     "command": 'mv .tmp/stuff "{HOME}/.claude-alt/jobs/1008c8c0/other/"', "files": {".tmp/stuff": "x"},
      "expect": "BLOCK"},
     {"id": "mkdir_claude_jobs_tmp", "tool": "Bash",
      "command": 'mkdir -p ~/.claude/jobs/x/tmp', "expect": "BLOCK"},
@@ -1404,6 +1407,8 @@ CASES = [
     # there, even for a .tmp/ path inside it, so it is redirected like drainer/plugin-cache.
     {"id": "write_claude_jobs_tmp", "tool": "Write",
      "file_path": "{HOME}/.claude/jobs/7c53ac71/tmp/.tmp/reply-antje.md", "expect": "BLOCK"},
+    {"id": "write_claude_star_jobs_tmp", "tool": "Write",
+     "file_path": "{HOME}/.claude-alt/jobs/7c53ac71/tmp/notes.md", "expect": "ALLOW"},
     {"id": "edit_claude_jobs_tmp", "tool": "Edit",
      "file_path": "{HOME}/.claude/jobs/7c53ac71/tmp/notes.md", "expect": "BLOCK"},
 
