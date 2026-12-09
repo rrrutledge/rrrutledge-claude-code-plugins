@@ -722,10 +722,11 @@ def _written_paths(command):
 
 
 def detect_claude_jobs_write(command):
-    """True if a segment creates or writes a path under ~/.claude/jobs (the
+    """True if a segment creates or writes a path under the jobs folder of a
+    `.claude` config folder (~/.claude/jobs, ~/.claude-backup/jobs; the
     paths _written_paths lists). Claude Code always shows its own confirmation
-    for `~/.claude` paths, so the hook can't suppress it; scratch belongs in
-    `.tmp/` instead."""
+    for its config folder's paths, so the hook can't suppress it; scratch
+    belongs in `.tmp/` instead."""
     return any(is_within_claude_jobs_dir(dest) for _, dest, _ in _written_paths(command))
 
 
@@ -1347,10 +1348,11 @@ def enforce_bash(command, written=None):
                 'the Read tool with a small limit.')
 
     if detect_claude_jobs_write(command):
-        return ('BLOCKED: Command creates or writes a path under ~/.claude/jobs. Claude Code '
-                'always shows its own confirmation for any ~/.claude path, no matter what this '
-                'hook decides -- it can\'t be suppressed here. Put scratch files in .tmp/ in the '
-                'current directory (or the session scratchpad dir) instead, never under ~/.claude.')
+        return ('BLOCKED: Command creates or writes a path under ~/.claude/jobs (or the '
+                'jobs folder of another .claude-* config folder). Claude Code always shows its own '
+                'confirmation for any path in its config folder, no matter what this hook decides '
+                '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
+                'directory (or the session scratchpad dir) instead, never under ~/.claude.')
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '

@@ -110,10 +110,10 @@ BLOCKED_CLAUDE_DIRS = [
 
 
 JOBS_DIR_ENTRY = {
-    'target': '~/.claude/jobs/',
+    'target': 'the jobs folder of a .claude config folder (~/.claude/jobs/, ~/.claude-backup/jobs/)',
     'alternative': (
         'The whole jobs tree is off-limits, even a .tmp/ folder inside it. Write the file to '
-        '.tmp/ in your own working repo instead, outside ~/.claude.'
+        '.tmp/ in your own working repo instead, outside the config folder.'
     ),
 }
 
