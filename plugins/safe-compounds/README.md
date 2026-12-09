@@ -57,7 +57,7 @@ on - a separate idea.)
 
 A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
 
-- **A temp folder anywhere on disk**: a `.tmp` folder anywhere, `jobs` inside any `.claude*` config folder (`~/.claude/jobs`, `~/.claude-backup/jobs`), and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
+- **A temp folder anywhere on disk**: a `.tmp` folder anywhere, `jobs` inside a `.claude` or `.claude-*` config folder (`~/.claude/jobs`, `~/.claude-backup/jobs`), and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
   A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
@@ -73,7 +73,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
-- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself (`writes.py`).
+- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude` or `.claude-*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself (`writes.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 

@@ -1348,10 +1348,11 @@ def enforce_bash(command, written=None):
                 'the Read tool with a small limit.')
 
     if detect_claude_jobs_write(command):
-        return ('BLOCKED: Command creates or writes a path under a .claude config folder\'s jobs '
-                'folder. Claude Code always shows its own confirmation for any path in its config folder, no matter what this '
-                'hook decides -- it can\'t be suppressed here. Put scratch files in .tmp/ in the '
-                'current directory (or the session scratchpad dir) instead, never under ~/.claude.')
+        return ('BLOCKED: Command creates or writes a path under ~/.claude/jobs (or the '
+                'jobs folder of another .claude-* config folder). Claude Code always shows its own '
+                'confirmation for any path in its config folder, no matter what this hook decides '
+                '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
+                'directory (or the session scratchpad dir) instead, never under ~/.claude.')
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '

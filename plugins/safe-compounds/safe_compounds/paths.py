@@ -181,9 +181,9 @@ PLUGIN_CACHE_PATTERN = re.compile(r'\.claude[/\\]plugins[/\\]cache[/\\]', re.IGN
 
 
 def is_within_claude_jobs_dir(path):
-    """True if a `.claude*` folder (`.claude`, `.claude-backup`, any config
-    folder named that way) followed by `jobs` appears as consecutive path
-    segments, anywhere --
+    """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`
+    is the config folder this machine's sessions use) is followed by `jobs`
+    as consecutive path segments, anywhere.
     ~/.claude/jobs/<job-id>/tmp/... is the harness's own disposable scratch
     directory for background-agent jobs, the same Claude-owned role as the
     session `scratchpad` dir is_in_trusted_script_dir trusts, just for
