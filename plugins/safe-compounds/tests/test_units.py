@@ -2199,6 +2199,31 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
 
+    def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path):
+        from safe_compounds.shell import sets_variables
+        folder = (tmp_path / '.tmp' / 'node_modules').as_posix()
+        assert sets_variables(f'export NODE_PATH={folder}') is False
+        assert sets_variables(f'export NODE_PATH="{folder}"') is False
+        assert sets_variables(f'export NODE_PATH={folder}:/elsewhere') is True
+        assert sets_variables('export NODE_PATH=/usr/lib/node_modules') is True
+        assert sets_variables('export NODE_PATH=relative/node_modules') is True
+        assert sets_variables(f'export NODE_PATH={folder} NODE_OPTIONS=x') is True
+        assert sets_variables(f'export NODE_OPTIONS={folder}') is True
+
+    def test_exported_node_path_is_unknown_to_later_segments(self, tmp_path, monkeypatch):
+        from safe_compounds import paths, shell
+        monkeypatch.setenv('NODE_PATH', '/somewhere/else')
+        folder = (tmp_path / '.tmp' / 'node_modules').as_posix()
+        segs = [f'export NODE_PATH={folder}', 'node x.js "$NODE_PATH"']
+        shell.set_variables_may_change(any(shell.sets_variables(s) for s in segs))
+        paths.record_assigned_vars(segs)
+        try:
+            assert shell.bash_words(segs[1]) is None
+            assert shell.sets_variables(f'env NODE_PATH={folder}') is False
+        finally:
+            shell.set_variables_may_change(False)
+            paths.record_assigned_vars([])
+
     def test_bare_node_name_prompts_without_missing_block(self, cwd):
         (cwd / "server.js").write_text("console.log(1)", encoding="utf-8")
         assert is_segment_trusted('node server', set()) is False

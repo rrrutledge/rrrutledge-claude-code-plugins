@@ -555,6 +555,11 @@ def record_assigned_vars(segments):
         _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
 
 
+def assigned_vars():
+    """The names the current command assigns, whose value this process doesn't hold."""
+    return _assigned_vars
+
+
 def _expand_vars(path):
     """Expand environment variables, reading an unset HOME as the home folder
     (Windows often leaves HOME unset in the hook's own environment). A path
