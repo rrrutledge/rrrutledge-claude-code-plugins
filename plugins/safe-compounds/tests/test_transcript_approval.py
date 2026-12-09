@@ -111,6 +111,19 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("gh pr review 12 --approve", "gh pr review"),
     ("gh issue comment 3 -b done", "gh issue comment"),
     ("gh -R example/widgets pr comment 12 --body x", "gh pr comment"),
+    ("glab mr note create 42 -m 'Fixed in the last push.'", "glab mr note create"),
+    ("glab mr note create --reply abc12345 -m ok -R example/widgets", "glab mr note create"),
+    ("glab issue note 7 --message thanks", "glab issue note"),
+    ("gh api repos/example/widgets/pulls/42/comments/123/replies -f body=Fixed",
+     "gh api POST repos/<repo>/pulls/<number>/comments/<id>/replies"),
+    ("gh api repos/{owner}/{repo}/pulls/42/comments -f body=x -f path=a.py -F line=3 --jq .id",
+     "gh api POST repos/<repo>/pulls/<number>/comments"),
+    ("gh api -X POST /repos/example/widgets/pulls/42/reviews -f event=APPROVE",
+     "gh api POST repos/<repo>/pulls/<number>/reviews"),
+    ("gh api --method PATCH repos/example/widgets/issues/comments/9 -F body=@.tmp/b.md",
+     "gh api PATCH repos/<repo>/issues/comments/<id>"),
+    ("gh api -XPOST repos/example/widgets/pulls/42/reviews/5/events -f event=COMMENT",
+     "gh api POST repos/<repo>/pulls/<number>/reviews/<id>/events"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
@@ -127,6 +140,20 @@ def test_eligible_shapes(segment, shape):
     "gh --hostname h pr comment 12",           # a flag before the group gh's entry doesn't list
     "gh pr merge 12",
     "glab mr note draft delete 42",
+    "glab mr note create 42",                                   # no body: an editor or unseen stdin
+    "glab mr note create 42 -m 'Done\n/merge'",                 # a quick action
+    "glab mr note create 42 -m x --attach shot.png",            # an upload
+    "glab issue note -m x",                                     # no issue named
+    "gh api repos/o/r/pulls/42/comments",                       # a read
+    "gh api -X DELETE repos/o/r/issues/comments/9",             # a delete
+    "gh api repos/o/r/pulls/42/comments -f body=x -H 'X: y'",   # a header
+    "gh api 'repos/o/r/pulls/42/comments?x=1' -f body=x",       # a query string
+    "gh api https://api.github.com/repos/o/r/pulls/42/comments -f body=x",
+    "gh api --hostname h.example repos/o/r/pulls/42/comments -f body=x",
+    "gh api repos/o/r/pulls/42/comments extra -f body=x",       # a second positional
+    "gh api repos/{a,b}/r/pulls/42/comments -f body=x",         # a brace list
+    "gh api repos/o/r/pulls/4*/comments -f body=x",             # a wildcard
+    "gh api repos/o/r/issues/3/comments -f body=x",             # a top-level comment: gh issue comment
 ])
 def test_ineligible_shapes(segment):
     assert ta._parse_bash(segment) is None
@@ -320,6 +347,94 @@ def test_eval_cases_run_the_shipped_check(ai_on):
     for case in judge_eval.load([os.path.join(FIX, "transcript_cases.jsonl")]):
         assert ta._parse_bash(case["command"]), case["id"]
         assert judge_eval.transcript_judge(case)["verdict"] in ("AUTHORIZED", "NOT")
+
+
+REPLY = "gh api repos/example/widgets/pulls/42/comments/{n}/replies -f body=Fixed"
+
+
+def test_api_reply_once_per_comment(ai_on):
+    """The comment id needn't be in the conversation, and each comment's reply
+    is its own approval."""
+    first, second = REPLY.format(n=111), REPLY.format(n=222)
+    assert ta.approves(data(first), [first]) is True
+    assert ta.approves(data(second), [second]) is True
+    assert ta.approves(data(first), [first]) is False
+    record = json.loads(open(os.environ["SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS"]).readline())
+    assert record["acts_on"] == ["111", "42"]
+
+
+def test_api_number_must_be_in_the_conversation(ai_on):
+    command = "gh api repos/example/widgets/pulls/77/comments/1/replies -f body=Fixed"
+    assert ta.approves(data(command), [command]) is False
+    assert ai_on["prompts"] == []
+
+
+def test_api_current_repo_needs_the_command_alone(ai_on):
+    command = "gh api repos/{owner}/{repo}/pulls/42/comments/1/replies -f body=Fixed"
+    assert ta.approves(data("cd ../x && " + command), [command]) is False
+    assert ta.approves(data(command), [command]) is True
+    assert f'"cwd": {json.dumps(FIX)}' in ai_on["prompts"][-1][0]
+
+
+def test_api_field_file_goes_to_the_ai(ai_on, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
+    (tmp_path / ".tmp").mkdir()
+    (tmp_path / ".tmp" / "r.md").write_text("Renamed as you suggested.", encoding="utf-8")
+    command = "gh api repos/example/widgets/pulls/42/comments/1/replies -F body=@.tmp/r.md"
+    assert ta.approves(data(command), [command]) is True
+    assert "Renamed as you suggested." in ai_on["prompts"][0][0]
+
+
+@pytest.mark.parametrize("field", ["-F body=@-", "-F body=@notes.md", "--input -"])
+def test_api_body_outside_tmp_prompts(ai_on, field):
+    command = f"gh api repos/example/widgets/pulls/42/comments/1/replies {field}"
+    assert ta.approves(data(command), [command]) is False
+    assert ai_on["prompts"] == []
+
+
+def test_quick_action_in_a_body_file_prompts(ai_on, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_CWD", str(tmp_path))
+    (tmp_path / ".tmp").mkdir()
+    (tmp_path / ".tmp" / "n.md").write_text("Looks good.\n/merge\n", encoding="utf-8")
+    entry = dict(ta.load_entries()["glab mr note create"], options={"-R": "value", "-F": "value"},
+                 body_options=[], body_file_options=["-F"])
+    monkeypatch.setitem(ta.load_entries(), "glab mr note create", entry)
+    command = "glab mr note create 42 -R example/widgets -F .tmp/n.md"
+    assert ta.approves(data(command), [command]) is False
+    assert ai_on["prompts"] == []
+
+
+def test_api_with_only_an_id_is_ineligible():
+    assert ta._parse_bash("gh api -X PATCH repos/{owner}/{repo}/issues/comments/9 -f body=x") is None
+    assert ta._parse_bash("gh api -X PATCH repos/o/r/issues/comments/9 -f body=x")
+
+
+def test_glab_reply_once_per_thread(ai_on):
+    first = "glab mr note create 42 -R example/widgets --reply aaa11111 -m ok"
+    second = "glab mr note create 42 -R example/widgets --reply bbb22222 -m ok"
+    assert ta.approves(data(first), [first]) is True
+    assert ta.approves(data(second), [second]) is True
+    assert ta.approves(data(first), [first]) is False
+
+
+@pytest.mark.parametrize("segment", [
+    "glab mr note create 42 -m 'LGTM\n/merge'",
+    "glab mr note create 42",
+    "gh pr comment 12 --delete-last",
+    "GLAB_DEBUG=0 glab mr note create 42 -m hi",
+    "command glab mr note create 42 -m hi",
+])
+def test_judge_skips_an_ineligible_form_of_an_entry(monkeypatch, segment):
+    monkeypatch.setattr(commands.ai, "call_ai", lambda *a, **k: pytest.fail("the judge was asked"))
+    assert ta.matches_segment(segment)
+    assert commands.judge_command("glab", segment) is False
+
+
+def test_glab_note_approved(ai_on):
+    command = "glab mr note create 42 -R example/widgets -m 'Fixed in the last push.'"
+    assert ta.approves(data(command), [command]) is True
 
 
 def test_mcp_entry(ai_on, monkeypatch):

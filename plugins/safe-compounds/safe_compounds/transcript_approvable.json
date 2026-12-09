@@ -53,5 +53,65 @@
     "body_file_options": ["-F", "--body-file"],
     "required_positionals": 1,
     "tier": "standard"
+  },
+  "glab mr note create": {
+    "program": "glab",
+    "words": ["mr", "note", "create"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value", "--reply": "value",
+                "--file": "value", "--line": "value", "--old-line": "value", "--internal": "switch",
+                "--unique": "switch"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "id_options": ["--reply"],
+    "refuse_quick_actions": true,
+    "resolver": "current_change",
+    "tier": "standard"
+  },
+  "glab issue note": {
+    "program": "glab",
+    "words": ["issue", "note"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value", "--internal": "switch"},
+    "max_positionals": 1,
+    "required_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "refuse_quick_actions": true,
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/comments": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/comments"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/comments/<id>/replies": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/comments/<id>/replies"},
+    "tier": "standard"
+  },
+  "gh api PATCH repos/<repo>/pulls/comments/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/pulls/comments/<id>"},
+    "tier": "standard"
+  },
+  "gh api PATCH repos/<repo>/issues/comments/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/issues/comments/<id>"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/reviews": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/reviews"},
+    "tier": "standard"
+  },
+  "gh api POST repos/<repo>/pulls/<number>/reviews/<id>/events": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/pulls/<number>/reviews/<id>/events"},
+    "tier": "standard"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/reviews/<id>": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/reviews/<id>"},
+    "tier": "standard"
   }
 }
