@@ -22,7 +22,11 @@ await page.waitForLoadState('networkidle');
 await page.waitForFunction(() => document.readyState === 'complete');
 ```
 
-**Exception:** a short poll (≤300ms interval) with a deadline, exiting as soon as its condition is met, when no waitable locator exists.
+A wait with more than one outcome races the waits for each: `locator.or()` for either of two elements, or `Promise.race` over a locator's `waitFor` and `page.waitForURL`.
+A network response is awaited with `page.waitForResponse`, started before the navigation or action that triggers it.
+A count of rendered rows is awaited with `locator.nth(count - 1).waitFor()`, and any other DOM condition with `page.waitForFunction`.
+
+**Exception:** a short poll (≤300ms interval) with a deadline, exiting as soon as its condition is met, when none of the waits above can observe the condition.
 
 ## ❌ BANNED: Retrying an Action
 
