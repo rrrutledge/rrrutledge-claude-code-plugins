@@ -1,12 +1,10 @@
 // Read / create / update personal Outlook contacts (People) via Microsoft Graph.
 //
 // List:    node contacts.js --list [--top=50]
-//          (the first N contacts, alphabetical by display name; every page is read first)
+//          (the first N contacts, alphabetical by display name)
 // Search:  node contacts.js --search="Jamie"
-//          (reads every page of contacts, then keeps those where each word of the query is a
-//           case-insensitive substring of the display name, given/middle/last name, company, or
-//           any email address; "Scott Smith" finds "Smith, Scott" and a bare "smith" finds a
-//           last name)
+//          (reads every page of contacts, then filters them with matchesQuery, whose header in
+//           contact-match.js defines the matching)
 // Show:    node contacts.js --show=<id>
 //          (full contact, including addresses)
 // Create:  node contacts.js --create --name="Jamie Lin" [--email=a@x] [--phone=555-1234] \
@@ -51,27 +49,26 @@ function printContact(c) {
 
 const LIST_FIELDS = 'id,displayName,givenName,middleName,surname,emailAddresses,mobilePhone,businessPhones,companyName,jobTitle';
 
-async function fetchAllContacts(client) {
+async function fetchContacts(client, limit = Infinity) {
   const contacts = [];
-  let data = await client.api('/me/contacts').orderby('displayName').top(500).select(LIST_FIELDS).get();
+  let data = await client.api('/me/contacts').orderby('displayName').top(Math.min(limit, 500)).select(LIST_FIELDS).get();
   for (;;) {
     contacts.push(...(data.value || []));
     const next = data['@odata.nextLink'];
-    if (!next) return contacts;
+    if (!next || contacts.length >= limit) return contacts.slice(0, limit);
     data = await client.api(next).get();
   }
 }
 
 async function list(client) {
-  const top = parseInt(args.top || '50', 10);
-  const contacts = (await fetchAllContacts(client)).slice(0, top);
+  const contacts = await fetchContacts(client, parseInt(args.top || '50', 10));
   if (!contacts.length) { console.log('No contacts.'); return; }
   console.log(`${contacts.length} contact(s):`);
   contacts.forEach(printContact);
 }
 
 async function search(client) {
-  const contacts = (await fetchAllContacts(client)).filter(c => matchesQuery(c, args.search));
+  const contacts = (await fetchContacts(client)).filter(c => matchesQuery(c, args.search));
   if (!contacts.length) { console.log('No matching contacts.'); return; }
   console.log(`${contacts.length} matching contact(s):`);
   contacts.forEach(printContact);

@@ -22,4 +22,4 @@ function matchesQuery(contact, query) {
   return words.every(w => fields.some(f => f.includes(w)));
 }
 
-module.exports = { matchesQuery, searchableFields };
+module.exports = { matchesQuery };
