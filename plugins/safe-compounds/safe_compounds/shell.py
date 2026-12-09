@@ -217,6 +217,22 @@ def variables_may_change():
     return _variables_may_change
 
 
+# Set per hook run: True when every segment that sets a variable is an `export`
+# of names that load no code (approve.only_harmless_exports). Such a command
+# can't change which code an interpreter loads, so command_words (scripts.py)
+# reads past it; a `$` word still can't be read, since the value is unknown.
+_exports_are_harmless = False
+
+
+def set_exports_are_harmless(value):
+    global _exports_are_harmless
+    _exports_are_harmless = value
+
+
+def exports_are_harmless():
+    return _exports_are_harmless
+
+
 def _variable_value(name):
     from .paths import HOOK_ONLY_VARS
     if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS:
