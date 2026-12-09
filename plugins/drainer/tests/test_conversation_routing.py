@@ -133,9 +133,9 @@ check("names the item and its path", ("slack-x" in note, "C:/rt/items/slack-x.js
 check("carries no backslash", "\\" in note, False)
 
 
-print("\nlaunched_peer: a worker launched earlier this pass shows in the shared duplicate check")
-check("listed as launched this pass",
-      "- Slack: x (background, launched this pass)" in poller.duplicate_check_section([poller.launched_peer("Slack: x")]),
+print("\nlaunched_peer: a worker launching this pass shows in the shared duplicate check")
+check("listed as launching this pass",
+      "- Slack: x (background, launching this pass, may not have started)" in poller.duplicate_check_section([poller.launched_peer("Slack: x")]),
       True)
 
 launch_calls = []
