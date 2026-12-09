@@ -369,7 +369,7 @@ For each step in the desired flow:
 1. **Interact** - use the saved tab reference from Phase 1 with Playwright locators (`myTab.getByRole(...)`, `frame.locator('[aria-label="..."]')`). The page object stays valid even if other tabs open/close. If the tab itself was closed, Playwright will throw an error automatically.
 
 2. **Screenshot after dropdown/menu clicks** - **CRITICAL:** After clicking any button that should reveal a dropdown menu, context menu, or modal dialog:
-   - Wait on a condition for the new UI to appear: a visible menu, dialog, listbox, or popover, polled with a deadline when no locator fits yet (`script-quality-standards.md` **Fixed Delays**); when the deadline passes, take the screenshot anyway, since it shows what did render
+   - Wait on a condition for the new UI to appear: a visible menu, dialog, listbox, or popover, awaited the way `script-quality-standards.md` **Fixed Delays** says; when that wait times out, take the screenshot anyway, since it shows what did render
    - Take a screenshot with `myTab.screenshot({ path: '.tmp/diag-after-click.png' })`
    - Read the screenshot with the Read tool to SEE what menu items are actually visible
    - Query the DOM for menu items AFTER you've visually confirmed the menu is open
