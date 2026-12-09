@@ -59,11 +59,34 @@ def _commit_held(folder, commit, main_commit, pull_commits=frozenset()):
     return bool(main_commit) and _git_read(folder, 'merge-base', '--is-ancestor', commit, main_commit) is not None
 
 
+def _own_pushed_work(folder, remote, branch, tip, default_commit):
+    """True when this clone made the branch's remote tip and its author is the
+    configured user: the remote-tracking branch's newest reflog entry is an
+    `update by push` at `tip` (a fetch that moved the branch would be the newest
+    entry instead), and every commit on the tip that the remote's default branch
+    lacks carries the configured `user.email`."""
+    newest = (_git_read(folder, 'reflog', 'show', '--max-count=1', '--format=%H %gs',
+                        f'refs/remotes/{remote}/{branch}') or '').strip()
+    if newest != f'{tip} update by push':
+        return False
+    email = (_git_read(folder, 'config', 'user.email') or '').strip().lower()
+    if not email or not default_commit:
+        return False
+    authors = _git_read(folder, 'log', '--format=%ae', tip, '--not', default_commit)
+    if authors is None:
+        return False
+    return all(a.strip().lower() == email for a in authors.splitlines())
+
+
 def remote_branch_held(call):
     """A remote branch delete (`git push <remote> --delete <branch>...`)
     passes when every branch it names is unprotected, isn't the remote's
-    default, and its remote tip stays held by a local branch or the default
-    branch, so pushing that commit again undoes the delete.
+    default, and either its remote tip stays held by a local branch or the
+    default branch, so pushing that commit again undoes the delete, or the
+    branch is the configured user's own work: this clone pushed that tip and
+    every commit on it that the default branch lacks has the user's
+    `user.email` as author (a branch renamed or rewritten since the push still
+    qualifies, since its work lives on under the new name).
     A pull request's head ref (`refs/pull/<n>/head`, which GitHub keeps for
     closed and merged pull requests too) holds a tip as well."""
     words = call.positional_words()
@@ -91,9 +114,12 @@ def remote_branch_held(call):
             return False, f'{branch} is the default branch of {remote}'
         if ref not in refs:
             return False, f'{remote} has no branch {branch}'
-        if not _commit_held(folder, refs[ref], refs.get(default), pull_commits):
-            return False, f'no local branch or the default branch holds the tip of {branch}'
-    return True, 'every deleted branch tip stays held'
+        if _commit_held(folder, refs[ref], refs.get(default), pull_commits):
+            continue
+        if not _own_pushed_work(folder, remote, branch, refs[ref], refs.get(default)):
+            return False, (f'no local branch or the default branch holds the tip of {branch}, '
+                           'and it is not your own pushed work')
+    return True, 'every deleted branch tip stays held or is your own pushed work'
 
 
 def work_tree_discard(call):
