@@ -99,7 +99,7 @@ For each tool call the hook produces one of:
 ## What it does
 
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
-  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved.
+  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved: a branch whose tip another branch holds, or your own pushed work (this clone pushed the tip and you authored every commit on it that the default branch lacks), so a branch you renamed or rewrote can be cleaned up.
   `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
