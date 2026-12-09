@@ -178,6 +178,42 @@ def sets_only_inert_variables(names):
         name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
 
 
+_NODE_PATH_NAME = 'NODE_PATH'
+
+
+def only_harmless_exports(segments):
+    """True when every segment of `segments` that can set a variable or change
+    the folder (shell.sets_variables) is an `export NAME=value ...` that loads
+    no code, so a later python or node segment can still be read
+    (shell.exports_are_harmless).
+
+    A name passes when sets_only_inert_variables does, or when it is NODE_PATH
+    holding one literal path in a trusted location: node then finds modules in
+    a folder whose code already runs unread. A value with a `$`, backtick, `%`,
+    `~`, wildcard, brace or parenthesis passes for neither, since its words
+    aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
+    bare assignment) fails."""
+    from .paths import is_in_trusted_location
+    from .shell import sets_variables
+
+    def harmless(seg):
+        tokens = shell_tokenize(seg)
+        if len(tokens) < 2 or tokens[0] != 'export' or re.search(r'[$`%~*?\[{(]', seg):
+            return False
+        for token in tokens[1:]:
+            name, equals, value = token.partition('=')
+            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
+                return False
+            if name.upper() == _NODE_PATH_NAME:
+                if not value or not is_in_trusted_location(value):
+                    return False
+            elif not sets_only_inert_variables([name]):
+                return False
+        return True
+
+    return all(harmless(seg) for seg in segments if sets_variables(seg))
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a

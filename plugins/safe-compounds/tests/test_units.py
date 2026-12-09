@@ -2203,6 +2203,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('SC_DIR', '.tmp')
         assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is True
         monkeypatch.setattr(shell, '_variables_may_change', True)
+        monkeypatch.setattr(shell, '_exports_are_harmless', False)
         assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is False
         assert is_segment_trusted('python ~/x.py', set()) is False
         assert is_segment_trusted('node --test', set()) is False
