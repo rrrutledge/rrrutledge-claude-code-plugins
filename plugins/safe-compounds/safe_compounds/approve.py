@@ -159,11 +159,11 @@ CODE_LOADING_VARIABLES = frozenset({
     'PATH', 'PATHEXT', 'BASH_ENV', 'ENV', 'SHELL', 'IFS', 'PS4', 'PROMPT_COMMAND', 'COMSPEC', 'SYSTEMROOT',
     'WINDIR', 'CLASSPATH', 'EDITOR', 'VISUAL', 'PAGER', 'BROWSER', 'CC', 'CXX', 'AR', 'LD', 'CFLAGS', 'CXXFLAGS',
     'LDFLAGS', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'GOFLAGS', 'GOROOT', 'GOPATH', 'GOENV',
-    'GOTOOLCHAIN',
+    'GOTOOLCHAIN', 'GOMODCACHE', 'GOWORK', 'GOPROXY', 'VIRTUAL_ENV', 'OPENSSL_CONF',
 })
 CODE_LOADING_PREFIXES = (
-    'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA', 'DOTNET_',
-    'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
+    'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'PYTEST_', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA',
+    'DOTNET_', 'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
 )
 
 
@@ -178,22 +178,17 @@ def sets_only_inert_variables(names):
         name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
 
 
-_NODE_PATH_NAME = 'NODE_PATH'
-
-
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
     no code, so a later python or node segment can still be read
     (shell.exports_are_harmless).
 
-    A name passes when sets_only_inert_variables does, or when it is NODE_PATH
-    holding one literal path in a trusted location: node then finds modules in
-    a folder whose code already runs unread. A value with a `$`, backtick, `%`,
-    `~`, wildcard, brace or parenthesis passes for neither, since its words
+    A name passes when sets_only_inert_variables does. A value with a `$`,
+    backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
     aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
-    bare assignment) fails."""
-    from .paths import is_in_trusted_location
+    bare assignment) fails. NODE_PATH is left to sets_variables, which doesn't
+    count the one form of it that passes."""
     from .shell import sets_variables
 
     def harmless(seg):
@@ -201,13 +196,8 @@ def only_harmless_exports(segments):
         if len(tokens) < 2 or tokens[0] != 'export' or re.search(r'[$`%~*?\[{(]', seg):
             return False
         for token in tokens[1:]:
-            name, equals, value = token.partition('=')
-            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
-                return False
-            if name.upper() == _NODE_PATH_NAME:
-                if not value or not is_in_trusted_location(value):
-                    return False
-            elif not sets_only_inert_variables([name]):
+            name, equals, _ = token.partition('=')
+            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name) or not sets_only_inert_variables([name]):
                 return False
         return True
 

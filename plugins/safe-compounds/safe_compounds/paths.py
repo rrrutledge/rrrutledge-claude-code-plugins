@@ -199,9 +199,9 @@ def is_within_alt_job_tmp_dir(path):
     """True if `.claude-<name>/jobs/<job-id>/tmp` appears as consecutive path
     segments, anywhere: the scratch folder of a background job running under an
     alternate config folder (`.claude-backup`). Background sessions are told to
-    keep their temp files there, so writes to it are allowed rather than
-    blocked. `~/.claude/jobs` itself stays blocked, since Claude Code confirms
-    those paths natively."""
+    keep their temp files there, so writes to it are allowed.
+    `~/.claude/jobs` itself stays blocked, since Claude Code confirms those
+    paths natively."""
     segs = _canonical(_abs_against_cwd(path)).split('/')
     return any(segs[i].startswith('.claude-') and segs[i + 1] == 'jobs' and segs[i + 3] == 'tmp'
                for i in range(len(segs) - 3))

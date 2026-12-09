@@ -73,7 +73,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
-- **`export NODE_PATH=<folder>` keeps `node` calls readable**: any other variable set earlier in a command leaves later `python` and `node` calls unread and prompting, but a single absolute `NODE_PATH` folder in a trusted location doesn't, since `NODE_PATH` only adds a place node looks for modules and so adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`).
+- **`export NODE_PATH=<folder>` keeps `node` calls readable**: a single absolute `NODE_PATH` folder in a trusted location only adds a place node looks for modules, so it adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`; [What it does](#what-it-does) covers other exports).
 - **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude` or `.claude-*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself.
   A background job's own `tmp` folder under a `.claude-*` config folder (`~/.claude-backup/jobs/<id>/tmp`) is approved, as the scratch folder jobs are told to use (`writes.py`, `is_within_alt_job_tmp_dir` in `paths.py`).
 
@@ -100,7 +100,7 @@ For each tool call the hook produces one of:
 ## What it does
 
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
-  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved: a branch whose tip another branch holds, or your own pushed work (this clone pushed the tip and you authored every commit on it that the default branch lacks), so a branch you renamed or rewrote can be cleaned up.
+  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved, your own pushed work among them, so a branch you renamed or rewrote can be cleaned up.
   `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
@@ -119,7 +119,7 @@ For each tool call the hook produces one of:
   `xargs -I<str> sh -c '...<str>...'` is blocked, since each input line is written into the script text and becomes shell code (the `detect_xargs_replace_in_shell_script` docstring in `enforce.py`); the block message points to a `.tmp/` script or a positional parameter.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
-  An `export` earlier in the same command no longer makes a later `python` or `node` call unreadable when every name it sets is outside that code-loading set, or is `NODE_PATH` holding one literal path in a trusted location; `cd`, `unset`, `source`, a bare assignment, and a value with `$`, a backtick, `%`, `~` or a wildcard still do (the `only_harmless_exports` docstring).
+  A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).

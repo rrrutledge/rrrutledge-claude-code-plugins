@@ -16,6 +16,7 @@ Once the push lands, run `explain.py delete-merged` to delete from origin the le
 ## 2. Review it
 
 Run the reviews the `git-workflow` skill requires before a PR opens or updates: `pr-code-review` for the code and `writing-review` for the prose.
+When a review runs `hook.py` on made-up commands, set `SAFE_COMPOUNDS_NO_LAUNCH=1` in its environment, so a probe that prompts starts no investigation session.
 The investigation sessions wrote this code unreviewed, so read each lesson against [Philosophy](README.md#philosophy) as well: drop any rule that approves a form that isn't read-only or surely reversible.
 
 ## 3. Open the PR

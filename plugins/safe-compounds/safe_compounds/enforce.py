@@ -278,8 +278,8 @@ def detect_xargs_replace_in_shell_script(command):
     """True if `xargs -I<str>` runs `sh -c`/`bash -c` with the replace string
     inside the script text (`xargs -I{} sh -c 'f({})'`). xargs writes each input
     line into the script, so the input becomes shell code the hook never sees.
-    The approved form passes each input as an argument, from a `.tmp/` script,
-    or as a positional parameter (`sh -c 'f "$1"' _ {}`), which is left alone."""
+    Passing each input as an argument, from a `.tmp/` script or as a positional
+    parameter (`sh -c 'f "$1"' _ {}`), is left unblocked."""
     shells = ('sh', 'bash', 'zsh', 'dash')
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))

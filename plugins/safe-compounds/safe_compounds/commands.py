@@ -672,7 +672,7 @@ def is_glab_command_safe(seg):
     (`_glab_mr_update_safe`).
 
     The `api` words are read as bash would pass them, so text bash fills in (a
-    variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
+    variable, a brace list) prompts. A wrapper rebuilds the command
     with such a word quoted, so a `$` outside a GraphQL query prompts too. So
     does `api` behind a leading flag, which nothing here reads. An unquoted `?`
     in the endpoint word is fine (`_glab_endpoint_question_mark`); any other

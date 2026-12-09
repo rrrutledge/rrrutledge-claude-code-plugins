@@ -269,8 +269,8 @@ def _variable_value(name):
 
 
 # The backslash escapes of a `$'...'` string that bash_words decodes.
-# Any other escape (`\x41`, `\0`, `é`, `\e`, ...) can build a character the
-# hook can't see in the text, so it leaves the word unsure.
+# Any other escape can build a character the hook can't see in the text, so it
+# leaves the word unsure.
 _ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"'}
 
 
