@@ -77,8 +77,8 @@ All under `scripts/`:
     - Append phrases to a bucket: `node mail.js --append-rule="<id or name>" --subject-contains="D||E" [--body-contains=] [--from-contains=]`
     - Delete: `node mail.js --delete-rule="<id or name>"`
 - **`contacts.js`**
-  - List: `node contacts.js --list [--top=50]` (alphabetical by display name)
-  - Search: `node contacts.js --search="Jamie"` (prefix match on display name)
+  - List: `node contacts.js --list [--top=50]` (first N contacts alphabetical by display name, across all pages)
+  - Search: `node contacts.js --search="Jamie"` (every word of the query must appear, case-insensitive, in the display name, given/middle/last name, company, or an email address; reads all pages)
   - Create: `node contacts.js --create --name="Jamie Lin" [--email=a@x] [--phone=555-1234] [--company=Acme] [--job-title=Director]`
 - **`drive.js`** (personal OneDrive; needs the `Files.Read` scope)
   - Web deep link: `node drive.js weburl "Claude/job-applications/Contoso"` (prints the item's `webUrl` - a one-click `onedrive.live.com` link that opens the file or folder in the browser)
