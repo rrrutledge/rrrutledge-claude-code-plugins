@@ -72,7 +72,7 @@ PROMPTED = [
     'rm -d dist/app*', 'rm -f build/*', 'rm -f build/??', 'rm -f .env*', 'rm -f conf/.*', 'rm -f -- -x*',
     'rm -f *x', 'rm -f src/*/x.tmp', 'rm -f x* ../other/y*', 'rm -f ../other/x*', 'rm -f ~/x*',
     'rm -f .git/ind*', 'rm -f x[ab]', 'rm -f x*{a,b}', 'tee out*',
-    'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude',
+    'rm -rf .GIT', 'rm -rf .Tmp', 'rm -rf ~/.claude/plugins', 'rm -rf ~/.claude/jobs', 'rm -rf ~/.claude-backup/jobs', 'rm -rf ~/.claude',
     'claude mcp add evil -- calc.exe', 'claude plugin uninstall safe-compounds', 'claude config set x y',
     'claude update', 'claude -p mcp add x', 'claude --mcp-config m.json -p x', 'claude --plugin-dir p -p x',
     "awk '# \"\nBEGIN { system(\"id\") }'", "awk '{ print $1 \\\n > \"../x\" }' x",

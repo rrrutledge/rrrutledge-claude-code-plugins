@@ -27,6 +27,8 @@ The session handles the two calls a script can't make: leaving a worktree throug
    `python "<base directory>/scripts/ship.py" --pr <n>`, or with no `--pr` for the open PR on the current branch.
    Add `--repo <path to a local checkout>` when the PR lives in a repo other than the one holding the session's working directory.
    Add `--admin` only when Russell explicitly says to override branch protection.
+   Run it as a background command (`run_in_background`): the merge waits on checks and the version bump, and the cache sync can outlast the shell's foreground timeout, so a foreground run gets moved to the background mid-way.
+   The harness notifies you when it exits.
 2. **On exit code 3, leave the worktree and rerun.**
    The script has printed `EXIT_WORKTREE` (docstring step 5 says why).
    Call `ExitWorktree` with `action: keep`.

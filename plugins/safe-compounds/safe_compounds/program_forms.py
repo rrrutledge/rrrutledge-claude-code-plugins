@@ -85,7 +85,7 @@ def _deletable(path):
     return is_in_git_work_tree(path, keep_last=True) and _takes_no_repo(path, _REPO_SCAN_LIMIT)
 
 
-_RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs')
+_RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs', '~/.claude-backup/jobs')
 
 
 def _holds_protected_root(target):
