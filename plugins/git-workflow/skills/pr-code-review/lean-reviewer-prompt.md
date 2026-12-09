@@ -24,8 +24,15 @@ A parser or handler is used when something in the system produces the input it h
 Measured against Russell's words and the note, every line in the diff is one the job needs.
 Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words nor the places the note's existing-way item names to refactor or migrate reach, and a longer construction where a shorter one reads as clearly.
 
+## Check 4 - a wait ends on its event
+
+Code that waits on something outside itself waits with a call that returns the moment that thing happens.
+A sleep, or a loop that sleeps between checks, is a finding whenever the library or system offers such a call, or a race of such calls for a wait with more than one outcome.
+A short timed poll with a deadline is the wait where no such call can observe the event.
+
 ## Output
 
 For each finding: `file:line`, which check, what to cut or replace, and roughly how many lines that saves.
 Order findings by lines saved, largest first.
+A Check 4 finding names the call that replaces the wait in place of a line count, and follows the line-saving findings.
 When every check passes, reply `CLEAN` alone.
