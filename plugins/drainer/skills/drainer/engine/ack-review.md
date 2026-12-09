@@ -30,8 +30,8 @@ When part of that search can't run, pass the row over **Already resolved**, sort
 - **Asks someone else** - every ask in the message goes to another recipient, and Russell is copied to stay informed.
   Draft nothing for it.
 - **Send by hand** (`sendPath` `by-hand`) - a relayed message with no programmatic reply path.
-  When the row is LinkedIn (`linkedin` true), draft nothing: Russell writes those himself, and the row's link opens the conversation.
-  Otherwise draft the ack for him to paste.
+  Draft the ack for him to paste.
+  When the row is LinkedIn (`linkedin` true), the draft is plain paste-ready text with no markdown decoration, listed beside the row's link, which opens the conversation.
 - **A reply that handles the item** - the message asks for nothing beyond a short reply, so that reply is the item's whole handling rather than an ack.
 - **An ack** - everything else.
 
