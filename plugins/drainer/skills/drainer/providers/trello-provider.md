@@ -159,7 +159,7 @@ A follow-up the event created, open in the card's comments or the contact's thre
 Then the card ends in exactly one of these:
 
 1. **The awaited thing happened, or the Start test finds nothing left for Russell** - advance or finish the card (CLEAR), and name in the comment what you checked and where.
-2. **It didn't happen, and someone else owns the next step** - draft the ping to that person, staged for Russell per DRAFT-MODE (a LinkedIn-channel ping stages as paste-ready text beside the deep link, never a link alone); once he sends it, CLEAR's nudge sets Start to the next check under the nudge cadence below.
+2. **It didn't happen, and someone else owns the next step** - draft the ping to that person, staged for Russell per DRAFT-MODE (a channel the pod can't draft in, such as LinkedIn or a text message, stages as paste-ready text beside the link or place, never a link alone); once he sends it, CLEAR's nudge sets Start to the next check under the nudge cadence below.
    That person can be an outreach contact, a ⏳ Waiting card's party, a business, a colleague, or a family member.
 3. **It didn't happen, and Russell or you own the next step** - a needs-you item: a PR to review or merge, an institution login or MFA only he can do, a decision, a purchase, a call to make, an unmet hold condition, or the task itself.
    A step among these that phone mode parks (session-mgr's `/session-mgr:phone-mode`) takes outcome 4.
@@ -269,5 +269,5 @@ N/A - outreach cards are curated, not inbound noise.
 
 ## DRAFT-MODE
 `message-draft` skill, in the mode matching the card's channel (`outlook` / `teams` / `slack`).
-A LinkedIn-channel card has no mode: the browser stays off linkedin.com, so the staged draft is plain paste-ready text with no markdown decoration, handed to Russell in the same message as the conversation's deep link.
+A card whose channel has no mode (LinkedIn, a text message) stages its draft in the chat: plain paste-ready text with no markdown decoration, handed to Russell in the same message as the link or place, then compared against his screenshot of what he sent.
 Before writing the body, follow the pre-draft step in `email-base.md`.
