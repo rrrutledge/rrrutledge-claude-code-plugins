@@ -30,8 +30,10 @@ Every step checks the PR's current state first, so rerunning after any stop resu
   8. Remove each clean worktree on the merged branch and the local branch itself. Steps 4 and 8 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
-  9. In the plugins repo, refresh the marketplace and `claude plugin update` every installed plugin at
-     its recorded scope, then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
+  9. In the plugins repo, refresh the marketplace and `claude plugin update` each installed plugin at
+     its recorded scope whose installed version differs from the marketplace's (a scope whose records
+     all hold the current version is skipped, since each update costs a CLI start; an update refused
+     because the install record belongs to another directory is skipped), then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
      drainer launcher) and install Node dependencies in the local clone, where the drainer hands
      workers their skill paths. Print each touched plugin's new version and how the change goes live.
      A main checkout on another branch is an `ERR` that skips the clone's Node install, since its files
@@ -382,6 +384,30 @@ def installed_targets(data):
     return out
 
 
+def marketplace_version(name):
+    """The version of `name` in the refreshed local marketplace clone, or None when it can't be read."""
+    manifest = PLUGINS_HOME / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+    try:
+        return json.loads(manifest.read_text(encoding='utf-8')).get('version')
+    except (OSError, ValueError):
+        return None
+
+
+def current_scopes(data):
+    """{(qualified key, scope)} whose every install record already holds the marketplace's version, so
+    updating that scope would change nothing. A record without a version, or a plugin whose marketplace
+    version can't be read, is never current."""
+    out = set()
+    for key, records in data.get('plugins', {}).items():
+        if not key.endswith('@' + MARKETPLACE):
+            continue
+        wanted = marketplace_version(key.split('@', 1)[0])
+        for scope in {rec.get('scope', 'user') for rec in records}:
+            if wanted and all(rec.get('version') == wanted for rec in records if rec.get('scope', 'user') == scope):
+                out.add((key, scope))
+    return out
+
+
 def pkg_dirs_with_deps(root):
     """Every directory under `root` holding a package.json that declares dependencies, skipping any
     node_modules tree (a dependency's own manifest is never ours to install)."""
@@ -491,11 +517,18 @@ def sync():
     r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE])
     rows = [] if r.returncode == 0 else [('marketplace', '-', f'ERR: {last_line(r)}')]
     updated = set()
-    for key, name, scope in installed_targets(json.loads(INSTALLED.read_text(encoding='utf-8'))):
+    data = json.loads(INSTALLED.read_text(encoding='utf-8'))
+    current = current_scopes(data)
+    for key, name, scope in installed_targets(data):
+        if (key, scope) in current:
+            continue
         r = run(['claude', 'plugin', 'update', key, '--scope', scope])
         note = last_line(r)
         if r.returncode != 0 and 'not found' in note.lower():
             rows.append((name, scope, 'skipped (not in marketplace)'))
+            continue
+        if r.returncode != 0 and 'is not installed at scope' in note.lower():
+            rows.append((name, scope, 'skipped (no install record for this directory)'))
             continue
         if r.returncode == 0:
             updated.add(name)
@@ -516,7 +549,7 @@ def print_sync(rows):
     for name, scope, status in rows:
         print(f'{status}: {name} [{scope}]')
     if not rows:
-        print(f'no plugins installed from {MARKETPLACE}')
+        print(f'nothing to update: every plugin installed from {MARKETPLACE} is at its marketplace version')
 
 
 # --- entry point ------------------------------------------------------------------------------------

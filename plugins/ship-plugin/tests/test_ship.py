@@ -490,6 +490,26 @@ class Sync(Base):
         self.assertEqual(rows, [('a', 'local', 'ok'), ('gone', 'user', 'skipped (not in marketplace)')])
         self.assertTrue(fake.ran(['claude', 'plugin', 'update', f'a@{m}', '--scope', 'local']))
 
+    def test_sync_skips_scopes_already_at_the_marketplace_version(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'user', 'version': '1.0.0'}],
+                              f'b@{m}': [{'scope': 'user', 'version': '1.0.0'}]})
+        for name, version in (('a', '1.0.0'), ('b', '1.1.0')):
+            manifest = ship.PLUGINS_HOME / 'marketplaces' / m / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+            manifest.parent.mkdir(parents=True)
+            manifest.write_text(json.dumps({'version': version}))
+        fake = self.fake([])
+        rows = ship.sync()
+        self.assertEqual(rows, [('b', 'user', 'ok')])
+        self.assertFalse(fake.ran(['claude', 'plugin', 'update', f'a@{m}']))
+
+    def test_sync_skips_an_install_record_for_another_directory(self):
+        m = ship.MARKETPLACE
+        self.write_installed({f'a@{m}': [{'scope': 'project'}]})
+        self.fake([(['claude', 'plugin', 'update', f'a@{m}'],
+                    done(returncode=1, stderr='Plugin "a" is not installed at scope project (C:\\x)'))])
+        self.assertEqual(ship.sync(), [('a', 'project', 'skipped (no install record for this directory)')])
+
     def test_sync_runs_post_step_only_for_updated_plugin(self):
         m = ship.MARKETPLACE
         self.write_installed({f'drainer@{m}': [{'scope': 'user'}]})
