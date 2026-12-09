@@ -898,6 +898,9 @@ CASES = [
      "command": ('cp -r .tmp/stuff "{HOME}/.claude/jobs/1008c8c0/tmp/ssi" '
                  '&& du -sh "{HOME}/.claude/jobs/1008c8c0/tmp/ssi"'),
      "files": {".tmp/stuff": "x"}, "expect": "BLOCK"},
+    {"id": "mv_to_claude_star_jobs_tmp", "tool": "Bash",
+     "command": 'mv .tmp/stuff "{HOME}/.claude-alt/jobs/1008c8c0/tmp/"', "files": {".tmp/stuff": "x"},
+     "expect": "BLOCK"},
     {"id": "mkdir_claude_jobs_tmp", "tool": "Bash",
      "command": 'mkdir -p ~/.claude/jobs/x/tmp', "expect": "BLOCK"},
     {"id": "cat_head_then_mkdir_claude_jobs", "tool": "Bash",
