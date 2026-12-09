@@ -273,6 +273,39 @@ def detect_wrapper_picks_script(command):
     return False
 
 
+def detect_xargs_replace_in_shell_script(command):
+    """True if `xargs -I<str>` runs `sh -c`/`bash -c` with the replace string
+    inside the script text (`xargs -I{} sh -c 'f({})'`). xargs writes each input
+    line into the script, so the input becomes shell code the hook never sees.
+    The approved form passes each input as an argument, from a `.tmp/` script,
+    or as a positional parameter (`sh -c 'f "$1"' _ {}`), which is left alone."""
+    shells = ('sh', 'bash', 'zsh', 'dash')
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) != 'xargs':
+            continue
+        replace = None
+        for i, word in enumerate(words):
+            if _program(word) in shells:
+                break
+            if word.startswith('-') and not word.startswith('--') and 'I' in word:
+                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
+        if not replace:
+            continue
+        for i, word in enumerate(words):
+            if _program(word) not in shells:
+                continue
+            rest = words[i + 1:]
+            for j, flag in enumerate(rest):
+                if flag.startswith('-') and not flag.startswith('--') and 'c' in flag:
+                    script = rest[j + 1] if j + 1 < len(rest) else ''
+                    if replace in script:
+                        return True
+                    break
+            break
+    return False
+
+
 def detect_stdin_script(command):
     """Return the interpreter a segment runs on code read from stdin (`python -`,
     `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
@@ -1444,6 +1477,12 @@ def enforce_bash(command, written=None):
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
+
+    if detect_xargs_replace_in_shell_script(command):
+        return ('BLOCKED: `xargs -I` writes each input line into the `sh -c` script text, so the input becomes '
+                'shell code the hook never sees. Run the per-line work from a `.tmp/` Python script that reads the '
+                'list and passes each item as an argument (`concurrent.futures` for parallel runs), or pass the item '
+                'as a positional parameter: `xargs -I{} sh -c \'cmd "$1"\' _ {}`.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)

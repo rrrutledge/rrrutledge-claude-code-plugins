@@ -381,6 +381,9 @@ CASES = [
     {"id": "glab_ci_trace_input_redirect", "tool": "Bash", "command": "glab ci trace 1 < .tmp/in.txt", "files": {".tmp/in.txt": "x\n"}, "expect": "BLOCK"},
     {"id": "glab_ci_retry_xargs", "tool": "Bash", "command": "echo 1 | xargs -I{} glab ci retry {}", "expect": "PROMPT"},
     {"id": "glab_mr_merge_xargs", "tool": "Bash", "command": "echo 1 | xargs -I{} glab mr merge {}", "expect": "PROMPT"},
+    {"id": "xargs_replace_in_sh_script", "tool": "Bash", "command": "cat list.txt | xargs -P 4 -I{} sh -c 'id=$(echo \"{}\" | cut -c1-3); tool --in=\"{}\" --out=out-$id.json'", "expect": "BLOCK"},
+    {"id": "xargs_replace_in_bash_script", "tool": "Bash", "command": "cat list.txt | xargs -I{} bash -c 'echo {}'", "expect": "BLOCK"},
+    {"id": "xargs_sh_script_positional", "tool": "Bash", "command": "cat list.txt | xargs -I{} sh -c 'echo \"$1\"' _ {}", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
     # --- glab mr update -----------------------------------------------------
