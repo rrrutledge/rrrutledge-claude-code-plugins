@@ -252,6 +252,37 @@ def _variable_value(name):
     return value
 
 
+# The backslash escapes of a `$'...'` string that bash_words decodes.
+# Any other escape (`\x41`, `\0`, `é`, `\e`, ...) can build a character the
+# hook can't see in the text, so it leaves the word unsure.
+_ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"'}
+
+
+def _ansi_c_string(segment, start):
+    """Decode the body of a `$'...'` string that opens just before `start`.
+
+    Returns (text, index just past the closing quote), or (None, None) when the
+    quote never closes or the body holds an escape outside `_ANSI_C_ESCAPES`.
+    Inside `$'...'` bash reads only backslash escapes; a `$`, backtick or
+    wildcard is literal text, so a commit message with newlines can be written
+    on one line this way.
+    """
+    out, i, n = [], start, len(segment)
+    while i < n:
+        c = segment[i]
+        if c == "'":
+            return ''.join(out), i + 1
+        if c == '\\':
+            if i + 1 >= n or segment[i + 1] not in _ANSI_C_ESCAPES:
+                return None, None
+            out.append(_ANSI_C_ESCAPES[segment[i + 1]])
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return None, None
+
+
 def bash_words(segment, wildcards=False, expansions=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
@@ -260,6 +291,8 @@ def bash_words(segment, wildcards=False, expansions=False):
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
     does a `$` right before a closing double quote.
+    A `$'...'` string is decoded for the escapes in `_ANSI_C_ESCAPES`, and
+    leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), a value that word
@@ -296,6 +329,14 @@ def bash_words(segment, wildcards=False, expansions=False):
             current.append(following)
             in_word = True
             i += 2
+            continue
+        if c == '$' and quote is None and segment.startswith("'", i + 1):
+            decoded, end = _ansi_c_string(segment, i + 2)
+            if decoded is None:
+                return None
+            current.append(decoded)
+            in_word = True
+            i = end
             continue
         if c == '$' and not (quote == '"' and segment.startswith('"', i + 1)):
             match = _BASH_VARIABLE.match(segment, i)

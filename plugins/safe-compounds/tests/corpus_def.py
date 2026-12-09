@@ -206,6 +206,8 @@ CASES = [
     {"id": "git_super_prefix_force_push_blocks", "tool": "Bash", "command": "git --super-prefix x push --force", "expect": "BLOCK"},
     # A value that starts with a dash is not read as unlisted options.
     {"id": "git_commit_message_with_leading_dash", "tool": "Bash", "command": "git commit -m \"-fix the thing\"", "expect": "ALLOW"},
+    {"id": "git_commit_ansi_c_message_newline", "tool": "Bash", "command": "git commit -m $'Add notes\\nCo-Authored-By: A <a@example.com>'", "expect": "ALLOW"},
+    {"id": "git_commit_ansi_c_message_hex_escape_prompts", "tool": "Bash", "command": "git commit -m $'Add\\x20notes'", "expect": "PROMPT"},
     {"id": "git_commit_fixup_amend", "tool": "Bash", "command": "git commit --fixup=amend:HEAD", "expect": "ALLOW"},
     # Standard spellings: an abbreviated option and a `:branch` delete block with the full form.
     {"id": "git_push_abbreviated_receive_pack_blocks", "tool": "Bash", "command": "git push --recei=x origin main", "expect": "BLOCK"},
