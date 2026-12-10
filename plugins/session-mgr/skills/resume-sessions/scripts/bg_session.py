@@ -23,14 +23,31 @@ Stdlib only: the drainer imports it straight from the installed plugin, and sess
 scripts import it from their own tree.
 """
 import datetime
+import functools
 import glob
 import json
 import os
 import re
 import shutil
 import subprocess
+import threading
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# A caller may launch several sessions at once from threads of one process (the drainer's dispatch
+# pass), and each launch reads, changes, and rewrites the shared records below through a temp file
+# named for the process. One lock per process makes those read-modify-write steps take turns, so two
+# launches from one process never lose each other's entry or collide on the temp file. Another process
+# writing the same record at that moment (a new session's own start hook) can still overwrite it.
+_RECORDS_LOCK = threading.RLock()
+
+
+def _serialized(fn):
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with _RECORDS_LOCK:
+            return fn(*args, **kwargs)
+    return wrapper
 
 # The tools an automated session never uses - their definitions would otherwise ride in every model
 # call's prompt for no purpose. PowerShell is denied so the session uses the Bash tool, per
@@ -158,6 +175,7 @@ def _known_accounts():
     return [d for d in data if isinstance(d, str)] if isinstance(data, list) else []
 
 
+@_serialized
 def remember_account(config_dir):
     """Add `config_dir` (a CLAUDE_CONFIG_DIR value; None or the default dir is the main account, which
     is always known) to the known-accounts list. Best effort: a list that can't be written only means
@@ -698,6 +716,7 @@ def _load_record(path):
     return data if isinstance(data, dict) else {}
 
 
+@_serialized
 def _update_record(path, mutate):
     """Apply `mutate` to the JSON record at `path` and write it back. Best effort: a few retries cover
     a concurrent writer holding the file on Windows."""
@@ -808,6 +827,7 @@ def _iso_at(entry, key):
     return stamp if stamp.tzinfo else None
 
 
+@_serialized
 def _update_paused(mutate):
     """Apply `mutate` to the record and write it back, dropping pauses past PAUSE_HOLD, which no
     longer count, and handoff links past HANDOFF_KEEP. Best effort, like the wake log."""
@@ -987,6 +1007,7 @@ def work_holders(prefix="", agents=None):
     return out
 
 
+@_serialized
 def forget_session(session_guid):
     """Drop `session_guid` from session-mgr's live-session registry (hooks/session_registry.py), the
     list find-orphans reads. A resumed session continues under a new id, so without this the old
