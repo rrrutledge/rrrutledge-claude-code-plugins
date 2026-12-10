@@ -35,7 +35,7 @@ from .paths import (
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import SCRIPT_SHELLS, join, unwrap, wrapper_options
+from .wrappers import SCRIPT_SHELLS, join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
@@ -215,19 +215,36 @@ def detect_powershell_cmdlet(command):
     return None, None
 
 
+SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. For a loop, write the logic in a '
+                       '.tmp/ Python script with the Write tool and run it. For a parallel run, make each job its '
+                       'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
+
+
 def detect_inline_script(command):
-    """The inline-code flag a python or node segment uses, with its rewrite.
+    """The inline-code flag a python, node or shell segment uses, with its
+    rewrite. A shell's script string is code the hook doesn't read, and any
+    single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
+    the shell.
     Words after python's `-m <module>` belong to the module, so a `-c` there
     (pytest's config file) is not inline code.
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
-    launches."""
+    launches. When unwrap can't read what xargs runs, as with a second wrapper
+    under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
+    decides."""
     for seg in command_segments(command):
-        launched = [seg.strip().split()]
-        for run in unwrap(shell_tokenize(seg.strip())) or []:
+        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg.strip().lstrip('({'))[1]))
+        runs = unwrap(tokens)
+        launched = [seg.strip().split(), tokens]
+        for run in runs or []:
             launched.append(list(run.tokens))
+        if runs is False and tokens and _program(tokens[0]) == 'xargs':
+            launched += [tokens[i:] for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
         for words in launched:
-            word = first_word(' '.join(words))
-            if word in ('python', 'python3', 'py'):
+            word = _program(first_word(' '.join(words)))
+            if word in SCRIPT_SHELLS:
+                if any(re.match(r'-[^-]*c', w) for w in words[1:]):
+                    return f'{word} -c', SHELL_SCRIPT_REMEDY
+            elif word in ('python', 'python3', 'py'):
                 if '-m' in words:
                     words = words[:words.index('-m')]
                 if '-c' in words:
@@ -271,35 +288,6 @@ def detect_wrapper_picks_script(command):
             # The placeholder anywhere in the arguments counts: a valued option (`-W ignore`) can hide the script.
             if script is None or (replace and any(replace in arg for arg in args)):
                 return True
-    return False
-
-
-def detect_xargs_replace_in_shell_script(command):
-    """True if `xargs -I<str>` runs `sh -c`/`bash -c` with the replace string
-    inside the script text (`xargs -I{} sh -c 'f({})'`). xargs writes each input
-    line into the script, so the input becomes shell code the hook never sees.
-    Passing each input as an argument, from a `.tmp/` script or as a positional
-    parameter (`sh -c 'f "$1"' _ {}`), is left unblocked. The shell may sit
-    behind another wrapper (`xargs -I{} timeout 5 sh -c ...`), which
-    wrappers.unwrap refuses to read past, so the first shell word decides."""
-    for seg in command_segments(command):
-        words = strip_command_prefixes(shell_tokenize(seg.strip()))
-        if not words or _program(words[0]) != 'xargs':
-            continue
-        start, _, replace = wrapper_options('xargs', words) or (0, (), None)
-        if not replace:
-            continue
-        for i, word in enumerate(words[start:], start):
-            if _program(word) not in SCRIPT_SHELLS:
-                continue
-            rest = words[i + 1:]
-            for j, flag in enumerate(rest):
-                if flag.startswith('-') and not flag.startswith('--') and 'c' in flag:
-                    script = rest[j + 1] if j + 1 < len(rest) else ''
-                    if replace in script:
-                        return True
-                    break
-            break
     return False
 
 
@@ -1476,12 +1464,6 @@ def enforce_bash(command, written=None):
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
-
-    if detect_xargs_replace_in_shell_script(command):
-        return ('BLOCKED: `xargs -I` writes each input line into the `sh -c` script text, so the input becomes '
-                'shell code the hook never sees. Run the per-line work from a `.tmp/` Python script that reads the '
-                'list and passes each item as an argument (`concurrent.futures` for parallel runs), or pass the item '
-                'as a positional parameter: `xargs -I{} sh -c \'cmd "$1"\' _ {}`.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
