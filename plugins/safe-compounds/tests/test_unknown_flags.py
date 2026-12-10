@@ -46,8 +46,6 @@ def fake_tofu(args):
 SORT_FLAGS = {'-r': False, '-k': True, '-o': True, '--reverse': False, '--version': False}
 FIND_PREDICATES = {'-name': 1, '-print': 0, '-type': 1, '-version': 0}
 GOFMT_FLAGS = {'l': False, 'w': False, 'r': True, 'cpuprofile': True}
-GOFMT_HELP = ('usage: gofmt [flags] [path ...]\n  -cpuprofile string\n    \twrite cpu profile\n'
-              '  -l\tlist files\n  -r string\n    \trewrite rule\n  -w\twrite result\n')
 PANDOC_FLAGS = {'--toc', '--from', '-o', '-s', '--version'}
 PDF_HELP = ('Usage: pdftotext [options] <PDF-file> [<text-file>]\n'
             '  -f <int>             : first page to convert\n'
@@ -90,17 +88,14 @@ def fake_find(args):
 
 
 def fake_gofmt(args):
-    if args == ['-h']:
-        return GOFMT_HELP
+    """Go's flag parser: flags up to the first other word."""
     words = iter(args)
     for word in words:
         if not word.startswith('-'):
             return 'FORMATTED'
         name = word.lstrip('-').partition('=')[0]
-        if name == 'h':
-            return GOFMT_HELP
         if name not in GOFMT_FLAGS:
-            return f'flag provided but not defined: -{name}\n{GOFMT_HELP}'
+            return f'flag provided but not defined: -{name}\nusage: gofmt [flags] [path ...]'
         if GOFMT_FLAGS[name] and '=' not in word:
             next(words, None)
     return 'FORMATTED'

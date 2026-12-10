@@ -12,15 +12,16 @@ the call itself, so each program is asked in a form verified to only print:
   after the subcommand words and twice at the end, so a flag that takes a value
   can swallow one and help stays on. Only a built-in group is asked, since an
   alias or extension would run (the comment on `HELP_GROUPS` in approve.py).
-- `tofu plan`, `terraform plan`: `plan <flag> -sc-sentinel1 -sc-sentinel2`, one
-  flag at a time. The parser stops at the first flag it doesn't know, so nothing
-  runs: it names the flag asked about, or a sentinel when that flag exists.
-- The programs in `_REPLAYED`: the whole call with a stop and a sentinel added
-  at the end. Each of these parsers reads every flag before acting, and rejects
-  a flag it doesn't know at the point it reads it, so a call with one is named
-  and stops there. A call without one reaches the stop, which prints, or, when
-  its last flag takes the stop as a value, the sentinel, which is rejected.
-  Each entry says what has to be left out first.
+- `tofu plan`, `terraform plan`, `gofmt`: `[plan] <flag> -sc-sentinel1
+  -sc-sentinel2`, one flag at a time. Go's flag parser stops at the first flag
+  it doesn't know, so nothing runs: it names the flag asked about, or a
+  sentinel when that flag exists.
+- The programs in `_REPLAYED`: the whole call with a stop added at the end.
+  Each of these parsers reads every flag before acting, and rejects a flag it
+  doesn't know before it acts, so a call with one is named and stops there. A
+  call without one reaches the stop, which only prints or fails; the stop's
+  second word catches a last flag that takes the first as its value. Each
+  entry says what has to be left out first.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -123,29 +124,36 @@ def _check_cobra(program, args):
     return words, found[1] or f'-{found[2]}'
 
 
-def _check_terraform(program, args):
-    """Flags before the subcommand are global ones and go unchecked. Only
-    `plan` is known to reject a flag it doesn't have before doing anything."""
-    args = list(itertools.dropwhile(lambda arg: arg.startswith('-'), args))
-    if args[:1] != ['plan']:
-        return None
+def _check_go_flags(program, args):
+    """For a program on Go's flag parser, which reads no flags after the first
+    other word. For tofu and terraform, flags before the subcommand are global
+    ones and go unchecked, and only `plan` is known to reject a flag it doesn't
+    have before doing anything."""
+    words = []
+    if program in ('tofu', 'terraform'):
+        args = list(itertools.dropwhile(lambda arg: arg.startswith('-'), args))
+        if args[:1] != ['plan']:
+            return None
+        words, args = ['plan'], args[1:]
     is_value = False
-    for word in args[1:]:
+    for word in args:
         if word == '--':
             break
         if is_value:
             is_value = False
             continue
+        if not word.startswith('-'):
+            break
         flag, equals, _ = word.partition('=')
         if not _TF_FLAG.fullmatch(flag) or flag in _HELP_FLAGS:
             continue
-        found = _TF_UNKNOWN.search(_ask(program, ['plan', flag, *_SENTINELS]))
+        found = _TF_UNKNOWN.search(_ask(program, [*words, flag, *_SENTINELS]))
         if not found:
             # Not an answer about any flag, as when the value sentinel doesn't
             # parse as a number: the flag exists and takes the next word.
             is_value = not equals
         elif found[1] == flag.lstrip('-'):
-            return ['plan'], flag
+            return words, flag
         else:
             is_value = not equals and found[1] == _SENTINELS[1].lstrip('-')
     return None
@@ -175,45 +183,21 @@ def _find_args(args):
     return kept
 
 
-_GO_VALUE_FLAG = re.compile(r'^\s+-([\w.-]+) \w+$', re.M)
-
-
-def _gofmt_args(args):
-    """`gofmt` args up to its first file name, since Go reads no flags after
-    one and would format the files with the stop among them. The flags that
-    take the next word as their value are read from `gofmt -h`. None when the
-    help can't be read."""
-    value_flags = set(_GO_VALUE_FLAG.findall(_ask('gofmt', ['-h'])))
-    if not value_flags:
-        return None
-    kept = []
-    words = iter(args)
-    for word in words:
-        if word == '--' or not word.startswith('-') or word == '-':
-            break
-        kept.append(word)
-        if '=' not in word and word.lstrip('-') in value_flags:
-            kept.extend(itertools.islice(words, 1))
-    return kept
-
-
 _COREUTILS = {'args': _up_to_double_dash, 'stop': ['--version', '--zz-not-a-flag'],
               'unknown': r"^\S+: (?:unknown|unrecognized|invalid) option (?:-- )?'?-*([^'\s=]+)"}
 
 # How each program's parser is asked about the whole call: `args` gives what of
 # the call is replayed (None when it can't be), `stop` is added after it, and
-# `unknown` finds the flag the parser rejects. `help` is the flag the block
-# message points to, `--help` when not given.
+# `unknown` finds the flag the parser rejects, at a line's start, since an error
+# about a bad value echoes the value.
 _REPLAYED = {
     **dict.fromkeys(('date', 'hostname', 'mktemp', 'rm', 'sort', 'tee', 'uniq'), _COREUTILS),
     'find': {'args': _find_args, 'stop': ['-version', '-zz-not-a-flag'],
-             'unknown': r"unknown predicate `-*([^']+)'", 'help': '-help'},
-    'gofmt': {'args': _gofmt_args, 'stop': ['-h', '-zz-not-a-flag'],
-              'unknown': r'flag provided but not defined: -+([\w.-]+)', 'help': '-h'},
+             'unknown': r"^\S+: unknown predicate `-*([^']+)'"},
     # pandoc honors `--version` and `--help` even beside a flag it doesn't
     # know, but it rejects every unknown flag before any value it can't use.
     'pandoc': {'args': _up_to_double_dash, 'stop': ['--tab-stop=zz', '--tab-stop=zz'],
-               'unknown': r'Unknown option -*([\w-]+)\.'},
+               'unknown': r'^Unknown option -*([\w-]+)\.'},
 }
 
 
@@ -280,10 +264,13 @@ def _check_help_listed(program, args):
 
 _CHECKS = {
     'gh': _check_cobra, 'glab': _check_cobra,
-    'tofu': _check_terraform, 'terraform': _check_terraform,
+    **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
 }
+# The flag that prints a program's help, for the block message.
+_HELP_FLAG = {'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
+              **dict.fromkeys(_HELP_LISTED, '-h')}
 
 # Programs with no verified form that only prints:
 # - awk: a flag that takes a file reads it before `--version` is reached, and
@@ -325,9 +312,7 @@ def find_unknown_flag_block(segments):
         words, flag = found
         command = ' '.join([program, *words])
         hint = f' For the version, run `{program} --version`.' if flag in ('--version', '-version') else ''
-        help_flag = ('-help' if program in ('tofu', 'terraform') else '-h' if program in _HELP_LISTED
-                     else _REPLAYED.get(program, {}).get('help', '--help'))
         return (f'BLOCKED: `{command}` has no `{flag}` flag, so this call would fail. '
-                f'Check `{command} {help_flag}` for '
+                f'Check `{command} {_HELP_FLAG.get(program, "--help")}` for '
                 f'the flags it takes, then re-run without `{flag}` or with the one you meant.{hint}')
     return None
