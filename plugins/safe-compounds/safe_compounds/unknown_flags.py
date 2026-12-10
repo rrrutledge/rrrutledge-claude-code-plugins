@@ -146,7 +146,7 @@ def _check_go_flags(program, args):
         if is_value:
             is_value = False
             continue
-        if not word.startswith('-'):
+        if not word.startswith('-') or word == '-':
             break
         flag, equals, _ = word.partition('=')
         if not _TF_FLAG.fullmatch(flag) or flag in _HELP_FLAGS:

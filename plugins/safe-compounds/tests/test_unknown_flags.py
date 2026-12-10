@@ -193,6 +193,7 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
     'gofmt -l -w .',
     'gofmt -r -x',
     'gofmt -l x.go -nosuchflag',
+    'gofmt -l - -nosuchflag',
     'pandoc -o -x.html in.md',
     'pandoc --from',
     'pandoc -s -- -x.md',
