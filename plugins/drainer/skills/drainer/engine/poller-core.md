@@ -45,6 +45,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   A dispatch pass is the only code that opens item workers, and an on-demand `--channel` run dispatches through the same pass.
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
+  A keeper pass leaves a slow launch running and goes on; its in-flight record holds what the launch claims until a later keeper pass records its outcome (`run_launches` and `dispatch_pass` in `run-poller.py`).
 - **Recycling.**
   The poller exits cleanly on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the clean-exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
 
@@ -174,7 +175,7 @@ If one matches, the item is left **unrecorded** on the pending list - the same p
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
 Two stored records cover a worker launched within the last few minutes.
-The dispatcher's own launch record (`launch-holds.json`, `LAUNCH_HOLD` in `run-poller.py`) holds its identity when its source holds by correspondent, until the session scan lists it, and its slot counts against `max_concurrent` the same way.
+The dispatcher's own launch record (`launch-holds.json` in `run-poller.py`) holds its identity when its source holds by correspondent: its in-flight record (see "The dispatch loop" above) while the launch runs, then its correspondent claim, for up to `LAUNCH_HOLD`, until the session scan lists it, and its slot counts against `max_concurrent` the same way.
 session-mgr's record of which session holds which work holds its conversation as starting for its first few minutes (below).
 The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
@@ -215,7 +216,7 @@ Same work arriving by another source shares no key; the launch-time duplicate ch
 ## On demand: drain one Slack conversation now
 
 `python run-poller.py --repo <project> --channel=<C> [--now] [--resume-me]` runs enumerate, triage, and screen on one Slack DM or group DM's top level, then a dispatch pass over its items, so an item drained on demand gets the same verdicts, routing, and worker the scheduled poller gives it.
-Its dispatch pass holds the same dispatch lock as the scheduled poller's, so the two never open workers at once.
+Its dispatch pass holds the same dispatch lock as the scheduled poller's, and holds back whatever a keeper launch still running claims, by that launch's in-flight record (see "The dispatch loop" above).
 A session about to post a new top-level message in a Slack DM or group DM runs it first, per the `slack` skill's **Answer before a new message**.
 The flags and the `on-demand:` outcome lines are in the script's header.
 

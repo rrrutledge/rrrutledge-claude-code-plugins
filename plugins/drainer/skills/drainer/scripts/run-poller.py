@@ -46,7 +46,8 @@ The run ends with `on-demand:` lines, one per outcome:
     held - another drainer dispatch pass is running, ... (the keeper's pass holds the dispatch lock)
     held <id> - <reason>                                (triage, screen, session scan, buffer, same correspondent,
                                                          a worker launched in the last few minutes, a
-                                                         worker already holding BATCH_MAX items)
+                                                         worker still launching, a worker already
+                                                         holding BATCH_MAX items)
     drain failed - <reason>
     warning - no launch marker for session <id>, ...    (with --resume-me: close paused by hand)
 """
@@ -66,7 +67,8 @@ import tempfile
 import threading
 import time
 from collections import Counter, namedtuple
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import (FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait as futures_wait,
+                                TimeoutError as FuturesTimeout)
 from datetime import datetime, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -1877,12 +1879,12 @@ def forward_note(iid, json_file, bucket):
             "its source is still uncleared: run its provider's CLEAR on that item when you finish it.")
 
 
-def launched_peer(title):
-    """A `claude agents`-shaped entry for a worker this pass launches, which the pass's one scan
-    predates, so the workers decided after it list it in their duplicate checks too. Its launch runs
-    beside theirs and may fail, so the entry says so."""
-    return {"name": title, "pid": "this pass", "kind": "background",
-            "state": "launching this pass, may not have started"}
+def launched_peer(title, earlier=False):
+    """A `claude agents`-shaped entry for a worker this pass launches, or one an `earlier` pass started
+    that is still launching, which the pass's one scan may not list, so the workers decided after it list
+    it in their duplicate checks too. Its launch may yet fail, so the entry says so."""
+    when = "from an earlier pass" if earlier else "this pass"
+    return {"name": title, "pid": when, "kind": "background", "state": f"launching {when}, may not have started"}
 
 
 def hold_identity(provider, item):
@@ -2697,9 +2699,10 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
           f"{removed} entr(ies) removed.")
 
 
-def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None):
+def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None, leave_running=False):
     """One dispatch pass over `items` (the whole pending list when omitted), under the dispatch lock.
-    `log` (the keeper's log) gets the pass's summary line, or the line saying it was skipped."""
+    `log` (the keeper's log) gets the pass's summary line, or the line saying it was skipped.
+    `leave_running` (the keeper's passes) lets a slow launch run on past the pass (dispatch_pass)."""
     with dispatch_lock(cfg["runtime_dir"]) as locked:
         if not locked:
             skipped = "dispatch: another pass holds the dispatch lock; skipped."
@@ -2708,7 +2711,8 @@ def run_dispatch(cfg, prov, repo, config_repo, items=None, log=None):
                 log(skipped)
             return
         dispatch_pass(cfg, prov, repo, config_repo,
-                      pending.load_all(cfg["runtime_dir"]) if items is None else items, log=log)
+                      pending.load_all(cfg["runtime_dir"]) if items is None else items, log=log,
+                      leave_running=leave_running)
 
 
 # How long a launched worker keeps holding its correspondent, and its slot, by the dispatcher's own record
@@ -2728,44 +2732,118 @@ BATCH_MAX = 25
 # `claude --bg` and the session scans around it, so launches overlap well; the cap keeps a pass with many
 # open slots from starting that many `claude` processes in one burst.
 LAUNCH_PARALLEL = 5
+# How long a keeper pass waits for its own launches before it returns and lets the next pass run. A launch
+# still running then keeps running, and the keeper's first pass after that launch returns records it
+# (finish_stragglers).
+LAUNCH_WAIT = 60
+# How long an in-flight record holds its launch's items, correspondents, conversation and slot after it was
+# last stamped. The keeper restamps its own each pass (finish_stragglers), so this bounds only the records
+# a keeper that died mid-launch left behind.
+INFLIGHT_MAX = timedelta(minutes=30)
 _LAST_LOGGED_PASS = [None]  # the keeper's last logged pass summary, so an unchanged pass isn't logged again
+# (job, future) for each launch a keeper pass stopped waiting for, until a later pass finishes it.
+_IN_FLIGHT = []
 
 
 # One launch a dispatch pass decided on. `launch(job)` starts it on a pool thread and returns what
-# spawn_worker or spawn_resume returned; `finish(result)` records the outcome on the pass's own thread.
+# spawn_worker or spawn_resume returned; `finish(result)` records the outcome on a dispatch pass's thread.
 # `title` is the name the other workers launching this pass list it under in their duplicate checks, or
-# None to leave it out.
-Launch = namedtuple("Launch", "iid title launch finish")
+# None to leave it out. `hold` is what the launch holds while it runs, written to its in-flight record:
+# `items` (the lead and its batch), `corrs` (their hold identities), `conv` (the conversation it claims),
+# and `slot` ("needs" for a needs-you worker, "auto" for an auto-handle one, None for a hand-over).
+Launch = namedtuple("Launch", "iid title launch finish hold")
 
 
-def run_launches(jobs):
-    """Start every job's launch, at most LAUNCH_PARALLEL at once, and finish each on the calling thread in the
-    order the pass decided them, while the later launches still run. Only launches run on the pool, so
-    every shared record (seen, the pending list, launch holds, source clears) is written by one thread.
-    A launch that raises is printed and left unrecorded and pending, so the next pass tries it again; a
-    finish that raises is printed and the rest still finish."""
+def _write_holds(runtime_dir, change):
+    """Apply `change(holds, now)` to the launch-holds record on disk. Read fresh each time, since a pass
+    and the stragglers finished by a later one both write it; every write happens under the dispatch lock."""
+    now = datetime.now(timezone.utc)
+    holds = load_launch_holds(runtime_dir, now)
+    change(holds, now)
+    write_json_atomic(os.path.join(runtime_dir, LAUNCH_HOLDS_FILE), holds)
+
+
+def _finish_launch(job, fut, runtime_dir):
+    """Record one launch that has returned, then drop its in-flight record. A launch that raised is printed
+    and left unrecorded and pending, so the next pass tries it again; a finish that raises is printed.
+    Returns what the launch returned, or None when it raised."""
+    try:
+        try:
+            result = fut.result()
+        except Exception as e:
+            print(f"{job.iid}: launch failed - {type(e).__name__}: {e}; left pending for the next pass.")
+            return None
+        try:
+            job.finish(result)
+        except Exception as e:
+            print(f"{job.iid}: recording its launch failed - {type(e).__name__}: {e}")
+        return result
+    finally:
+        try:
+            _write_holds(runtime_dir, lambda holds, now: holds["inflight"].pop(job.iid, None))
+        except OSError as e:  # its record lapses after INFLIGHT_MAX instead
+            print(f"{job.iid}: could not clear its in-flight record - {e}")
+
+
+def _mark_in_flight(runtime_dir, jobs):
+    """Write each job's in-flight record, stamped now."""
+    _write_holds(runtime_dir, lambda holds, now: holds["inflight"].update(
+        {j.iid: {**j.hold, "title": j.title, "since": now.isoformat()} for j in jobs}))
+
+
+def run_launches(jobs, runtime_dir, leave_running=False):
+    """Start every job's launch, at most LAUNCH_PARALLEL at once, and finish each on the calling thread as
+    its launch returns, so a slow launch never holds up the others' records. Only launches run on the pool,
+    so every shared record (seen, the pending list, launch holds, source clears) is written by the thread
+    holding the dispatch lock.
+
+    With `leave_running` (a keeper pass), each job's in-flight record is written to launch-holds.json before
+    its launch starts (what it holds: dispatch_pass), and the wait ends after LAUNCH_WAIT: the launches
+    still running go on _IN_FLIGHT, and a later keeper pass finishes them (finish_stragglers). Any other
+    pass holds the dispatch lock until all its launches finish, so it needs no record. Returns how many it
+    left running."""
     if not jobs:
-        return
+        return 0
     # An installed session-mgr without its cross-process record lock (records_lock) can't take launches at
-    # once without losing records, so its launches run one at a time.
+    # once without losing records, so its launches run one at a time, and none outlives its pass.
     parallel = LAUNCH_PARALLEL if hasattr(bg_session, "records_lock") else 1
-    with ThreadPoolExecutor(max_workers=min(parallel, len(jobs))) as pool:
-        futures = [pool.submit(job.launch, job) for job in jobs]
-        for job, fut in zip(jobs, futures):
-            try:
-                result = fut.result()
-            except Exception as e:
-                print(f"{job.iid}: launch failed - {type(e).__name__}: {e}; left pending for the next pass.")
-                continue
-            try:
-                job.finish(result)
-            except Exception as e:
-                print(f"{job.iid}: recording its launch failed - {type(e).__name__}: {e}")
+    leave_running = leave_running and parallel > 1
+    if leave_running:
+        _mark_in_flight(runtime_dir, jobs)
+    pool = ThreadPoolExecutor(max_workers=min(parallel, len(jobs)))
+    futures = {pool.submit(job.launch, job): job for job in jobs}
+    finished = set()
+    try:
+        for fut in as_completed(futures, timeout=LAUNCH_WAIT if leave_running else None):
+            finished.add(fut)
+            _finish_launch(futures[fut], fut, runtime_dir)
+    except FuturesTimeout:
+        pass
+    finally:  # even when a finish raised, so no launch still running goes unrecorded
+        pool.shutdown(wait=False)
+        left = [(job, fut) for fut, job in futures.items() if fut not in finished]
+        _IN_FLIGHT.extend(left)
+    return len(left)
+
+
+def finish_stragglers(runtime_dir, say):
+    """Finish each launch an earlier keeper pass left running that has since returned, with one line each
+    to `say`. Run under the dispatch lock."""
+    for job, fut in [entry for entry in _IN_FLIGHT if entry[1].done()]:
+        _IN_FLIGHT.remove((job, fut))
+        result = _finish_launch(job, fut, runtime_dir)
+        outcome = ("handed to its conversation's worker" if result == HANDED
+                   else "launched" if result else "failed")
+        say(f"dispatch: {job.iid} finished launching after the pass that started it ended: {outcome}.")
+    # The ones still running are restamped, so their records lapse only when this process is gone.
+    if _IN_FLIGHT:
+        _mark_in_flight(runtime_dir, [job for job, _ in _IN_FLIGHT])
 
 
 def load_launch_holds(runtime_dir, now):
-    """`{"corrs": {identity: when}, "launches": {item id: when}}` for the claims and worker launches made
-    within LAUNCH_HOLD of `now`."""
+    """`{"corrs": {identity: when}, "launches": {item id: when}, "inflight": {item id: hold}}`: the claims
+    and worker launches made within LAUNCH_HOLD of `now`, and the launches still running that started
+    within INFLIGHT_MAX (each a Launch `hold` plus its `since`)."""
     try:
         with open(os.path.join(runtime_dir, LAUNCH_HOLDS_FILE), encoding="utf-8") as f:
             data = json.load(f)
@@ -2773,13 +2851,16 @@ def load_launch_holds(runtime_dir, now):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    holds = {"corrs": {}, "launches": {}}
+    holds = {"corrs": {}, "launches": {}, "inflight": {}}
     for kind in holds:
-        for k, when in (data.get(kind) or {}).items():
+        for k, entry in (data.get(kind) or {}).items():
             try:
-                if now - datetime.fromisoformat(when) < LAUNCH_HOLD:
-                    holds[kind][k] = when
-            except (TypeError, ValueError):
+                if kind == "inflight":
+                    if now - datetime.fromisoformat(entry["since"]) < INFLIGHT_MAX:
+                        holds[kind][k] = entry
+                elif now - datetime.fromisoformat(entry) < LAUNCH_HOLD:
+                    holds[kind][k] = entry
+            except (TypeError, ValueError, KeyError):
                 continue
     return holds
 
@@ -2799,7 +2880,7 @@ def _seen_record(runtime_dir, source, iid, label):
 
 
 def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, launcher_id=None, on_demand=None,
-                  log=None):
+                  log=None, leave_running=False):
     """Open workers for the top judged items, up to the free slots. The only code that opens item workers.
 
     Drops any item already recorded seen from the pending list, then reads the machine's sessions once and
@@ -2812,7 +2893,12 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     a held item stays on it for the next pass. An item whose source isn't loaded this pass waits for a pass
     that has it. `channel`, `now`, `launcher_id` and `on_demand` carry an on-demand --channel run's flags
     and outcome lines. The pass ends with one summary line, printed, and written to `log` (the keeper's log)
-    when given and the line differs from the last pass's."""
+    when given and the line differs from the last pass's.
+
+    A keeper pass (`leave_running`) leaves slow launches running (run_launches), and first finishes any an
+    earlier pass left that have since returned. Every pass, in any
+    process, treats a launch still running by its in-flight record as one it decided itself: its items
+    wait, and it holds its slot, correspondents and conversation."""
     runtime_dir = cfg["runtime_dir"]
     on_demand = [] if on_demand is None else on_demand
 
@@ -2821,6 +2907,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if log:
             log(line)
 
+    finish_stragglers(runtime_dir, note)
     started = datetime.now(timezone.utc)
     if not channel and _load_wake_notes_owed(runtime_dir):
         try:
@@ -2832,6 +2919,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # runs, so one read of the seen record up front is the still-pending check for the whole pass.
     seen_by = {}
     fresh = []
+    holds = load_launch_holds(runtime_dir, started)
+    inflight = holds["inflight"].values()
+    launching = {iid for entry in inflight for iid in entry.get("items") or []}
+    held_launching = 0
     for it in items:
         if it["_source"] not in prov:
             continue
@@ -2840,20 +2931,25 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         if prov[it["_source"]].recorded(it, seen_by[it["_source"]]):
             pending.remove(runtime_dir, it["_source"], it["_id"])
             continue
+        if it["_id"] in launching:  # its launch is still running; it stays pending until that finishes
+            held_launching += 1
+            on_demand.append(f"held {it['_id']} - its worker is still launching, retry shortly")
+            continue
         fresh.append(it)
     if not fresh:
         print("dispatch: nothing pending.")  # printed only, so a quiet day's empty passes don't roll keeper.log over
         return 0
 
-    holds = load_launch_holds(runtime_dir, started)
-
     def claim(kind, key):
-        """Add one launch's claim to the shared record at once, so a pass that fails part way keeps it."""
-        holds[kind][key] = started.isoformat()
-        write_json_atomic(os.path.join(runtime_dir, LAUNCH_HOLDS_FILE), holds)
+        """Add one launch's claim to the shared record at once, so a pass that fails part way keeps it.
+        Stamped when the launch finishes, so its LAUNCH_HOLD runs from when the worker exists."""
+        _write_holds(runtime_dir, lambda holds, now: holds[kind].__setitem__(key, now.isoformat()))
 
     agents = _claude_agents()
     live = live_session_ids(agents)
+    # Launches still running whose session the scan doesn't list by name yet, so their slot is counted once.
+    named = {(a.get("name") or "").strip() for a in agents or [] if a.get("pid")}
+    unlisted = [entry for entry in inflight if not entry.get("title") or entry["title"] not in named]
 
     # --- worker buffer counts, driving the dynamic-concurrency dispatch rule below (None -> scan failed,
     # fail closed: open no new needs-you workers this pass) ---
@@ -2864,6 +2960,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         # counts it until the scan catches up.
         total += sum(1 for iid in holds["launches"]
                      if (_session_guid(runtime_dir, iid)[0] or "") not in (live or set()))
+        # So does a launch an earlier pass left running, unless the scan already lists its session by name.
+        total += sum(1 for entry in unlisted if entry.get("slot"))
     alert = False
     if not channel:  # scan health and its diagnostic are the scheduled keeper's
         with health_lock(runtime_dir):
@@ -2903,17 +3001,20 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # in the SAME pass don't both spawn - the first claims the identity and the rest wait.
     # Recomputed each pass from live sessions, never a stored flag, so a dead worker frees it within one
     # pass (see open_correspondents).
-    active_correspondents = open_correspondents(runtime_dir, live) | set(holds["corrs"])
+    active_correspondents = (open_correspondents(runtime_dir, live) | set(holds["corrs"])
+                             | {c for entry in inflight for c in entry.get("corrs") or []})
     # One conversation, one worker: a new item whose conversation a live worker already holds is handed
     # to that worker instead of getting its own, one whose worker closed paused waits for it to be
     # resumed, and a conversation whose worker is still starting, or launched this pass, holds its later
     # items until that worker can receive them.
     open_convs = open_conversations(agents)
-    claimed_convs = set()
-    # The duplicate check's session list: the scan, plus the workers this pass decided before this one
-    # (peers_for); None when the scan failed, so a seed never claims a partial list is the machine's live
-    # sessions.
-    peers = None if agents is None else list(agents)
+    # A conversation whose launch an earlier pass left running is held as one claimed this pass is.
+    claimed_convs = {entry["conv"] for entry in inflight if entry.get("conv")}
+    # The duplicate check's session list: the scan and the launches still running from an earlier pass,
+    # plus the workers this pass decided before this one (peers_for); None when the scan failed, so a seed
+    # never claims a partial list is the machine's live sessions.
+    peers = None if agents is None else list(agents) + [launched_peer(entry["title"], earlier=True)
+                                                        for entry in inflight if entry.get("title")]
     # The launches this pass decided on, run together once every item is decided (run_launches).
     launches = []
 
@@ -3045,7 +3146,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 claim("corrs", corr)
             auto_dispatched += 1
 
-        launches.append(Launch(iid, _worker_title(iid, json_file), launch, finish))
+        launches.append(Launch(iid, _worker_title(iid, json_file), launch, finish,
+                               {"items": [iid], "corrs": [corr] if corr else [], "slot": "auto"}))
 
     for it in auto:
         try:
@@ -3056,7 +3158,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # This pass's needs-you budget: top the waiting pile up toward target_reviewable, capped by the
     # max_concurrent headroom left after the auto workers this pass opens. Decremented per launch decided
     # below; 0 when the session scan failed, so a failed scan holds every needs-you item (fail-closed).
-    slots = slots_open = open_slots(waiting, total, len(launches), cfg)
+    # A needs-you launch an earlier pass left running takes from the waiting budget too, as one decided this
+    # pass does, so this pass opens one fewer for each.
+    starting = sum(1 for entry in unlisted if entry.get("slot") == "needs")
+    slots = slots_open = open_slots(None if waiting is None else waiting + starting, total, len(launches), cfg)
     # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
     running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
     swept = set()  # items an earlier launch this pass took into its batch
@@ -3081,7 +3186,8 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
                 claim("corrs", corr)
             dispatched += 1
 
-        launches.append(Launch(iid, None, lambda job: spawn_resume(it["session_id"], it["cwd"], repo), finish))
+        launches.append(Launch(iid, None, lambda job: spawn_resume(it["session_id"], it["cwd"], repo), finish,
+                               {"items": [iid], "corrs": [corr] if corr else [], "slot": "needs"}))
 
     def plan_worker(it, pos, provider, key, corr, json_file, stamp):
         """Decide one worker launch: sweep the items sharing its conversation into its batch, capture and
@@ -3170,7 +3276,11 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
         # A flagged item's subject-built title stays out of other seeds, and so does a hand-over's, which
         # usually opens no session.
-        launches.append(Launch(iid, None if it.get("_screen") or "_handTo" in it else title, launch, finish))
+        corrs = [c for c in [corr, *(hold_identity(provider, other) for other in batch)] if c]
+        launches.append(Launch(iid, None if it.get("_screen") or "_handTo" in it else title, launch, finish,
+                               {"items": [iid, *(other["_id"] for other in batch)], "corrs": corrs,
+                                "conv": key if "conversationKey" in stamp else None,
+                                "slot": None if "_handTo" in it else "needs"}))
 
     for pos, it in enumerate(needs):
         if (it["_source"], it["_id"]) in swept:
@@ -3244,17 +3354,17 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     if launcher_id and launches:
         _ensure_session_cli()  # loaded once here, since loading it changes sys.path, before the threads start
     launch_started = time.monotonic()
-    run_launches(launches)
+    left = run_launches(launches, runtime_dir, leave_running)
     launch_secs = time.monotonic() - launch_started
 
     buf = ("scan failed" if wcounts is None
            else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
     outcome = (f"launched {launched} worker(s) (+{batched} batched item(s), {spawn_archived} source item(s) "
-               f"cleared at spawn) and {auto_launched} auto-handle, {failed} failed")
-    rest = (f"{forwarded} handed to the live worker on their conversation; held {held}: "
+               f"cleared at spawn) and {auto_launched} auto-handle, {failed} failed, {left} still launching")
+    rest = (f"{forwarded} handed to the live worker on their conversation; held {held + held_launching}: "
             f"{held_corr} same correspondent, {held_conv} conversation's worker still starting, "
-            f"{held_paused} paused or handed-off worker, {held_cap} batch at {BATCH_MAX}, {held_slot} no slot; "
-            f"buffer {buf}")
+            f"{held_paused} paused or handed-off worker, {held_cap} batch at {BATCH_MAX}, {held_slot} no slot, "
+            f"{held_launching} launch still running; buffer {buf}")
     line = f"dispatch: {slots_open} slot(s) open; {outcome}, in {launch_secs:.1f}s; {rest}"
     print(line)
     # The keeper dispatches every minute, so a pass whose line matches the last one logged (its timing
@@ -3313,10 +3423,18 @@ def serve(source_repo):
         if missing:
             retried.update(missing)
             prov.update({p.name: p for p in load_providers(cfg, {})})
-        run_dispatch(cfg, prov, source_repo, config_repo, items, log=log)
+        run_dispatch(cfg, prov, source_repo, config_repo, items, log=log, leave_running=True)
 
     feed_cmd = [sys.executable, os.path.abspath(__file__), "--repo", source_repo, "--feed"]
     reason = keeper.run(runtime_dir, dispatch, feed_cmd, should_recycle=_newer_version_check(), log=log)
+    # Launches a pass left running are still this process's to record: wait for them outside the dispatch
+    # lock, so other passes run meanwhile, and at least once a minute take the lock to record the ones that
+    # returned and restamp the rest.
+    while _IN_FLIGHT:
+        futures_wait([fut for _, fut in _IN_FLIGHT], timeout=60, return_when=FIRST_COMPLETED)
+        with dispatch_lock(runtime_dir) as locked:
+            if locked:
+                finish_stragglers(runtime_dir, lambda line: (print(line), log(line)))
     print(f"keeper: {reason}")
 
 
