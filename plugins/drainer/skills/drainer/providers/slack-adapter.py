@@ -220,15 +220,15 @@ class Provider(ProviderBase):
                 pass
         return {"messages": msgs, "hasDraft": has_draft, "listUnsubscribe": False, "link": link}
 
+    def reply_target(self, item):
+        post_thread = self._reply_thread(item)
+        return {"channel": item["channel"], **({"thread-ts": post_thread} if post_thread else {})}
+
     def send_reply(self, item, body_file):
         """Post the reviewed body into the conversation with --keep-unread, which reads the read cursor
         before and after the post and puts it back if the post moved it, so the item stays unread."""
-        cmd = [self.slackjs, "--send", "--keep-unread", "--json", f"--channel={item['channel']}",
-               f"--body-file={body_file}"]
-        post_thread = self._reply_thread(item)
-        if post_thread:
-            cmd.append(f"--thread-ts={post_thread}")
-        res = run_node(cmd)
+        target = [f"--{flag}={value}" for flag, value in self.reply_target(item).items()]
+        res = run_node([self.slackjs, "--send", "--keep-unread", "--json", f"--body-file={body_file}", *target])
         if res.returncode != 0:
             raise ProviderError(f"slack reply send failed: {res.stderr.strip()[:300]}")
         try:

@@ -105,6 +105,9 @@ class Demo(ProviderBase):
     def triage_text(self, item):
         return f"text of {item['_id']}"
 
+    def reply_target(self, item):
+        return {"message-id": item["_id"]}
+
     def send_reply(self, item, body_file):
         self.sent.append((item["_id"], body_file))
         return {"draftId": f"d-{item['_id']}"}
@@ -540,6 +543,17 @@ rows = json.loads(buf.getvalue())
 check("prepare marks the waiting entry ready and the vanished one dropped",
       [(row["key"], row["status"]) for row in rows], [("demo|c-w", "ready"), ("demo|c-gone", "dropped")])
 check("a ready row carries what the person said", rows[0]["message"], "text of w")
+check("and where a staged reply goes", rows[0]["replyTo"], {"message-id": "w"})
+
+spec = importlib.util.spec_from_file_location(
+    "slack_adapter", os.path.join(PLUGIN_ROOT, "skills", "drainer", "providers", "slack-adapter.py"))
+slack_adapter = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(slack_adapter)
+slack = object.__new__(slack_adapter.Provider)
+check("a Slack DM reply posts top-level", slack.reply_target({"channel": "D1", "ts": "1.0", "channelType": "im"}),
+      {"channel": "D1"})
+check("a Slack channel reply goes in the message's thread",
+      slack.reply_target({"channel": "C1", "ts": "1.0", "channelType": "channel"}), {"channel": "C1", "thread-ts": "1.0"})
 
 body_dir = tempfile.mkdtemp()
 body = os.path.join(body_dir, "ack.md")
@@ -598,6 +612,11 @@ except SystemExit:
 check("a by-hand entry has no programmatic send", (refused, demo.sent), (True, []))
 ack_sweep.cmd_hand_done(r, "demo|c-w")
 check("hand-done records it sent by hand", load_ack_ledger(r.runtime_dir)["demo|c-w"]["ref"], {"byHand": True})
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+ack_sweep.cmd_hand_done(r, "demo|c-w", body)
+check("hand-done with the sent text records it, so a worker can tell the ack from a real reply",
+      load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], "Thanks for sending this - I'll take a look.")
 
 r, demo = review_for([due_entry(waiting)], [waiting])
 ack_sweep.cmd_skip(r, "demo|c-w", body)
@@ -677,7 +696,9 @@ r.providers["origin"] = origin
 buf = io.StringIO()
 with contextlib.redirect_stdout(buf):
     ack_sweep.cmd_prepare(r)
-check("prepare names the mailbox the reply goes out from", json.loads(buf.getvalue())[0]["repliesFrom"], "origin")
+row = json.loads(buf.getvalue())[0]
+check("prepare names the mailbox the reply goes out from, and the original's message to reply to",
+      (row["repliesFrom"], row["replyTo"]), ("origin", {"message-id": "orig"}))
 with contextlib.redirect_stdout(io.StringIO()):
     ack_sweep.cmd_send(r, "demo|c-fwd", body)
 check("the ack goes out from the original mailbox, not the forwarded copy's", (origin.sent, demo.sent),
@@ -686,6 +707,16 @@ check("and is scored under that mailbox's channel", staged_sources[-1], "origin"
 ledger = load_ack_ledger(r.runtime_dir)
 check("the ledger records it under both copies' conversations",
       (ledger["demo|c-fwd"]["ref"], ledger["origin|c-orig"]["itemId"]), ({"draftId": "d-orig"}, "orig"))
+
+r, demo = review_for([due_entry(fwd)], [fwd])
+demo.threads = forwarded_demo().threads
+r.providers["origin"] = Origin({KING_ID: original})
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_hand_done(r, "demo|c-fwd", body)
+ledger = load_ack_ledger(r.runtime_dir)
+check("a forwarded copy Russell answered himself is recorded under both conversations",
+      (ledger["demo|c-fwd"]["text"], ledger["origin|c-orig"]["text"]),
+      ("Thanks for sending this - I'll take a look.",) * 2)
 
 r, demo = review_for([due_entry(fwd)], [fwd])
 demo.threads = forwarded_demo().threads

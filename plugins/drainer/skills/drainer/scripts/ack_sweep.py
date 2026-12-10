@@ -1,7 +1,6 @@
-"""Drainer 48-hour acknowledgement sweep - every deterministic step of it.
+"""Drainer 48-hour acknowledgement sweep - its sweep, re-check, send, and ledger steps.
 
-What the sweep is for is in engine/ack-review.md. This module holds everything about it that can be
-written down in advance:
+What the sweep is for is in engine/ack-review.md. This module holds:
 
 - the eligibility test (needs-you, a real person, 48 business hours since the conversation's newest
   message that isn't Russell's and isn't a chaser, no reply from Russell since, not already acked, not
@@ -17,14 +16,14 @@ written down in advance:
   source's own send path (or, for a copy another mailbox auto-forwarded, that mailbox's), writing the ledger, clearing a reply that fully handles its item, and recording
   the send-confidence outcome.
 
-Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, and
-presenting the batch stay with the review session (engine/ack-review.md).
+Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, staging
+and deleting the server drafts, and presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
     python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
-    python ack_sweep.py hand-done --repo <repo> --key <k>
+    python ack_sweep.py hand-done --repo <repo> --key <k> [--body-file <the text Russell sent>]
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
 """
 import argparse
@@ -707,8 +706,10 @@ def cmd_prepare(review):
                 m = _LINKEDIN_THREAD_RX.search(text or "")
                 link = m.group(0) if m else link
             linkedin = "linkedin.com" in (current.get("fromAddress") or "").lower()
+            via = info.get("replyVia") or {"source": entry["source"], "item": current}
             row.update(status="ready", link=link, hasDraft=bool(info.get("hasDraft")), message=text,
-                       linkedin=linkedin, repliesFrom=(info.get("replyVia") or {}).get("source", entry["source"]))
+                       linkedin=linkedin, repliesFrom=via["source"],
+                       replyTo=review.providers[via["source"]].reply_target(via["item"]))
         out.append(row)
     print(json.dumps(out, indent=2))
 
@@ -721,6 +722,26 @@ def _cover_entries(review, entry, at):
     for c in entry.get("covers") or []:
         ledger_set(review.runtime_dir, c["key"], {"status": "covered", "itemId": c["itemId"], "at": at,
                                                   "coveredBy": entry["key"]})
+
+
+def _record_sent(review, entry, item_id, via, ref, text=None):
+    """Write the ledger for an ack that went out: the entry's conversation, the person's covered ones,
+    and, when it answered a forwarded copy (`via`, the thread read's `replyVia`), the original's too."""
+    at = _iso(_now())
+    sent = {"status": "sent", "at": at, "ref": ref, **({"text": text} if text else {})}
+    _cover_entries(review, entry, at)  # first, so a cover never overwrites a copy's sent entry
+    ledger_set(review.runtime_dir, entry["key"], {**sent, "itemId": item_id})
+    if via:
+        src = review.providers[via["source"]]
+        key = conversation_key(src, via["item"])
+        if key:
+            ledger_set(review.runtime_dir, key,
+                       {**sent, "itemId": via["item"].get("_id") or src.stable_id(via["item"])})
+
+
+def _read_body(body_file):
+    with open(body_file, encoding="utf-8") as f:
+        return f.read().strip()
 
 
 def cmd_send(review, key, body_file, handles=False, scored_body=None):
@@ -737,9 +758,6 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
     via = info.get("replyVia")
     sender = review.providers[via["source"]] if via else p
     ref = sender.send_reply(via["item"] if via else current, body_file)
-    at = _iso(_now())
-    with open(body_file, encoding="utf-8") as f:
-        text = f.read().strip()
     result = {"key": key, "sent": True, "ref": ref}
     # A forwarded copy and the original it was answered on are one message: each gets the same handling.
     copies = [(p, current)] + ([(sender, via["item"])] if via else [])
@@ -753,12 +771,7 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
                                                 it.get("_id") or src.stable_id(it), "ack-handled"]).returncode == 0
                                       for src, it in copies])
     else:
-        _cover_entries(review, entry, at)  # first, so a cover never overwrites a copy's sent entry
-        for src, it in copies:
-            ckey = key if src is p else conversation_key(src, it)
-            if ckey:
-                ledger_set(review.runtime_dir, ckey, {"status": "sent", "itemId": it.get("_id") or src.stable_id(it),
-                                                      "at": at, "ref": ref, "text": text})
+        _record_sent(review, entry, current["_id"], via, ref, _read_body(body_file))
     staged = stage_for_scoring(review.runtime_dir, sender.name, current, scored_body or body_file,
                                p.triage_text(current), "send")
     result["sendConfidence"] = "\n".join(filter(None, [
@@ -779,12 +792,16 @@ def cmd_skip(review, key, body_file=None):
     print(json.dumps(result, indent=2))
 
 
-def cmd_hand_done(review, key):
+def cmd_hand_done(review, key, body_file=None):
+    """Record an ack Russell sent himself; `body_file` holds the text he sent, which is how a worker
+    tells that message from a real reply. Finding a forwarded copy's original is best effort, since the
+    message may have left the inbox by now."""
     entry = review.entry(key)
-    at = _iso(_now())
-    ledger_set(review.runtime_dir, key, {"status": "sent", "itemId": entry["itemId"], "at": at,
-                                         "ref": {"byHand": True}})
-    _cover_entries(review, entry, at)
+    info = None
+    if entry["sendPath"] == "api":  # a by-hand row is a relayed message, never a forwarded copy
+        info = read_thread(review.providers, review.providers[entry["source"]], entry["item"])
+    _record_sent(review, entry, entry["itemId"], (info or {}).get("replyVia"), {"byHand": True},
+                 _read_body(body_file) if body_file else None)
     print(json.dumps({"key": key, "recorded": "sent by hand"}))
 
 
@@ -830,7 +847,7 @@ def main():
         return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
-    return cmd_hand_done(review, args.key)
+    return cmd_hand_done(review, args.key, args.body_file)
 
 
 if __name__ == "__main__":

@@ -1027,10 +1027,15 @@ class ProviderBase:
         return None
 
     def find_message(self, message_id):
-        """This source's own copy of an email, by RFC822 Message-ID, as an item `thread_state` and
-        `send_reply` accept; None when the source doesn't hold it or isn't a mailbox. Raises
-        ProviderError when the lookup fails."""
+        """This source's own copy of an email, by RFC822 Message-ID, as an item `thread_state`,
+        `reply_target`, and `send_reply` accept; None when the source doesn't hold it or isn't a mailbox.
+        Raises ProviderError when the lookup fails."""
         return None
+
+    def reply_target(self, item):
+        """Where a reply to the item goes, as `{flag: value}` for the source's own stage command
+        (`--<flag>=<value>`). The default is an email reply, to the item's message."""
+        return {"message-id": item.get("id") or item.get("messageId")}
 
     def send_reply(self, item, body_file):
         """Send the reviewed body in `body_file` into the item's conversation through the source's own

@@ -187,7 +187,7 @@ class Provider(ProviderBase):
     def send_reply(self, item, body_file):
         """Stage a reply in the thread (gmail.js appends the account's signature), then send exactly that
         draft."""
-        message_id = item.get("id") or item.get("messageId")
+        message_id = self.reply_target(item)["message-id"]
         staged = run_node([self.gmailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
         m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
         if staged.returncode != 0 or not m:
