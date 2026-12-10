@@ -48,9 +48,9 @@ def result_path(folder, slug):
 
 
 def update_job(folder, mutate):
-    """Apply `mutate` to job.json through session-mgr's one record writer (bg_session.update_record), the
-    one way a worker registering and the coordinator sealing write the file. Raises when job.json can't
-    be read or written."""
+    """Apply `mutate` to job.json under session-mgr's records lock, so a worker registering and the
+    coordinator sealing, each from its own process, never lose each other's change. Raises when job.json
+    can't be read or written."""
     if not bg_session.update_record(_job_path(folder), mutate, load=lambda path: read_job(folder)):
         raise OSError(f"could not write {_job_path(folder)}")
 

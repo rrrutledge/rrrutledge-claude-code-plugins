@@ -22,6 +22,7 @@ Two facts about background sessions shape this module:
 Stdlib only: the drainer imports it straight from the installed plugin, and session-mgr's hook and
 scripts import it from their own tree.
 """
+import contextlib
 import datetime
 import glob
 import json
@@ -29,18 +30,77 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # Every read-modify-write of a session-mgr record (the live-session registry, the paused record, the wake
-# logs, the account list, a coordinator job's job.json) goes through update_record. A caller may launch
-# several sessions at once from threads of one process (the drainer's dispatch pass), so update_record
-# holds one lock per process, and two launches from one process never lose each other's entry or collide
-# on the temp file. Another process writing the same record at that moment (a new session's own start
-# hook) can still overwrite it.
+# logs, the account list, a coordinator job's job.json) holds the records lock (records_lock), most
+# through update_record. Those writers run in many processes at once - each new session's start hook,
+# the drainer's parallel launch threads, find-orphans - so the lock has two layers. _RECORDS_LOCK makes
+# one process's threads take turns, and its outermost holder also locks a byte of RECORDS_LOCK_PATH,
+# which every other process respects. Windows drops that file lock when its holder dies, so a crash
+# leaves nothing stale. A wait past RECORDS_LOCK_WAIT goes ahead unlocked, so a stuck holder never holds
+# up a session's start; the wait sits well inside the timeout hooks.json gives session-mgr's hooks (a hold
+# lasts milliseconds). The drainer checks for the name records_lock to decide it may launch in parallel.
 _RECORDS_LOCK = threading.RLock()
+RECORDS_LOCK_PATH = os.path.expanduser("~/.claude/session-mgr/records.lock")
+RECORDS_LOCK_WAIT = 5
+_records_lock_depth = 0
+
+
+def _lock_records_file():
+    """The lock file's handle once its first byte is locked, or None when it can't be (off Windows, an
+    unopenable file, or a wait past RECORDS_LOCK_WAIT)."""
+    try:
+        import msvcrt
+    except ImportError:
+        return None
+    try:
+        os.makedirs(os.path.dirname(RECORDS_LOCK_PATH), exist_ok=True)
+        fh = open(RECORDS_LOCK_PATH, "a+")
+    except OSError:
+        return None
+    deadline = time.monotonic() + RECORDS_LOCK_WAIT
+    while True:
+        try:
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            return fh
+        except OSError:
+            if time.monotonic() >= deadline:
+                fh.close()
+                print(f"session-mgr: waited {RECORDS_LOCK_WAIT}s for {RECORDS_LOCK_PATH}; writing without it, "
+                      "so a write made beside it may be lost.", file=sys.stderr)
+                return None
+            time.sleep(0.01)
+
+
+def _unlock_records_file(fh):
+    import msvcrt
+    try:
+        fh.seek(0)
+        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:
+        pass
+    fh.close()
+
+
+@contextlib.contextmanager
+def records_lock():
+    """Hold the records lock across processes. Re-entrant within a thread."""
+    global _records_lock_depth
+    with _RECORDS_LOCK:
+        fh = _lock_records_file() if _records_lock_depth == 0 else None
+        _records_lock_depth += 1
+        try:
+            yield
+        finally:
+            _records_lock_depth -= 1
+            if fh:
+                _unlock_records_file(fh)
 
 
 def _load_record(path):
@@ -53,11 +113,11 @@ def _load_record(path):
 
 
 def update_record(path, mutate, load=_load_record):
-    """Under _RECORDS_LOCK, read the JSON record at `path` with `load`, apply `mutate` to it, and write
+    """Under the records lock, read the JSON record at `path` with `load`, apply `mutate` to it, and write
     it back through a temp file. A `mutate` that returns False leaves the file as it was. A few retries
     cover a reader holding the file open on Windows. Returns False when the record still couldn't be
     written, True otherwise; a best-effort caller ignores it."""
-    with _RECORDS_LOCK:
+    with records_lock():
         for _ in range(5):
             data = load(path)
             if mutate(data) is False:

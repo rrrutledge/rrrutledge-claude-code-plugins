@@ -5,7 +5,7 @@ import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "skills", "resume-sessions", "scripts"))
-from bg_session import is_background_session, remember_account, update_record  # noqa: E402
+from bg_session import is_background_session, records_lock, remember_account, update_record  # noqa: E402
 
 REGISTRY_DIR = os.path.expanduser("~/.claude/session-mgr")
 REGISTRY_PATH = os.path.join(REGISTRY_DIR, "live-sessions.json")
@@ -22,9 +22,9 @@ def load_registry():
 
 
 def update_registry(mutate):
-    """Apply `mutate` to the registry through session-mgr's one record writer (bg_session.update_record).
-    Raises when the registry can't be written, since a session missing from it is invisible to
-    find-orphans."""
+    """Apply `mutate` to the registry under session-mgr's records lock, so sessions starting and ending
+    together, and launchers writing beside them, never lose each other's entry. Raises when the
+    registry can't be written, since a session missing from it is invisible to find-orphans."""
     if not update_record(REGISTRY_PATH, mutate):
         raise OSError(f"could not write {REGISTRY_PATH}")
 
@@ -78,10 +78,12 @@ def main():
                 "pid": pid,
                 "host_pid": host_pid,
             }
-        update_registry(add)
-        # Every session, on every account, runs this hook - so recording its account here is how
-        # the launcher and crash detection learn which accounts to read sessions from.
-        remember_account(os.environ.get("CLAUDE_CONFIG_DIR"))
+        # One hold of the records lock covers both writes, so the hook waits on it at most once.
+        with records_lock():
+            update_registry(add)
+            # Every session, on every account, runs this hook - so recording its account here is how
+            # the launcher and crash detection learn which accounts to read sessions from.
+            remember_account(os.environ.get("CLAUDE_CONFIG_DIR"))
     elif event == "SessionEnd":
         # How a session ends decides whether it stays resumable. A deliberate end - /exit, /clear,
         # logout, or the plugin's own self_close primitive (end-session.py) - deregisters the
