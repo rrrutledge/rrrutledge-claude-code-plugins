@@ -395,7 +395,11 @@ CASES = [
     {"id": "bash_c_after_assignment", "tool": "Bash", "command": "LC_ALL=C sh -c 'ls'", "expect": "BLOCK"},
     {"id": "bash_c_in_subshell", "tool": "Bash", "command": "(bash -c 'ls')", "expect": "BLOCK"},
     {"id": "bash_c_after_rcfile", "tool": "Bash", "command": "bash --rcfile /dev/null -c 'ls'", "expect": "BLOCK"},
-    {"id": "bash_rcfile_no_c", "tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
+    {"id": "bash_quoted_c", "tool": "Bash", "command": "bash '-c' 'ls'", "expect": "BLOCK"},
+    {"id": "negated_bash_c", "tool": "Bash", "command": "! bash -c 'ls'", "expect": "BLOCK"},
+    {"id": "negated_xargs_wrapped_sh_c", "tool": "Bash", "command": "! xargs -I{} timeout 5 sh -c 'echo {}'", "expect": "BLOCK"},
+    {"id": "bash_exe_uppercase_c", "tool": "Bash", "command": "bash.EXE -c 'ls'", "expect": "BLOCK"},
+    {"id": "bash_rcfile_no_c","tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
     # --- glab mr update -----------------------------------------------------

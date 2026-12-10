@@ -232,15 +232,15 @@ def detect_inline_script(command):
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
     decides."""
     for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
+        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg.strip().lstrip('({'))[1]))
         runs = unwrap(tokens)
-        launched = [seg.strip().split()]
+        launched = [seg.strip().split(), tokens]
         for run in runs or []:
             launched.append(list(run.tokens))
-        if runs is False and first_word(seg) == 'xargs':
+        if runs is False and tokens and _program(tokens[0]) == 'xargs':
             launched += [tokens[i:] for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
         for words in launched:
-            word = first_word(' '.join(words))
+            word = _program(first_word(' '.join(words)))
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
