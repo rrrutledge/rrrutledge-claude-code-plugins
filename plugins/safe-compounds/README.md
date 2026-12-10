@@ -91,11 +91,12 @@ For each tool call the hook produces one of:
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
   A call that would prompt runs instead when it is an eligible shape and your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
-  "forbidden". It means the command is in a form whose safety can't be
-  statically determined, so the hook asks for an equivalent form it can validate -
+  "forbidden". It means the hook asks for a different call: an equivalent form it
+  can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
-  check), or use the Write tool instead of `>` redirection.
-  A block overrides your allow rules, so it is kept for calls that have such an equivalent form.
+  check), or use the Write tool instead of `>` redirection - or a corrected one
+  when the call would fail as written ([nonexistent flags](#what-it-does)).
+  A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
 
@@ -116,13 +117,12 @@ For each tool call the hook produces one of:
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder (the `is_env_chdir_script_safe` docstring in `scripts.py`).
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
-  `xargs -I<str> sh -c '...<str>...'` is blocked, since each input line is written into the script text and becomes shell code (the `detect_xargs_replace_in_shell_script` docstring in `enforce.py`); the block message points to a `.tmp/` script or a positional parameter.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
-  A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
+  A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh`, and a script string given to a shell's `-c`, are BLOCKed (see Enforcement).
   A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
   A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
   `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
@@ -167,7 +167,7 @@ For each tool call the hook produces one of:
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e`, `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
+  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
@@ -183,6 +183,8 @@ For each tool call the hook produces one of:
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
   Each returns a message pointing at the validatable alternative.
+- **Nonexistent flags (BLOCK)** - a call headed for a prompt that passes a flag its program doesn't have is blocked with the flag's name, since it would fail however you answered.
+  The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
@@ -259,6 +261,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -342,6 +345,8 @@ List every subcommand and flag from its `--help` pages and its documentation, ne
 Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
 A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
 
+A program judged for the first time also gets its flag-check decision in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
+
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR (an investigation session pushes its branch instead, per [Investigating prompts](#investigating-prompts)).
 
 ### Rule or code
@@ -386,6 +391,7 @@ safe_compounds/
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones
+  unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs
                          and the kill rule's own-descendant proof,

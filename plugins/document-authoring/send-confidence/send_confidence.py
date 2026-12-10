@@ -77,6 +77,7 @@ from urllib.error import HTTPError, URLError
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 WEIGHTS_PATH = os.path.join(SCRIPT_DIR, "weights.json")
 ASPECTS_PATH = os.path.join(SCRIPT_DIR, "uncertainty-aspects.md")
+EMOJI_PATH = os.path.join(SCRIPT_DIR, "slack_emoji.json")
 # Repo-relative, because the learning session runs rooted in the plugins repo clone.
 PROCEDURE_PATH = "plugins/document-authoring/skills/document-authoring/learn-from-send.md"
 
@@ -602,7 +603,8 @@ def _plain_text(text):
     equal to the plain text the sent item reads back as. Slack's `<url|label>` link, `<@U123>`
     mention, `<#C123>` channel, `<!subteam^S123>` usergroup, and `<!date^...|text>` tokens become
     the `label`, `@Name`, `#name`, `@handle`, and `text` a Slack read-back (`slack.js --show`)
-    shows, so the markup strip keeps their words. A token Slack can't resolve reads differently
+    shows, so the markup strip keeps their words, and a Slack emoji shortcode becomes the emoji a
+    person sees (`_emoji_characters`). A token Slack can't resolve reads differently
     here than in `--show`; both sides of a comparison pass through this function, so they still match."""
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
     text = re.sub(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>", lambda m: "@" + _slack_display_name(m.group(1)), text)
@@ -614,7 +616,43 @@ def _plain_text(text):
     text = re.sub(r"<!date\^[^|>]*\|([^>]*)>", r"\1", text)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", text)
     text = re.sub(r"<[^>]+>", "", text)
-    return html.unescape(text).strip()
+    return _emoji_characters(html.unescape(text)).strip()
+
+
+@functools.lru_cache(maxsize=None)
+def _emoji_table():
+    """Slack's emoji names, from `slack_emoji.json`: a copy of iamcal/emoji-data (the file's
+    `source` names the commit), the dataset Slack's own names come from. Refresh it by rebuilding
+    the file from a newer commit's `emoji.json`: under `emoji`, each entry's `short_name` to its
+    `unified` code points; under `aliases`, every other name in its `short_names` to that
+    `short_name`; and under `toned`, `short_name::skin-tone-N` to the code points of each
+    single-tone `skin_variations` entry that isn't the base followed by the tone modifier, such
+    as a ZWJ sequence with the tone inside it. Returns (name -> character, alias -> name)."""
+    with open(EMOJI_PATH, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+    chars = {name: "".join(chr(int(cp, 16)) for cp in code.split("-"))
+             for name, code in {**data["emoji"], **data["toned"]}.items()}
+    return chars, data["aliases"]
+
+
+def emoji_character(name):
+    """The emoji character for a Slack emoji name (alias or not, colons optional, a
+    `::skin-tone-N` suffix allowed when the toned emoji has its own sequence), or None for a
+    custom workspace emoji, which has no character."""
+    chars, aliases = _emoji_table()
+    base, _, tone = (name or "").strip().strip(":").partition("::")
+    return chars.get(aliases.get(base, base) + (f"::{tone}" if tone else ""))
+
+
+def _emoji_characters(text):
+    """Every Slack emoji shortcode as the emoji a person sees, since Slack reads a sent message
+    back with shortcodes where the staged draft held the character: `:pray:` reads 🙏, both
+    `:thumbsup:` and its alias `:+1:` read 👍, `:+1::skin-tone-2:` reads 👍🏻 (the tone is an
+    emoji of its own), and `:technologist::skin-tone-2:` reads 🧑🏻‍💻. U+FE0F is dropped, so ❤️ and
+    ❤ read alike. A custom emoji (`:isc:`) and any other `:word:` stay as written."""
+    text = re.sub(r":([a-z0-9_+'-]+::skin-tone-[2-6]):", lambda m: emoji_character(m[1]) or m[0], text)
+    text = re.sub(r":([a-z0-9_+'-]+):", lambda m: emoji_character(m[1]) or m[0], text)
+    return text.replace("️", "")
 
 
 # Channels whose drafts are rich text: staged as Markdown, sent as HTML.
@@ -1196,6 +1234,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         edit_distance = None
     else:
         draft_text = _read_draft_text(draft_id)
+        # A reaction's emoji name, read before the reading below turns it into the emoji itself.
+        sent_emoji = re.match(r":([^:\s]+):", (sent_text or "").strip())
         if scored.get("channel") in EMAIL_CHANNELS:
             draft_text, sent_text = rendered_text(draft_text), rendered_text(sent_text)
         else:
@@ -1205,10 +1245,10 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         if scored.get("message_type") == REACTION:
             # A reaction has no wording to edit: another emoji, or another message, is a whole change.
             edit_distance = 0.0 if sent_text.strip() == draft_text.strip() else 1.0
-            sent_emoji = re.match(r":([^:\s]+):", sent_text.strip())
             reaction_emoji = {"proposed": (scored.get("reaction") or {}).get("emoji"),
                               "sent": sent_emoji.group(1) if sent_emoji else None}
-            if reaction_emoji["sent"] != reaction_emoji["proposed"]:
+            # Two names of one emoji (`thumbsup`, `+1`) are the same emoji; a custom one has only its name.
+            if len({emoji_character(n) or n for n in reaction_emoji.values()}) > 1:
                 edit_nature = [REACTION_EMOJI_CHANGE]
         elif sweep is not None:
             # The sweep's sent text is its comparable reading, so the draft gets the same one.

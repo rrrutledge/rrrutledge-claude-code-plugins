@@ -31,7 +31,7 @@ When part of that search can't run, pass the row over **Already resolved**, sort
   Draft nothing for it.
 - **Send by hand** (`sendPath` `by-hand`) - a relayed message with no programmatic reply path.
   Draft the ack for him to paste.
-  When the row is LinkedIn (`linkedin` true), the draft is plain paste-ready text with no markdown decoration, listed beside the row's link, which opens the conversation.
+  When the row is LinkedIn (`linkedin` true), the draft is listed beside the row's link, which opens the conversation.
 - **A reply that handles the item** - the message asks for nothing beyond a short reply, so that reply is the item's whole handling rather than an ack.
 - **An ack** - everything else.
 
@@ -48,7 +48,8 @@ Keep each draft's id and its body file.
 
 ## 3. Present one list
 
-One numbered list, each entry pairing what the person said with the text that answers it, so Russell can judge the fit:
+One numbered list, each entry pairing what the person said with the text that answers it, so Russell can judge the fit.
+Every draft body in the list and the groups after it is shown per `document-authoring`'s **Draft text in chat**.
 
 - **Who, where, how long** - the sender, the source, how long they've waited, and the thread link.
   When the row's `repliesFrom` differs from its source, name the mailbox the reply goes out from: the row is a copy another mailbox forwarded.

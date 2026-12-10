@@ -100,8 +100,8 @@ check("the undo command sits under the digest-session-only line",
 check("an undone one reads as undone, with no undo of its own",
       "🎉 on Paul Berschick" in block and "(undone since)" in block
       and slack_reaction.undo_command(undone["draft_id"]) not in block, True)
-check("emoji map", [auto_sent.emoji_display(n) for n in ("heart", "+1", "isc", "heart::skin-tone-3")],
-      ["❤️", "👍", "custom :isc: emoji", "❤️"])
+check("emoji map", [auto_sent.emoji_display(sc, n) for n in ("heart", "+1", "thumbsup", "isc", "heart::skin-tone-3")],
+      ["❤️", "👍", "👍", "custom :isc: emoji", "❤️"])
 
 print("a threaded reply carries its parent as raw context; a DM carries the previous message")
 facts = auto_sent.reaction_facts({"channel": "C0123ABCD", "ts": "1761700000.000100",
@@ -113,7 +113,7 @@ def broken(*a):
     raise RuntimeError("slack down")
 facts = auto_sent.reaction_facts({"channel": "C0123ABCD", "ts": "1"}, broken)
 check("a Slack failure degrades to the id",
-      auto_sent.describe({"scored": {"reaction": {"channel": "C0123ABCD", "emoji": "heart"}}, "undone": False},
+      auto_sent.describe(sc, {"scored": {"reaction": {"channel": "C0123ABCD", "emoji": "heart"}}, "undone": False},
                          facts), "- **C0123ABCD** - ❤️:\n  > (message text unavailable)")
 
 print("any other kind of send is listed too, and a malformed event is skipped")
