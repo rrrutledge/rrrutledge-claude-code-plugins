@@ -94,8 +94,7 @@ Under `scripts/` (run with `node`):
     It does not combine with `--file`.
     A plain-text send marks the conversation read up to the sent message.
     Add `--keep-unread` to leave it exactly as unread as it was: the send reads the read cursors before and
-    after the post and puts back any the post moved (the drainer's acknowledgement sends use this, so an ack
-    never marks the person's still-unhandled message read).
+    after the post and puts back any the post moved, so a reply leaves the person's still-unhandled message unread.
     When the message went out but a cursor couldn't be put back, it exits 3: tell Russ the conversation may now read as read.
     `--json` prints `{channel,ts,permalink,cursor}`, where `cursor` reports the before/after values and what was restored.
   - List drafts: `node slack.js --list-drafts [--channel=<C>] [--thread-ts=<tts>] [--json]` - the active
@@ -221,7 +220,7 @@ A message goes out from its staged draft:
    When it warns the draft is still in Slack, delete it with `--delete-draft` so it can't go out twice.
    When it refuses the draft, tell Russ its error and that the draft is waiting for him in Slack.
 
-`--send`, the drainer ack's command, is a direct send and follows `document-authoring`'s **Direct sends**.
+A message with `--file` attachments, which `--send-draft` refuses, goes out through `--send`, a direct send that follows `document-authoring`'s **Direct sends**.
 
 ## Notes
 

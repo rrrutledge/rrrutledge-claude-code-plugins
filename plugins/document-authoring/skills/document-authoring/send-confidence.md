@@ -25,9 +25,6 @@ That process builds the whole context itself:
 - **From the send-confidence log:** familiarity, as the number of other sessions that staged a draft to the same recipient.
 
 The scored row's draft id stays in the log, so the session records the outcome by the staged body file, per `learn-from-send.md`.
-A script that sends from inside its own process, where no PreToolUse hook fires, hands its stage to the gate with `verify_gate.py stage <body-file> --meta <meta.json>`.
-The meta file carries the channel, recipient, and thread, plus the script's own ask and inputs in place of a transcript; the command scores before returning, so the script can record the outcome right after.
-The drainer's acknowledgement sweep does this for every ack it sends or skips.
 A message that reaches Russell through no stage command has nothing for the gate to see, so it has no row for `learn-from-send.md`'s outcome step to record against.
 
 ## Reactions

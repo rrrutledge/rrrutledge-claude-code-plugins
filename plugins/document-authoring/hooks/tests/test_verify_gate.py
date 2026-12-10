@@ -982,33 +982,6 @@ def test_stage_scores_with_receipt_coverage_and_transcript(tmp_path):
     assert scored["turns_before_draft"] == 0
 
 
-def test_stage_mode_scores_before_returning(tmp_path):
-    receipts = str(tmp_path / "receipts")
-    body = write_body(tmp_path, "ack.md", "Thanks for sending this - I'll take a look.")
-    run(["mint", str(body), "--rule-coverage", "3"], receipt_dir=receipts)
-    meta = tmp_path / "meta.json"
-    meta.write_text(json.dumps({"channel": "slack", "recipient": "C1", "thread_ref": "i1",
-                                "stage_kind": "draft", "script": "ack_sweep.py", "verb": "send",
-                                "ask": "Acknowledge it.", "inputs": "Here is the deck."}), encoding="utf-8")
-    r = run(["stage", str(body), "--meta", str(meta)], receipt_dir=receipts)
-    assert r.returncode == 0
-    assert "send-confidence: staged" in r.stdout
-    staged = sc_events(tmp_path, "staged")
-    assert [(s["channel"], s["script"]) for s in staged] == [("slack", "ack_sweep.py")]
-    scored = sc_events(tmp_path, "scored")
-    assert len(scored) == 1 and scored[0]["factors"]["rule_coverage"] == 50
-
-
-def test_stage_mode_never_fails_the_caller(tmp_path):
-    r = run(["stage", str(tmp_path / "missing.md"), "--meta", str(tmp_path / "nope.json")],
-            receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    body = write_body(tmp_path, "ack.md", "Thanks - on it.")
-    r = run(["stage", str(body), "--meta", str(tmp_path / "nope.json")], receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    assert "not staged" in r.stderr
-
-
 def test_denied_stage_logs_nothing(tmp_path):
     write_body(tmp_path, "reply.md", "Unreviewed text.")
     r = run([], stdin=stage_payload("node gmail.js --reply --message-id=X --body-file=reply.md"),

@@ -12,16 +12,17 @@ What the sweep is for is in engine/ack-review.md. This module holds:
   worker already took it, since a worker can close, or hand its work to another session, without Russell
   ever replying. A conversation a live or paused session still holds waits until that session ends;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
-- the review session's script steps: re-checking each due item, sending an approved ack through the
-  source's own send path (or, for a copy another mailbox auto-forwarded, that mailbox's), writing the ledger, clearing a reply that fully handles its item, and recording
-  the send-confidence outcome.
+- the review session's script steps: re-checking each due item, sending an approved ack's staged draft
+  as it stands through the source's own `--send-draft` (or, for a copy another mailbox auto-forwarded,
+  that mailbox's), writing the ledger with the text that went out, clearing a reply that fully handles
+  its item, and recording the send-confidence outcome.
 
 Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, staging
-and deleting the server drafts, and presenting the batch stay with the review session (engine/ack-review.md).
+the drafts, and presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
-    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
+    python ack_sweep.py send      --repo <repo> --key <k> --draft-id <id> --body-file <the staged body> [--handles]
     python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
     python ack_sweep.py hand-done --repo <repo> --key <k> [--body-file <the text Russell sent>]
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
@@ -504,45 +505,31 @@ def _python(script, *args):
                           encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
 
 
-def has_receipt(body_file):
-    """True when the body file carries a fresh writing-review receipt. The send runs inside this script,
-    out of sight of the PreToolUse gate on a direct send command, so the script asks the gate itself and
-    refuses when it can't."""
-    gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
-    return bool(gate) and _python(gate, "check", body_file).returncode == 0
+def send_confidence():
+    """The send_confidence module, or None when document-authoring isn't installed."""
+    import importlib.util
+    path = _doc_authoring_script(os.path.join("send-confidence", "send_confidence.py"))
+    if not path:
+        return None
+    sys.path.insert(0, os.path.dirname(path))
+    spec = importlib.util.spec_from_file_location("send_confidence", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
-# The send-confidence channel each source's ack is scored under.
-_SCORE_CHANNELS = {"outlook-graph": "outlook-personal", "gmail": "gmail", "slack": "slack"}
-
-ACK_ASK = ("Acknowledge this message in Russell's voice: one short positive line that responds to the "
-           "substance of what the person said, then one light line saying Russell will take a look. "
-           "No date, no commitment, and no answer to their asks.")
-
-
-def stage_for_scoring(runtime_dir, source, current, body_file, inputs, verb):
-    """Record and score the ack draft Russell reviewed, the way the stage gate does for a staged
-    draft, under the channel of the source it goes out through. The send runs inside this script,
-    out of the gate's sight, so the script hands the gate its stage itself - with the ack's ask and
-    the message it answers as the scoring context. Fail-open."""
-    gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
-    if not gate:
-        return "send-confidence: not installed; stage not recorded."
-    meta = {"channel": _SCORE_CHANNELS.get(source, "other"),
-            "recipient": current.get("fromAddress") or current.get("channel"),
-            "thread_ref": current.get("_id"), "stage_kind": "draft",
-            "script": "ack_sweep.py", "verb": verb,
-            "session_kind": "background" if os.environ.get("CLAUDE_JOB_DIR") else "live",
-            "ask": ACK_ASK, "inputs": inputs}
-    meta_path = os.path.join(runtime_dir, "ack-stage-meta.tmp.json")
-    _write_json(meta_path, meta)
-    res = _python(gate, "stage", body_file, "--meta", meta_path)
-    return (res.stdout + res.stderr).strip()
+def sent_words(text):
+    """The words Russell wrote in a sent message, for the ledger: send-confidence's own reduction, which
+    drops markup and cuts an email's quoted original, so a worker compares his later messages against
+    the ack alone. The text as sent when send-confidence isn't installed."""
+    sc = send_confidence()
+    return sc.comparable_text(text) if sc else (text or "").strip()
 
 
 def record_outcome(*args):
-    """Record a send-confidence outcome; returns the command's output (it may print a learning-session
-    spawn command for the session to run). Fail-open, like every send-confidence step."""
+    """Record a send-confidence outcome for a staged ack, as `learn-from-send.md` does for any staged
+    draft (the stage command's gate scored it); returns the command's output (it may print a
+    learning-session spawn command for the session to run). Fail-open, like every send-confidence step."""
     sc = _doc_authoring_script(os.path.join("send-confidence", "send_confidence.py"))
     if not sc:
         return "send-confidence: not installed; outcome not recorded."
@@ -728,6 +715,7 @@ def _record_sent(review, entry, item_id, via, ref, text=None):
     """Write the ledger for an ack that went out: the entry's conversation, the person's covered ones,
     and, when it answered a forwarded copy (`via`, the thread read's `replyVia`), the original's too."""
     at = _iso(_now())
+    text = sent_words(text) if text else None
     sent = {"status": "sent", "at": at, "ref": ref, **({"text": text} if text else {})}
     _cover_entries(review, entry, at)  # first, so a cover never overwrites a copy's sent entry
     ledger_set(review.runtime_dir, entry["key"], {**sent, "itemId": item_id})
@@ -739,17 +727,12 @@ def _record_sent(review, entry, item_id, via, ref, text=None):
                        {**sent, "itemId": via["item"].get("_id") or src.stable_id(via["item"])})
 
 
-def _read_body(body_file):
-    with open(body_file, encoding="utf-8") as f:
-        return f.read().strip()
-
-
-def cmd_send(review, key, body_file, handles=False, scored_body=None):
+def cmd_send(review, key, draft_id, body_file, handles=False):
+    """Send the staged draft `draft_id` as it stands; `body_file` is the body it was staged from, which
+    finds the draft's scored row for the outcome."""
     entry = review.entry(key)
     if entry["sendPath"] != "api":
         raise SystemExit(f"{key} has no programmatic send path; Russell sends it by hand (hand-done)")
-    if not has_receipt(body_file):
-        raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
     if not current:
         print(json.dumps({"key": key, "sent": False, "reason": reason}))
@@ -757,8 +740,13 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
     p = review.providers[entry["source"]]
     via = info.get("replyVia")
     sender = review.providers[via["source"]] if via else p
-    ref = sender.send_reply(via["item"] if via else current, body_file)
-    result = {"key": key, "sent": True, "ref": ref}
+    try:
+        ref = sender.send_reply(via["item"] if via else current, draft_id)
+    except ProviderError as e:
+        print(json.dumps({"key": key, "sent": False, "reason": str(e)}))
+        sys.exit(3)
+    sent_text = ref.pop("text", "")
+    result = {"key": key, "sent": True, "ref": ref, **({"warning": ref.pop("warning")} if "warning" in ref else {})}
     # A forwarded copy and the original it was answered on are one message: each gets the same handling.
     copies = [(p, current)] + ([(sender, via["item"])] if via else [])
     if handles and current.get("_dispatched"):
@@ -771,24 +759,23 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
                                                 it.get("_id") or src.stable_id(it), "ack-handled"]).returncode == 0
                                       for src, it in copies])
     else:
-        _record_sent(review, entry, current["_id"], via, ref, _read_body(body_file))
-    staged = stage_for_scoring(review.runtime_dir, sender.name, current, scored_body or body_file,
-                               p.triage_text(current), "send")
-    result["sendConfidence"] = "\n".join(filter(None, [
-        staged, record_outcome("--body-file", scored_body or body_file, "--sent-file", body_file)]))
+        _record_sent(review, entry, current["_id"], via, ref, sent_text)
+    sent_file = os.path.join(review.runtime_dir, "ack-sent.tmp.txt")
+    with open(sent_file, "w", encoding="utf-8") as f:
+        f.write(sent_text)
+    result["sendConfidence"] = record_outcome("--body-file", body_file, "--sent-file", sent_file)
     print(json.dumps(result, indent=2))
 
 
 def cmd_skip(review, key, body_file=None):
+    """Record a declined ack. Its staged draft, if any, stays where it is, like any declined draft."""
     entry = review.entry(key)
     ledger_set(review.runtime_dir, key, {"status": "skipped", "itemId": entry["itemId"], "at": _iso(_now())})
     result = {"key": key, "skipped": True}
     if body_file:
-        staged = stage_for_scoring(review.runtime_dir, entry["source"], {"_id": entry["itemId"]}, body_file,
-                                   None, "skip")
-        result["sendConfidence"] = "\n".join(filter(None, [staged, record_outcome(
+        result["sendConfidence"] = record_outcome(
             "--body-file", body_file, "--discarded", "--moot",
-            "--reason", "ack skipped in review (about the recipient, not the text)")]))
+            "--reason", "ack skipped in review (about the recipient, not the text)")
     print(json.dumps(result, indent=2))
 
 
@@ -800,8 +787,11 @@ def cmd_hand_done(review, key, body_file=None):
     info = None
     if entry["sendPath"] == "api":  # a by-hand row is a relayed message, never a forwarded copy
         info = read_thread(review.providers, review.providers[entry["source"]], entry["item"])
-    _record_sent(review, entry, entry["itemId"], (info or {}).get("replyVia"), {"byHand": True},
-                 _read_body(body_file) if body_file else None)
+    text = None
+    if body_file:
+        with open(body_file, encoding="utf-8") as f:
+            text = f.read()
+    _record_sent(review, entry, entry["itemId"], (info or {}).get("replyVia"), {"byHand": True}, text)
     print(json.dumps({"key": key, "recorded": "sent by hand"}))
 
 
@@ -830,7 +820,7 @@ def main():
     ap.add_argument("--repo", required=True)
     ap.add_argument("--key")
     ap.add_argument("--body-file")
-    ap.add_argument("--scored-body")
+    ap.add_argument("--draft-id")
     ap.add_argument("--handles", action="store_true")
     ap.add_argument("--item")
     args = ap.parse_args()
@@ -842,9 +832,9 @@ def main():
     if not args.key:
         raise SystemExit(f"{args.command} needs --key")
     if args.command == "send":
-        if not args.body_file:
-            raise SystemExit("send needs --body-file")
-        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
+        if not args.body_file or not args.draft_id:
+            raise SystemExit("send needs --draft-id and --body-file")
+        return cmd_send(review, args.key, args.draft_id, args.body_file, args.handles)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
     return cmd_hand_done(review, args.key, args.body_file)

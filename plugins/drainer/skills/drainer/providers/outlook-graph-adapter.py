@@ -7,7 +7,6 @@ dynamically and drives it through the `ProviderBase` interface - it contains no 
 """
 import json
 import os
-import re
 import sys
 from datetime import datetime, timezone
 
@@ -17,7 +16,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
                            node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
-                           drop_look_line, attachments_section)
+                           drop_look_line, attachments_section, draft_body)
 
 
 class Provider(ProviderBase):
@@ -133,17 +132,18 @@ class Provider(ProviderBase):
                 "forwarded": bool(headers.get("forwardedFor")),
                 "link": item.get("webLink") or item.get("url") or ""}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply-all draft in the thread, then send exactly that draft."""
-        message_id = self.reply_target(item)["message-id"]
-        staged = run_node([self.mailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
-        m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
-        if staged.returncode != 0 or not m:
-            raise ProviderError(f"outlook-graph reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.mailjs, "--send-draft", f"--message-id={m.group(1)}"])
+    def send_reply(self, item, draft_id):
+        """Read the staged draft as it stands, then send it."""
+        shown = run_node([self.mailjs, f"--show={draft_id}", "--html"])
+        if shown.returncode != 0:
+            raise ProviderError(f"outlook-graph draft read failed: {shown.stderr.strip()[:300]}")
+        if not (shown.stdout or "").startswith("*** DRAFT"):
+            raise ProviderError(f"outlook-graph message {draft_id} is no longer a draft (sent already?)")
+        sent = run_node([self.mailjs, "--send-draft", f"--message-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"outlook-graph reply send failed: {sent.stderr.strip()[:300]}")
-        return {"draftId": m.group(1), "conversationId": item.get("conversationId")}
+        return {"draftId": draft_id, "conversationId": item.get("conversationId"),
+                "text": draft_body(shown.stdout)}
 
     def clear(self, item):
         """Archive a message (the provider CLEAR: `mail.js --delete` moves it to Archive, reversible and

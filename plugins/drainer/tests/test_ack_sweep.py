@@ -22,7 +22,7 @@ sys.path.insert(0, SCRIPTS)
 
 import ack_sweep  # noqa: E402
 import pending  # noqa: E402
-from provider_base import ProviderBase, load_seen, load_ack_ledger, received_dt  # noqa: E402
+from provider_base import ProviderBase, ProviderError, draft_body, load_seen, load_ack_ledger, received_dt  # noqa: E402
 
 failures = []
 
@@ -108,9 +108,14 @@ class Demo(ProviderBase):
     def reply_target(self, item):
         return {"message-id": item["_id"]}
 
-    def send_reply(self, item, body_file):
-        self.sent.append((item["_id"], body_file))
-        return {"draftId": f"d-{item['_id']}"}
+    draft_text = "Thanks for sending this - I'll take a look."
+    send_error = None
+
+    def send_reply(self, item, draft_id):
+        if self.send_error:
+            raise ProviderError(self.send_error)
+        self.sent.append((item["_id"], draft_id))
+        return {"draftId": draft_id, "text": self.draft_text}
 
     def clear(self, item):
         self.cleared.append(item["_id"])
@@ -337,18 +342,17 @@ check("a corrupt seen.json reads as an empty ledger", load_ack_ledger(rt), {})
 # --- the review's re-check, send, skip, and hand-done ----------------------------------------------------
 print("\nreview")
 sent_outcomes = []
-ack_sweep.has_receipt = lambda body: "unreviewed" not in body
-ack_sweep.record_outcome = lambda *a: sent_outcomes.append(a) or "recorded"
-staged_calls, staged_sources = [], []
 
 
-def fake_stage(rt, source, current, body, inputs, verb):
-    staged_sources.append(source)
-    staged_calls.append((body, inputs, verb, len(sent_outcomes)))
-    return "staged"
+def fake_outcome(*args):
+    if "--sent-file" in args:
+        with open(args[args.index("--sent-file") + 1], encoding="utf-8") as f:
+            args += (f.read(),)
+    sent_outcomes.append(args)
+    return "recorded"
 
 
-ack_sweep.stage_for_scoring = fake_stage
+ack_sweep.record_outcome = fake_outcome
 
 
 def review_for(due_entries, listing, opened=None):
@@ -492,13 +496,13 @@ BODY = os.path.join(tempfile.mkdtemp(), "ack.md")
 with open(BODY, "w", encoding="utf-8") as f:
     f.write("Thanks, Justin - I'll take a look.\n")
 with contextlib.redirect_stdout(io.StringIO()):
-    ack_sweep.cmd_send(r, "demo|c-taken", BODY)
-check("and sends its ack into the live thread", demo.sent, [("taken", BODY)])
+    ack_sweep.cmd_send(r, "demo|c-taken", "D-taken", BODY)
+check("and sends its staged draft into the live thread", demo.sent, [("taken", "D-taken")])
 r, demo = review_for([due_entry(taken)], [], opened={"demo|c-taken": "Capture Rate next wave"})
 capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 try:
     with contextlib.redirect_stdout(io.StringIO()):
-        ack_sweep.cmd_send(r, "demo|c-taken", BODY)
+        ack_sweep.cmd_send(r, "demo|c-taken", "D-taken", BODY)
     code = 0
 except SystemExit as e:
     code = e.code
@@ -555,6 +559,33 @@ check("a Slack DM reply posts top-level", slack.reply_target({"channel": "D1", "
 check("a Slack channel reply goes in the message's thread",
       slack.reply_target({"channel": "C1", "ts": "1.0", "channelType": "channel"}), {"channel": "C1", "thread-ts": "1.0"})
 
+
+class Ran:
+    def __init__(self, code, out):
+        self.returncode, self.stdout, self.stderr = code, json.dumps(out), "boom"
+
+
+slack.slackjs, slack_calls = "slack.js", []
+
+
+def slack_runs(code, out):
+    slack_adapter.run_node = lambda cmd: slack_calls.append(cmd) or Ran(code, out)
+
+
+slack_runs(3, {"status": "sent", "draftDeleted": True, "text": "Thanks!", "channel": "D1", "ts": "2.0"})
+ref = slack.send_reply({"channel": "D1", "ts": "1.0", "channelType": "im"}, "Dr1")
+check("a Slack ack sends its staged draft, keeping the conversation unread",
+      slack_calls[-1][1:], ["--send-draft=Dr1", "--keep-unread", "--json", "--channel=D1"])
+check("a post whose read cursor couldn't be put back is sent, with a warning",
+      (ref["text"], "read cursor" in ref.get("warning", "")), ("Thanks!", True))
+slack_runs(2, {"status": "gone", "draftId": "Dr1"})
+try:
+    slack.send_reply({"channel": "D1", "ts": "1.0", "channelType": "im"}, "Dr1")
+    raised = False
+except ProviderError as e:
+    raised = "gone" in str(e)
+check("a draft no longer there is a failed send naming why", raised, True)
+
 body_dir = tempfile.mkdtemp()
 body = os.path.join(body_dir, "ack.md")
 with open(body, "w", encoding="utf-8") as f:
@@ -562,42 +593,59 @@ with open(body, "w", encoding="utf-8") as f:
 
 covered = item("w0", "c-w0", OLD)
 r, demo = review_for([due_entry(waiting, covers=[{"key": "demo|c-w0", "itemId": "w0", "subject": "x"}])], [waiting])
-try:
-    r_out = ack_sweep.cmd_send(r, "demo|c-w", body)
-except SystemExit as e:
-    r_out = e
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
 ledger = load_ack_ledger(r.runtime_dir)
-check("send goes through the source's send path", demo.sent, [("w", body)])
+check("send sends the staged draft by its id", demo.sent, [("w", "D1")])
 check("the ledger records the sent ack with its reference and text",
       (ledger["demo|c-w"]["status"], ledger["demo|c-w"]["ref"], ledger["demo|c-w"]["text"]),
-      ("sent", {"draftId": "d-w"}, "Thanks for sending this - I'll take a look."))
+      ("sent", {"draftId": "D1"}, "Thanks for sending this - I'll take a look."))
 check("the person's other waiting thread is written as covered", ledger["demo|c-w0"]["status"], "covered")
 check("the item itself is left alone (not cleared, not recorded seen)",
       (demo.cleared, load_seen(r.runtime_dir, "demo")), ([], {}))
-check("the send-confidence outcome is recorded as sent", sent_outcomes[-1][-2:], ("--sent-file", body))
-check("the ack is staged for scoring, with the message it answers, before the outcome",
-      staged_calls[-1], (body, "text of w", "send", len(sent_outcomes) - 1))
+check("the outcome compares the staged body with the text that went out",
+      (sent_outcomes[-1][:2], sent_outcomes[-1][-1]), (("--body-file", body), "Thanks for sending this - I'll take a look."))
 
 r, demo = review_for([due_entry(waiting)], [waiting])
-ack_sweep.cmd_send(r, "demo|c-w", body, handles=True)
+demo.draft_text = "Thanks so much for this - I'll dig in this week."
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+check("a draft Russell edited is recorded as he sent it, so a worker still knows his ack",
+      (load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], sent_outcomes[-1][-1]),
+      ("Thanks so much for this - I'll dig in this week.",) * 2)
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+demo.draft_text = ('<div dir="ltr">Thanks - I\'ll take a look.</div><br><div class="gmail_quote">'
+                   '<div dir="ltr" class="gmail_attr">On Mon, Dec 7, 2026 at 9:00 AM Dana &lt;d@x.test&gt; wrote:<br></div>'
+                   '<blockquote class="gmail_quote">the deck</blockquote></div>')
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+check("an email's ledger text is the ack alone, without markup or the quoted original",
+      load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"], "Thanks - I'll take a look.")
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body, handles=True)
 check("a reply that handles the item clears it", demo.cleared, ["w"])
 check("and records it seen so it never dispatches", "w" in load_seen(r.runtime_dir, "demo"), True)
 check("and never reaches the ledger", load_ack_ledger(r.runtime_dir), {})
 
-unreviewed = os.path.join(body_dir, "unreviewed.md")
-with open(unreviewed, "w", encoding="utf-8") as f:
-    f.write("hi")
 r, demo = review_for([due_entry(waiting)], [waiting])
+demo.send_error = "draft D1 is gone"
+buf = io.StringIO()
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", unreviewed)
-    refused = False
-except SystemExit:
-    refused = True
-check("a body with no review receipt is refused before anything is sent", (refused, demo.sent), (True, []))
+    with contextlib.redirect_stdout(buf):
+        ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
+    code = 0
+except SystemExit as e:
+    code = e.code
+check("a draft that can't be sent exits 3 with the reason and writes no ledger",
+      (code, json.loads(buf.getvalue())["reason"], load_ack_ledger(r.runtime_dir)), (3, "draft D1 is gone", {}))
 
 r, demo = review_for([due_entry(waiting)], [])
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", body)
+    with contextlib.redirect_stdout(io.StringIO()):
+        ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
     code = 0
 except SystemExit as e:
     code = e.code
@@ -605,7 +653,7 @@ check("the pre-send re-check stops a send for an item no longer waiting", (code,
 
 r, demo = review_for([dict(due_entry(waiting), sendPath="by-hand")], [waiting])
 try:
-    ack_sweep.cmd_send(r, "demo|c-w", body)
+    ack_sweep.cmd_send(r, "demo|c-w", "D1", body)
     refused = False
 except SystemExit:
     refused = True
@@ -623,8 +671,10 @@ ack_sweep.cmd_skip(r, "demo|c-w", body)
 check("skip writes a skipped ledger entry", load_ack_ledger(r.runtime_dir)["demo|c-w"]["status"], "skipped")
 check("and records the draft as discarded and moot", ("--moot" in sent_outcomes[-1], "--discarded" in sent_outcomes[-1]),
       (True, True))
-check("and stages the skipped draft for scoring before that outcome",
-      staged_calls[-1][::2], (body, "skip"))
+
+check("a draft read's body is what follows its header block",
+      draft_body("*** DRAFT - NOT SENT ***\r\nSubject: Re: x\r\nTo: a@b\r\n\r\n<p>Thanks</p>\n\nmore"),
+      "<p>Thanks</p>\n\nmore")
 
 
 # --- a forwarded copy is answered from the mailbox it was forwarded from -----------------------------------
@@ -700,13 +750,12 @@ row = json.loads(buf.getvalue())[0]
 check("prepare names the mailbox the reply goes out from, and the original's message to reply to",
       (row["repliesFrom"], row["replyTo"]), ("origin", {"message-id": "orig"}))
 with contextlib.redirect_stdout(io.StringIO()):
-    ack_sweep.cmd_send(r, "demo|c-fwd", body)
+    ack_sweep.cmd_send(r, "demo|c-fwd", "D-orig", body)
 check("the ack goes out from the original mailbox, not the forwarded copy's", (origin.sent, demo.sent),
-      ([("orig", body)], []))
-check("and is scored under that mailbox's channel", staged_sources[-1], "origin")
+      ([("orig", "D-orig")], []))
 ledger = load_ack_ledger(r.runtime_dir)
 check("the ledger records it under both copies' conversations",
-      (ledger["demo|c-fwd"]["ref"], ledger["origin|c-orig"]["itemId"]), ({"draftId": "d-orig"}, "orig"))
+      (ledger["demo|c-fwd"]["ref"], ledger["origin|c-orig"]["itemId"]), ({"draftId": "D-orig"}, "orig"))
 
 r, demo = review_for([due_entry(fwd)], [fwd])
 demo.threads = forwarded_demo().threads
@@ -723,7 +772,7 @@ demo.threads = forwarded_demo().threads
 origin = Origin({KING_ID: original})
 r.providers["origin"] = origin
 with contextlib.redirect_stdout(io.StringIO()):
-    ack_sweep.cmd_send(r, "demo|c-fwd", body, handles=True)
+    ack_sweep.cmd_send(r, "demo|c-fwd", "D-orig", body, handles=True)
 check("a reply that handles a forwarded copy clears both copies", (demo.cleared, origin.cleared), (["fwd"], ["orig"]))
 check("and records both seen", ("fwd" in load_seen(r.runtime_dir, "demo"), "orig" in load_seen(r.runtime_dir, "origin")),
       (True, True))

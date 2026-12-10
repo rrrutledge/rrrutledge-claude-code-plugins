@@ -60,8 +60,6 @@
 //                 and one `attachment: <absolute path> (inline)` line per inline image.)
 // Send to self:  node mail.js --send-self --subject="..." --body-file=note.txt
 //                (sends a plain-text mail to your own inbox; handy for phone copy-paste)
-// Delete draft:  node mail.js --delete-draft=<draftId>
-//                (moves one unsent draft to Deleted Items; refuses a message that isn't a draft)
 // Send a draft:  node mail.js --send-draft --message-id=<draftId>
 //                (promotes ONE staged draft - from --reply or --draft-new - to a real send via
 //                 Graph's own send action; transmits exactly what's saved in Drafts, then Graph
@@ -321,15 +319,6 @@ async function listJunk(client) {
 async function del(client) {
   await client.api(`/me/messages/${args.delete}/move`).post({ destinationId: 'archive' });
   console.log(`Moved to Archive (id ${String(args.delete).slice(0, 20)}...). Reversible, and searchable later.`);
-}
-
-async function deleteDraft(client) {
-  const id = args['delete-draft'];
-  if (!id || id === true) throw new Error('--delete-draft requires =<draftId>');
-  const m = await client.api(`/me/messages/${id}`).select('isDraft').get();
-  if (!m.isDraft) throw new Error('--delete-draft: that message is not a draft');
-  await client.api(`/me/messages/${id}`).delete();
-  console.log('Draft deleted (moved to Deleted Items). It was never sent.');
 }
 
 async function notJunk(client) {
@@ -868,7 +857,6 @@ if (require.main === module) {
     if (args['send-self']) return sendSelf(client);
     if (args['send-draft']) return sendDraft(client);
     if (args.delete) return del(client);
-    if (args['delete-draft']) return deleteDraft(client);
     if (args['not-junk']) return notJunk(client);
     if (args['report-phish']) return reportPhish(client);
     if (args.unsubscribe) return unsubscribe(client);
@@ -877,6 +865,6 @@ if (require.main === module) {
     if (args['create-rule']) return createRule(client);
     if (args['append-rule']) return appendRule(client);
     if (args['delete-rule']) return deleteRule(client);
-    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --recent, --show, --auth, --thread, --reply, --draft-new, --send-self, --send-draft, --delete-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
+    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --recent, --show, --auth, --thread, --reply, --draft-new, --send-self, --send-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
   })().catch(e => { console.error('Error:', e.message); process.exit(1); });
 }

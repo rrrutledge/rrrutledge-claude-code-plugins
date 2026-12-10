@@ -505,6 +505,12 @@ def _strip_tags(markup):
     return html.unescape(re.sub(r"<[^>]+>", " ", markup))
 
 
+def draft_body(shown):
+    """The body of a draft as `gmail.js --show-draft` or `mail.js --show --html` prints it: everything
+    after the header block, which ends at the first blank line."""
+    return (shown or "").replace("\r\n", "\n").partition("\n\n")[2].strip()
+
+
 def attachment_text(path):
     """The readable text of one saved attachment, or None when the file is a kind plain code can't read
     (an image, a spreadsheet, a zip) and the worker opens it from its saved path instead. PDF via pypdf,
@@ -1033,14 +1039,16 @@ class ProviderBase:
         return None
 
     def reply_target(self, item):
-        """Where a reply to the item goes, as `{flag: value}` for the source's own stage command
-        (`--<flag>=<value>`). The default is an email reply, to the item's message."""
+        """Where a reply to the item goes, as `{flag: value}` for the source's own stage and send-draft
+        commands (`--<flag>=<value>`). The default is an email reply, to the item's message."""
         return {"message-id": item.get("id") or item.get("messageId")}
 
-    def send_reply(self, item, body_file):
-        """Send the reviewed body in `body_file` into the item's conversation through the source's own
-        human-in-the-loop send path, leaving the item itself untouched (still in the inbox, still unread).
-        Returns a reference to the sent message; raises ProviderError on any failure."""
+    def send_reply(self, item, draft_id):
+        """Send the reply draft `draft_id`, staged at `reply_target(item)`, as it stands, Russell's edits
+        included, through the source's own `--send-draft`, leaving the item itself untouched (still in the
+        inbox, still unread). Returns a reference to the sent message whose `text` is what went out, plus
+        a `warning` when it went out with a side effect to tell Russell about; raises ProviderError when
+        nothing was sent."""
         raise ProviderError(f"{self.name} has no reply send path", kind="config")
 
     def still_in_inbox_ids(self):

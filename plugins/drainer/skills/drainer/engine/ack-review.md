@@ -42,9 +42,9 @@ A Slack body is Slack mrkdwn; an email body is Markdown, and the ISC Gmail send 
 
 Run the cold `writing-review` on every body, then mint each with the reviewer's rule coverage and uncertain spots per `send-confidence.md`.
 
-Before presenting anything, stage every drafted body whose row has `sendPath` `api`, per the `document-authoring` skill's **Stage** step, so Russell can review and send it from Slack or the mailbox.
+Before presenting anything, stage every drafted body whose row has `sendPath` `api`, per the `document-authoring` skill's **Stage** step.
 The draft goes in the source `repliesFrom` names, and the row's `replyTo` holds the stage command's target flags.
-Keep each draft's id.
+Keep each draft's id and its body file.
 
 ## 3. Present one list
 
@@ -66,25 +66,21 @@ He answers for the batch you presented: which entries to send, which he already 
 That answer is the send instruction under worker-core's "Sending".
 Once he gives it, act on each entry as follows:
 
-- **An approved entry** - first read its staged draft back, per `document-authoring`'s "Every re-stage starts from the draft as it stands where it's staged".
-  Then `python <ack script> send --repo <repo> --key <key> --body-file <body>`, adding `--handles` for a reply that handles the item.
-  When Russell gives an edit in chat, apply it to the draft as it stands, write the result to a new body file, run `writing-review` on it and mint it, then send that file with `--scored-body <the original body>` so the outcome records his edit.
-  A draft he edited in Slack or the mailbox is his to send from there, per `document-authoring`'s **Direct sends**, so tell him, and stay open until he says it went out.
+- **An approved entry** - `python <ack script> send --repo <repo> --key <key> --draft-id <id> --body-file <the staged body>`, adding `--handles` for a reply that handles the item.
+  An edit he gives in chat is a re-stage per the **Stage** step, then a `send` of the new draft.
 - **An entry he sent himself** - do the drafting session's part of the `document-authoring` skill's `learn-from-send.md`, then run `python <ack script> hand-done --repo <repo> --key <key> --body-file <the sent text's file>`.
   For a reply that handles the item, run `skip` with no `--body-file` in place of `hand-done`, so the item's worker sees his reply and closes it.
 - **An entry he left out** - `python <ack script> skip --repo <repo> --key <key> --body-file <body>` (omit `--body-file` when nothing was drafted).
+  Its staged draft stays where it is, like any declined draft.
   Every already-resolved and asks-someone-else row he didn't send back is skipped this way.
 - **A row he sent back for an ack** - draft, review, and stage its ack per §2, and present it per §3 before anything is sent.
 - **A by-hand row marked done** - `python <ack script> hand-done --repo <repo> --key <key>`; one marked skipped takes `skip`.
 
-`send` re-checks the entry right before it sends and exits 3 with the reason when it stopped qualifying; tell Russell which ones that was.
-When the reason is that he already replied, or that the item is no longer waiting, read the thread, and handle an entry whose staged draft he sent as one he sent himself.
-
-After a `send` that went out, or a `skip`, of a staged entry, delete its draft so no sendable copy is left: `slack.js --delete-draft=<id>`, `mail.js --delete-draft=<id>`, or `gmail.js --delete-draft=<id>`.
-Read it back first, and leave in place a draft Russell edited; one he sent is already gone, as is a Gmail draft after a `send`.
-When a delete fails, tell Russell which draft is still there.
+`send` re-checks the entry right before it sends, and exits 3 with the reason when it stopped qualifying or its draft couldn't be sent; tell Russell which ones that was.
+When the reason is that he already replied, that the item is no longer waiting, or that the draft is gone, read the thread, and handle an entry whose staged draft he sent as one he sent himself.
+For a Slack row, handle a draft that is stale or still in Slack per the `slack` skill's **Sending** step 3; for any other `warning`, tell Russell what it says.
 When a `send` or `skip` prints a learning-session spawn command in its `sendConfidence` output, run it exactly as printed and name the new session by its title.
 
 ## 5. Close
 
-Report what went out, what was skipped, and anything `send` dropped, then close this session with the `session-mgr:close` skill.
+Report what went out, what was skipped with a link to each staged draft left in place, and anything `send` dropped, then close this session with the `session-mgr:close` skill.

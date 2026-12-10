@@ -37,9 +37,6 @@ minting side and the gating side can never drift apart):
   * check <f>  - exit 0 if <f> has a fresh receipt (or is a pure reaction), else exit 1.
                  For surfaces the hook can't see (the Teams composer), where the flow
                  asserts the receipt itself rather than a stage command triggering the gate.
-  * stage <f> --meta <m.json>
-               - the hook's stage recording, for a script that sends from inside itself
-                 where the hook can't see it: logs the stage and scores it before returning.
   * post       - PostToolUse mode, reads the payload on stdin: records a PR that a
                  `gh pr create` just opened for ship confidence. Never decides anything.
 
@@ -993,36 +990,6 @@ def cmd_pending(args):
     return 1 if unreviewed else 0
 
 
-def cmd_stage(path, meta_path):
-    """Record a stage for a script that sends from inside itself, out of the hook's sight, and
-    score it before returning so the script can record the outcome next. `meta_path` is a JSON
-    file of what the script knows: channel, recipient, thread_ref, stage_kind, session_id, and
-    optionally the ask and inputs. Exit 0 always - scoring never blocks the send."""
-    try:
-        if os.environ.get("SEND_CONFIDENCE_AUTO") == "off" or not path or not os.path.isfile(path):
-            return 0
-        text = normalized_text(path)
-        if not has_prose(text):
-            return 0
-        meta = {}
-        if meta_path:
-            with open(meta_path, "r", encoding="utf-8") as fh:
-                meta = json.load(fh)
-        h = content_hash(text)
-        receipt = read_receipt(h)
-        meta.setdefault("body_format", "text")
-        meta["rule_coverage"] = receipt.get("rule_coverage")
-        meta["uncertain_spots"] = receipt.get("uncertain_spots")
-        sys.path.insert(0, os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "send-confidence"))
-        import send_confidence
-        send_confidence.record_stage(text, h, meta, wait=True)
-        print(f"send-confidence: staged {h[:12]}...")
-    except Exception as e:
-        print(f"send-confidence: not staged ({e})", file=sys.stderr)
-    return 0
-
-
 def read_receipt(h):
     """The receipt's JSON, or {} when it is missing or unreadable."""
     try:
@@ -1085,14 +1052,6 @@ def main():
         sys.exit(cmd_pending(argv[1:]))
     if argv and argv[0] == "post":
         sys.exit(run_post_hook())
-    if argv and argv[0] == "stage":
-        rest = argv[1:]
-        meta_path = None
-        if "--meta" in rest:
-            i = rest.index("--meta")
-            meta_path = rest[i + 1] if i + 1 < len(rest) else None
-            rest = rest[:i] + rest[i + 2:]
-        sys.exit(cmd_stage(rest[0] if rest else None, meta_path))
     if argv and argv[0] == "check":
         sys.exit(cmd_check(argv[1] if len(argv) > 1 else None))
     run_hook()
