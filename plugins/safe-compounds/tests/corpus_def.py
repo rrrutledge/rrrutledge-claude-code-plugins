@@ -843,6 +843,7 @@ CASES = [
     {"id": "brace_group", "tool": "Bash", "command": "{ echo a; echo b; }", "expect": "BLOCK"},
     {"id": "inline_python", "tool": "Bash", "command": "python -c \"print(1)\"", "expect": "BLOCK"},
     {"id": "inline_python_in_timeout", "tool": "Bash", "command": "timeout 100 python -c \"pass\"; ls .tmp", "expect": "BLOCK"},
+    {"id": "inline_flag_inside_quoted_argument", "tool": "Bash", "command": "python .tmp/tool.py --shape \"tool plan -a -c\"", "expect": "ALLOW"},
     {"id": "xargs_python_script", "tool": "Bash", "command": "ls tests/test_*.py | xargs -n1 python 2>&1", "expect": "BLOCK"},
     {"id": "xargs_python_replace", "tool": "Bash", "command": "ls tests | xargs -I{} python -u tests/{}", "expect": "BLOCK"},
     {"id": "xargs_python_nested", "tool": "Bash", "command": "ls *.py | xargs timeout 60 python3", "expect": "BLOCK"},

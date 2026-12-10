@@ -230,17 +230,23 @@ def detect_inline_script(command):
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
-    decides."""
+    decides.
+    Words are split as the shell splits them, so a `-c` inside a quoted
+    argument is part of that argument."""
     for seg in command_segments(command):
+        raw = shell_tokenize(seg.strip())
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg.strip().lstrip('({'))[1]))
         runs = unwrap(tokens)
-        launched = [seg.strip().split(), tokens]
+        # The first name comes from the raw text, which keeps a quoted path
+        # with spaces whole.
+        launched = [(first_word(seg.strip()), raw), (first_word(' '.join(tokens)), tokens)]
         for run in runs or []:
-            launched.append(list(run.tokens))
+            launched.append((first_word(' '.join(run.tokens)), list(run.tokens)))
         if runs is False and tokens and _program(tokens[0]) == 'xargs':
-            launched += [tokens[i:] for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
-        for words in launched:
-            word = _program(first_word(' '.join(words)))
+            launched += [(first_word(' '.join(tokens[i:])), tokens[i:])
+                         for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
+        for name, words in launched:
+            word = _program(name)
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
