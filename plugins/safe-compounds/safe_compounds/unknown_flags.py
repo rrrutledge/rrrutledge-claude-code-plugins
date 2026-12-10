@@ -80,9 +80,9 @@ def _git_root():
 
 def _find(program):
     """The file bash would run for `program`: Git's own folders first on
-    Windows, as Git Bash searches them. Never one in the working directory,
-    which Windows would otherwise search first, or one a relative PATH entry
-    (`node_modules/.bin`) finds under it. On Windows, only an `.exe`: a `.cmd`
+    Windows, as Git Bash searches them. Never one in or under the working
+    directory, which Windows searches first and a PATH entry like
+    `node_modules/.bin` or `.venv/bin` points into. On Windows, only an `.exe`: a `.cmd`
     or `.bat` shim runs through cmd.exe, which would read an `&` in an argument
     as the start of another command."""
     root = _git_root() if os.name == 'nt' else None
@@ -94,10 +94,11 @@ def _find(program):
     path = os.pathsep.join(entry for entry in os.environ.get('PATH', '').split(os.pathsep)
                            if os.path.isabs(entry))
     found = shutil.which(program, path=path)
-    if (not found or os.path.dirname(os.path.abspath(found)) == os.getcwd()
-            or (os.name == 'nt' and not found.lower().endswith('.exe'))):
+    if not found or (os.name == 'nt' and not found.lower().endswith('.exe')):
         return None
-    return os.path.abspath(found)
+    found = os.path.abspath(found)
+    cwd = os.path.join(os.path.normcase(os.getcwd()), '')
+    return None if os.path.normcase(found).startswith(cwd) else found
 
 
 def _ask(program, args):
@@ -140,6 +141,7 @@ def _check_go_flags(program, args):
             return None
         words, args = ['plan'], args[1:]
     is_value = False
+    answers = {}  # one lookup per flag, however often the call repeats it
     for word in args:
         if word == '--':
             break
@@ -151,7 +153,9 @@ def _check_go_flags(program, args):
         flag, equals, _ = word.partition('=')
         if not _TF_FLAG.fullmatch(flag) or flag in _HELP_FLAGS:
             continue
-        found = _TF_UNKNOWN.search(_ask(program, [*words, flag, *_SENTINELS]))
+        if flag not in answers:
+            answers[flag] = _ask(program, [*words, flag, *_SENTINELS])
+        found = _TF_UNKNOWN.search(answers[flag])
         if not found:
             # Not an answer about any flag, as when the value sentinel doesn't
             # parse as a number: the flag exists and takes the next word.

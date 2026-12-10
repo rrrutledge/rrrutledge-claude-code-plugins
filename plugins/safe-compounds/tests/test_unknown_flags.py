@@ -248,6 +248,13 @@ def test_the_lookup_never_runs_a_program_under_the_working_directory(tmp_path, m
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv('PATH', 'bin')
     assert unknown_flags._find('pandoc') is None
+    monkeypatch.setenv('PATH', str(tool.parent))
+    assert unknown_flags._find('pandoc') is None
+
+
+def test_a_repeated_flag_is_looked_up_once():
+    block('tofu plan -var a=1 -var b=2 -var c=3')
+    assert sum(call[2] == '-var' for call in CALLS) == 1
 
 
 def test_a_lookup_that_fails_blocks_nothing(monkeypatch):
