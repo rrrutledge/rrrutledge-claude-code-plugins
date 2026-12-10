@@ -26,6 +26,7 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
 3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words and the note's path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
+   A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.
