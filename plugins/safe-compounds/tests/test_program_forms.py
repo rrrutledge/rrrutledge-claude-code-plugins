@@ -59,6 +59,7 @@ APPROVED = [
     'claude agents --help', 'claude rm --help', 'claude plugin eval --help', 'claude mcp serve -h',
     'claude daemon --help', 'claude remote-control --help', 'claude self-hosted-runner --help',
     'claude stop 6d173417', 'claude kill 6d173417', 'claude stop --help',
+    'claude daemon stop --keep-workers', 'claude daemon stop --any --keep-workers',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
 ]
@@ -96,6 +97,8 @@ PROMPTED = [
     'claude plugin marketplace remove x', 'claude plugin tag plugins/x', 'claude plugin tag --dry-run --push',
     'claude plugin configure drainer --values-stdin', 'claude plugins install x',
     'claude daemon run', 'claude daemon stop --any', 'claude daemon logs', 'claude daemon stop --help --any',
+    'claude daemon stop', 'claude daemon stop --keep-workers=0', 'claude daemon stop --keep-workers --json-path x.json',
+    'claude daemon stop --keep-workers --help',
     'claude gateway --config g.yaml', 'claude remote-control', 'claude rc', 'claude self-hosted-runner',
     'claude import codex', 'claude import codex --dry-run --yes', 'claude purge', 'claude purge --all --yes',
     'claude purge --dry-run -y', 'claude ultrareview', 'claude ultrareview 12 --post',

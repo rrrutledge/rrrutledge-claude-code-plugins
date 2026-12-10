@@ -517,12 +517,20 @@ _CLAUDE_READ_COMMANDS = {
     ('mcp', 'list'), ('mcp', 'get'),
     ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
 }
-# Approved only with the flag that turns them into a preview, and no flag but those their --help pages list
-# as selecting what to preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push`,
-# `--force` and any flag not seen prompt:
-_CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
-_CLAUDE_PREVIEW_FLAG = '--dry-run'
-_CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--remote'}
+# Approved only with the flag that makes them safe, given bare, and no flag outside the listed set, so any
+# flag not seen prompts. Each maps to (that flag, the flags allowed).
+# `--dry-run` turns these into a preview; the others are those their --help pages list as selecting what to
+# preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push` and `--force` prompt:
+_CLAUDE_PREVIEW_FLAGS = {'--dry-run', '--all', '-m', '--message', '--remote'}
+# `daemon stop --keep-workers` (and `--any`, which adds a transient daemon) leaves the detached sessions
+# running and the supervisor restarts on demand, so the effect is local and recoverable; without
+# `--keep-workers` it terminates every background session:
+_CLAUDE_FLAG_GATED = {
+    ('import',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('purge',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('plugin', 'tag'): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('daemon', 'stop'): ('--keep-workers', {'--keep-workers', '--any'}),
+}
 # Approved unless the flag that makes them write is present:
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
@@ -540,7 +548,7 @@ _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
-#   daemon run|stop|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
+#   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review the user starts deliberately
@@ -598,9 +606,10 @@ def _claude_ok(args):
         return True
     if words[0] in _CLAUDE_STOP_COMMANDS:
         return len(words) == 2 and not opts
-    if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
-                and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
+    gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
+    if gated:
+        required, allowed = gated
+        return required in names and names <= allowed and all(value == '' for name, value in opts if name == required)
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):

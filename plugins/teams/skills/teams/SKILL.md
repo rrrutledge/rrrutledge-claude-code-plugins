@@ -72,8 +72,7 @@ Russ sends a message with an @-mention, or a reply inside a channel thread, from
 For any other message, when Russ says to send:
 
 1. Take the conversation id from the captured item or `enumerate`.
-2. Run `send` on the body file.
-3. Clear the matching draft from the composer, as `message-draft`'s composer invariants allow for text already sent, so the message goes out once.
+2. Carry out **Direct sends**' **Looks good**, with the composer for the read-back (in the browser subagent, per `message-draft`'s `teams` mode), `send` on the body file, and clearing the matching composer draft after a send, as `message-draft`'s composer invariants allow for text already sent, so the message goes out once.
 
 ## Notes
 

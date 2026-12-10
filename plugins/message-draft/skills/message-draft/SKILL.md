@@ -181,7 +181,7 @@ Inputs: the address, message body, optional hyperlinks (display text + URL), opt
 ## Mode: `slack`
 
 The orchestrator runs these steps inline with the **`slack`** skill's `slack.js` (its SKILL.md has every flag and the mrkdwn the body uses).
-Its `--create-draft` saves the draft where Russell reviews and sends it.
+Its `--create-draft` saves the draft where Russell reviews it; `slack.js --send-draft` sends it as `document-authoring`'s **When a message sends** allows.
 
 Inputs: the target (a person's name for a DM, or a channel/conversation, or — when replying to a captured
 drainer item — its `channel` + `ts` + optional `threadTs` + permalink), the message body, optional links, mentions, and files.

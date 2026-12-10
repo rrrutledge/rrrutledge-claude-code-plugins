@@ -31,10 +31,11 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
     is_within_claude_jobs_dir,
+    is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import join, unwrap
+from .wrappers import SCRIPT_SHELLS, join, unwrap, wrapper_options
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
@@ -270,6 +271,35 @@ def detect_wrapper_picks_script(command):
             # The placeholder anywhere in the arguments counts: a valued option (`-W ignore`) can hide the script.
             if script is None or (replace and any(replace in arg for arg in args)):
                 return True
+    return False
+
+
+def detect_xargs_replace_in_shell_script(command):
+    """True if `xargs -I<str>` runs `sh -c`/`bash -c` with the replace string
+    inside the script text (`xargs -I{} sh -c 'f({})'`). xargs writes each input
+    line into the script, so the input becomes shell code the hook never sees.
+    Passing each input as an argument, from a `.tmp/` script or as a positional
+    parameter (`sh -c 'f "$1"' _ {}`), is left unblocked. The shell may sit
+    behind another wrapper (`xargs -I{} timeout 5 sh -c ...`), which
+    wrappers.unwrap refuses to read past, so the first shell word decides."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) != 'xargs':
+            continue
+        start, _, replace = wrapper_options('xargs', words) or (0, (), None)
+        if not replace:
+            continue
+        for i, word in enumerate(words[start:], start):
+            if _program(word) not in SCRIPT_SHELLS:
+                continue
+            rest = words[i + 1:]
+            for j, flag in enumerate(rest):
+                if flag.startswith('-') and not flag.startswith('--') and 'c' in flag:
+                    script = rest[j + 1] if j + 1 < len(rest) else ''
+                    if replace in script:
+                        return True
+                    break
+            break
     return False
 
 
@@ -726,8 +756,9 @@ def detect_claude_jobs_write(command):
     `.claude` config folder (~/.claude/jobs, ~/.claude-backup/jobs; the
     paths _written_paths lists). Claude Code always shows its own confirmation
     for its config folder's paths, so the hook can't suppress it; scratch
-    belongs in `.tmp/` instead."""
-    return any(is_within_claude_jobs_dir(dest) for _, dest, _ in _written_paths(command))
+    belongs in `.tmp/` instead. is_within_alt_job_tmp_dir paths are exempt."""
+    return any(is_within_claude_jobs_dir(dest) and not is_within_alt_job_tmp_dir(dest)
+               for _, dest, _ in _written_paths(command))
 
 
 def detect_loose_project_file_write(command):
@@ -1352,7 +1383,8 @@ def enforce_bash(command, written=None):
                 'jobs folder of another .claude-* config folder). Claude Code always shows its own '
                 'confirmation for any path in its config folder, no matter what this hook decides '
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
-                'directory (or the session scratchpad dir) instead, never under ~/.claude.')
+                'directory (or the session scratchpad dir) instead. The one exception is a background '
+                'job\'s jobs/<id>/tmp under a .claude-* config folder.')
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '
@@ -1444,6 +1476,12 @@ def enforce_bash(command, written=None):
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
+
+    if detect_xargs_replace_in_shell_script(command):
+        return ('BLOCKED: `xargs -I` writes each input line into the `sh -c` script text, so the input becomes '
+                'shell code the hook never sees. Run the per-line work from a `.tmp/` Python script that reads the '
+                'list and passes each item as an argument (`concurrent.futures` for parallel runs), or pass the item '
+                'as a positional parameter: `xargs -I{} sh -c \'cmd "$1"\' _ {}`.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
