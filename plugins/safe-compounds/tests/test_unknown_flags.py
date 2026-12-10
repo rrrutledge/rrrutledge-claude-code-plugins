@@ -15,6 +15,13 @@ TOFU_HELP = 'Usage: tofu [global options] plan [options]\n\n  -destroy    x\n  -
 def fake_cli(program, args):
     if program in ('gh', 'glab'):
         flag = args[-1]
+        if not flag.startswith('--') and len(flag) > 2:
+            for i, letter in enumerate(flag[1:], 1):
+                if f'-{letter}' not in GH_FLAGS:
+                    return f"unknown shorthand flag: '{letter}' in -{flag[i:]}"
+                if GH_FLAGS[f'-{letter}']:
+                    break
+            return 'Usage:'
         if flag not in GH_FLAGS:
             return f'unknown flag: {flag}'
         return f'flag needs an argument: {flag}' if GH_FLAGS[flag] else 'Usage:'
@@ -45,6 +52,8 @@ def block(command):
     ('gh api --help --nosuchflag', '--nosuchflag'),
     ('gh api --help -o', '-o'),
     ('glab api --help -Z', '-Z'),
+    ('gh api --help -iZ 2>&1 | head -3', '-Z'),
+    ('glab api -iZ projects/1', '-Z'),
     ('glab api --help --nosuchflag', '--nosuchflag'),
     ('gh pr list --nosuchflag=3', '--nosuchflag'),
     ('curl -s --nosuchflag https://example.com', '--nosuchflag'),
@@ -58,6 +67,9 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
 
 @pytest.mark.parametrize('command', [
     'gh api repos/o/r --jq .name -i',
+    'gh api repos/o/r -iq .name',
+    'gh api repos/o/r -qZZ',
+    'gh api repos/o/r -ih=false',
     'gh pr create --title "-x is broken"',
     'gh pr create --title -x',
     'gh api repos/o/r -- --nosuchflag',

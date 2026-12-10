@@ -23,8 +23,13 @@ run it with a made-up flag in a form that only prints, and add the form to
 form exists or the program isn't installed to try.
 
 A program with no check keeps prompting. So does any lookup that fails or
-answers in a way not recognized. A short flag is judged by its first letter,
-since the rest of the word may be its value.
+answers in a way not recognized.
+
+`gh` and `glab` are asked about a bundle of short flags (`-iZ`) whole, so their
+parser finds a bad letter after a good one and knows where an attached value
+starts (`-XDELETE`). A bundle holding `h` or anything but letters could carry
+`h=false`, which would turn help off and run the call, so it is judged by its
+first letter, as every short flag is for `curl`.
 """
 import os
 import re
@@ -40,7 +45,10 @@ _COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.
 _WORD = re.compile(r'[a-z][a-z0-9-]*')
 _FLAG_NAME = re.compile(r'--?[A-Za-z0-9][\w.-]*')
 _COBRA_UNKNOWN = re.compile(r'unknown (shorthand )?flag', re.I)
-_TF_LISTED = re.compile(r'(?<![\w-])-([a-z][a-z0-9-]*)')
+_COBRA_BAD_LETTER = re.compile(r"unknown shorthand flag: '(\w)'", re.I)
+# Two or more letters, none of them `h`.
+_SHORT_BUNDLE = re.compile(r'-[A-Za-gi-z]{2,}')
+_TF_LISTED =re.compile(r'(?<![\w-])-([a-z][a-z0-9-]*)')
 _HELP_FLAGS = {'-h', '-help', '--help'}
 
 
@@ -91,7 +99,7 @@ def _flags_in(args, known_to_take_value):
             return
         name = _flag_name(word) if word.startswith('-') else None
         if name and name not in _HELP_FLAGS and not (previous and known_to_take_value(previous)):
-            yield name
+            yield name, word
         whole = word.startswith('--') or len(word) == 2
         previous = name if name and whole and '=' not in word and name not in _HELP_FLAGS else None
 
@@ -116,9 +124,11 @@ def _check_cobra(program, args):
     def takes_value(flag):
         return 'flag needs an argument' in ask(flag).lower()
 
-    for flag in _flags_in(args[len(words):], takes_value):
-        if _COBRA_UNKNOWN.search(ask(flag)):
-            return words, flag
+    for flag, word in _flags_in(args[len(words):], takes_value):
+        answer = ask(word if _SHORT_BUNDLE.fullmatch(word) else flag)
+        if _COBRA_UNKNOWN.search(answer):
+            letter = _COBRA_BAD_LETTER.search(answer)
+            return words, f'-{letter[1]}' if letter else flag
     return None
 
 
@@ -126,7 +136,7 @@ def _check_curl(program, args):
     def takes_value(flag):
         return 'requires parameter' in _ask(program, ['-q', flag])
 
-    for flag in _flags_in(args, takes_value):
+    for flag, _ in _flags_in(args, takes_value):
         if 'is unknown' in _ask(program, ['-q', flag, '--version']):
             return [], flag
     return None
