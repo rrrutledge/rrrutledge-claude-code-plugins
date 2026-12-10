@@ -78,6 +78,7 @@ Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
 
 - **One decision's two points stay one ask**, worded as two short questions (the split rule under **Warm, direct, humble** in **Core voice**).
+- **Seeking backing for a project can take two questions about where the reader stands** (see **Cold outreach for a commitment** under `outreach`).
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
@@ -308,6 +309,7 @@ A single clear sentence ending in a question is usually the whole message — re
   After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words.
   Cut any salesy bridge before the ask.
   **When reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next.**
+  A message seeking backing for a project follows **Cold outreach for a commitment** under `outreach`, which allows two such questions.
   **An opener that recalls shared history with them (a role of theirs, an event you both run) is one sentence:** the next sentence goes to the ask, and a line restating what that history gives you is the **Brevity** restatement to cut.
   **Reference their current work at the gist level:** one measured line about the work itself, and name colleagues you share with them per the shared-role exception under **Links**.
   Warm the reference with a specific personal experience Russell has had with a known piece of their work, or a specific favor they already did him — not a question, necessarily, just a genuine detail that shows he engaged with it — rather than praise stated abstractly. When the specific experience isn't known, don't invent one or default to a generic question: leave a `[CONFIRM: …]` placeholder (see **When unsure** below) for Russell to fill in.
@@ -317,8 +319,10 @@ A single clear sentence ending in a question is usually the whole message — re
   A reminder of how you know the recipient states the fact outright ("We met in X"), so the opener asks nothing of their memory.
   With someone close who is glad to help, the favor needs no naming, since it isn't a big deal to them.
   When the closeness is unclear, name it, since an unneeded plain sentence costs less than an unannounced ask.
+  **A message that asks only for information the recipient already has needs no favor naming,** whatever the closeness; a request to introduce or do something is still a favor.
   **When the favor serves a project Russell is running, the naming sentence presents the project as something the reader may be able to help with** ("I have a side project that you may be able to help with"), which keeps an introduction request to a friendly contact light.
   **Write a target's role as a hedged impression ("looks to lead", "I think she leads") when it comes from a profile or listing Russell hasn't confirmed.**
+  **When the unconfirmed fact is the recipient's own new employer, open by asking whether they're there now;** this check sits beside the message's ask.
   **Name an introduction target by first name when the source gives only a surname initial.**
   **A warm-intro request to a name the contact may not already know earns its ask with real reasoning: what the target leads and why it's relevant, what's in it for the contact too (an expanded network, staying current on the space), and a real credibility link (an org site, an event).** Pair it with the standard no-pressure release (see **Core voice**'s explicit-release rule). When the contact already knows the target, the fixed phrasing alone carries it: "Do you know [person] well enough to make an introduction?" plus that same release.
 - **Reporting a completed task, stating what you'll do, sharing a recommendation, or answering a question you researched: lead with the outcome; cut the diagnostic play-by-play and the editorial wrap-up.**
@@ -359,6 +363,7 @@ The specifics that most often separate a message that reads as Russell's from on
   The same topic test sets the paragraphs of any longer message: an opener about the recipient or the two of you stands as its own paragraph, and a piece of news shares one paragraph with its explanation.
 - **Stay warm but understated.**
   In outreach re-engagement, lead with one open question; the invitation to participate carries the ask on its own, and the long-gap check-in (**Persona modes**, `1on1`) sits beside it.
+  A message seeking backing for a project follows **Cold outreach for a commitment** under `outreach`.
   Say the thing plainly rather than reaching for a punchy interjection, a colorful idiom, or a dry aside — "she had a tough first week", not "she got a rude awakening" followed by "so that was interesting."
   When a warm contact wraps their own news in jokes or wordplay, react to the news itself with plain enthusiasm rather than volleying their wordplay back.
   The plain-speech rule above targets decorating a description, not a genuine reaction to someone else's good news — that's **Warm exclamations used genuinely**, below.
@@ -542,6 +547,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **Thank event participants separately.** A reply to input from someone who took part in an event Russell's org ran thanks them for taking part, in a line of its own beside the thanks for the input; critical feedback is the exception, and **Answer critical feedback instead of closing warmly** governs it.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
+    An unconfirmed new employer of theirs opens as **First-touch outreach** sets.
     Your own genuine good news takes precedence as the opener (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** below.
   - **When the recipient is heading away (travel, leave), the closing warm line is a short well-wish for the trip or leave;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
@@ -618,7 +624,7 @@ The specifics that most often separate a message that reads as Russell's from on
   This holds for any closing request, not only the "let me know" phrase, including one that asks tagged people to share where they stand.
   **Swap to a channel-neutral close when feedback could land through more than one place** - "Please share what you think" over "Let me know what you think" when inviting comment on something with its own public channel (a PR, a shared doc): "let me know" reads as a request to reply to you personally, nudging the reader toward email over the public thread you'd rather they use.
 - **Close nearly any ask, offer, or unsolicited handoff with an explicit no-pressure release** — "If not, then it's fine too - no problem." / "Either way is fine." — so saying no, or not using what you sent, costs the recipient nothing. This is a default habit, not special to money or a formal commitment.
-  **Skip it when the ask's own phrasing already makes "no" cheap** — a low-effort ask ("we'd appreciate a look", a quick glance, a light favor), or a short open question to someone you already work alongside — since an explicit release on top just restates softness the sentence already carries, which Brevity (above) cuts. **An ask that is the condition on a plan you're agreeing to ("sounds good, as long as you schedule it on X") counts as low-effort:** phrase it as a plain "as long as" clause inside the agreement. **A deliverable asked for on whether they're able to (see Keep asks open and tentative) already makes "no" cheap**, except where another rule names its own release for that ask. **Exception — a first follow-up nudge re-asking the same favor**: the release stays even though the ask is phrased low-effort, since on a nudge the release is the actual point of writing again, not decoration on top of it (see Follow-up nudges' broaden-and-release bullet).
+  **Skip it when the ask's own phrasing already makes "no" cheap** — a low-effort ask ("we'd appreciate a look", a quick glance, a light favor), a request only for information they already have (see **First-touch outreach**), or a short open question to someone you already work alongside — since an explicit release on top just restates softness the sentence already carries, which Brevity (above) cuts. **An ask that is the condition on a plan you're agreeing to ("sounds good, as long as you schedule it on X") counts as low-effort:** phrase it as a plain "as long as" clause inside the agreement. **A deliverable asked for on whether they're able to (see Keep asks open and tentative) already makes "no" cheap**, except where another rule names its own release for that ask. **Exception — a first follow-up nudge re-asking the same favor**: the release stays even though the ask is phrased low-effort, since on a nudge the release is the actual point of writing again, not decoration on top of it (see Follow-up nudges' broaden-and-release bullet).
   **Exception - a repeat nudge on a matter genuinely stalled with real external stakes** (a compliance filing) **states the stake plainly instead of releasing pressure** - "We really want to get this done with the state tax agency" carries the urgency; save the release for a favor or a lower-stakes ask.
   **Exception - a first ask to a family member or other personal recipient:** the release is leaving the timing to them, replacing the explicit "it's fine too" line; the ask names no date and trusts them to act promptly.
 - **Light, genuine appreciation** — "Thanks!", "Thank you!", not "Thank you so much!!!". Thank once per thread, not once per message: if an earlier message on the same thread already thanked them for this favor, a later follow-up skips the thanks even though that later message itself opens with none. Thank once per thing, whether a second thanks would land in the opening line or at the close; a value-acknowledgment ("Good question.") counts as that thing's thanks.
@@ -760,6 +766,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
   **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
+  A first message seeking backing for a project follows **Cold outreach for a commitment** below instead.
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group.
@@ -769,8 +776,12 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - **Cold outreach for a commitment: open with the soft ask, not the hard one.**
   Gauge interest and invite a conversation ("is this of interest?", "can we talk?"); name the commitment lightly and later, after they've engaged.
   Ask one thing, not a menu of next steps.
+  Backing a project of Russell's has its own first message, set at the end of this bullet, which takes the place of the two sentences above.
   The same softening governs pivoting an already-warm thread toward a commitment: keep it to one open "is that something we could explore together?" and cut both the concrete call-to-action and the list of benefits — then close with a no-pressure release per **Core voice**, same as any other ask.
   **When that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have.** Offering to handle the setup yourself and inviting them to contribute only if they already have something ready reads as an open door; asking them to take on a piece of it, even softened and released, still reads as an assignment.
+  **When the commitment is backing a project of Russell's, first ask where they stand on its topic, in up to two short questions (whether their company practices it, whom they know who does).**
+  Then give the project in one sentence - what the project does, how the topic bears on it, and that we're looking for partners - which is all the first message says about the project or the commitment.
+  The project's formal name waits for their reply, along with the specifics held back under **Keep asks open and tentative**.
 - **LinkedIn connection-request note: ≤200 characters, no name, one soft yes/no question.**
   State who the org is, give one line of "why them" (community evidence), and land on a single soft participation question — drop any secondary "who should I talk to?" ask, and don't sign it.
 - *Samples:*
