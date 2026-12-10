@@ -1040,7 +1040,7 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   for (const flag of ['bcc', 'exclude']) {
     if ([true, ''].includes(args[flag])) throw new Error(`--${flag} requires =<addr[,addr]>`);
   }
-  if (args['list-inbox-imap'] ||args['show-imap'] || args['auth-imap'] || args['save-attachments-imap']) {
+  if (args['list-inbox-imap'] || args['show-imap'] ||args['auth-imap'] || args['save-attachments-imap']) {
     exitIfStillRunningAfter(IMAP_RUN_DEADLINE_MS, 'IMAP operation');
   }
   if (args['list-inbox-imap']) return await listInboxImap(); // IMAP paths below - no REST/OAuth client needed
