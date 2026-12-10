@@ -23,7 +23,7 @@ import shutil
 import string
 
 from .approve import runs_unvetted_copy
-from .cloud import _program, cloud_tool_name
+from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
 from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
                        sed_has_inplace_flag)
@@ -997,13 +997,24 @@ def detect_tofu_show_json(command):
     he can't read for secrets. The call is blocked with a pointer to
     tools/tofu_plan_view.py, which prints the same plan with each value the plan
     marks sensitive replaced."""
+    return any('show' in words and '-json' in words for words in _tofu_calls(command))
+
+
+def _tofu_calls(command):
+    """The words of each segment that runs `tofu` or `terraform`."""
     for seg in command_segments(command):
-        if _program(command_token(seg)) not in ('tofu', 'terraform'):
-            continue
-        words = bash_words(seg) or seg.split()
-        if 'show' in words and '-json' in words:
-            return True
-    return False
+        if _program(command_token(seg)) in ('tofu', 'terraform'):
+            yield bash_words(seg) or seg.split()
+
+
+def detect_tofu_plan_state_flags(command):
+    """True if a `tofu` or `terraform` `plan` passes `-state-out` or `-backup`.
+    Both are left out of `-help`, and a plan saves no state, so the same call
+    without them shows the same plan. `-state-out` also makes the plan create and
+    lock a file at that path, which an interrupted run can overwrite. A call with
+    either flag is blocked with a request to drop it."""
+    return any('plan' in words and any(w.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for w in words)
+               for words in _tofu_calls(command))
 
 
 _GIT_VALUE_GLOBALS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace'}
@@ -1326,6 +1337,10 @@ def enforce_bash(command, written=None):
                 '`python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py '
                 '[-chdir=<dir>] <planfile>` (in a checkout of this repo, '
                 '`python plugins/safe-compounds/tools/tofu_plan_view.py ...`).')
+
+    if detect_tofu_plan_state_flags(command):
+        return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
+                'it create and lock a state file at that path. Re-run the same `plan` without them.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
