@@ -2,6 +2,7 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
+import shlex
 
 from . import ai, archives, commands, engine, program_forms, rules, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
@@ -13,7 +14,7 @@ from .scripts import (
     is_unread_script_call,
 )
 from .shell import (
-    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS,SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
@@ -219,14 +220,20 @@ def is_run_trusted(run, trusted, words):
     its path in another folder).
 
     A program with a spec is judged by the shape engine on `words`, the same
-    run read from the words bash hands over, so its quoting holds; any other
-    program is judged on its rebuilt text (`wrappers.join`)."""
+    run read from the words bash hands over, so its quoting holds. A python or
+    node call is judged on text quoted from those words, so a quoted `?` or `*`
+    stays literal, when they are known and bash would expand none of them. Any
+    other run is judged on its rebuilt text (`wrappers.join`)."""
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         if run.env_set:
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
-    text = wrappers.join(run.tokens)
+    if (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+            and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())):
+        text = shlex.join(words.tokens)
+    else:
+        text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
     if run.env_set and not (
@@ -243,9 +250,9 @@ def find_unquoted_url_block(segments):
     program as written and the hook can read the argument that holds it.
 
     A call counts when its segment, as the command wrote it, starts with the
-    interpreter or script. A wrapper's rebuilt inner command (`wrappers.join`)
-    drops the quotes around such an argument, so the rebuilt text can't show
-    whether the command quoted it."""
+    interpreter or script. A wrapped call doesn't count: `wrappers.join` drops
+    the quotes around such an argument, so its text can't show whether the
+    command quoted it."""
     for seg in segments:
         word = first_word(seg)
         if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):
