@@ -31,6 +31,30 @@ test('markers inside a code span stay literal', () => {
   assert.deepStrictEqual(styledTextElements('run `*glob* _x_` then *go*'), [plain('run `*glob* _x_` then '), styled('go', 'bold')]);
 });
 
+const emoji = (name) => ({ type: 'emoji', name });
+
+test('a shortcode becomes an emoji element, custom and +1 names included', () => {
+  assert.deepStrictEqual(styledTextElements('thanks :pray:.  :isc::+1:'), [
+    plain('thanks '), emoji('pray'), plain('.  '), emoji('isc'), emoji('+1'),
+  ]);
+});
+
+test('a shortcode inside a styled span keeps the style on the words around it', () => {
+  assert.deepStrictEqual(styledTextElements('*great :tada: work*'), [
+    styled('great ', 'bold'), emoji('tada'), styled(' work', 'bold'),
+  ]);
+});
+
+test('a numeric shortcode name converts', () => {
+  assert.deepStrictEqual(styledTextElements(':100:'), [emoji('100')]);
+});
+
+test('times, colon-joined words, code, URLs, and skin-toned emoji stay literal', () => {
+  const text = 'at 10:30:45, key:value:pair, std::vector::iterator, `:pray:`, ```\n[:alpha:]\n```, '
+    + 'https://x.com/:pray: and :pray::skin-tone-3:';
+  assert.deepStrictEqual(styledTextElements(text), [plain(text)]);
+});
+
 test('a span does not cross a newline', () => {
   assert.deepStrictEqual(styledTextElements('*a\nb*'), [plain('*a\nb*')]);
 });

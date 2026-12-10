@@ -109,7 +109,7 @@ Under `scripts/` (run with `node`):
     The Send mrkdwn (`<url|anchor text>`, `<@U…>`) becomes real links and mentions; `<#C…>`, `<#G…>` (a private channel or group), `<!here>`, and `<!channel>` do too.
     The staged draft shows the channel name.
     After saving, `--create-draft` re-reads the draft and, when any raw `<#…>`, `<@…>`, or bare channel/user id is still in its text, deletes it and fails instead of reporting success; `--list-drafts` flags such a draft with a `!! RAW` line (`rawTokens` in `--json`).
-    `*bold*`, `_italic_`, and `~strike~` spans render as styled text; a lone `*`, `snake_case_words`, and anything inside a URL or backtick code span stay literal.
+    `*bold*`, `_italic_`, `~strike~`, and `:name:` emoji (custom ones included) render in the draft.
     The writing-review gate requires a receipt on `--body-file`, the same as any other stage.
     Add `--broadcast` to a `--thread-ts` draft to stage the reply with "Also send to #channel" ticked; `--list-drafts` shows it as `+channel` (`broadcast: true` in `--json`).
     Slack keeps one draft per conversation and one per thread, so a second create fails with `attached_draft_exists`.
