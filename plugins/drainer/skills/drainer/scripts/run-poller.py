@@ -1422,18 +1422,12 @@ def _append_resume_launcher(prompt_file, launcher_id, done_title):
     return module._append_resume_me(prompt_file, launcher_id, os.getcwd(), done_title) if module else None
 
 
-# session-mgr's record lock; an installed session-mgr that predates it gets one launch at a time
-# (run_launches), so a stand-in lock is enough.
-_RECORDS_LOCK = getattr(bg_session, "_RECORDS_LOCK", None) or threading.RLock()
-
-
 def _mark_launcher_resume(launcher_id, title, short_id):
     """Record the launch for the launcher's Stop hook, as ensure-session.py --resume-me does, so the hook
     holds the launching session to closing paused this turn. The marker rewrites session-mgr's session
-    registry, so it takes session-mgr's record lock while a pass's other launches run beside it."""
+    registry under session-mgr's own records lock, so a pass's other launches can run beside it."""
     module = _ensure_session_cli()
-    with _RECORDS_LOCK:
-        marked = module and module.launch_marker.write(launcher_id, "resume", title, short_id)
+    marked = module and module.launch_marker.write(launcher_id, "resume", title, short_id)
     if not marked:
         print(f"on-demand: warning - no launch marker for session {launcher_id}, so its Stop hook "
               "cannot hold it to closing paused; close it paused by hand.")
@@ -2752,9 +2746,9 @@ def run_launches(jobs):
     finish that raises is printed and the rest still finish."""
     if not jobs:
         return
-    # An installed session-mgr without its record lock can't take launches at once without losing records,
-    # so its launches run one at a time.
-    parallel = LAUNCH_PARALLEL if hasattr(bg_session, "_RECORDS_LOCK") else 1
+    # An installed session-mgr without its cross-process record lock (records_lock) can't take launches at
+    # once without losing records, so its launches run one at a time.
+    parallel = LAUNCH_PARALLEL if hasattr(bg_session, "records_lock") else 1
     with ThreadPoolExecutor(max_workers=min(parallel, len(jobs))) as pool:
         futures = [pool.submit(job.launch, job) for job in jobs]
         for job, fut in zip(jobs, futures):
