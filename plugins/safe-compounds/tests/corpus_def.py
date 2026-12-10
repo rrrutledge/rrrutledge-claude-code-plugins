@@ -48,6 +48,14 @@ CASES = [
     {"id": "hash_in_glob_bracket_then_untrusted", "tool": "Bash", "command": "ls a[ #]b ; shutdown /s", "expect": "PROMPT"},
     {"id": "hash_in_array_subscript_then_untrusted", "tool": "Bash", "command": "BASH_CMDS=([ #]=1); shutdown /s", "expect": "BLOCK"},
 
+    # --- commands bash can't parse ------------------------------------------
+    # Headed for a prompt, they are blocked with bash's own error (detect_syntax_error).
+    {"id": "syntax_stray_quote_in_jq_program", "tool": "Bash",
+     "command": "cat data.json | jq -r '.[] | \"\\(.name)\"', \"Totals:\", (length)'", "expect": "BLOCK"},
+    {"id": "syntax_open_double_quote", "tool": "Bash", "command": "grep \"foo file.txt", "expect": "BLOCK"},
+    {"id": "syntax_stray_paren_untrusted", "tool": "Bash", "command": "shutdown /s )", "expect": "BLOCK"},
+    {"id": "syntax_valid_untrusted_still_prompts", "tool": "Bash", "command": "shutdown /s ')'", "expect": "PROMPT"},
+
     # --- git allowlist (deny-by-default) ------------------------------------
     {"id": "git_status", "tool": "Bash", "command": "git status", "expect": "ALLOW"},
     {"id": "git_log", "tool": "Bash", "command": "git log --oneline -5", "expect": "ALLOW"},

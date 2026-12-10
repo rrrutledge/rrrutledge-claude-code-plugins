@@ -21,6 +21,7 @@ import re
 import shlex
 import shutil
 import string
+import subprocess
 
 from .approve import runs_unvetted_copy
 from .cloud import _program, cloud_tool_name
@@ -205,6 +206,40 @@ def detect_html_escape(command):
                 return match.group(0)
         tok.advance()
     return None
+
+
+_BASH_SYNTAX_ERRORS = ('syntax error', 'unexpected EOF while looking for')
+
+
+def detect_syntax_error(command):
+    """The block message when bash itself can't parse `command`, else None.
+
+    `bash -n` reads the command and runs none of it. The hook asks only about a
+    call headed for a prompt, since a malformed call it approves just fails and
+    shows the session the same error. The hook's own tokenizer can misread valid
+    bash, so only bash's syntax-error output blocks: a bash that is missing,
+    broken, or slow leaves the call to prompt. The command goes in as bytes on
+    stdin, which keeps Windows from rewriting its quotes or newlines."""
+    bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH') or r'C:\Program Files\Git\bin\bash.exe'
+    if not os.path.isfile(bash):
+        bash = shutil.which('bash')
+    if not bash:
+        return None
+    env = {name: value for name, value in os.environ.items() if name != 'BASH_ENV'}
+    env['LC_ALL'] = 'C'  # the messages matched below are English
+    try:
+        result = subprocess.run([bash, '--norc', '--noprofile', '-n'], input=command.encode('utf-8', 'replace'),
+                                capture_output=True, env=env, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    errors = result.stderr.decode('utf-8', 'replace').splitlines()
+    error = next((line for line in errors if any(text in line for text in _BASH_SYNTAX_ERRORS)), None)
+    if result.returncode == 0 or not error:
+        return None
+    # Drop the leading shell path, which says nothing about the command.
+    error = error[max(error.find('line '), 0):]
+    return (f'BLOCKED: bash can\'t parse this command ({error}). Fix the quoting or syntax and run it again. '
+            'For a long jq program, write it to a .tmp/ file with the Write tool and run it with `jq -f`.')
 
 
 def detect_powershell_cmdlet(command):

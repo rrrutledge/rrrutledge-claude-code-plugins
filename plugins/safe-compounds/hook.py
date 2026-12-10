@@ -23,7 +23,9 @@ Decision order (preserved from the original single-file hook):
                        then a defer if the rewrite is unsure, then per-segment
                        trust (allow), except that a trusted command that
                        starts jobs with `&` and then `wait`s is denied
-                       (BACKGROUND_JOB_REASON gives the reason)
+                       (BACKGROUND_JOB_REASON gives the reason); either
+                       defer becomes a deny when bash can't parse the command
+                       (enforce.detect_syntax_error)
   anything else    -> defer (no output)
 
 A Bash or MCP call headed for a defer is first offered to
@@ -49,7 +51,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from safe_compounds import config, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted, only_harmless_exports  # noqa: E402
 from safe_compounds.commands import describe_taskkill  # noqa: E402
-from safe_compounds.enforce import enforce_bash  # noqa: E402
+from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
@@ -139,6 +141,14 @@ def refused_segments(segments, untrusted, trusted):
     return None if scripts.get_block_reason() else refused
 
 
+def deny_if_unparseable(command):
+    """Deny a command headed for a prompt that bash can't parse."""
+    reason = detect_syntax_error(command)
+    if reason:
+        log_debug(f"DECISION: Deny (syntax error): {reason[:120]}")
+        deny(reason)
+
+
 def handle_bash(command):
     if not command:
         defer('empty Bash command')
@@ -151,8 +161,9 @@ def handle_bash(command):
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
         deny(reason)
     if unsure:
-        log_debug("DECISION: Defer (unsure how bash reads a `#` or `&`)")
-        defer('unsure how bash reads a `#` or `&` in this command')
+        deny_if_unparseable(command)
+        log_debug("DECISION: Defer (unsure how bash reads a quote, `#`, or `&`)")
+        defer('unsure how bash reads a quote, `#`, or `&` in this command')
 
     segments = split_segments(judged, process_substitution=True)
     non_empty = [s for s in segments if s.strip()]
@@ -171,6 +182,7 @@ def handle_bash(command):
         if block:
             log_debug(f"DECISION: Deny (script check): {block[:80]}")
             deny(block)
+        deny_if_unparseable(command)
         unsafe = scripts.get_unsafe_reason()
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
