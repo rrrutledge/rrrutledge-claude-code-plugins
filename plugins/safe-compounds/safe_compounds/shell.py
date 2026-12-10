@@ -263,8 +263,7 @@ def bash_words(segment, wildcards=False, expansions=False):
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
-    does a `$` in double quotes before a _LITERAL_AFTER_DOLLAR character, such
-    as a regex's closing `$/`.
+    does a `$` in double quotes before a _LITERAL_AFTER_DOLLAR character.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), a value that word
