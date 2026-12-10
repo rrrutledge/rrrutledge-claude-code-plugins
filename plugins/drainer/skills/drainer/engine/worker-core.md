@@ -150,8 +150,8 @@ If it's a question of theirs still unanswered, the item is blocked on the other 
 
 **An acknowledgement is not a reply.**
 A real person left waiting 48 business hours gets a short ack from the user (`engine/ack-review.md`), and the item keeps its place in the queue, so the ack can be the user's most recent message on the thread when you arrive.
-Before applying the rule above, run `python <drainer-skill>/scripts/ack_sweep.py lookup --repo . --item <the captured item json>`: it prints the ack ledger's entry for this conversation (`status`, the `at` send time, and the ack's `text`), or `{}`.
-A message from the user that matches a `sent` entry's text and time does not count as the user having replied; the thread still owes the real reply, so carry on with the item.
+Before applying the rule above, run `python <drainer-skill>/scripts/ack_sweep.py lookup --repo . --item <the captured item json>`: it prints the ack ledger's entry for this conversation (`status`, the `at` time, and the ack's `text`), or `{}`.
+A message from the user that matches a `sent` entry's text, sent no later than a few minutes after its `at` time, does not count as the user having replied; the thread still owes the real reply, so carry on with the item.
 When you draft that real reply, thread it off the newest real message as usual (which may be the ack), and skip repeating the ack's thanks.
 This section is the one statement of the rule; every provider SITUATIONAL-CHECK and the digest point here.
 Each provider's SITUATIONAL-CHECK/CAPTURE section describes how to pull full context for that source (for email: search sent + inbox in both directions; for Slack: `slack.js --history`, not just `--show` on the one linked message).

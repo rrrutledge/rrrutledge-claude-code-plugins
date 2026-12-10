@@ -220,23 +220,32 @@ class Provider(ProviderBase):
                 pass
         return {"messages": msgs, "hasDraft": has_draft, "listUnsubscribe": False, "link": link}
 
-    def send_reply(self, item, body_file):
-        """Post the reviewed body into the conversation with --keep-unread, which reads the read cursor
-        before and after the post and puts it back if the post moved it, so the item stays unread."""
-        cmd = [self.slackjs, "--send", "--keep-unread", "--json", f"--channel={item['channel']}",
-               f"--body-file={body_file}"]
+    def reply_target(self, item):
         post_thread = self._reply_thread(item)
-        if post_thread:
-            cmd.append(f"--thread-ts={post_thread}")
-        res = run_node(cmd)
-        if res.returncode != 0:
-            raise ProviderError(f"slack reply send failed: {res.stderr.strip()[:300]}")
+        return {"channel": item["channel"], **({"thread-ts": post_thread} if post_thread else {})}
+
+    def send_reply(self, item, draft_id):
+        """Send the staged draft with --keep-unread, which reads the read cursor before and after the post
+        and puts it back if the post moved it, so the item stays unread. Exit 2 is a draft no longer there
+        (nothing posted); exit 3 is a post whose read cursor couldn't be put back, so it went out and is
+        returned with a warning rather than raised as a failed send."""
+        target = [f"--{flag}={value}" for flag, value in self.reply_target(item).items()]
+        res = run_node([self.slackjs, f"--send-draft={draft_id}", "--keep-unread", "--json", *target])
+        if res.returncode not in (0, 3):
+            detail = res.stdout.strip() if res.returncode == 2 else res.stderr.strip()
+            raise ProviderError(f"slack draft send failed: {detail[:300]}")
         try:
             sent = json.loads(res.stdout or "{}")
         except ValueError:
             raise ProviderError(f"slack reply sent but its output didn't parse: {res.stdout[:300]}")
-        return {"channel": sent.get("channel"), "ts": sent.get("ts"), "permalink": sent.get("permalink"),
-                "cursor": sent.get("cursor")}
+        ref = {"channel": sent.get("channel"), "ts": sent.get("ts"), "permalink": sent.get("permalink"),
+               "cursor": sent.get("cursor"), "text": sent.get("text") or ""}
+        if res.returncode == 3:
+            ref["warning"] = "sent, but the read cursor couldn't be put back, so the conversation may now read as read"
+        if sent.get("draftDeleted") is False:
+            ref["warning"] = "; ".join(filter(None, [ref.get("warning"),
+                                                       f"sent, but draft {draft_id} is still in Slack; delete it"]))
+        return ref
 
     def conversation_key(self, item):
         """A thread is one conversation, keyed by its root; a DM, a group DM, or a channel's top-level
