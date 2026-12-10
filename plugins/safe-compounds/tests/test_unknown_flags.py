@@ -43,10 +43,99 @@ def fake_tofu(args):
     return 'Usage:'
 
 
+SORT_FLAGS = {'-r': False, '-k': True, '-o': True, '--reverse': False, '--version': False}
+FIND_PREDICATES = {'-name': 1, '-print': 0, '-type': 1, '-version': 0}
+GOFMT_FLAGS = {'l': False, 'w': False, 'r': True, 'cpuprofile': True}
+GOFMT_HELP = ('usage: gofmt [flags] [path ...]\n  -cpuprofile string\n    \twrite cpu profile\n'
+              '  -l\tlist files\n  -r string\n    \trewrite rule\n  -w\twrite result\n')
+PANDOC_FLAGS = {'--toc', '--from', '-o', '-s', '--version'}
+PDF_HELP = ('Usage: pdftotext [options] <PDF-file> [<text-file>]\n'
+            '  -f <int>             : first page to convert\n'
+            '  -layout              : maintain original physical layout\n'
+            '  -h                   : print usage information\n')
+
+
+def fake_sort(args):
+    """GNU getopt: flags anywhere, in order, each read before anything runs."""
+    words = iter(args)
+    for word in words:
+        if not word.startswith('-') or word == '-':
+            continue
+        flags = [word.partition('=')[0]] if word.startswith('--') else [f'-{c}' for c in word[1:]]
+        for i, flag in enumerate(flags):
+            if flag not in SORT_FLAGS:
+                return f'sort: unknown option -- {flag.lstrip("-")}'
+            if flag == '--version':
+                return 'sort (GNU coreutils) 8.32'
+            if SORT_FLAGS[flag]:
+                if i == len(flags) - 1 and '=' not in word:
+                    next(words, None)
+                break
+    return 'SORTED'
+
+
+def fake_find(args):
+    assert not {'-fprint', '-fls'} & set(args), 'a file flag reached the probe'
+    words = iter(args)
+    for word in words:
+        if not word.startswith('-'):
+            continue
+        if word not in FIND_PREDICATES:
+            return f"/usr/bin/find: unknown predicate `{word}'"
+        if word == '-version':
+            return 'find (GNU findutils) 4.10.0'
+        for _ in range(FIND_PREDICATES[word]):
+            next(words, None)
+    return 'FOUND'
+
+
+def fake_gofmt(args):
+    if args == ['-h']:
+        return GOFMT_HELP
+    words = iter(args)
+    for word in words:
+        if not word.startswith('-'):
+            return 'FORMATTED'
+        name = word.lstrip('-').partition('=')[0]
+        if name == 'h':
+            return GOFMT_HELP
+        if name not in GOFMT_FLAGS:
+            return f'flag provided but not defined: -{name}\n{GOFMT_HELP}'
+        if GOFMT_FLAGS[name] and '=' not in word:
+            next(words, None)
+    return 'FORMATTED'
+
+
+def fake_pandoc(args):
+    """Every unknown flag is reported before any value is judged."""
+    words = iter(args)
+    for word in words:
+        flag = word.partition('=')[0]
+        if not flag.startswith('-'):
+            continue
+        if flag not in PANDOC_FLAGS | {'--tab-stop'}:
+            return f'Unknown option {flag}.\nTry pandoc --help for more information.'
+        if flag in ('-o', '--from') and '=' not in word:
+            next(words, None)
+    if '--tab-stop=zz' in args:
+        return 'Argument of --tab-stop must be a number greater than 0'
+    return 'CONVERTED'
+
+
+FAKES = {'gh': fake_gh, 'glab': fake_gh, 'tofu': fake_tofu, 'terraform': fake_tofu,
+         'sort': fake_sort, 'rm': fake_sort, 'find': fake_find, 'gofmt': fake_gofmt,
+         'pandoc': fake_pandoc, 'pdftotext': lambda args: PDF_HELP if args == ['-h'] else 'RAN'}
+CALLS = []
+
+
 @pytest.fixture(autouse=True)
 def stand_in(monkeypatch):
-    monkeypatch.setattr(unknown_flags, '_ask',
-                        lambda program, args: (fake_gh if program in ('gh', 'glab') else fake_tofu)(args))
+    CALLS.clear()
+
+    def ask(program, args):
+        CALLS.append([program, *args])
+        return FAKES[program](args)
+    monkeypatch.setattr(unknown_flags, '_ask', ask)
 
 
 def block(command):
@@ -65,6 +154,16 @@ def block(command):
     ('tofu plan -help -nosuchflag 2>&1 | head -5', '-nosuchflag'),
     ('tofu -chdir=x plan -destroy -out p -nosuchflag=1', '-nosuchflag'),
     ('terraform plan -nosuchflag', '-nosuchflag'),
+    ('sort -k2 f --nosuchflag', '--nosuchflag'),
+    ('sort --nosuchflag=3 f', '--nosuchflag'),
+    ('rm -rQ x', '-Q'),
+    ('find . -name x -nosuchpred', '-nosuchpred'),
+    ('find . -fprint=x', '-fprint=x'),
+    ('gofmt -r "a -> b" -nosuchflag x.go', '-nosuchflag'),
+    ('gofmt --nosuchflag x.go', '--nosuchflag'),
+    ('pandoc --toc --nosuchflag in.md', '--nosuchflag'),
+    ('pandoc --nosuchflag=3 in.md', '--nosuchflag'),
+    ('pdftotext -layout -nosuchflag in.pdf', '-nosuchflag'),
 ])
 def test_blocks_a_flag_the_program_lacks(command, flag):
     reason = block(command)
@@ -84,9 +183,27 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
     'tofu plan -parallelism -5',
     'tofu apply -nosuchflag',
     'curl --nosuchflag https://example.com',
+    'sort -r -k2 f',
+    'sort -o',
+    'sort -k -x f',
+    'rm -r -- -Q',
+    'find . -name -nosuchpred -print',
+    'find . -fprint out -name x',
+    'find . -name',
+    'gofmt -l -w .',
+    'gofmt -r -x',
+    'gofmt -l x.go -nosuchflag',
+    'pandoc -o -x.html in.md',
+    'pandoc --from',
+    'pandoc -s -- -x.md',
+    'pdftotext -f -3 -layout in.pdf',
+    'pdftotext -layout in.pdf -',
+    'iconv -Q x',
 ])
 def test_leaves_other_calls_alone(command):
     assert block(command) is None
+    ran = [call for call in CALLS if FAKES[call[0]](call[1:]) in ('SORTED', 'FOUND', 'FORMATTED', 'CONVERTED', 'RAN')]
+    assert not ran, f'a probe ran the call: {ran}'
 
 
 def test_points_a_version_flag_at_the_program():
