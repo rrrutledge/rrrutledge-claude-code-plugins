@@ -95,6 +95,7 @@ For each tool call the hook produces one of:
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection.
   A block overrides your allow rules, so it is kept for calls that have such an equivalent form.
+  A call that passes a [flag its program doesn't have](safe_compounds/unknown_flags.py) is blocked too, since it would fail as written.
 
 ## What it does
 

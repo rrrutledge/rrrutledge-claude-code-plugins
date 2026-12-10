@@ -1,20 +1,20 @@
 """Block a call that passes a flag its program doesn't have.
 
 Such a call fails however it is answered, so a prompt for it asks the user to
-judge a mistake. The hook asks the installed program whether the flag exists
-and, when it doesn't, blocks with the flag's name so the caller fixes it.
+judge a mistake. The hook asks the installed program's own flag parser and,
+when the parser rejects a flag, blocks with the flag's name so the caller fixes
+it. A block can't be overridden, so only that rejection blocks.
 
 Only a call already headed for a prompt is looked up, and asking must never run
 the call itself, so each program is asked in a form verified to only print:
 
-- `gh`, `glab`: `<built-in group> [<sub>...] --help <flag>`. `--help` comes
-  first, so the flag can't take it as a value, and the parser rejects a flag it
-  doesn't know. Only a built-in group is asked, since an alias or extension
-  would run (the comment on `HELP_GROUPS` in approve.py).
-- `curl`: `-q <flag> --version`, with no URL to request and no `.curlrc`.
-- `tofu`, `terraform`: `-help` prints usage whatever flags come with it, so the
-  flag is looked for in the subcommand's help text and in the flags cloud.py
-  lists for the tool.
+- `gh`, `glab`: the whole call replayed as a help request, with `--help` right
+  after the subcommand words and twice at the end, so a flag that takes a value
+  can swallow one and help stays on. Only a built-in group is asked, since an
+  alias or extension would run (the comment on `HELP_GROUPS` in approve.py).
+- `tofu plan`, `terraform plan`: `plan <flag> -sc-sentinel1 -sc-sentinel2`, one
+  flag at a time. The parser stops at the first flag it doesn't know, so nothing
+  runs: it names the flag asked about, or a sentinel when that flag exists.
 
 Every program safe-compounds has a rule for belongs in `_CHECKS` or
 `NOT_CHECKED`, and a test fails until it is in one. Give a new program a check:
@@ -22,51 +22,37 @@ run it with a made-up flag in a form that only prints, and add the form to
 `_CHECKS` when it rejects the flag. It goes in `NOT_CHECKED` only when no such
 form exists or the program isn't installed to try.
 
-A program with no check keeps prompting. So does any lookup that fails or
-answers in a way not recognized. A short flag is judged by its first letter,
-since the rest of the word may be its value.
+A call keeps prompting when its program has no check, when it holds a shell
+expansion that could turn into any flag, or when the lookup fails or gets an
+unrecognized answer.
 """
+import itertools
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 
-from .approve import HELP_GROUPS
-from .cloud import CLOUD_SPECS
+from .approve import _HELP_WORD, HELP_GROUPS
 from .shell import shell_tokenize, strip_redirections
 
 _COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.items()}
-_WORD = re.compile(r'[a-z][a-z0-9-]*')
-_FLAG_NAME = re.compile(r'--?[A-Za-z0-9][\w.-]*')
-_COBRA_UNKNOWN = re.compile(r'unknown (shorthand )?flag', re.I)
-_TF_LISTED = re.compile(r'(?<![\w-])-([a-z][a-z0-9-]*)')
+_COBRA_UNKNOWN = re.compile(r"unknown flag: (--[\w-]+)|unknown shorthand flag: '(\w)' in", re.I)
+_TF_UNKNOWN = re.compile(r'flag provided but not defined: -+([\w-]+)')
+_TF_FLAG = re.compile(r'--?[A-Za-z][\w-]*')
 _HELP_FLAGS = {'-h', '-help', '--help'}
-
-
-def _find(program):
-    """The file bash would run for `program`, never one in the working
-    directory, which Windows would otherwise search first. On Windows the hook's
-    PATH finds the system curl where Git Bash runs its own, so Git's is taken."""
-    if program == 'curl' and os.name == 'nt':
-        git = shutil.which('git')
-        if git:
-            own = os.path.join(os.path.dirname(os.path.dirname(git)), 'mingw64', 'bin', 'curl.exe')
-            if os.path.isfile(own):
-                return own
-    found = shutil.which(program)
-    if not found or os.path.dirname(os.path.abspath(found)) == os.getcwd():
-        return None
-    return os.path.abspath(found)
+_SENTINELS = ['-sc-sentinel1', '-sc-sentinel2']
 
 
 def _ask(program, args):
-    """What `program args` prints, or '' when it can't be asked."""
-    path = _find(program)
-    if not path or os.environ.get('SAFE_COMPOUNDS_NO_FLAG_LOOKUP'):
+    """What `program args` prints, or '' when it can't be asked. A program in
+    the working directory, which Windows searches first, is never run."""
+    found = shutil.which(program)
+    if (not found or os.path.dirname(os.path.abspath(found)) == os.getcwd()
+            or os.environ.get('SAFE_COMPOUNDS_NO_FLAG_LOOKUP')):
         return ''
     try:
-        result = subprocess.run([path, *args], capture_output=True, text=True, timeout=5,
+        result = subprocess.run([os.path.abspath(found), *args], capture_output=True, timeout=5,
                                 stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
                                 encoding='utf-8', errors='replace')
     except (OSError, subprocess.SubprocessError):
@@ -74,97 +60,55 @@ def _ask(program, args):
     return result.stdout + result.stderr
 
 
-def _flag_name(word):
-    """The flag a dash word names, without any value written against it."""
-    name = word.partition('=')[0]
-    if not name.startswith('--'):
-        name = name[:2]
-    return name if _FLAG_NAME.fullmatch(name) else None
-
-
-def _flags_in(args, known_to_take_value):
-    """(flag, word) for each flag in `args`, skipping a dash word that is the
-    value of the flag before it, up to a `--`."""
-    previous = None
-    for word in args:
-        if word == '--':
-            return
-        name = _flag_name(word) if word.startswith('-') else None
-        if name and name not in _HELP_FLAGS and not (previous and known_to_take_value(previous)):
-            yield name
-        whole = word.startswith('--') or len(word) == 2
-        previous = name if name and whole and '=' not in word and name not in _HELP_FLAGS else None
-
-
-def _leading_words(args):
-    words = []
-    for arg in args:
-        if not _WORD.fullmatch(arg):
-            break
-        words.append(arg)
-    return words
-
-
 def _check_cobra(program, args):
-    words = _leading_words(args)
+    words = list(itertools.takewhile(_HELP_WORD.fullmatch, args))
     if not words or words[0] not in _COBRA_GROUPS[program]:
         return None
-
-    def ask(flag):
-        return _ask(program, [*words, '--help', flag])
-
-    def takes_value(flag):
-        return 'flag needs an argument' in ask(flag).lower()
-
-    for flag in _flags_in(args[len(words):], takes_value):
-        if _COBRA_UNKNOWN.search(ask(flag)):
-            return words, flag
-    return None
-
-
-def _check_curl(program, args):
-    def takes_value(flag):
-        return 'requires parameter' in _ask(program, ['-q', flag])
-
-    for flag in _flags_in(args, takes_value):
-        if 'is unknown' in _ask(program, ['-q', flag, '--version']):
-            return [], flag
-    return None
+    rest = itertools.takewhile(lambda arg: arg != '--', args[len(words):])
+    found = _COBRA_UNKNOWN.search(_ask(program, [*words, '--help', *rest, '--help', '--help']))
+    if not found:
+        return None
+    return words, found[1] or f'-{found[2]}'
 
 
 def _check_terraform(program, args):
-    """Flags before the subcommand are global ones and go unchecked."""
-    start = next((i for i, arg in enumerate(args) if not arg.startswith('-')), len(args))
-    words = _leading_words(args[start:])
-    if not words:
+    """Flags before the subcommand are global ones and go unchecked. Only
+    `plan` is known to reject a flag it doesn't have before doing anything."""
+    args = list(itertools.dropwhile(lambda arg: arg.startswith('-'), args))
+    if args[:1] != ['plan']:
         return None
-    text = _ask(program, [*words, '-help'])
-    # A subcommand it doesn't know gets the program's own help, which lists none
-    # of a subcommand's flags.
-    usage = next((line for line in text.splitlines() if line.startswith('Usage:')), '')
-    if not re.search(rf'\b{re.escape(" ".join(words))}\b', usage):
-        return None
-    spec = CLOUD_SPECS[program]
-    known = set(_TF_LISTED.findall(text))
-    known |= {f.partition('=')[0].lstrip('-') for f in spec['value_flags'] | spec['bare_flags']}
-    for word in args[start + len(words):]:
+    is_value = False
+    for word in args[1:]:
         if word == '--':
             break
-        name = word.partition('=')[0]
-        if _FLAG_NAME.fullmatch(name) and not name.lstrip('-')[0].isdigit() and name.lstrip('-') not in known:
-            return words, name
+        if is_value:
+            is_value = False
+            continue
+        flag, equals, _ = word.partition('=')
+        if not _TF_FLAG.fullmatch(flag) or flag in _HELP_FLAGS:
+            continue
+        found = _TF_UNKNOWN.search(_ask(program, ['plan', flag, *_SENTINELS]))
+        if not found:
+            # Not an answer about any flag, as when the value sentinel doesn't
+            # parse as a number: the flag exists and takes the next word.
+            is_value = not equals
+        elif found[1] == flag.lstrip('-'):
+            return ['plan'], flag
+        else:
+            is_value = not equals and found[1] == _SENTINELS[1].lstrip('-')
     return None
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra, 'curl': _check_curl,
+    'gh': _check_cobra, 'glab': _check_cobra,
     'tofu': _check_terraform, 'terraform': _check_terraform,
 }
 
-# Programs that had a rule before this check existed, none yet tried for a form
-# that only prints. `claude` ignores a made-up flag beside `--version`.
+# Programs with no verified form that only prints. `claude` ignores a made-up
+# flag beside `--version`, and `curl` reads `--version` as the value of a flag
+# that takes one. The rest had a rule before this check existed and are untried.
 NOT_CHECKED = frozenset("""
-    awk aws az bq bun claude date decktape docker docker-compose docx2pdf ffmpeg find fsutil
+    awk aws az bq bun claude curl date decktape docker docker-compose docx2pdf ffmpeg find fsutil
     gcloud gofmt grype gsutil git heif-convert hostname iconv kill kubectl mktemp npm pandoc
     pdfimages pdftohtml pdftoppm pdftotext pdfunite pip pnpm psql reg rg rm schtasks snyk sort
     tee trivy uniq wevtutil wmic xxd yarn yt-dlp
@@ -175,8 +119,9 @@ def find_unknown_flag_block(segments):
     """A block reason for the first segment that passes a flag its program
     doesn't have, else None."""
     for seg in segments:
-        tokens = shell_tokenize((strip_redirections(seg) or '').strip())
-        if not tokens or tokens[0] not in _CHECKS:
+        command_text = (strip_redirections(seg) or '').strip()
+        tokens = shell_tokenize(command_text)
+        if not tokens or tokens[0] not in _CHECKS or any('$' in t or '`' in t for t in tokens):
             continue
         program = tokens[0]
         found = _CHECKS[program](program, tokens[1:])
@@ -184,8 +129,7 @@ def find_unknown_flag_block(segments):
             continue
         words, flag = found
         command = ' '.join([program, *words])
-        hint = (f' For the version, run `{program} --version`.'
-                if flag in ('--version', '-version') and words else '')
+        hint = f' For the version, run `{program} --version`.' if flag in ('--version', '-version') else ''
         return (f'BLOCKED: `{command}` has no `{flag}` flag, so this call would fail. '
                 f'Check `{command} {"-help" if program in ("tofu", "terraform") else "--help"}` for '
                 f'the flags it takes, then re-run without `{flag}` or with the one you meant.{hint}')
