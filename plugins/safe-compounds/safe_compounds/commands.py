@@ -331,6 +331,11 @@ GH_COMMENT_API_PATTERNS = [GH_ISSUE_COMMENTS_PATTERN] + [re.compile(r'repos/[^/]
     r'pulls/\d+/reviews(?:/\d+(?:/events|/dismissals)?)?',
     r'comments/\d+',
 )] + [re.compile(r'orgs/[^/]+/teams/[^/]+/discussions(?:/\d+(?:/comments(?:/\d+)?)?)?')]
+# A DELETE of one of these paths, with no flag outside GH_DRAFT_DELETE_FLAGS
+# (so no field or body), discards a draft only its author sees. A pull request
+# review: GitHub deletes only a pending one and answers 422 for a submitted one.
+GH_DRAFT_DELETE_API_PATTERNS = [re.compile(r'repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+')]
+GH_DRAFT_DELETE_FLAGS = {'--method', '--jq', '--silent'}
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
@@ -412,9 +417,14 @@ def _gh_api_safe(args):
         return False
     if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
         return True
-    # A percent-encoded spelling could name a comment path the patterns above
-    # don't read as one.
-    if '%' in path or any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
+    # A percent-encoded spelling could name a path the patterns below don't
+    # read as the one it is.
+    if '%' in path:
+        return False
+    if (method == 'DELETE' and {name for name, _ in flags} <= GH_DRAFT_DELETE_FLAGS
+            and any(p.fullmatch(path) for p in GH_DRAFT_DELETE_API_PATTERNS)):
+        return True
+    if any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
         return False
     return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
@@ -527,14 +537,14 @@ def _glab_field_ok(flag, field):
 # `--output` picks the print format (text or json), so it only changes what is shown.
 _GLAB_DRAFT_VALUE_FLAGS = {'-m', '--message', '--file', '--line', '--old-line', '--reply', '-R', '--repo',
                            '--output'}
-_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update'}
+_GLAB_DRAFT_SUBCOMMANDS = {'create', 'list', 'update', 'delete'}
 
 
 def _glab_draft_note_safe(words):
     """True for `glab mr note draft create|list <id|branch> [flags]` and
-    `glab mr note draft update <draft-note-id> [<id|branch>] [flags]`. A draft
+    `glab mr note draft update|delete <draft-note-id> [<id|branch>] [flags]`. A draft
     (pending review) comment is visible only to its author until `publish`, so
-    adding or rewording one is surely reversible; `publish` and `delete` prompt.
+    adding, rewording or discarding one changes nothing others see; `publish` prompts.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
     line starts with `/`, which GitLab runs as a quick action once published.
     `update` takes one more positional (the draft note id) than the others."""
@@ -557,7 +567,7 @@ def _glab_draft_note_safe(words):
         else:
             positionals += 1
             i += 1
-    return positionals <= (2 if words[4] == 'update' else 1)
+    return positionals <= (2 if words[4] in ('update', 'delete') else 1)
 
 
 # `glab mr update` flags. Three of its flags stay unlisted, so they prompt:
@@ -657,7 +667,7 @@ def is_glab_command_safe(seg):
     (`_glab_mr_update_safe`).
 
     The `api` words are read as bash would pass them, so text bash fills in (a
-    variable, a brace list, `$'...'`) prompts. A wrapper rebuilds the command
+    variable, a brace list) prompts. A wrapper rebuilds the command
     with such a word quoted, so a `$` outside a GraphQL query prompts too. So
     does `api` behind a leading flag, which nothing here reads. An unquoted `?`
     in the endpoint word is fine (`_glab_endpoint_question_mark`); any other

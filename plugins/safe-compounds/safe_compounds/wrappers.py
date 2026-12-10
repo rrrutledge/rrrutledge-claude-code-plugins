@@ -44,8 +44,10 @@ _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in
 # WRAPPERS, so any call prompts, even under a learned or configured name.
-SHELLS = frozenset({
-    'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'source', '.',
+# SCRIPT_SHELLS are the shells that take a script as text after `-c`.
+SCRIPT_SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'})
+SHELLS = SCRIPT_SHELLS | frozenset({
+    'source', '.',
     'builtin', 'winpty', 'stdbuf', 'setsid', 'watch', 'sudo', 'gsudo', 'doas', 'runas',
     'unbuffer', 'strace', 'ltrace', 'flock', 'ionice', 'taskset', 'chrt', 'parallel',
 })
@@ -79,32 +81,14 @@ def _unwrap(tokens, appended, env_set):
         return None
     if program == 'command' and tokens[1:2] in (['-v'], ['-V']):
         return []
-    value_flags, bare_flags = WRAPPERS[program]
     # Run by xargs, a wrapper naming no command runs what the input names.
     runs_input = appended
     appended = appended or program == 'xargs'
-    replace = None
-    i = 1
-    while i < len(tokens):
-        token = tokens[i]
-        if token == '--':
-            i += 1
-            break
-        if token.startswith('-') and token != '-':
-            # A value flag takes the next word even when it starts with `-`, as getopt does.
-            span = _flag_span(token, 'value', value_flags, bare_flags)
-            if span is None:
-                return False
-            # -I may come last in a bundle (-rI{}), its value attached or next.
-            if program == 'xargs' and not token.startswith('--') and 'I' in token:
-                replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
-            i += span
-        elif program == 'env' and (token == '-' or '=' in token):
-            if token != '-':
-                env_set = env_set + (token.partition('=')[0],)
-            i += 1
-        else:
-            break
+    options = wrapper_options(program, tokens)
+    if options is None:
+        return False
+    i, names, replace = options
+    env_set = env_set + names
     if program == 'timeout':
         if i >= len(tokens) or not _DURATION.fullmatch(tokens[i]):
             return False
@@ -121,6 +105,36 @@ def _unwrap(tokens, appended, env_set):
     if replace and (replace in tokens[i] or _unwrap(tokens[i:], appended, env_set) is not None):
         return False
     return _resolve(tokens[i:], appended, env_set)
+
+
+def wrapper_options(program, tokens):
+    """Step over the options of `tokens`, a call of the wrapper `program`.
+    Returns (index of the first word after them, the names `env` sets, the
+    `xargs -I` replace string or None), or None for an option outside the
+    wrapper's allowlist."""
+    value_flags, bare_flags = WRAPPERS[program]
+    env_set, replace, i = (), None, 1
+    while i < len(tokens):
+        token = tokens[i]
+        if token == '--':
+            i += 1
+            break
+        if token.startswith('-') and token != '-':
+            # A value flag takes the next word even when it starts with `-`, as getopt does.
+            span = _flag_span(token, 'value', value_flags, bare_flags)
+            if span is None:
+                return None
+            # -I may come last in a bundle (-rI{}), its value attached or next.
+            if program == 'xargs' and not token.startswith('--') and 'I' in token:
+                replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
+            i += span
+        elif program == 'env' and (token == '-' or '=' in token):
+            if token != '-':
+                env_set = env_set + (token.partition('=')[0],)
+            i += 1
+        else:
+            break
+    return i, env_set, replace
 
 
 def _unwrap_find(tokens, env_set):

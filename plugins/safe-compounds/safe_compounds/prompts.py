@@ -9,7 +9,9 @@ investigation. That script starts an investigation session for the call.
 
 Off until the config names the local checkout of this repo in
 `auto_explain_repo`, which is where investigations write their fixes. It is also
-off under the test suite and a trace (`SAFE_COMPOUNDS_NO_LAUNCH=1`).
+off under the test suite and a trace (`SAFE_COMPOUNDS_NO_LAUNCH=1`), and for a
+hook input with no `session_id`: Claude Code sends one with every call, so an
+input without it is `hook.py` run by hand on a made-up command.
 
 Recording never changes the decision: any failure here is logged, and the call
 still defers.
@@ -69,7 +71,7 @@ def record_defer(reason, segment=None):
     """Record the current call with why it deferred (and, for Bash, the segment
     that wasn't trusted), and start the launcher on it."""
     try:
-        if _call is None or os.environ.get('SAFE_COMPOUNDS_NO_LAUNCH') == '1':
+        if not current_call().get('session_id') or os.environ.get('SAFE_COMPOUNDS_NO_LAUNCH') == '1':
             return
         if not config.get_config().get('auto_explain_repo'):
             return
