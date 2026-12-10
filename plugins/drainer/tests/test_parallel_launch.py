@@ -247,20 +247,155 @@ log = []
 poller.dispatch_pass(cfg, prov, rt, rt, [], log=log.append)
 check("an empty pass stays out of the log", log, [])
 
-print("\nrun_launches: finishes in decided order, and a finish that raises leaves the rest to finish")
+print("\nrun_launches: finishes each as it returns, and a finish that raises leaves the rest to finish")
 order = []
 
 
 def job(name, wait, fail=False):
-    def finish(result):
+    def finish(result, tally):
         if fail:
             raise ValueError("bad record")
         order.append((name, result))
-    return poller.Launch(name, None, lambda j: (time.sleep(wait), name)[1], finish)
+    return poller.Launch(name, None, lambda j: (time.sleep(wait), name)[1], finish, {"items": [name]})
 
 
-poller.run_launches([job("slow", 0.3), job("raises", 0.0, fail=True), job("fast", 0.0)])
-check("decided order, past the failed finish", order, [("slow", "slow"), ("fast", "fast")])
+poller.run_launches([job("slow", 0.5), job("raises", 0.0, fail=True), job("fast", 0.0)],
+                    tempfile.mkdtemp(prefix="parallel-"), poller.Counter())
+check("the fast one is not held behind the slow one", order, [("fast", "fast"), ("slow", "slow")])
+
+print("\ndispatch_pass in the keeper: a slow launch keeps running while the next pass goes ahead")
+real_wait, slow = poller.LAUNCH_WAIT, threading.Event()
+poller.LAUNCH_WAIT = 0.5
+real_spawn = poller.spawn_worker
+
+
+def gated_spawn(iid, *a, **k):
+    if iid == "slow":
+        slow.wait(10)
+    return fake_spawn(iid, *a, **k)
+
+
+poller.spawn_worker = gated_spawn
+try:
+    rt, cfg = setup([item("slow", "sheet|s", "uma", received=LEAD), item("s2", "sheet|s", "uma2"),
+                     item("quick", None, "val")], target=2)
+    t0 = time.monotonic()
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
+    check("the pass returned without waiting for the slow launch", time.monotonic() - t0 < 5, True)
+    check("the quick one is recorded at once", sorted(seen.get("sheet", {})), ["quick"])
+    holds = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))
+    check("the slow one is recorded in flight with its batch",
+          (list(holds["inflight"]), holds["inflight"].get("slow", {}).get("items")), (["slow"], ["slow", "s2"]))
+
+    # The next pass: the slow launch's items wait, its correspondent and conversation stay held, and it
+    # takes a slot, so of two new items for a target of two only one launches. (The quick worker has
+    # started, and a started worker is busy, not waiting, so it takes no slot from the target.)
+    for e in [item("uma-again", None, "uma"), item("conv-again", "sheet|s", "wes"),
+              item("n1", None, "xia", received=LEAD), item("n2", None, "yul")]:
+        pending.put(rt, e)
+    launched.clear()
+    log = []
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True, log=log.append)
+    check("one new worker, for the one slot left", [e[0] for e in launched], ["n1"])
+    check("the slow launch's items, correspondent and conversation all wait",
+          ids(pending.load_all(rt)), ["conv-again", "n2", "s2", "slow", "uma-again"])
+    check("the summary counts the held launch", "2 launch still running" in (log[0] if log else ""), True)
+
+    # A launch still running past INFLIGHT_MAX keeps its record: each keeper pass restamps the launches it
+    # takes over. Later passes' own launches wait long, so the timing check shows a pass never waits on a
+    # leftover past its own wait.
+    poller.LAUNCH_WAIT = 30
+    stale = (poller.datetime.now(poller.timezone.utc) - poller.INFLIGHT_MAX - poller.timedelta(minutes=1))
+    poller._write_holds(rt, lambda h, now: h["inflight"]["slow"].__setitem__("since", stale.isoformat()))
+    t0 = time.monotonic()
+    launched.clear()
+    poller.dispatch_pass(cfg, prov, rt, rt, [e for e in pending.load_all(rt) if e["_id"] in ("slow", "s2")],
+                         leave_running=True)
+    check("a leftover whose record had lapsed still holds its items", launched, [])
+    check("a pass with only the leftover doesn't wait for it", time.monotonic() - t0 < 5, True)
+    check("a running launch's record is restamped, not lapsed",
+          list(poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]), ["slow"])
+
+    # Once the scan lists the slow launch's session by name, its slot counts once, from the scan.
+    slow_title = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]["slow"]["title"]
+    real_agents = poller._claude_agents
+    poller._claude_agents = lambda: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
+    pending.put(rt, item("n3", None, "zak"))
+    launched.clear()
+    t0 = time.monotonic()
+    try:
+        poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
+    finally:
+        poller._claude_agents = real_agents
+    check("a listed launch takes no second slot", sorted(e[0] for e in launched), ["n2", "n3"])
+    check("a pass's own quick launches don't make it wait for the leftover", time.monotonic() - t0 < 5, True)
+
+    # The next pass takes the returned launch over and records and counts it as one of its own.
+    slow.set()
+    poller.futures_wait([f for _, f in poller._IN_FLIGHT], timeout=5)
+    log = []
+    poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True, log=log.append)
+    check("the late launch is recorded once it returns, with its batch",
+          sorted(k for k in seen["sheet"] if k in ("slow", "s2")), ["s2", "slow"])
+    check("its in-flight record is gone",
+          poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"], {})
+    line = log[0] if log else ""
+    check("the pass that took it over counts it in its summary",
+          ("launched 1 worker(s) (+1 batched" in line, "0 still launching" in line), (True, True))
+    check("nothing left in flight", poller._IN_FLIGHT, [])
+finally:
+    poller.LAUNCH_WAIT, poller.spawn_worker = real_wait, real_spawn
+    slow.set()
+
+print("\nserve: a recycling keeper records the leftovers that returned, then exits past the one still running")
+poller.LAUNCH_WAIT, poller.spawn_worker = 0.2, gated_spawn
+slow.clear()
+real = (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
+        poller.keeper.run, poller.os._exit)
+exits = []
+try:
+    rt, cfg = setup([item("slow", None, "ana", received=LEAD), item("late", None, "bo")])
+
+    def late_spawn(iid, *a, **k):  # "late" returns just after its pass stops waiting; "slow" never does
+        if iid == "late":
+            time.sleep(0.5)
+        return gated_spawn(iid, *a, **k)
+
+    poller.spawn_worker = late_spawn
+
+    def fake_run(runtime_dir, dispatch, feed_cmd, **k):
+        dispatch()
+        poller.futures_wait([f for j, f in poller._IN_FLIGHT if j.iid == "late"], timeout=5)
+        pending.put(rt, item("fresh", None, "cy"))  # waiting for a slot, so a pass over the pending list would launch it
+        launched.clear()
+        return "ran 4.0h"
+
+    poller.ensure_main_worktree = lambda repo: repo
+    poller.read_config = lambda repo, runtime_root=None: cfg
+    poller.load_providers = lambda c, extra: list(prov.values())
+    poller._newer_version_check = lambda: (lambda: False)
+    poller.keeper.run = fake_run
+    poller.os._exit = exits.append
+    poller.serve(rt)
+    check("the returned leftover is recorded", sorted(seen.get("sheet", {})), ["late"])
+    check("the takeover pass starts no launch", launched, [])
+    check("the process ends, leaving the stuck launch to its record", (exits, [j.iid for j, _ in poller._IN_FLIGHT]),
+          ([0], ["slow"]))
+    check("its in-flight record stays",
+          list(poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]), ["slow"])
+finally:
+    (poller.ensure_main_worktree, poller.read_config, poller.load_providers, poller._newer_version_check,
+     poller.keeper.run, poller.os._exit) = real
+    poller.LAUNCH_WAIT, poller.spawn_worker = real_wait, real_spawn
+    slow.set()
+    poller._IN_FLIGHT.clear()
+
+print("\nload_launch_holds: an in-flight record lapses after INFLIGHT_MAX")
+rt, cfg = setup([])
+old = (poller.datetime.now(poller.timezone.utc) - poller.INFLIGHT_MAX - poller.timedelta(minutes=1)).isoformat()
+with open(os.path.join(rt, poller.LAUNCH_HOLDS_FILE), "w", encoding="utf-8") as f:
+    json.dump({"inflight": {"gone": {"items": ["gone"], "since": old}}}, f)
+check("dropped", poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"], {})
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
