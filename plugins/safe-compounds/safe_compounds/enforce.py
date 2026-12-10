@@ -35,7 +35,7 @@ from .paths import (
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import join, unwrap
+from .wrappers import SCRIPT_SHELLS, join, unwrap, wrapper_options
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
@@ -279,22 +279,18 @@ def detect_xargs_replace_in_shell_script(command):
     inside the script text (`xargs -I{} sh -c 'f({})'`). xargs writes each input
     line into the script, so the input becomes shell code the hook never sees.
     Passing each input as an argument, from a `.tmp/` script or as a positional
-    parameter (`sh -c 'f "$1"' _ {}`), is left unblocked."""
-    shells = ('sh', 'bash', 'zsh', 'dash')
+    parameter (`sh -c 'f "$1"' _ {}`), is left unblocked. The shell may sit
+    behind another wrapper (`xargs -I{} timeout 5 sh -c ...`), which
+    wrappers.unwrap refuses to read past, so the first shell word decides."""
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
         if not words or _program(words[0]) != 'xargs':
             continue
-        replace = None
-        for i, word in enumerate(words):
-            if _program(word) in shells:
-                break
-            if word.startswith('-') and not word.startswith('--') and 'I' in word:
-                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
+        start, _, replace = wrapper_options('xargs', words) or (0, (), None)
         if not replace:
             continue
-        for i, word in enumerate(words):
-            if _program(word) not in shells:
+        for i, word in enumerate(words[start:], start):
+            if _program(word) not in SCRIPT_SHELLS:
                 continue
             rest = words[i + 1:]
             for j, flag in enumerate(rest):

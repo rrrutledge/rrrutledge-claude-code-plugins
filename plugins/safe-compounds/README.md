@@ -146,7 +146,7 @@ For each tool call the hook produces one of:
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (`GH_COMMENT_API_PATTERNS` in `commands.py`); reading them, and an emoji reaction, stay approved.
-  A DELETE of one review (`pulls/<n>/reviews/<id>`, no fields) is approved, since GitHub deletes only a pending review, a draft visible to its author alone (`_gh_pending_review_delete` in `commands.py`).
+  A DELETE of one review (`pulls/<n>/reviews/<id>`, no fields) is approved, since GitHub deletes only a pending review, a draft visible to its author alone (`GH_DRAFT_DELETE_API_PATTERNS` in `commands.py`).
   The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)); every other such write prompts.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.

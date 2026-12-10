@@ -164,6 +164,7 @@ CODE_LOADING_VARIABLES = frozenset({
 CODE_LOADING_PREFIXES = (
     'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'PYTEST_', 'OPENSSL_', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA',
     'DOTNET_', 'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
+    'PY_', 'PYENV', '_PYTHON', '__PYVENV', 'COVERAGE_', 'TCL_', 'TK_', 'MSYS',
 )
 
 

@@ -517,12 +517,20 @@ _CLAUDE_READ_COMMANDS = {
     ('mcp', 'list'), ('mcp', 'get'),
     ('plugin', 'list'), ('plugin', 'details'), ('plugin', 'validate'), ('plugin', 'marketplace', 'list'),
 }
-# Approved only with the flag that turns them into a preview, and no flag but those their --help pages list
-# as selecting what to preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push`,
-# `--force` and any flag not seen prompt:
-_CLAUDE_PREVIEW_COMMANDS = {('import',), ('purge',), ('plugin', 'tag')}
-_CLAUDE_PREVIEW_FLAG = '--dry-run'
-_CLAUDE_PREVIEW_FLAGS = {_CLAUDE_PREVIEW_FLAG, '--all', '-m', '--message', '--remote'}
+# Approved only with the flag that makes them safe, given bare, and no flag outside the listed set, so any
+# flag not seen prompts. Each maps to (that flag, the flags allowed).
+# `--dry-run` turns these into a preview; the others are those their --help pages list as selecting what to
+# preview (`--all` for purge, `-m` and `--remote` for tag), so `--yes`, `--push` and `--force` prompt:
+_CLAUDE_PREVIEW_FLAGS = {'--dry-run', '--all', '-m', '--message', '--remote'}
+# `daemon stop --keep-workers` (and `--any`, which adds a transient daemon) leaves the detached sessions
+# running and the supervisor restarts on demand, so the effect is local and recoverable; without
+# `--keep-workers` it terminates every background session:
+_CLAUDE_FLAG_GATED = {
+    ('import',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('purge',): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('plugin', 'tag'): ('--dry-run', _CLAUDE_PREVIEW_FLAGS),
+    ('daemon', 'stop'): ('--keep-workers', {'--keep-workers', '--any'}),
+}
 # Approved unless the flag that makes them write is present:
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
@@ -530,10 +538,6 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
 # recover when it starts again:
 _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
-# `daemon stop` is approved only with `--keep-workers` (and `--any`, which adds a transient daemon): the
-# supervisor restarts on demand and the detached sessions keep running, so the effect is local and
-# recoverable. Without `--keep-workers` it terminates every background session, so it prompts:
-_CLAUDE_DAEMON_STOP_FLAGS = {'--keep-workers', '--any'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
 #   rm                                      removes a session and deletes its worktree
@@ -602,11 +606,10 @@ def _claude_ok(args):
         return True
     if words[0] in _CLAUDE_STOP_COMMANDS:
         return len(words) == 2 and not opts
-    if words == ('daemon', 'stop'):
-        return '--keep-workers' in names and names <= _CLAUDE_DAEMON_STOP_FLAGS and all(v == '' for _, v in opts)
-    if any(words[:n] in _CLAUDE_PREVIEW_COMMANDS for n in (1, 2)):
-        return (_CLAUDE_PREVIEW_FLAG in names and names <= _CLAUDE_PREVIEW_FLAGS
-                and all(value == '' for name, value in opts if name == _CLAUDE_PREVIEW_FLAG))
+    gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
+    if gated:
+        required, allowed = gated
+        return required in names and names <= allowed and all(value == '' for name, value in opts if name == required)
     if words[:2] in _CLAUDE_READ_UNLESS_FLAG:
         return _CLAUDE_READ_UNLESS_FLAG[words[:2]] not in names
     if words[:1] == ('agents',):

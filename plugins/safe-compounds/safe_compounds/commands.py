@@ -331,6 +331,11 @@ GH_COMMENT_API_PATTERNS = [GH_ISSUE_COMMENTS_PATTERN] + [re.compile(r'repos/[^/]
     r'pulls/\d+/reviews(?:/\d+(?:/events|/dismissals)?)?',
     r'comments/\d+',
 )] + [re.compile(r'orgs/[^/]+/teams/[^/]+/discussions(?:/\d+(?:/comments(?:/\d+)?)?)?')]
+# A DELETE of one of these paths, with no flag outside GH_DRAFT_DELETE_FLAGS
+# (so no field or body), discards a draft only its author sees. A pull request
+# review: GitHub deletes only a pending one and answers 422 for a submitted one.
+GH_DRAFT_DELETE_API_PATTERNS = [re.compile(r'repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+')]
+GH_DRAFT_DELETE_FLAGS = {'--method', '--jq', '--silent'}
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
@@ -394,19 +399,6 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
-_GH_REVIEW_DELETE_PATH = re.compile(r'repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+')
-_GH_REVIEW_DELETE_FLAGS = {'--method', '--jq', '--silent'}
-
-
-def _gh_pending_review_delete(path, flags):
-    """True for DELETE on one review of a pull request, with no field or body.
-    GitHub deletes only a pending review (a draft visible to its author alone)
-    and answers 422 for a submitted one, so the call discards an unsubmitted
-    draft, as `glab mr note draft delete` does."""
-    return bool(_GH_REVIEW_DELETE_PATH.fullmatch(path)) and all(
-        name in _GH_REVIEW_DELETE_FLAGS for name, _ in flags)
-
-
 def _gh_api_safe(args):
     """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
     reads and writes alike as a POST, so its query document decides. A word that
@@ -425,11 +417,14 @@ def _gh_api_safe(args):
         return False
     if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
         return True
-    if method == 'DELETE' and _gh_pending_review_delete(path, flags):
+    # A percent-encoded spelling could name a path the patterns below don't
+    # read as the one it is.
+    if '%' in path:
+        return False
+    if (method == 'DELETE' and {name for name, _ in flags} <= GH_DRAFT_DELETE_FLAGS
+            and any(p.fullmatch(path) for p in GH_DRAFT_DELETE_API_PATTERNS)):
         return True
-    # A percent-encoded spelling could name a comment path the patterns above
-    # don't read as one.
-    if '%' in path or any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
+    if any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
         return False
     return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
 
