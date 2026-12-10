@@ -217,7 +217,7 @@ def _terraform_guard(words, args):
     prints sensitive values), output files outside the working directory and
     .tmp/, and any `init` that neither asks for `-help` nor passes
     `_init_is_safe`. A `-help` beside a variable, brace group or glob doesn't
-    count, since the shell can expand one into a `--` ahead of it.
+    count, for the reason `help_depth` in the module docstring gives.
 
     `fmt` rewrites whitespace in the .tf files of the folders or files it names,
     so it passes when each one (the `-chdir` folder when none is named) is in the
