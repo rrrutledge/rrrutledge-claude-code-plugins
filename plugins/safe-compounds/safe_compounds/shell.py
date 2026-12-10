@@ -149,6 +149,10 @@ def split_options(args, valued):
 
 _BASH_VARIABLE = re.compile(r'\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))')
 _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
+# Inside double quotes, a `$` right before one of these starts no expansion, so
+# bash keeps it as written. Backslash is left out: a line continuation after the
+# `$` would join it to the next line's name.
+_LITERAL_AFTER_DOLLAR = frozenset('"\'/).|,:;^]}=+%&<>~ \t\n')
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
@@ -259,7 +263,7 @@ def bash_words(segment, wildcards=False, expansions=False):
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
-    does a `$` right before a closing double quote.
+    does a `$` in double quotes before a _LITERAL_AFTER_DOLLAR character.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), a value that word
@@ -297,7 +301,7 @@ def bash_words(segment, wildcards=False, expansions=False):
             in_word = True
             i += 2
             continue
-        if c == '$' and not (quote == '"' and segment.startswith('"', i + 1)):
+        if c == '$' and not (quote == '"' and segment[i + 1:i + 2] in _LITERAL_AFTER_DOLLAR):
             match = _BASH_VARIABLE.match(segment, i)
             if not match:
                 return None
