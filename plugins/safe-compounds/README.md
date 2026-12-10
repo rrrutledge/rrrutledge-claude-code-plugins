@@ -341,6 +341,8 @@ List every subcommand and flag from its `--help` pages and its documentation, ne
 Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
 A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
 
+A program getting its first rule also gets its nonexistent-flag check in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
+
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR (an investigation session pushes its branch instead, per [Investigating prompts](#investigating-prompts)).
 
 ### Rule or code

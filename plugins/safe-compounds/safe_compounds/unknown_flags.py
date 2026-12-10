@@ -16,10 +16,15 @@ the call itself, so each program is asked in a form verified to only print:
   flag is looked for in the subcommand's help text and in the flags cloud.py
   lists for the tool.
 
-A program with no entry here keeps prompting; add one once a form that only
-prints is verified. So does any lookup that fails or answers in a way not
-recognized. A short flag is judged by its first letter, since the rest of the
-word may be its value.
+Every program safe-compounds has a rule for belongs in `_CHECKS` or
+`NOT_CHECKED`, and a test fails until it is in one. Give a new program a check:
+run it with a made-up flag in a form that only prints, and add the form to
+`_CHECKS` when it rejects the flag. It goes in `NOT_CHECKED` only when no such
+form exists or the program isn't installed to try.
+
+A program with no check keeps prompting. So does any lookup that fails or
+answers in a way not recognized. A short flag is judged by its first letter,
+since the rest of the word may be its value.
 """
 import os
 import re
@@ -155,6 +160,15 @@ _CHECKS = {
     'gh': _check_cobra, 'glab': _check_cobra, 'curl': _check_curl,
     'tofu': _check_terraform, 'terraform': _check_terraform,
 }
+
+# Programs that had a rule before this check existed, none yet tried for a form
+# that only prints. `claude` ignores a made-up flag beside `--version`.
+NOT_CHECKED = frozenset("""
+    awk aws az bq bun claude date decktape docker docker-compose docx2pdf ffmpeg find fsutil
+    gcloud gofmt grype gsutil git heif-convert hostname iconv kill kubectl mktemp npm pandoc
+    pdfimages pdftohtml pdftoppm pdftotext pdfunite pip pnpm psql reg rg rm schtasks snyk sort
+    tee trivy uniq wevtutil wmic xxd yarn yt-dlp
+""".split())
 
 
 def find_unknown_flag_block(segments):

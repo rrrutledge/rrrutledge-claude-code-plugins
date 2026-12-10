@@ -1,7 +1,9 @@
 """The nonexistent-flag block, against stand-ins that answer as each CLI does."""
+import os
+
 import pytest
 
-from safe_compounds import unknown_flags
+from safe_compounds import commands, program_forms, rules, unknown_flags
 from safe_compounds.shell import split_segments
 
 GH_FLAGS = {'--help': False, '--jq': True, '-q': True, '--header': True, '-H': True,
@@ -72,6 +74,16 @@ def test_leaves_other_calls_alone(command):
 
 def test_points_a_version_flag_at_the_program():
     assert 'run `gh --version`' in block('gh api --version')
+
+
+def test_every_program_with_a_rule_has_a_flag_check_decision():
+    specs = os.path.join(os.path.dirname(unknown_flags.__file__), 'specs')
+    ruled = (set(rules.load_rules()) | set(program_forms.CHECKERS) | set(commands.SUBCOMMAND_SPECS)
+             | {name[:-5] for name in os.listdir(specs) if name.endswith('.json')})
+    checked = set(unknown_flags._CHECKS)
+    missing = ruled - checked - unknown_flags.NOT_CHECKED
+    assert not missing, f'give each a flag check (see the unknown_flags.py docstring): {sorted(missing)}'
+    assert not checked & unknown_flags.NOT_CHECKED
 
 
 def test_a_lookup_that_fails_blocks_nothing(monkeypatch):
