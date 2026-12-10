@@ -92,9 +92,9 @@ TTL_SECONDS = 24 * 3600
 
 # Known stage commands, keyed by script basename. A command is a stage command when it
 # names one of these scripts, carries one of its compose verbs, and supplies its body flag.
-# Send-of-a-staged-draft (gmail --send-draft, outlook-mail send-draft) carries no body and
-# is intentionally absent - that draft was already gated at stage time, and the send is
-# Russell's explicit act. ms-graph --send-self composes fresh into a body file, so it is
+# Send-of-a-staged-draft (gmail --send-draft, outlook-mail send-draft, slack.js --send-draft) carries no body and
+# is intentionally absent - a draft the session staged was gated at stage time, any edit in it is
+# Russell's own, and the send is his explicit act. ms-graph --send-self composes fresh into a body file, so it is
 # gated like a stage. slack.js --send and teams-chat.js send carry the body they post (like
 # --send-self) rather than referencing an already-gated draft - so they are gated here, and
 # the receipt binds the reviewed bytes each one posts. slack.js --create-draft stages a server-side draft
