@@ -17,6 +17,7 @@ Before opening the note, search the whole project at two levels:
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
+When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
 Size is net lines added, lines added minus lines removed: a refactor edits many lines and usually leaves the project smaller, so a refactor that grows the net count is itself a finding.
 A design that adds a call at the point Russell named usually beats one that adds new state.
 Settle each decision the new code makes in plain code before reaching for a model call.
@@ -39,6 +40,8 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from how the rest of the project does it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
+- **The same edit made to several copies.** The design makes one edit in each of several places that repeat the same job, where your sketch merges them into one function and makes the edit there.
+  Name the copies and the one function they become.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
 
 Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
