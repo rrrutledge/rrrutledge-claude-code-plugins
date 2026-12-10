@@ -1287,8 +1287,20 @@ CASES = [
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "BLOCK"},
     {"id": "pyfile_file_glob_prompts", "tool": "Bash", "command": "python .tmp/run.py *.csv",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
-    {"id": "pyfile_wrapper_quoted_url_prompts", "tool": "Bash",
+    {"id": "pyfile_wrapper_quoted_url", "tool": "Bash",
      "command": 'timeout 60 python .tmp/run.py "https://example.com/a?b=1"',
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
+    {"id": "jsfile_wrapper_quoted_url_chain", "tool": "Bash",
+     "command": 'timeout 60 node .tmp/run.js --url="https://example.com/a?b=1" --out=".tmp/a.json"; '
+                'timeout 60 node .tmp/run.js --url="https://example.com/a?b=2" --out=".tmp/b.json"',
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
+    {"id": "jsfile_nested_wrapper_quoted_glob", "tool": "Bash",
+     "command": "nohup timeout 60 node .tmp/run.js '*.csv'",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
+    {"id": "jsfile_wrapper_unquoted_url_prompts", "tool": "Bash",
+     "command": "timeout 60 node .tmp/run.js --url=https://example.com/a?b=1",
+     "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "PROMPT"},
+    {"id": "pyfile_wrapper_file_glob_prompts", "tool": "Bash", "command": "timeout 60 python .tmp/run.py *.csv",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
 
     # --- direct script execution (.py/.js as the command) -------------------
