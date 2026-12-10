@@ -26,7 +26,9 @@ last one `"repeat": true` to take the rest), `subcommands`,
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
 any option, whose options pass unread), `requires_any` (options of which
 the call must carry one, unless `unless_in_work_tree` is true and the folder
-the call acts in is a git work tree, where a change stays in Git), and the role fields below, which apply to every
+the call acts in is a git work tree, where a change stays in Git; a `check`
+beside `requires_any`, with its `with_only`, approves a call that carries none
+of them when it passes), and the role fields below, which apply to every
 call of that subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
@@ -411,7 +413,9 @@ def _judge(spec, call, alone, run_checks):
         required = entry.get('requires_any')
         if (required and not any(use.name in required for use, _ in call.uses)
                 and not (entry.get('unless_in_work_tree') and is_in_git_work_tree(call.folder()))):
-            raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            if not entry.get('check'):
+                raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            pending.append(entry)
     words = call.positionals
     for k, (word, slot, _) in enumerate(words):
         if slot is None:
