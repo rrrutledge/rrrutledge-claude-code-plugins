@@ -142,6 +142,7 @@ For each tool call the hook produces one of:
 - **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
+- **`gh api` with no endpoint** - a call whose every word after `api` is a bare flag name (`--help`, `--version`, `-o`) is approved, since gh can send no request without an endpoint (the `_gh_api_safe` docstring in `commands.py`).
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (`GH_COMMENT_API_PATTERNS` in `commands.py`); reading them, and an emoji reaction, stay approved.
   The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)); every other such write prompts.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).

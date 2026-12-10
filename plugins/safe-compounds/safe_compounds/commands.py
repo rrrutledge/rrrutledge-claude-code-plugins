@@ -394,11 +394,17 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
+_BARE_FLAG = re.compile(r'--?[A-Za-z][A-Za-z-]*')
+
+
 def _gh_api_safe(args):
     """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
     reads and writes alike as a POST, so its query document decides. A word that
     starts with `$` stands for text bash fills in, possibly a flag, so it
-    prompts."""
+    prompts. A call whose every word is a bare flag name, known or not, names no
+    endpoint, so gh can send nothing."""
+    if all(_BARE_FLAG.fullmatch(arg) for arg in args):
+        return True
     parsed = parse_gh_api(args)
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
