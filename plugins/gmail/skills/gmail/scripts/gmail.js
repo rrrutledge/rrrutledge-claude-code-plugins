@@ -90,12 +90,14 @@
 //                 threading off a no-reply relay whose real correspondent is in Reply-To, e.g. a Google
 //                 "shared a file" notification). --exclude=<addr[,addr]> removes those addresses from the
 //                 computed To and CC (case-insensitive, matched on the bare address), to reply-all
-//                 without someone. --body-file is Markdown - bold, links, lists all work;
+//                 without someone. --bcc=<addr[,addr]> puts those addresses on BCC and takes them off
+//                 To and CC; for an email hand-off, --to=<new contact> --bcc=<introducer>.
+//                 --body-file is Markdown - bold, links, lists all work;
 //                 HTML tags pass through. Appends GMAIL_SIGNATURE_HTML, if set, after the body and before
 //                 the quoted original. --no-quote suppresses the auto-appended quoted original (threading
 //                 still set), for an interleaved reply where --body-file supplies its own quote with
 //                 responses spliced between the sender's lines.)
-// Draft new:     node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--attach=a.pdf,b.png] [--inline=s1.png,s2.png]
+// Draft new:     node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--bcc=d@w] [--attach=a.pdf,b.png] [--inline=s1.png,s2.png]
 //                (stages a fresh DRAFT; never sends; prints a draft-id. --body-file is Markdown - bold,
 //                 links, lists all work; HTML tags pass through. Appends GMAIL_SIGNATURE_HTML, if set,
 //                 after the body.)
@@ -765,17 +767,19 @@ function renderBodyFile() {
 // Build the outgoing RFC822 MIME (a Buffer) with MailComposer - transport-independent; the Gmail API
 // takes it base64url-encoded as the draft/message `raw`. htmlToPlainText supplies the text alternative;
 // In-Reply-To/References thread a reply.
-async function buildMime({ to, cc, subject, html, inReplyTo, references, bodyImages }) {
+async function buildMime({ to, cc, bcc, subject, html, inReplyTo, references, bodyImages }) {
   const styledHtml = withDefaultFont(html);
   const mail = {
-    from: await account(), to, cc, subject,
+    from: await account(), to, cc, bcc, subject,
     html: styledHtml,
     text: htmlToPlainText(styledHtml),
     attachments: attachments(bodyImages),
     inReplyTo: inReplyTo ? `<${stripId(inReplyTo)}>` : undefined,
     references,
   };
-  return new MailComposer(mail).compile().build();
+  const node = new MailComposer(mail).compile();
+  node.keepBcc = true; // MailComposer leaves Bcc out of the built message; Gmail reads it from the draft.
+  return node.build();
 }
 
 // Create a draft from built MIME, threading it onto threadId when given so Gmail files it in the same
@@ -803,9 +807,9 @@ const fromAccount = (orig, acct) => !!(orig.from && orig.from.value.some(a => a.
 // The To and CC a reply to `orig` goes to, picked by who wrote it:
 // - someone else's message: To = its sender; CC = its other To+CC recipients (a reply-all).
 // - our OWN sent message: keep its recipients, so a follow-up goes to the people we wrote to, not back to ourselves.
-// --to overrides To, --cc adds to CC, and --exclude drops addresses from both.
+// --to overrides To, --cc adds to CC, --exclude and --bcc drop addresses from both, and CC drops anyone in To.
 // A reaction passes reaction=true: it answers the person who wrote the message and the people it went to,
-// so Reply-To, --to, and --cc are ignored. `own` is every address of the account, left out of CC.
+// so Reply-To, --to, --cc, and --bcc are ignored. `own` is every address of the account, left out of CC.
 function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) } = {}) {
   const fromSelf = fromAccount(orig, acct);
   // When From is a relay/group address (e.g. a Google "shared a file" notification, or Google Groups'
@@ -815,7 +819,7 @@ function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) }
   const to = args.to && !reaction
     ? args.to
     : (fromSelf
-        ? (orig.to ? fromList(orig.to.value) : '')
+        ? (orig.to ? orig.to.text : '') // .text quotes a name holding a comma, so the entry splits whole
         : (replyTo || (orig.from ? orig.from.text : '')));
   const ccSource = fromSelf
     ? (orig.cc ? orig.cc.value : [])
@@ -825,10 +829,9 @@ function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) }
   const ccList = args.cc && !reaction
     ? [...new Set([args.cc, ...allRecips])].join(', ')
     : allRecips.join(', ');
-  return {
-    to: args.exclude ? excludeAddresses(to, args.exclude) : to,
-    cc: args.exclude ? excludeAddresses(ccList, args.exclude) : ccList,
-  };
+  const drop = [args.exclude, !reaction && args.bcc].filter(Boolean).join(',');
+  const keptTo = excludeAddresses(to, drop);
+  return { to: keptTo, cc: excludeAddresses(ccList, [drop, keptTo].filter(Boolean).join(',')) };
 }
 
 // The account owner's display name, for a From line and the reaction fallback's "<name> reacted via Gmail".
@@ -944,7 +947,7 @@ async function reply() {
   const dropped = await dropDraftsInThread(threadId);
   const { to: toFinal, cc: ccFinal } = replyRecipients(orig, acct);
   const raw = await buildMime({
-    to: toFinal, cc: ccFinal || undefined, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
+    to: toFinal, cc: ccFinal || undefined, bcc: args.bcc, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
     inReplyTo: orig.messageId, references: refs, bodyImages,
   });
   const draftId = await createDraft(raw, threadId);
@@ -959,7 +962,7 @@ async function draftNew() {
     throw new Error('--draft-new requires --to, --subject, and --body-file');
   }
   const { html, inline: bodyImages } = renderBodyFile();
-  const raw = await buildMime({ to: args.to, cc: args.cc || undefined, subject: args.subject, html: withSignature(html + inlineImagesHtml()), bodyImages });
+  const raw = await buildMime({ to: args.to, cc: args.cc || undefined, bcc: args.bcc, subject: args.subject, html: withSignature(html + inlineImagesHtml()), bodyImages });
   const draftId = await createDraft(raw, null);
   console.log(`Draft staged in Drafts to ${args.to}. Review in Gmail; never sent.`);
   console.log(`draft-id: ${draftId}`);
@@ -977,7 +980,7 @@ async function sendDraft() {
     const g = await gmail.users.drafts.get({ userId: USER_ID, id: draftId, format: 'metadata' });
     const idx = indexHeaders(g.data.message && g.data.message.payload && g.data.message.payload.headers);
     subject = decodeMimeWords(hdr(idx, 'subject'));
-    rcpt = [...parseAddrs(hdrAll(idx, 'to')), ...parseAddrs(hdrAll(idx, 'cc'))].map(a => a.address).filter(Boolean);
+    rcpt = ['to', 'cc', 'bcc'].flatMap(h => parseAddrs(hdrAll(idx, h))).map(a => a.address).filter(Boolean);
   } catch (e) {
     throw new Error(`No draft with id ${draftId} in Drafts. Re-stage the draft and use the draft-id it prints. (${e.message})`);
   }
@@ -1032,7 +1035,11 @@ function describeError(e) {
 const IMAP_RUN_DEADLINE_MS = 75 * 1000;
 
 (async () => {
-  if (args['list-inbox-imap'] || args['show-imap'] || args['auth-imap'] || args['save-attachments-imap']) {
+  // A valueless one would be ignored, leaving visible a person meant to be hidden or dropped.
+  for (const flag of ['bcc', 'exclude']) {
+    if (flag in args && typeof args[flag] !== 'string') throw new Error(`--${flag} requires =<addr[,addr]>`);
+  }
+  if (args['list-inbox-imap']|| args['show-imap'] || args['auth-imap'] || args['save-attachments-imap']) {
     exitIfStillRunningAfter(IMAP_RUN_DEADLINE_MS, 'IMAP operation');
   }
   if (args['list-inbox-imap']) return await listInboxImap(); // IMAP paths below - no REST/OAuth client needed
