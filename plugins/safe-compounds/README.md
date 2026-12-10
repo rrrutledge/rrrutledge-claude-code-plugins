@@ -73,8 +73,9 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
-- **`export NODE_PATH=<folder>` keeps `node` calls readable**: any other variable set earlier in a command leaves later `python` and `node` calls unread and prompting, but a single absolute `NODE_PATH` folder in a trusted location doesn't, since `NODE_PATH` only adds a place node looks for modules and so adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`).
-- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude` or `.claude-*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself (`writes.py`).
+- **`export NODE_PATH=<folder>` keeps `node` calls readable**: a single `NODE_PATH` folder in a trusted location, full or relative, only adds a place node looks for modules, so it adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`; [What it does](#what-it-does) covers other exports).
+- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude` or `.claude-*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself.
+  A background job's `tmp` folder under a `.claude-*` config folder (`~/.claude-backup/jobs/<id>/tmp`) is approved, as the scratch folder jobs are told to use (`writes.py`, `is_within_alt_job_tmp_dir` in `paths.py`).
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
@@ -99,7 +100,7 @@ For each tool call the hook produces one of:
 ## What it does
 
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
-  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved.
+  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved, your own pushed work among them, so a branch you renamed or rewrote can be cleaned up.
   `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
@@ -115,8 +116,10 @@ For each tool call the hook produces one of:
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder (the `is_env_chdir_script_safe` docstring in `scripts.py`).
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
+  `xargs -I<str> sh -c '...<str>...'` is blocked, since each input line is written into the script text and becomes shell code (the `detect_xargs_replace_in_shell_script` docstring in `enforce.py`); the block message points to a `.tmp/` script or a positional parameter.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
+  A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh` is BLOCKed (see Enforcement).
@@ -143,6 +146,7 @@ For each tool call the hook produces one of:
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (`GH_COMMENT_API_PATTERNS` in `commands.py`); reading them, and an emoji reaction, stay approved.
+  A DELETE of one review (`pulls/<n>/reviews/<id>`, no fields) is approved, since GitHub deletes only a pending review, a draft visible to its author alone (`GH_DRAFT_DELETE_API_PATTERNS` in `commands.py`).
   The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)); every other such write prompts.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
@@ -154,7 +158,7 @@ For each tool call the hook produces one of:
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create`, `list` and `update` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as do `delete` and `--attach`.
+- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).

@@ -158,6 +158,14 @@ def test_slack_list_drafts_not_gated(tmp_path):
     assert decision(r.stdout) != "DENY"
 
 
+def test_slack_send_draft_not_gated(tmp_path):
+    """--send-draft sends a draft --create-draft already gated, like gmail.js --send-draft."""
+    receipts = str(tmp_path / "receipts")
+    r = run([], stdin=bash_payload("node slack.js --send-draft=Dr0CRA0BP71C --keep-unread --json"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) != "DENY"
+
+
 @pytest.mark.parametrize("flag", ["--body-file dm.md", "--body-file=dm.md"])
 def test_teams_send_needs_a_receipt(tmp_path, flag):
     receipts = str(tmp_path / "receipts")

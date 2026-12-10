@@ -23,7 +23,7 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_stray_root_file, is_within_claude_jobs_dir, resolve_against_cwd,
+    is_stray_root_file, is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -112,7 +112,8 @@ BLOCKED_CLAUDE_DIRS = [
 JOBS_DIR_ENTRY = {
     'target': 'the jobs folder of a .claude config folder (~/.claude/jobs/, ~/.claude-backup/jobs/)',
     'alternative': (
-        'The whole jobs tree is off-limits, even a .tmp/ folder inside it. Write the file to '
+        'The jobs tree is off-limits, even a .tmp/ folder inside it; the one exception is a '
+        'background job\'s jobs/<id>/tmp under a .claude-* config folder. Write the file to '
         '.tmp/ in your own working repo instead, outside the config folder.'
     ),
 }
@@ -144,7 +145,7 @@ def decide_write_edit(file_path):
 
     # Same segment matcher the Bash side uses (enforce.detect_claude_jobs_write), so both
     # tools treat ~/.claude/jobs identically; a path ending in .tmp/ inside it is still blocked.
-    if is_within_claude_jobs_dir(file_path):
+    if is_within_claude_jobs_dir(file_path) and not is_within_alt_job_tmp_dir(file_path):
         return 'block', _blocked_dir_reason(file_path, JOBS_DIR_ENTRY)
 
     if is_new_loose_project_file(file_path):

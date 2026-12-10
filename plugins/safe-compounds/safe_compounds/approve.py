@@ -4,7 +4,7 @@ passes this check."""
 import re
 
 from . import ai, archives, commands, engine, program_forms, rules, wrappers
-from .cloud import _program, cloud_tool_name
+from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -88,7 +88,6 @@ HELP_GROUPS = {
     'gh': frozenset({'pr', 'issue', 'repo', 'run', 'release', 'workflow', 'label', 'gist', 'search'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
 }
-_HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
 
 
 def is_help_request(seg):
@@ -100,7 +99,7 @@ def is_help_request(seg):
     tokens = shell_tokenize(seg)
     if len(tokens) < 3 or tokens[-1] != '--help' or tokens[1] not in HELP_GROUPS.get(tokens[0], ()):
         return False
-    return all(_HELP_WORD.fullmatch(word) for word in tokens[1:-1])
+    return all(HELP_WORD.fullmatch(word) for word in tokens[1:-1])
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
@@ -159,11 +158,12 @@ CODE_LOADING_VARIABLES = frozenset({
     'PATH', 'PATHEXT', 'BASH_ENV', 'ENV', 'SHELL', 'IFS', 'PS4', 'PROMPT_COMMAND', 'COMSPEC', 'SYSTEMROOT',
     'WINDIR', 'CLASSPATH', 'EDITOR', 'VISUAL', 'PAGER', 'BROWSER', 'CC', 'CXX', 'AR', 'LD', 'CFLAGS', 'CXXFLAGS',
     'LDFLAGS', 'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'GOFLAGS', 'GOROOT', 'GOPATH', 'GOENV',
-    'GOTOOLCHAIN',
+    'GOTOOLCHAIN', 'VIRTUAL_ENV',
 })
 CODE_LOADING_PREFIXES = (
-    'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA', 'DOTNET_',
-    'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
+    'NODE', 'NPM_', 'LD_', 'DYLD_', 'PYTHON', 'PYTEST_', 'OPENSSL_', 'GIT_', 'PERL', 'RUBY', 'GEM_', 'BUNDLE_', 'JAVA', '_JAVA',
+    'DOTNET_', 'COR_', 'CGO_', 'UV_', 'PIP_', 'XDG_', 'CLAUDE', 'SAFE_COMPOUNDS', 'SSH_',
+    'PY_', 'PYENV', '_PYTHON', '__PYVENV', 'COVERAGE_', 'TCL_', 'TK_', 'MSYS',
 )
 
 
@@ -176,6 +176,32 @@ def sets_only_inert_variables(names):
     them that way. Any other name is read only by the script it is given to."""
     return not any(
         name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
+
+
+def only_harmless_exports(segments):
+    """True when every segment of `segments` that can set a variable or change
+    the folder (shell.sets_variables) is an `export NAME=value ...` that loads
+    no code, so a later python or node segment can still be read
+    (shell.exports_are_harmless).
+
+    A name passes when sets_only_inert_variables does. A value with a `$`,
+    backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
+    aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
+    bare assignment) fails. NODE_PATH is left to sets_variables, which doesn't
+    count the one form of it that passes."""
+    from .shell import sets_variables
+
+    def harmless(seg):
+        tokens = shell_tokenize(seg)
+        if len(tokens) < 2 or tokens[0] != 'export' or re.search(r'[$`%~*?\[{(]', seg):
+            return False
+        for token in tokens[1:]:
+            name, equals, _ = token.partition('=')
+            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name) or not sets_only_inert_variables([name]):
+                return False
+        return True
+
+    return all(harmless(seg) for seg in segments if sets_variables(seg))
 
 
 def is_run_trusted(run, trusted, words):

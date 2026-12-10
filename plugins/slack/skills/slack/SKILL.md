@@ -8,7 +8,7 @@ description: "Slack via Web API, no browser. Use to list unread, read, mark read
 Read and clear a Slack workspace directly over the **Slack Web API** with a token call — no browser. Zero
 npm dependencies: `slack.js` uses Node's built-in `fetch` (Node 18+).
 
-**This skill reads unread items, advances read cursors, and saves drafts; `--send` and `--react` reach another person.**
+**This skill reads unread items, advances read cursors, and saves drafts; `--send-draft`, `--send`, and `--react` reach another person.**
 Composing a reply is the **`message-draft`** skill's `slack` mode: it authors and reviews the body, then stages it with this skill's `--create-draft` and leaves it unsent for Russ to review in his own Slack.
 **Sending** below covers when they may run.
 
@@ -79,10 +79,10 @@ Under `scripts/` (run with `node`):
     "gone"; reversible — re-reading re-surfaces it, never deletes).
   - Send (REAL SEND): `node slack.js --send --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--file=<path>[,<path>...]]` -
     `chat.postMessage` of the reviewed body as the signed-in user (or, with `--file`, the upload-and-caption
-    flow below), then prints the sent message's permalink. Pass `--thread-ts` to reply inside a thread; omit
-    it to post a top-level message (a DM, group DM, or channel message). The body is **Slack mrkdwn**: a link
-    is `<url|anchor text>` and a mention is `<@U…>`. `--body-file` (never an inline body) is what lets the
-    writing-review gate read and receipt the exact bytes that go out.
+    flow below), then prints the sent message's permalink.
+    Pass `--thread-ts` to reply inside a thread; omit it to post a top-level message (a DM, group DM, or channel message).
+    The body is **Slack mrkdwn**: a link is `<url|anchor text>` and a mention is `<@U…>`.
+    `--body-file` (never an inline body) is what lets the writing-review gate read and receipt the exact bytes that go out.
     Run it only as **Sending** below allows.
     **Mentions:** a person's mention id is the `fromId` of a message they wrote (printed as `<@U…>` after their name by `--show` and `--history`), or the user id `--find-dm` prints after their name.
     A channel's id comes from `--find-channel`.
@@ -96,6 +96,7 @@ Under `scripts/` (run with `node`):
     Add `--keep-unread` to leave it exactly as unread as it was: the send reads the read cursors before and
     after the post and puts back any the post moved (the drainer's acknowledgement sends use this, so an ack
     never marks the person's still-unhandled message read).
+    When the message went out but a cursor couldn't be put back, it exits 3: tell Russ the conversation may now read as read.
     `--json` prints `{channel,ts,permalink,cursor}`, where `cursor` reports the before/after values and what was restored.
   - List drafts: `node slack.js --list-drafts [--channel=<C>] [--thread-ts=<tts>] [--json]` - the active
     (unsent, undeleted) drafts on Slack's server, optionally only those addressed to one conversation or thread.
@@ -104,7 +105,7 @@ Under `scripts/` (run with `node`):
     Each draft lists its attached files by name (`files` in `--json`, `[Attachment: ...]` lines otherwise).
   - Create a draft: `node slack.js --create-draft --channel=<C> --body-file=<file> [--thread-ts=<tts> [--broadcast]] [--replace] [--file=<path>[,<path>...]]` -
     saves the reviewed body as an unsent draft in that conversation, under **Drafts & sent** for Russ to
-    review and send himself.
+    review.
     It reaches no one.
     The Send mrkdwn (`<url|anchor text>`, `<@U…>`) becomes real links and mentions; `<#C…>`, `<#G…>` (a private channel or group), `<!here>`, and `<!channel>` do too.
     The staged draft shows the channel name.
@@ -120,6 +121,14 @@ Under `scripts/` (run with `node`):
     The reply presenting the draft sends those files to Russell, per `document-authoring:writing-flow`'s **Stage** step.
   - Delete a draft: `node slack.js --delete-draft=<draft id>` - removes one unsent draft found via `--list-drafts`.
     It reaches no one.
+  - Send a draft (REAL SEND): `node slack.js --send-draft=<draft id> --channel=<C> [--thread-ts=<tts>] [--keep-unread] [--json]` - posts the staged draft as it stands, Russ's edits in Slack included, to the draft's own conversation, thread, and broadcast setting, then deletes the draft.
+    `--channel` and `--thread-ts` are the target it was staged for; a draft addressed anywhere else is refused.
+    The draft was gated when `--create-draft` staged it, so this command takes no body file, like `gmail.js --send-draft`.
+    An id no longer active exits 2 and posts nothing: `gone` when the conversation holds no draft, `stale` with the `current` draft id when it holds another one.
+    It also refuses a scheduled message, a draft with more than one destination, and a draft carrying files.
+    `--keep-unread` works as for Send.
+    `--json` prints Send's fields plus `status`, `draftDeleted`, and `text`, the plain text posted.
+    Run it only as **Sending** below allows.
   - Open a DM by user ID: `node slack.js --open-dm=<user ID> [--json]` - `conversations.open` on a Slack
     user ID you already have, printing the DM channel id.
     Use this over `--find-dm` when you're resolving a batch of known member IDs rather than searching by name.
@@ -141,12 +150,12 @@ Under `scripts/` (run with `node`):
 - `conversations.replies` — the messages of one thread (for `--show`/`--mark` on a threaded reply).
 - `conversations.info` / `users.info` — resolve channel names and sender real-names (cached per run).
 - `chat.getPermalink` — a stable web link to one message (the captured item's `url`, and the link `--send`
-  prints for the message it just posted).
-- `chat.postMessage` - post one reviewed message as the signed-in user (`--send`; needs the `d` cookie; `reply_broadcast` for `--broadcast`).
+  and `--send-draft` print for the message just posted).
+- `chat.postMessage` - post one message as the signed-in user (`--send`'s reviewed body, or `--send-draft`'s saved draft `blocks`; needs the `d` cookie; `reply_broadcast` for `--broadcast`).
 - `files.getUploadURLExternal` / `files.completeUploadExternal` - reserve an upload slot per file, then post
   the uploaded files into the conversation with the reviewed body as their caption (`--send --file=<path>[,<path>...]`).
 - `drafts.list` / `drafts.create` / `drafts.delete` - read the server-side draft list, save an unsent draft,
-  and delete one (`--list-drafts`, `--create-draft`, `--delete-draft`, `--create-draft --replace`).
+  and delete one (`--list-drafts`, `--create-draft`, `--delete-draft`, `--create-draft --replace`, `--send-draft`).
 - `files.info` - name each file a listed draft carries (`--list-drafts`).
 - `files.delete` - remove the files a `--create-draft --file` run uploaded when that draft then fails to save.
 - `conversations.open` - open or find the existing 1:1 DM for a known user ID (`--open-dm`; also used
@@ -202,13 +211,17 @@ When nothing in the conversation is waiting on him, author the new message now.
 ## Sending
 
 Whether a message or reaction may go out is `document-authoring:document-authoring`'s **When a message sends**; load that skill before sending.
-`--send` is a direct send, so it follows that skill's **Direct sends**.
-Its body file is Slack mrkdwn - links as `<url|anchor text>`.
-
-When Russ says to send:
+A message goes out from its staged draft:
 
 1. Resolve the target: a DM channel via `--find-dm` (by name) or `--open-dm` (by user ID), a channel via `--find-channel` (by name), or the `channel` (+ `thread-ts`) from the captured item.
-2. Run `--send` as described under Send above, and report the permalink.
+2. Stage the body there through `message-draft`'s `slack` mode, keeping the draft id it prints.
+3. When Russ says to send, run `--send-draft=<draft id>` with that target's `--channel` and `--thread-ts`, and report the permalink.
+   When it reports the draft gone, he already sent or deleted it, so read the conversation's history to see which.
+   When it reports it stale, the conversation holds a newer draft: read that one back and show it to him before sending it.
+   When it warns the draft is still in Slack, delete it with `--delete-draft` so it can't go out twice.
+   When it refuses the draft, tell Russ its error and that the draft is waiting for him in Slack.
+
+`--send`, the drainer ack's command, is a direct send and follows `document-authoring`'s **Direct sends**.
 
 ## Notes
 
