@@ -95,7 +95,7 @@ For each tool call the hook produces one of:
   can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection - or a corrected one
-  when the call would fail as written ([nonexistent flags](#what-it-does)).
+  when the call would fail as written (an open quote, or [nonexistent flags](#what-it-does)).
   A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
@@ -174,6 +174,7 @@ For each tool call the hook produces one of:
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
+  So is a command that leaves a quote open, since bash can't run it (the `detect_open_quote` docstring).
   So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).

@@ -180,6 +180,24 @@ def detect_powershell_herestring(command):
     return False
 
 
+def detect_open_quote(command):
+    """True when a quote in `command` is never closed, so bash rejects the
+    command as a syntax error. The usual cause is an apostrophe inside a
+    single-quoted string, which ends the string early.
+
+    A command holding `$`, a backtick, `#`, or `<<` returns False: expansions,
+    comments, and heredocs have quoting rules this scan doesn't follow, so a
+    quote that looks open there may be fine."""
+    if any(mark in command for mark in ('$', '`', '#', '<<')):
+        return False
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        if not tok.consume_escape():
+            tok.update_quote_state()
+            tok.advance()
+    return tok.in_quotes()
+
+
 _HTML_ESCAPE = re.compile(r'&(?:amp|lt|gt);')
 
 
@@ -1226,6 +1244,13 @@ def enforce_bash(command, written=None):
                 'into the command line as further shell input. Write the multi-line text to a file '
                 'with the Write tool instead, then pass it via that file (e.g. '
                 '`git commit -F .tmp/commit-msg.txt`).')
+
+    # Before the rules below, which would read the text with the wrong quoting.
+    if detect_open_quote(command):
+        return ('BLOCKED: A quote in this command is never closed, so bash can\'t run it. An apostrophe '
+                'inside a single-quoted string ends the string: write it as \'\\\'\' (as in '
+                '\'you\'\\\'\'ll\'), or put the text in a file under .tmp/ with the Write tool and pass '
+                'the file (e.g. `jq -f .tmp/filter.jq data.json`).')
 
     if has_unquoted_windows_drive_path(command):
         return ('BLOCKED: Command contains an unquoted Windows drive path (e.g. C:\\Users\\...). The '
