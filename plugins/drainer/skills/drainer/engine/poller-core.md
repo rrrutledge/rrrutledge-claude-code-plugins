@@ -45,9 +45,11 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
   A dispatch pass is the only code that opens item workers, and an on-demand `--channel` run dispatches through the same pass.
   An item that opens a worker, or is handed to a live one, is recorded seen and leaves the list; a held item stays on it for the next pass.
   Every pass holds the dispatch lock (`<runtime_dir>/dispatch.lock`), so two passes never open workers from two views of the same sessions.
-  A keeper pass leaves a slow launch running and goes on; its in-flight record holds what the launch claims until a later keeper pass records its outcome (`run_launches` and `dispatch_pass` in `run-poller.py`).
+  A keeper pass leaves a slow launch running and goes on; the next keeper pass takes it over and, once it returns, records and counts it as one of its own.
+  Until it returns, its in-flight record holds what it claims (`run_launches` and `dispatch_pass` in `run-poller.py`).
 - **Recycling.**
-  The poller exits cleanly on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the clean-exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
+  The poller exits on age, on memory, or once a newer drainer version is installed, and the task starts a fresh one; it logs what it does to `<runtime_dir>/keeper.log` (the thresholds and the exit steps live in `scripts/keeper.py`, the version check in `run-poller.py`).
+  A launch still running then is cut off, so the new keeper starts on time; its in-flight record holds its items until the record lapses (`serve` in `run-poller.py`).
 
 `--once` runs one feed cycle and then one dispatch pass, for a manual run; `--dry-run` reports what one cycle would do and touches no state.
 
@@ -175,7 +177,10 @@ If one matches, the item is left **unrecorded** on the pending list - the same p
 
 "Currently has an open item" is recomputed **every pass from live state**, never a persisted "waiting" flag - a hold that could get stuck waiting forever (a crashed worker, a bug) would be worse than the problem it solves.
 Two stored records cover a worker launched within the last few minutes.
-The dispatcher's own launch record (`launch-holds.json` in `run-poller.py`) holds its identity when its source holds by correspondent: its in-flight record (see "The dispatch loop" above) while the launch runs, then its correspondent claim, for up to `LAUNCH_HOLD`, until the session scan lists it, and its slot counts against `max_concurrent` the same way.
+The dispatcher's own launch record (`launch-holds.json`, written by `run-poller.py`) holds a launched worker's identity when its source holds by correspondent.
+While the launch runs, the launch's in-flight record holds it (see "The dispatch loop" above).
+After the launch returns, its correspondent claim holds it until the session scan lists the worker, for at most `LAUNCH_HOLD`.
+Its slot counts against `max_concurrent` the same way.
 session-mgr's record of which session holds which work holds its conversation as starting for its first few minutes (below).
 The signal is the same liveness test `reconcile_unhandled` trusts: an identity is held-open when one of its captured items has a live worker session on it, as the reconcile rule above defines one (`open_correspondents`), plus any identity already dispatched earlier in the same pass (so even two items sharing an identity on the list together don't both spawn - the first claims it, the rest wait).
 If a worker dies without clearing, the hold behind it goes false on the next pass, and reconcile re-queues *its* item within one feed cycle - both read the same liveness signal, not a separate flag.
