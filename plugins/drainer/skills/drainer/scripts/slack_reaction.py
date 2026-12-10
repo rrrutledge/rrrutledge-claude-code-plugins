@@ -23,7 +23,6 @@ CLI (each prints one JSON object):
     python slack_reaction.py undo    --draft-id <id>
 """
 import argparse
-import importlib.util
 import json
 import os
 import sys
@@ -32,19 +31,7 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import find_skill_script, run_node  # noqa: E402
-from ack_sweep import _doc_authoring_script  # noqa: E402
-
-
-def send_confidence():
-    """The send_confidence module, or None when document-authoring isn't installed."""
-    path = _doc_authoring_script(os.path.join("send-confidence", "send_confidence.py"))
-    if not path:
-        return None
-    sys.path.insert(0, os.path.dirname(path))
-    spec = importlib.util.spec_from_file_location("send_confidence", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+from ack_sweep import send_confidence  # noqa: E402
 
 
 def slack(verb, channel, ts, emoji):
