@@ -35,7 +35,8 @@ import shutil
 import subprocess
 import tempfile
 
-from .approve import _HELP_WORD, HELP_GROUPS
+from .approve import HELP_GROUPS
+from .cloud import HELP_WORD
 from .shell import shell_tokenize, strip_redirections
 
 _COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.items()}
@@ -74,7 +75,7 @@ def _ask(program, args):
 
 
 def _check_cobra(program, args):
-    words = list(itertools.takewhile(_HELP_WORD.fullmatch, args))
+    words = list(itertools.takewhile(HELP_WORD.fullmatch, args))
     if not words or words[0] not in _COBRA_GROUPS[program]:
         return None
     rest = itertools.takewhile(lambda arg: arg != '--', args[len(words):])
