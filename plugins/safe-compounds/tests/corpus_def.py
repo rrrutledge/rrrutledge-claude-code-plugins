@@ -1340,6 +1340,8 @@ CASES = [
     {"id": "export_node_path_relative_then_node_test_prompts", "tool": "Bash",
      "command": "export NODE_PATH=.tmp/lib/node_modules; node --test .tmp/lib/a.test.js 2>&1 | tail -3",
      "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
+    {"id": "export_then_go_test_prompts", "tool": "Bash",
+     "command": "export GOCACHEPROG=/opt/cacheprog; go test ./...", "expect": "PROMPT"},
     {"id": "export_pytest_addopts_then_pytest_prompts", "tool": "Bash",
      "command": "export PYTEST_ADDOPTS=--junitxml=/opt/notes.txt; pytest", "expect": "PROMPT"},
     {"id": "export_inert_variable_then_node_script", "tool": "Bash",

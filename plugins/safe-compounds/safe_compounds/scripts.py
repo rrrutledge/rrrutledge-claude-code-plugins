@@ -31,6 +31,7 @@ import sys
 
 from . import ai, config, wildcards
 from .log import log_debug
+from .cloud import _program
 from .paths import (
     convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
     is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
@@ -230,10 +231,12 @@ _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 def command_words(segment):
     """bash_words for a command, or None when unsure, when it starts with a
     `NAME=value` word, or when another segment can set variables: either can
-    change the code an interpreter loads. Another segment that only exports
-    names that load no code (approve.only_harmless_exports) doesn't count."""
+    change the code an interpreter loads. For python and node, another segment
+    that only exports names that load no code (approve.only_harmless_exports)
+    doesn't count."""
     words = bash_words(segment)
-    changed = variables_may_change() and not exports_are_harmless()
+    changed = variables_may_change() and not (
+        exports_are_harmless() and words and _program(words[0]) in ('python', 'python3', 'py', 'node'))
     if changed or (words and re.match(r'[A-Za-z_]\w*=', words[0])):
         return None
     return words

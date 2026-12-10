@@ -113,7 +113,7 @@ JOBS_DIR_ENTRY = {
     'target': 'the jobs folder of a .claude config folder (~/.claude/jobs/, ~/.claude-backup/jobs/)',
     'alternative': (
         'The jobs tree is off-limits, even a .tmp/ folder inside it; the one exception is a '
-        'background job\'s own jobs/<id>/tmp under a .claude-* config folder. Write the file to '
+        'background job\'s jobs/<id>/tmp under a .claude-* config folder. Write the file to '
         '.tmp/ in your own working repo instead, outside the config folder.'
     ),
 }

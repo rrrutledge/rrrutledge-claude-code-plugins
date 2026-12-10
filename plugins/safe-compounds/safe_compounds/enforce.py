@@ -1387,8 +1387,8 @@ def enforce_bash(command, written=None):
                 'jobs folder of another .claude-* config folder). Claude Code always shows its own '
                 'confirmation for any path in its config folder, no matter what this hook decides '
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
-                'directory (or the session scratchpad dir) instead. A background job under a '
-                '.claude-* config folder may also use its own jobs/<id>/tmp.')
+                'directory (or the session scratchpad dir) instead. The one exception is a background '
+                'job\'s jobs/<id>/tmp under a .claude-* config folder.')
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '
