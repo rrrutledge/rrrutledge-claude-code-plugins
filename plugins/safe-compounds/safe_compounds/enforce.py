@@ -220,13 +220,17 @@ def detect_inline_script(command):
     Words after python's `-m <module>` belong to the module, so a `-c` there
     (pytest's config file) is not inline code.
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
-    launches."""
+    launches.
+    Words are split as the shell splits them, so a `-c` inside a quoted
+    argument is part of that argument."""
     for seg in command_segments(command):
-        launched = [seg.strip().split()]
-        for run in unwrap(shell_tokenize(seg.strip())) or []:
-            launched.append(list(run.tokens))
-        for words in launched:
-            word = first_word(' '.join(words))
+        tokens = shell_tokenize(seg.strip())
+        # The program name comes from the raw text, which keeps a quoted path
+        # with spaces whole.
+        launched = [(first_word(seg.strip()), tokens)]
+        for run in unwrap(tokens) or []:
+            launched.append((first_word(' '.join(run.tokens)), list(run.tokens)))
+        for word, words in launched:
             if word in ('python', 'python3', 'py'):
                 if '-m' in words:
                     words = words[:words.index('-m')]
