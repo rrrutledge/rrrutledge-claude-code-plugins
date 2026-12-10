@@ -1,12 +1,11 @@
 import json
 import os
 import sys
-import time
 import datetime
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                 "..", "skills", "resume-sessions", "scripts"))
-from bg_session import is_background_session, remember_account  # noqa: E402
+from bg_session import is_background_session, remember_account, update_record  # noqa: E402
 
 REGISTRY_DIR = os.path.expanduser("~/.claude/session-mgr")
 REGISTRY_PATH = os.path.join(REGISTRY_DIR, "live-sessions.json")
@@ -22,25 +21,12 @@ def load_registry():
         return {}
 
 
-def save_registry(registry):
-    os.makedirs(REGISTRY_DIR, exist_ok=True)
-    tmp_path = REGISTRY_PATH + f".tmp.{os.getpid()}"
-    with open(tmp_path, "w", encoding="utf-8") as f:
-        json.dump(registry, f, indent=2)
-    os.replace(tmp_path, REGISTRY_PATH)
-
-
 def update_registry(mutate):
-    for attempt in range(5):
-        registry = load_registry()
-        mutate(registry)
-        try:
-            save_registry(registry)
-            return
-        except OSError:
-            if attempt == 4:
-                raise
-            time.sleep(0.05)
+    """Apply `mutate` to the registry through session-mgr's one record writer (bg_session.update_record).
+    Raises when the registry can't be written, since a session missing from it is invisible to
+    find-orphans."""
+    if not update_record(REGISTRY_PATH, mutate):
+        raise OSError(f"could not write {REGISTRY_PATH}")
 
 
 def find_claude_ancestor_pid():
