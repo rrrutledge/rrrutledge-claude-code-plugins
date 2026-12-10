@@ -205,10 +205,9 @@ Whether a message or reaction may go out is `document-authoring:document-authori
 `--send` is a direct send, so it follows that skill's **Direct sends**.
 Its body file is Slack mrkdwn - links as `<url|anchor text>`.
 
-When Russ says to send:
-
 1. Resolve the target: a DM channel via `--find-dm` (by name) or `--open-dm` (by user ID), a channel via `--find-channel` (by name), or the `channel` (+ `thread-ts`) from the captured item.
-2. Run `--send` as described under Send above, and report the permalink.
+2. Stage the body per **Direct sends**, through `message-draft`'s `slack` mode, on that target.
+3. When Russ says to send, carry out **Direct sends**' **Looks good** with `--list-drafts` for the read-back, `--send` as described under Send above, and `--delete-draft`, and report the permalink of a message it sends.
 
 ## Notes
 
