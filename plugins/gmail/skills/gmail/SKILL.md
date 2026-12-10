@@ -155,7 +155,10 @@ Under `scripts/` (run with `node`):
   - **`--to=<addr>` (with `--reply`)** - override the computed recipient, for threading a reply off a no-reply relay whose real correspondent is in `Reply-To` (e.g. a Google "shared a file" notification) so the reply reaches the person, not the no-reply box.
   - **`--exclude=<addr[,addr]>` (with `--reply`)** - remove those addresses from the computed To and CC, so a reply-all leaves those people off.
     Matching is case-insensitive and uses the bare address, ignoring any display name.
-  - Draft new (never sends): `node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z]`
+  - **`--bcc=<addr[,addr]>` (with `--reply` / `--draft-new`)** - put those addresses on BCC.
+    On a reply they also come off the computed To and CC.
+    For the email hand-off in `document-authoring:message-rules`' **When someone hands you off to a third party**, pass `--to=<new contact> --bcc=<introducer>`.
+  - Draft new (never sends): `node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--bcc=d@w]`
     (`--reply` and `--draft-new` each print a `draft-id:` line - the staged draft's id. That id
     is what `--send-draft` and `--delete-draft` take. `--reply` also replaces any prior draft on the same
     thread, so after a `--reply` the thread carries only that one draft.

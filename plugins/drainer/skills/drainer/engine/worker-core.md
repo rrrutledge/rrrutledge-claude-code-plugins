@@ -332,7 +332,7 @@ Whatever the sender asks Russell to do is step 3's work whenever the pod can do 
 Do it now, and stage only its irreversible final button (a form's Submit, an invite's Send) for Russell, per the global staging rule; step 4's reply then reports the ask done.
 An ask that needs a fact or a judgment only Russell holds comes back to him as one complete question (§1's one-brief rule), and the work resumes on his answer.
 An ask only his own hands can finish is still ours to set up: open the page for him in the browser (browser-chauffeur), ready at the step he takes, or give him the exact steps when there is no page to open; every LinkedIn action gets its link for him to click, per the LinkedIn ban.
-Wherever he sends something by hand because the pod can't draft it there (LinkedIn, a text message), the chat is the draft: the ready-to-paste text goes in the same message as the link or place, and after he sends it you ask for a screenshot and compare it against the draft, per the global `CLAUDE.md`.
+Wherever he sends something by hand because the pod can't draft it there (LinkedIn, a text message), the chat is the draft: the text goes in the same message as the link or place, shown per `document-authoring`'s **Draft text in chat**, and after he sends it you ask for a screenshot and compare it against the draft, per the global `CLAUDE.md`.
 The reply then reports the ask done once he has done it.
 Triage's `kind` and `triageReason` are a quick read of a skimmed body; the ask in the item's own words decides what step 3 does.
 

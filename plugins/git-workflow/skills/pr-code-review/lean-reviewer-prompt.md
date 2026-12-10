@@ -12,6 +12,7 @@ The note names the design and its rough size.
 Net lines added well beyond the note's count, or mechanism the note doesn't name (any kind listed under **A bigger design** in the design-reviewer prompt), is a finding: name what the note's design would do in its place.
 Code that does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 of the design-reviewer prompt defines it, or leaves a sibling place the note names doing it the old way, is a finding too: name the project's existing way and the files that use it.
 So is one edit repeated across several copies of the same job, per **The same edit made to several copies** in the design-reviewer prompt: name the copies and the one function the edit belongs in.
+So is a value only one caller needs inside code several callers share, per **One caller's data in shared code** in the design-reviewer prompt: name the value and the caller's home it moves to.
 When no note was given, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
 ## Check 2 - every added line is used
@@ -23,7 +24,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, nor the copies Check 1 merges reach, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the copies Check 1 merges, nor the caller values Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
 
 ## Check 4 - a wait ends on its event
 
