@@ -23,7 +23,9 @@ Decision order (preserved from the original single-file hook):
                        then a defer if the rewrite is unsure, then per-segment
                        trust (allow), except that a trusted command that
                        starts jobs with `&` and then `wait`s is denied
-                       (BACKGROUND_JOB_REASON gives the reason)
+                       (BACKGROUND_JOB_REASON gives the reason). A call headed
+                       for a defer is denied when it passes a flag its program
+                       doesn't have (unknown_flags.py)
   anything else    -> defer (no output)
 
 A Bash or MCP call headed for a defer is first offered to
@@ -57,6 +59,7 @@ from safe_compounds.shell import (  # noqa: E402
     split_segments,
 )
 from safe_compounds.trust import get_trusted  # noqa: E402
+from safe_compounds.unknown_flags import find_unknown_flag_block  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
 from safe_compounds.worktree_tool import classify_enter_worktree, classify_exit_worktree  # noqa: E402
@@ -167,9 +170,10 @@ def handle_bash(command):
 
     untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
     if untrusted is not None:
-        block = scripts.get_block_reason() or find_unquoted_url_block(non_empty)
+        block = (scripts.get_block_reason() or find_unquoted_url_block(non_empty)
+                 or find_unknown_flag_block(non_empty))
         if block:
-            log_debug(f"DECISION: Deny (script check): {block[:80]}")
+            log_debug(f"DECISION: Deny (script, URL or flag check): {block[:80]}")
             deny(block)
         unsafe = scripts.get_unsafe_reason()
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
