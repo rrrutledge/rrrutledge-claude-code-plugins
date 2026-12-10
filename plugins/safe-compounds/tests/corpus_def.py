@@ -663,6 +663,12 @@ CASES = [
     {"id": "cloud_tool_in_tmp_keeps_its_rules", "tool": "Bash",
      "command": ".tmp/tofu/tofu apply", "expect": "PROMPT"},
     # `init -backend=false` sets up validation without touching the backend.
+    {"id": "tofu_subcommand_help", "tool": "Bash",
+     "command": "tofu apply -help; tofu init -help; tofu output -help; tofu test -help", "expect": "ALLOW"},
+    {"id": "tofu_nested_subcommand_help", "tool": "Bash",
+     "command": "tofu state list -help; tofu state mv -help; tofu fmt -help; tofu show -help", "expect": "ALLOW"},
+    {"id": "tofu_help_with_other_flag_prompts", "tool": "Bash",
+     "command": "tofu apply -auto-approve -help", "expect": "PROMPT"},
     {"id": "tofu_init_without_backend", "tool": "Bash",
      "command": "tofu -chdir=infra init -backend=false -input=false; echo \"init exit $?\"; tofu -chdir=infra validate",
      "expect": "ALLOW"},

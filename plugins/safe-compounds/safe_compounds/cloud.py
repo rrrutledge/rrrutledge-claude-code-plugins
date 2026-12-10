@@ -26,7 +26,9 @@ because its subcommands run several words deep (`gcloud compute instances list`)
   attached     - short value flags whose value may be written against them (`-ojson`)
   prefixes     - release-track words allowed ahead of a path
   info_flags   - flags that approve the tool when no subcommand is given
-  help_depth   - how many subcommand words may precede a trailing --help
+  help_depth   - how many subcommand words may precede a trailing help flag
+                 (`--help`, `-h`, or Terraform's `-help`, when in info_flags),
+                 with no other flag; the tool prints usage and runs nothing
   guard        - callable(words, args) that can veto an approved path
 """
 import itertools
@@ -255,7 +257,7 @@ TERRAFORM_SPEC = _spec(
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
-    info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
+    help_depth=2, info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
 )
 
 CLOUD_SPECS = {
@@ -387,7 +389,7 @@ def check_nested_tokens(tokens, spec):
     # A bare tool, or one given only help and version flags, prints usage.
     if all(a in info_flags for a in args):
         return True
-    if args[-1] in ('--help', '-h') and args[-1] in info_flags:
+    if args[-1] in ('--help', '-h', '-help') and args[-1] in info_flags:
         preceding = args[:-1]
         if len(preceding) <= spec.get('help_depth', 1) and not any(a.startswith('-') for a in preceding):
             return True
