@@ -19,20 +19,15 @@ def rm(tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "LOG_DIR", str(tmp_path / "review-log"))
     monkeypatch.setattr(mod, "BRIEF_DIR", str(tmp_path / "review-miss"))
 
-    monkeypatch.setattr(mod, "run", fake_run("feature/x"))
-    return mod
-
-
-def fake_run(branch):
-    def run(cmd):
-        if cmd[:3] == ["gh", "repo", "view"]:
-            if "-q" in cmd:
-                return "owner/repo"
-            return json.dumps({"nameWithOwner": "owner/repo", "defaultBranchRef": {"name": "main"}})
+    def fake_run(cmd):
+        if cmd[:2] == ["gh", "repo"]:
+            return "owner/repo"
         if cmd[0] == "git":
-            return branch
+            return "feature/x"
         return json.dumps(PR)
-    return run
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    return mod
 
 
 def only_brief(tmp_path):
@@ -40,9 +35,8 @@ def only_brief(tmp_path):
     return path.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize("branch", ["HEAD", "main"])
-def test_log_refuses_a_branch_no_pr_has_as_head(rm, tmp_path, monkeypatch, branch):
-    monkeypatch.setattr(rm, "run", fake_run(branch))
+def test_detached_head_refuses(rm, tmp_path, monkeypatch):
+    monkeypatch.setattr(rm, "run", lambda cmd: "HEAD" if cmd[0] == "git" else "owner/repo")
     with pytest.raises(SystemExit):
         rm.main(["log", "--kind", "lean", "--file", write(tmp_path / "r.md", "CLEAN")])
 

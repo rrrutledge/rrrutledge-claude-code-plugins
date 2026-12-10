@@ -21,6 +21,5 @@ The brief that launched it holds his words, the PR, and every logged review in o
    - **A process step:** the `SKILL.md` of the skill that runs the step.
    Run `writing-flow`'s overlap search first, and state the general condition that catches this kind of miss.
 5. **Open one PR** with the change, after the `writing-review` pass on every changed prose file.
-   Its body opens with what Russell reacted to, since he judges the new check against it and may no longer remember the PR: his words quoted verbatim, the PR he commented on as a link with a sentence on what it does, and the excerpt from its diff his words point at.
-   Then it names the stage that missed it, the diagnosis, and the brief's file name.
-6. **Report** what changed, with the PR link, after the same three things the PR body opens with.
+   Its body names the miss in a sentence, the stage that missed it, the diagnosis, and the brief's file name.
+6. **Report in one line** what changed, with the PR link.

@@ -6,9 +6,7 @@
 `log` appends one entry to the current branch's record under ~/.claude/review-log/, which outlives
 the worktree the review ran in: the kind (`design-note`, `design-review`, `correctness`, `lean`),
 the text of the file, the time, and the working directory, which locates the session's transcript
-folder. It refuses a detached HEAD and the default branch, neither of which is a PR's head branch
-that `record` could later look up; a session whose worktree is on the PR's branch but whose shell
-sits in the main checkout reads the default branch, and the refusal sends it back to the worktree.
+folder. It refuses a detached HEAD, which names no branch a PR could later look up.
 
 `record` reads the PR from GitHub, joins it with that branch's record and Russell's feedback, writes
 a handoff brief into the plugins repo clone's `.tmp/`, one per call, and prints the spawn command
@@ -66,12 +64,10 @@ def read_log(path):
 
 
 def cmd_log(args):
-    repo = json.loads(run(["gh", "repo", "view", "--json", "nameWithOwner,defaultBranchRef"]))
-    slug = repo["nameWithOwner"]
+    slug = repo_slug()
     branch = run(["git", "rev-parse", "--abbrev-ref", "HEAD"])
-    if branch in ("HEAD", repo["defaultBranchRef"]["name"]):
-        raise SystemExit(f"review_miss: this checkout is on {branch}, not a PR's branch; "
-                         "run it from the worktree with the PR's branch checked out")
+    if branch == "HEAD":
+        raise SystemExit("review_miss: HEAD is detached; check out the PR's branch and log again")
     with open(args.file, encoding="utf-8") as fh:
         text = fh.read()
     entry = {
