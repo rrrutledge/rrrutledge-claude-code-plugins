@@ -33,7 +33,7 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
+    assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
     is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
 )
 from .shell import (
@@ -321,9 +321,11 @@ def is_env_chdir_script_safe(seg):
     only decides which file runs. Any other command under `env -C` doesn't
     pass, since every other check reads relative paths from the working
     directory. So do a second env option, and a `..` in DIR or the script,
-    which a link could make land elsewhere than the text says."""
+    which a link could make land elsewhere than the text says. A command that
+    assigns NODE_PATH doesn't pass either, since node reads a relative one
+    from DIR."""
     found = env_chdir_script(seg)
-    return bool(found) and _runs_unread(found[1])
+    return bool(found) and 'NODE_PATH' not in assigned_vars() and _runs_unread(found[1])
 
 
 def is_unread_script_call(seg):

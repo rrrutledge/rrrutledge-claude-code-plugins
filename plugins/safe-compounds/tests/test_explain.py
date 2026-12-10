@@ -128,6 +128,12 @@ def test_record_defer_queues_an_investigation_sessions_call_for_the_launcher_to_
     assert [e['session_id'] for e in queued()] == ['inv-1']
 
 
+def test_record_defer_does_nothing_for_a_call_with_no_session_id(env):
+    call('foo', session='')
+    prompts.record_defer('segment not trusted: foo', 'foo')
+    assert queued() == [] and env == []
+
+
 def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path):
     monkeypatch.setenv('SAFE_COMPOUNDS_CONFIG_JSON', str(tmp_path / 'missing.json'))
     config.reset()

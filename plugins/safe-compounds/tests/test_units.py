@@ -2218,15 +2218,17 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
 
-    def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path):
+    def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert sets_variables('export NODE_PATH=.tmp/node_modules') is False
+        assert sets_variables('export NODE_PATH=../../../../../../../../../../usr/lib') is True
         folder = (tmp_path / '.tmp' / 'node_modules').as_posix()
         assert sets_variables(f'export NODE_PATH={folder}') is False
         assert sets_variables(f'export NODE_PATH="{folder}"') is False
         assert sets_variables(f'export NODE_PATH={folder}:/elsewhere') is True
         assert sets_variables(f'export NODE_PATH="{folder};/elsewhere"') is True
         assert sets_variables('export NODE_PATH=/usr/lib/node_modules') is True
-        assert sets_variables('export NODE_PATH=relative/node_modules') is True
         assert sets_variables(f'export NODE_PATH={folder} NODE_OPTIONS=x') is True
         assert sets_variables(f'export NODE_OPTIONS={folder}') is True
 
