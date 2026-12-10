@@ -18,13 +18,13 @@ Pick a mode:
 
 **Staging is automatic.**
 In every mode, a message drafted for Russell is staged the moment it passes `writing-review`, before it is shown.
-The reply shows the staged text and where it lives, and the only question left is about sending.
+The reply shows the staged text, per `document-authoring`'s **Draft text in chat**, and where it lives, and the only question left is about sending.
 A draft carrying an attachment or inline image also puts each file in front of Russell in that reply, per `writing-flow`'s **Stage** step.
 
 **LinkedIn is never automated.** LinkedIn suspended Russell's account for automation in July 2026 —
 never drive browser-chauffeur/Playwright against linkedin.com for any reason. For a LinkedIn reply,
-write the message text (through the `document-authoring` voice pass below) and hand it to the user
-to paste into the LinkedIn composer and send himself.
+write the message text (through the `document-authoring` voice pass below) and hand it to the user,
+shown per `document-authoring`'s **Draft text in chat**, to paste into the LinkedIn composer and send himself.
 
 **Voice:** Before composing any message, invoke the **`document-authoring`** skill to write the
 content in Russell's voice. Pass the drafted text to the mode steps below for staging.
@@ -250,4 +250,4 @@ draft is staged in). If identity-gate failed or sign-in was needed, say so and t
 For **Teams**, this line is what the browser subagent returns in its `DONE` result.
 The orchestrator relays it.
 For a LinkedIn reply, report `mode=linkedin drafted=true staged_for_manual_send=true` and give the user
-the composed text to paste in himself.
+the composed text to paste in himself, shown per `document-authoring`'s **Draft text in chat**.
