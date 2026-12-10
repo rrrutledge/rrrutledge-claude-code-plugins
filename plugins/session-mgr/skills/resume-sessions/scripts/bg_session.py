@@ -23,7 +23,6 @@ Stdlib only: the drainer imports it straight from the installed plugin, and sess
 scripts import it from their own tree.
 """
 import datetime
-import functools
 import glob
 import json
 import os
@@ -31,23 +30,48 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
-# A caller may launch several sessions at once from threads of one process (the drainer's dispatch
-# pass), and each launch reads, changes, and rewrites the shared records below through a temp file
-# named for the process. One lock per process makes those read-modify-write steps take turns, so two
-# launches from one process never lose each other's entry or collide on the temp file. Another process
-# writing the same record at that moment (a new session's own start hook) can still overwrite it.
+# Every read-modify-write of a session-mgr record (the live-session registry, the paused record, the wake
+# logs, the account list, a coordinator job's job.json) goes through update_record. A caller may launch
+# several sessions at once from threads of one process (the drainer's dispatch pass), so update_record
+# holds one lock per process, and two launches from one process never lose each other's entry or collide
+# on the temp file. Another process writing the same record at that moment (a new session's own start
+# hook) can still overwrite it.
 _RECORDS_LOCK = threading.RLock()
 
 
-def _serialized(fn):
-    @functools.wraps(fn)
-    def wrapper(*args, **kwargs):
-        with _RECORDS_LOCK:
-            return fn(*args, **kwargs)
-    return wrapper
+def _load_record(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def update_record(path, mutate, load=_load_record):
+    """Under _RECORDS_LOCK, read the JSON record at `path` with `load`, apply `mutate` to it, and write
+    it back through a temp file. A `mutate` that returns False leaves the file as it was. A few retries
+    cover a reader holding the file open on Windows. Returns False when the record still couldn't be
+    written, True otherwise; a best-effort caller ignores it."""
+    with _RECORDS_LOCK:
+        for _ in range(5):
+            data = load(path)
+            if mutate(data) is False:
+                return True
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                tmp_path = path + f".tmp.{os.getpid()}"
+                with open(tmp_path, "w", encoding="utf-8") as f:
+                    json.dump(data, f, indent=2)
+                os.replace(tmp_path, path)
+                return True
+            except OSError:
+                time.sleep(0.05)
+    return False
 
 # The tools an automated session never uses - their definitions would otherwise ride in every model
 # call's prompt for no purpose. PowerShell is denied so the session uses the Bash tool, per
@@ -175,24 +199,18 @@ def _known_accounts():
     return [d for d in data if isinstance(d, str)] if isinstance(data, list) else []
 
 
-@_serialized
 def remember_account(config_dir):
     """Add `config_dir` (a CLAUDE_CONFIG_DIR value; None or the default dir is the main account, which
     is always known) to the known-accounts list. Best effort: a list that can't be written only means
     the account is found again at its next session start."""
     if not config_dir or _norm(config_dir) == _norm(DEFAULT_CONFIG_DIR):
         return
-    known = _known_accounts()
-    if any(_norm(d) == _norm(config_dir) for d in known):
-        return
-    try:
-        os.makedirs(os.path.dirname(ACCOUNTS_PATH), exist_ok=True)
-        tmp_path = ACCOUNTS_PATH + f".tmp.{os.getpid()}"
-        with open(tmp_path, "w", encoding="utf-8") as f:
-            json.dump(known + [os.path.abspath(os.path.expanduser(config_dir))], f, indent=2)
-        os.replace(tmp_path, ACCOUNTS_PATH)
-    except OSError:
-        pass
+
+    def add(known):
+        if any(_norm(d) == _norm(config_dir) for d in known):
+            return False
+        known.append(os.path.abspath(os.path.expanduser(config_dir)))
+    update_record(ACCOUNTS_PATH, add, load=lambda _path: _known_accounts())
 
 
 def account_config_dirs():
@@ -707,33 +725,6 @@ def human_turns(session_guid):
     return count
 
 
-def _load_record(path):
-    try:
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-@_serialized
-def _update_record(path, mutate):
-    """Apply `mutate` to the JSON record at `path` and write it back. Best effort: a few retries cover
-    a concurrent writer holding the file on Windows."""
-    for _ in range(5):
-        data = _load_record(path)
-        mutate(data)
-        try:
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp_path = path + f".tmp.{os.getpid()}"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_path, path)
-            return
-        except OSError:
-            continue
-
-
 def load_wakes():
     return _load_record(WAKES_PATH)
 
@@ -753,7 +744,7 @@ def record_note(session_guid, turns):
         for guid in [g for g, e in notes.items() if (_iso_at(e, "noted_at") or now - NOTES_KEEP) <= now - NOTES_KEEP]:
             del notes[guid]
         notes[session_guid] = {"noted_at": now.isoformat(), "turns": turns}
-    _update_record(NOTES_PATH, mutate)
+    update_record(NOTES_PATH, mutate)
 
 
 def wake_count(entry):
@@ -775,7 +766,7 @@ def record_wake(session_guid):
         untouched = prev.get("untouched", -1) + 1 if prev and typed <= wake_count(prev) else 0
         wakes[session_guid] = {"woken_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
                                "typed": typed, "untouched": untouched}
-    _update_record(WAKES_PATH, mutate)
+    update_record(WAKES_PATH, mutate)
 
 
 # ------------------------------------------------------------------------------- paused sessions
@@ -827,14 +818,13 @@ def _iso_at(entry, key):
     return stamp if stamp.tzinfo else None
 
 
-@_serialized
 def _update_paused(mutate):
     """Apply `mutate` to the record and write it back, dropping pauses past PAUSE_HOLD, which no
     longer count, and handoff links past HANDOFF_KEEP. Best effort, like the wake log."""
     now = datetime.datetime.now(datetime.timezone.utc)
     cutoff, keep = now - PAUSE_HOLD, now - HANDOFF_KEEP
-    for _ in range(5):
-        data = _load_paused()
+
+    def mutate_and_prune(data):
         mutate(data)
         data["paused"] = {g: e for g, e in data["paused"].items() if (_iso_at(e, "pausedAt") or cutoff) > cutoff}
         handoffs = {g: [e for e in kids if (_iso_at(e, "at") or keep) > keep] for g, kids in data["handoffs"].items()}
@@ -842,15 +832,7 @@ def _update_paused(mutate):
         work = {k: [e for e in launches if (_iso_at(e, "at") or keep) > keep] for k, launches in data["work"].items()}
         data["work"] = {k: launches for k, launches in work.items() if launches}
         data["unguarded"] = {g: at for g, at in data["unguarded"].items() if (_iso_at({"at": at}, "at") or keep) > keep}
-        try:
-            os.makedirs(os.path.dirname(PAUSED_PATH), exist_ok=True)
-            tmp_path = PAUSED_PATH + f".tmp.{os.getpid()}"
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2)
-            os.replace(tmp_path, PAUSED_PATH)
-            return
-        except OSError:
-            continue
+    update_record(PAUSED_PATH, mutate_and_prune, load=lambda _path: _load_paused())
 
 
 def record_pause(session_guid, name, cwd):
@@ -1007,29 +989,12 @@ def work_holders(prefix="", agents=None):
     return out
 
 
-@_serialized
 def forget_session(session_guid):
     """Drop `session_guid` from session-mgr's live-session registry (hooks/session_registry.py), the
     list find-orphans reads. A resumed session continues under a new id, so without this the old
     entry would stay listed as a crashed session forever. Best effort: an unreadable registry is left
     alone."""
-    for _ in range(5):
-        try:
-            with open(REGISTRY_PATH, encoding="utf-8") as f:
-                registry = json.load(f)
-        except (OSError, ValueError):
-            return
-        if not isinstance(registry, dict) or session_guid not in registry:
-            return
-        registry.pop(session_guid)
-        tmp_path = REGISTRY_PATH + f".tmp.{os.getpid()}"
-        try:
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(registry, f, indent=2)
-            os.replace(tmp_path, REGISTRY_PATH)
-            return
-        except OSError:
-            continue
+    update_record(REGISTRY_PATH, lambda registry: registry.pop(session_guid, None) is not None)
 
 
 # ------------------------------------------------------------------------------- before-you-start check
