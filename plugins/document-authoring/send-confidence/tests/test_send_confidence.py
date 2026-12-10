@@ -717,6 +717,35 @@ def test_staged_slack_channel_and_usergroup_tokens_read_as_the_sent_names(monkey
         "see #board-and-ed-only and #general, @board @ops by Feb 18"
 
 
+@pytest.mark.parametrize("draft,sent", [
+    ("Thanks for the help 🙏", "Thanks for the help :pray:"),
+    ("Looks good 👍", "Looks good :thumbsup:"),
+    ("Looks good :thumbsup:", "Looks good :+1:"),
+    ("Love it ❤️", "Love it ❤"),
+    ("Nice 👍🏻", "Nice :+1::skin-tone-2:"),
+    ("Shipped 🧑🏻‍💻", "Shipped :technologist::skin-tone-2:"),
+    ("Go team :isc:", "Go team :isc:"),
+])
+def test_an_emoji_reads_the_same_as_the_shortcode_slack_sends_back(draft, sent):
+    draft_id = _seed_scored("d-slack-emoji", draft, NEUTRAL, score=50, channel="slack")
+    result = sc.record_outcome(draft_id, sent, discarded=False, edit_nature=[], reason=None)
+    assert result["edit_distance"] == 0
+    assert result["disposition"] == "sent-as-is"
+
+
+def test_the_sweep_reads_an_emoji_and_its_shortcode_the_same():
+    assert sc.comparable_text("Thanks 🙏 - talk soon ✅") == sc.comparable_text("Thanks :pray: - talk soon :white_check_mark:")
+
+
+def test_emoji_characters_leave_custom_emoji_clock_times_and_email_symbols_alone():
+    text = "at 10:30:45 :isc: :not_an_emoji: © 2026 Acme™"
+    assert sc._emoji_characters(text) == text
+
+
+def test_emoji_character_takes_a_name_or_alias():
+    assert [sc.emoji_character(n) for n in ("pray", ":thumbsup:", "+1", "isc")] == ["🙏", "👍", "👍", None]
+
+
 @pytest.mark.parametrize("sent", [
     "Here is the <https://example.com/doc|draft plan> for you",
     "Here is the draft plan for you",
@@ -1590,7 +1619,7 @@ def test_a_reaction_is_staged_and_scored_without_the_judge(monkeypatch):
     assert scored["attributes"]["kind"] == {"label": "reaction", "agreement": None, "source": "stager"}
     assert scored["attributes"]["word_count"] is None and scored["attributes"]["stakes"] is None
     assert scored["reaction"]["emoji"] == "thumbsup" and scored["reaction"]["ts"] == "1761700000.000100"
-    assert sc._read_draft_text(scored["draft_id"]) == ":thumbsup: on C0123ABCD/1761700000.000100"
+    assert sc._read_draft_text(scored["draft_id"]) == "👍 on C0123ABCD/1761700000.000100"
     assert [e["event"] for e in sc.load_events()] == ["staged", "scored"]
 
 
@@ -1608,9 +1637,11 @@ def test_proposing_the_same_reaction_twice_stages_it_once():
 def test_a_reaction_outcome_is_all_or_nothing_and_never_labelled(monkeypatch):
     monkeypatch.setattr(sc, "label_edits", lambda *a: (_ for _ in ()).throw(AssertionError("no labelling")))
     same = _propose()
-    out = sc.record_outcome(same["draft_id"], sc.reaction_text("thumbsup", "C0123ABCD", "1761700000.000100"),
+    # `+1` is another name for the proposed `thumbsup`, so the same emoji went out.
+    out = sc.record_outcome(same["draft_id"], sc.reaction_text("+1", "C0123ABCD", "1761700000.000100"),
                             discarded=False, edit_nature=[], reason=None)
     assert (out["disposition"], out["edit_distance"], out["dispatch"]) == ("sent-as-is", 0.0, None)
+    assert out["edit_nature"] == []
     other = _propose(ts="1761700001.000100")
     out = sc.record_outcome(other["draft_id"], sc.reaction_text("tada", "C0123ABCD", "1761700001.000100"),
                             discarded=False, edit_nature=[], reason=None)
