@@ -150,6 +150,9 @@ TERRAFORM_TRUSTED = {
     'workspace list', 'workspace show', 'init',
 }
 _PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
+# Real flags that `-help` leaves out. enforce.py blocks them on `plan`
+# (`detect_tofu_plan_state_flags`).
+TOFU_STATE_WRITE_FLAGS = ('-state-out', '-backup')
 _INIT_FLAGS = {
     'init', '-backend=false', '-input=false', '-no-color', '-json', '-compact-warnings',
     '-get=false', '-lockfile=readonly',
@@ -214,10 +217,11 @@ def _writable_target(target, chdir):
 def _terraform_guard(words, args):
     """Veto `providers mirror` (it writes provider binaries to any folder), a
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
-    prints sensitive values), output files outside the working directory and
-    .tmp/, and any `init` that neither asks for `-help` nor passes
-    `_init_is_safe`. A `-help` beside a variable, brace group or glob doesn't
-    count, for the reason `help_depth` in the module docstring gives.
+    prints sensitive values), a `plan` with a flag in `TOFU_STATE_WRITE_FLAGS`
+    (see `detect_tofu_plan_state_flags` in `enforce.py`), output files outside
+    the working directory and .tmp/, and any `init` that neither asks for `-help`
+    nor passes `_init_is_safe`. A `-help` beside a variable, brace group or glob
+    doesn't count, for the reason `help_depth` in the module docstring gives.
 
     `fmt` rewrites whitespace in the .tf files of the folders or files it names,
     so it passes when each one (the `-chdir` folder when none is named) is in the
@@ -227,6 +231,8 @@ def _terraform_guard(words, args):
         asks_help = '-help' in args and not _SHELL_EXPANDS.search(''.join(args))
         return asks_help or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
+        return False
+    if words[0] == 'plan' and any(a.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for a in args):
         return False
     if words[0] == 'providers' and 'mirror' in words:
         return False
@@ -260,7 +266,7 @@ def _spec(trusted, value_flags=frozenset(), bare_flags=frozenset(), **rules):
 TERRAFORM_SPEC = _spec(
     TERRAFORM_TRUSTED,
     _flags('-chdir -out -generate-config-out -var -var-file -target -replace -lock-timeout '
-           '-parallelism -state -id -platform'),
+           '-parallelism -state -id -platform') | frozenset(TOFU_STATE_WRITE_FLAGS),
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
