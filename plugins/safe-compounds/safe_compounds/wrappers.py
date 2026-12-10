@@ -14,7 +14,7 @@ trusted folder, is judged before this (`scripts.is_env_chdir_script_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`), and
-`env_set`, the names of the variables set for it (`env FOO=1 x` gives `('FOO',)`;
+`env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
 empty when none), which approve.py judges.
 """
 import collections
@@ -70,7 +70,7 @@ def unwrap(tokens):
     option hides what it launches, or None when the segment is no wrapper.
     A `find` with no -exec is no wrapper."""
     command = list(itertools.dropwhile(lambda t: '=' in t and not t.startswith('-'), tokens))
-    return _unwrap(command, appended=False, env_set=tuple(t.partition('=')[0] for t in tokens[:len(tokens) - len(command)]))
+    return _unwrap(command, appended=False, env_set=tuple(tokens[:len(tokens) - len(command)]))
 
 
 def _unwrap(tokens, appended, env_set):
@@ -87,8 +87,8 @@ def _unwrap(tokens, appended, env_set):
     options = wrapper_options(program, tokens)
     if options is None:
         return False
-    i, names, replace = options
-    env_set = env_set + names
+    i, assignments, replace = options
+    env_set = env_set + assignments
     if program == 'timeout':
         if i >= len(tokens) or not _DURATION.fullmatch(tokens[i]):
             return False
@@ -109,7 +109,7 @@ def _unwrap(tokens, appended, env_set):
 
 def wrapper_options(program, tokens):
     """Step over the options of `tokens`, a call of the wrapper `program`.
-    Returns (index of the first word after them, the names `env` sets, the
+    Returns (index of the first word after them, the assignments `env` makes, the
     `xargs -I` replace string or None), or None for an option outside the
     wrapper's allowlist."""
     value_flags, bare_flags = WRAPPERS[program]
@@ -130,7 +130,7 @@ def wrapper_options(program, tokens):
             i += span
         elif program == 'env' and (token == '-' or '=' in token):
             if token != '-':
-                env_set = env_set + (token.partition('=')[0],)
+                env_set = env_set + (token,)
             i += 1
         else:
             break

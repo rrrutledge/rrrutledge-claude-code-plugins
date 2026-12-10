@@ -105,19 +105,32 @@ def is_help_request(seg):
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
 
 
+def is_admin_only_path_assignment(word):
+    """True for `PATH=<folder>[:<folder>...]` where a program in every folder
+    is admin-only (is_admin_only_program), so each name looked up on it finds
+    only what an administrator installed. An empty entry, which means the
+    working directory, fails, as does a variable or a relative folder."""
+    name, _, value = word.partition('=')
+    return name == 'PATH' and all(
+        is_admin_only_program(folder.rstrip('/') + '/x') for folder in value.split(':'))
+
+
 def sets_path(seg):
     """True when a segment sets PATH, inline before a command or as any
     argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
     finds first, so a PATH the command chooses for itself would turn a
-    trusted name into any file the command points at. A writable folder
-    already on PATH is an accepted risk: anything that can plant a file there
-    can already edit the shell profile."""
+    trusted name into any file the command points at. `env` giving its command
+    a PATH of admin-only folders (is_admin_only_path_assignment) can't do
+    that, so it doesn't count; is_run_trusted judges what it runs. A writable
+    folder already on PATH is an accepted risk: anything that can plant a file
+    there can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True
     words = shell_tokenize(rest)
     return bool(words) and words[0] in PATH_SETTERS and any(
-        re.match(r'^PATH\+?=', w) for w in words[1:])
+        re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_admin_only_path_assignment(w))
+        for w in words[1:])
 
 
 def check_shell_keyword(word, seg, trusted):
@@ -211,8 +224,10 @@ def is_run_trusted(run, trusted, words):
     LD_PRELOAD can each run another program), except a python or node script
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
-    (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. Given arguments the hook can't
+    (sets_only_inert_variables) or a PATH of admin-only folders
+    (is_admin_only_path_assignment): that script is trusted code, a variable
+    no interpreter reads reaches only it, and such a PATH finds no program an
+    administrator didn't install. Given arguments the hook can't
     see, so does any command that doesn't start with an entry of
     READ_ONLY_FOR_UNSEEN_ARGS, and any program run by its path in a trusted
     location, whatever its name says it reads (`find -execdir` also resolves
@@ -229,8 +244,9 @@ def is_run_trusted(run, trusted, words):
     text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
+    names = [word.partition('=')[0] for word in run.env_set if not is_admin_only_path_assignment(word)]
     if run.env_set and not (
-            sets_only_inert_variables(run.env_set) and not run.appended and is_unread_script_call(text)):
+            sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended and (not takes_unseen_args(text) or is_trusted_location_program(text)):
         return False
