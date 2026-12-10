@@ -13,6 +13,7 @@ A cold reviewer checks the design against Russell's own words, the project's exi
 ## How to run it
 
 Run each step with the work's branch checked out, since the log is kept per branch.
+A refactor stack (`git-workflow`) takes one design review, run on the refactor's branch, whose note covers both PRs; the behavior PR's code review reads that note.
 
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him.
@@ -25,6 +26,6 @@ Run each step with the work's branch checked out, since the log is kept per bran
 3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words and the note's path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
-   Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question.
+   Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.
