@@ -60,23 +60,14 @@ def collect(sc, reported):
     return sorted(out, key=lambda s: s["ts"])
 
 
-EMOJI = {
-    "heart": "❤️", "+1": "👍", "thumbsup": "👍", "-1": "👎", "thumbsdown": "👎", "pray": "🙏",
-    "raised_hands": "🙌", "tada": "🎉", "clap": "👏", "eyes": "👀", "white_check_mark": "✅",
-    "heavy_check_mark": "✔️", "smile": "😄", "slightly_smiling_face": "🙂", "grinning": "😀",
-    "joy": "😂", "100": "💯", "fire": "🔥", "rocket": "🚀", "star": "⭐", "sparkles": "✨",
-    "muscle": "💪", "ok_hand": "👌", "wave": "👋", "thinking_face": "🤔", "raised_hand": "✋",
-    "heart_eyes": "😍", "blush": "😊", "sunglasses": "😎", "partying_face": "🥳", "bulb": "💡",
-    "memo": "📝", "point_up": "☝️", "handshake": "🤝", "party_popper": "🎉",
-}
 QUOTE_LIMIT = 300
 
 
-def emoji_display(name):
-    """The Unicode emoji for a Slack shortcode, or a plain-words note for one with no Unicode form (a
-    custom workspace emoji, or one this table doesn't carry)."""
+def emoji_display(sc, name):
+    """The Unicode emoji for a Slack shortcode, from send-confidence's table of Slack's emoji names, or a
+    plain-words note for a custom workspace emoji, which has no Unicode form."""
     base = (name or "?").split("::")[0]
-    return EMOJI.get(base) or f"custom :{base}: emoji"
+    return sc.emoji_character(base) or f"custom :{base}: emoji"
 
 
 def _clip(text):
@@ -134,7 +125,7 @@ def reaction_facts(reaction, call=slack_json):
     return facts
 
 
-def describe(sent, facts=None):
+def describe(sc, sent, facts=None):
     """One send as the digest shows it: where, what was sent, and (for a reaction) the message it went on
     with the message it answered as raw context for the digest session to turn into one line or drop."""
     scored = sent["scored"]
@@ -145,7 +136,7 @@ def describe(sent, facts=None):
         return (f"- **{scored.get('channel') or '?'}** - sent a {scored.get('message_type') or 'message'} "
                 f"to {scored.get('recipient') or '?'} ({when}){undone}")
     f = facts
-    emoji = emoji_display(r.get("emoji"))
+    emoji = emoji_display(sc, r.get("emoji"))
     on = f" on {f['author']}" if f.get("author") else ""
     day = f" ({f['day']})" if f.get("day") else ""
     lines = [f"- **{f['where']}** - {emoji}{on}{day}{undone}:"]
@@ -196,7 +187,7 @@ def section(sc, runtime_dir, queue, undo_command, call=slack_json):
     for n, s in enumerate(sends, 1):
         r = s["scored"].get("reaction")
         facts = reaction_facts(r, call) if r else None
-        lines += ["    " + e for e in describe(s, facts).split("\n")]
+        lines += ["    " + e for e in describe(sc, s, facts).split("\n")]
         if r and not s["undone"]:
             undos.append(f"    entry {n} above: {undo_command(s['draft_id'])}")
     if undos:
