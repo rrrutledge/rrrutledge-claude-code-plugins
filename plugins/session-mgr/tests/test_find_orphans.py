@@ -86,9 +86,8 @@ def sandbox(agents, active=(), pid_alive=lambda pid: False):
     bg_session.DEFAULT_CONFIG_DIR = main_dir
 
     def seed(session_id, pid=None):
-        registry = find_orphans.load_registry()
-        registry[session_id] = {"cwd": "C:/fake/repo", "started_at": "2026-07-20T00:00:00", "pid": pid}
-        find_orphans.save_registry(registry)
+        bg_session.update_record(find_orphans.REGISTRY_PATH, lambda r: r.update(
+            {session_id: {"cwd": "C:/fake/repo", "started_at": "2026-07-20T00:00:00", "pid": pid}}))
 
     def write_transcript(session_id, records, account_dir=None):
         project = os.path.join(account_dir or main_dir, "projects", "C--fake-repo")

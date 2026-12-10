@@ -158,13 +158,6 @@ def load_registry():
         return {}
 
 
-def save_registry(registry):
-    tmp = REGISTRY_PATH + f".tmp.{os.getpid()}"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(registry, f, indent=2)
-    os.replace(tmp, REGISTRY_PATH)
-
-
 def transcript_path(session_id):
     """The session's own .jsonl transcript, in whichever Claude account's projects folder holds it
     (one subfolder per project). None if no account has it."""
@@ -437,10 +430,10 @@ def find_confirmed_orphans():
             "started_at": info.get("started_at"),
         })
     if to_prune:
-        registry = load_registry()
-        for sid in to_prune:
-            registry.pop(sid, None)
-        save_registry(registry)
+        def prune(registry):
+            for sid in to_prune:
+                registry.pop(sid, None)
+        bg_session.update_record(REGISTRY_PATH, prune)
     stale_bridge_respawns(jobs, active)
     return orphans + retired_job_orphans(jobs, active) + bridgeless_orphans(jobs, active)
 
