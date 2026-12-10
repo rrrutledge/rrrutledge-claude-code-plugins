@@ -19,12 +19,12 @@ Run each step with the work's branch checked out, since the log is kept per bran
    - **The design.** What the change does, in a few sentences; two sentences carry a small change.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
-   - **The project's existing way.** How the project already does each technical job the change does, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way.
+   - **The project's existing way.** How the project already does each technical job the change does, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
 3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words and the note's path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
-   Refactoring and migration that keep the project one consistent whole are part of the design and go ahead without a question.
+   Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.
