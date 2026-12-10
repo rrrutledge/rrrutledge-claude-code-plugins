@@ -179,6 +179,8 @@ For each tool call the hook produces one of:
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
   Each returns a message pointing at the validatable alternative.
+- **Nonexistent flags (BLOCK)** - a call headed for a prompt that passes a flag its program doesn't have is blocked with the flag's name, since it would fail however you answered.
+  The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
@@ -255,6 +257,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
 via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
@@ -382,6 +385,7 @@ safe_compounds/
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones
+  unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk (ctypes, no deps) -
                          backs the taskkill checker's tab-host and own-descendant proofs
                          and the kill rule's own-descendant proof,
