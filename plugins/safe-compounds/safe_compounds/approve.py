@@ -4,7 +4,7 @@ passes this check."""
 import re
 
 from . import ai, archives, commands, engine, program_forms, rules, wrappers
-from .cloud import _program, cloud_tool_name
+from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
 from .scripts import (
@@ -88,7 +88,6 @@ HELP_GROUPS = {
     'gh': frozenset({'pr', 'issue', 'repo', 'run', 'release', 'workflow', 'label', 'gist', 'search'}),
     'glab': frozenset({'mr', 'issue', 'ci', 'repo', 'release', 'label', 'milestone', 'variable'}),
 }
-_HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
 
 
 def is_help_request(seg):
@@ -100,7 +99,7 @@ def is_help_request(seg):
     tokens = shell_tokenize(seg)
     if len(tokens) < 3 or tokens[-1] != '--help' or tokens[1] not in HELP_GROUPS.get(tokens[0], ()):
         return False
-    return all(_HELP_WORD.fullmatch(word) for word in tokens[1:-1])
+    return all(HELP_WORD.fullmatch(word) for word in tokens[1:-1])
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
