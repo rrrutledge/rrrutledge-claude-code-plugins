@@ -74,6 +74,8 @@ def fake_sort(args):
 
 def fake_find(args):
     assert not {'-fprint', '-fls'} & set(args), 'a file flag reached the probe'
+    if args == ['--version']:
+        return 'find (GNU findutils) 4.10.0'
     words = iter(args)
     for word in words:
         if not word.startswith('-'):
@@ -222,6 +224,29 @@ def test_an_echoed_value_is_not_a_rejected_flag(monkeypatch):
     monkeypatch.setattr(unknown_flags, '_ask',
                         lambda program, args: 'invalid argument "unknown flag: --zzz" for "-L, --limit" flag')
     assert block('gh pr list -L "unknown flag: --zzz"') is None
+
+
+def test_a_bsd_program_is_never_replayed(monkeypatch):
+    """BSD rm stops reading flags at the first file name and would delete it."""
+    asked = []
+    monkeypatch.setattr(unknown_flags, '_ask', lambda program, args: asked.append(args) or 'usage: rm [-f | -i]')
+    assert block('rm keep.txt -Q') is None
+    assert asked == [['--version']]
+
+
+def test_pandoc_is_stopped_before_it_acts():
+    block('pandoc -o t.html --print-default-template=html')
+    assert CALLS[-1][1] == '--tab-stop=zz'
+
+
+def test_the_lookup_never_runs_a_program_under_the_working_directory(tmp_path, monkeypatch):
+    tool = tmp_path / 'bin' / ('pandoc.exe' if os.name == 'nt' else 'pandoc')
+    tool.parent.mkdir()
+    tool.write_text('')
+    tool.chmod(0o755)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATH', 'bin')
+    assert unknown_flags._find('pandoc') is None
 
 
 def test_a_lookup_that_fails_blocks_nothing(monkeypatch):

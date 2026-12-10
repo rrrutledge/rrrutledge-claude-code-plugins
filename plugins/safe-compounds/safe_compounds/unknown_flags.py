@@ -16,12 +16,13 @@ the call itself, so each program is asked in a form verified to only print:
   -sc-sentinel2`, one flag at a time. Go's flag parser stops at the first flag
   it doesn't know, so nothing runs: it names the flag asked about, or a
   sentinel when that flag exists.
-- The programs in `_REPLAYED`: the whole call with a stop added at the end.
-  Each of these parsers reads every flag before acting, and rejects a flag it
-  doesn't know before it acts, so a call with one is named and stops there. A
-  call without one reaches the stop, which only prints or fails; the stop's
-  second word catches a last flag that takes the first as its value. Each
-  entry says what has to be left out first.
+- The programs in `_REPLAYED`: the whole call with a stop added, which only
+  prints or fails. Each of these parsers reads every flag before acting and
+  rejects a flag it doesn't know before it acts, so a call with one is named
+  and stops there, and a call without one reaches the stop. Each entry says
+  where its stop goes and what has to be left out first. A BSD program stops
+  reading flags at the first file name and would act on it, so only the GNU
+  build named by `gnu` is asked.
 - The PDF tools in `_HELP_LISTED`: their parser takes a flag it doesn't know as
   a file name, so it never names one, but their help lists every flag and the
   kind of value each takes, so the call's flags are looked up there.
@@ -80,18 +81,21 @@ def _git_root():
 def _find(program):
     """The file bash would run for `program`: Git's own folders first on
     Windows, as Git Bash searches them. Never one in the working directory,
-    which Windows would otherwise search first, and never a Windows `.cmd` or
-    `.bat` shim, since cmd.exe would read an `&` in an argument as the start of
-    another command."""
+    which Windows would otherwise search first, or one a relative PATH entry
+    (`node_modules/.bin`) finds under it. On Windows, only an `.exe`: a `.cmd`
+    or `.bat` shim runs through cmd.exe, which would read an `&` in an argument
+    as the start of another command."""
     root = _git_root() if os.name == 'nt' else None
     if root:
         for folder in (('mingw64', 'bin'), ('usr', 'bin')):
             own = os.path.join(root, *folder, program + '.exe')
             if os.path.isfile(own):
                 return own
-    found = shutil.which(program)
+    path = os.pathsep.join(entry for entry in os.environ.get('PATH', '').split(os.pathsep)
+                           if os.path.isabs(entry))
+    found = shutil.which(program, path=path)
     if (not found or os.path.dirname(os.path.abspath(found)) == os.getcwd()
-            or found.lower().endswith(('.cmd', '.bat'))):
+            or (os.name == 'nt' and not found.lower().endswith('.exe'))):
         return None
     return os.path.abspath(found)
 
@@ -183,20 +187,23 @@ def _find_args(args):
     return kept
 
 
-_COREUTILS = {'args': _up_to_double_dash, 'stop': ['--version', '--zz-not-a-flag'],
-              'unknown': r"^\S+: (?:unknown|unrecognized|invalid) option (?:-- )?'?-*([^'\s=]+)"}
+_COREUTILS = {'args': _up_to_double_dash, 'after': ['--version', '--zz-not-a-flag'],
+              'unknown': r"^\S+: (?:unknown|unrecognized|invalid) option (?:-- )?'?-*([^'\s=]+)",
+              'gnu': 'GNU coreutils'}
 
 # How each program's parser is asked about the whole call: `args` gives what of
-# the call is replayed (None when it can't be), `stop` is added after it, and
-# `unknown` finds the flag the parser rejects, at a line's start, since an error
-# about a bad value echoes the value.
+# the call is replayed (None when it can't be), `before` and `after` are the
+# stop, and `unknown` finds the flag the parser rejects, at a line's start,
+# since an error about a bad value echoes the value. An `after` stop's second
+# word catches a last flag that takes the first as its value.
 _REPLAYED = {
     **dict.fromkeys(('date', 'hostname', 'mktemp', 'rm', 'sort', 'tee', 'uniq'), _COREUTILS),
-    'find': {'args': _find_args, 'stop': ['-version', '-zz-not-a-flag'],
-             'unknown': r"^\S+: unknown predicate `-*([^']+)'"},
-    # pandoc honors `--version` and `--help` even beside a flag it doesn't
-    # know, but it rejects every unknown flag before any value it can't use.
-    'pandoc': {'args': _up_to_double_dash, 'stop': ['--tab-stop=zz', '--tab-stop=zz'],
+    'find': {'args': _find_args, 'after': ['-version', '-zz-not-a-flag'],
+             'unknown': r"^\S+: unknown predicate `-*([^']+)'", 'gnu': 'GNU findutils'},
+    # pandoc rejects every unknown flag before it acts on any, then acts on
+    # them in order, so a value it can't use first stops it before an action
+    # like `--print-default-template` can write to the call's `-o` file.
+    'pandoc': {'args': _up_to_double_dash, 'before': ['--tab-stop=zz'],
                'unknown': r'^Unknown option -*([\w-]+)\.'},
 }
 
@@ -221,9 +228,11 @@ def _flag_in_call(name, args):
 def _check_replayed(program, args):
     spec = _REPLAYED[program]
     replayed = spec['args'](args)
-    if replayed is None:
+    gnu = spec.get('gnu')
+    if replayed is None or (gnu and gnu not in _ask(program, ['--version'])):
         return None
-    found = re.search(spec['unknown'], _ask(program, [*replayed, *spec['stop']]), re.M)
+    answer = _ask(program, [*spec.get('before', []), *replayed, *spec.get('after', [])])
+    found = re.search(spec['unknown'], answer, re.M)
     flag = found and _flag_in_call(found[1], replayed)
     return ([], flag) if flag else None
 
