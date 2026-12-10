@@ -19,6 +19,7 @@ Before opening the note, search the whole project at two levels:
   Text or code the change moves or ports from elsewhere is searched the same way, job by job, as if newly written.
 
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
+The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop, so the problem he names is gone from each one.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
@@ -28,6 +29,7 @@ Settle each decision the new code makes in plain code before reaching for a mode
 The new code decides from the artifact a decision is about, what landed, before any record of the process that produced it.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
+Work of one kind, whatever run, pass, or process produced it, is one technical job, so it goes through one code path, per **A second way of doing something** in Step 2.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
@@ -42,7 +44,7 @@ Read the note, then report each of these:
   Quote the constraint and the code it drives.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
-- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
+- **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or handles one kind of work on a separate path because a different run, pass, or process produced it.
   Name the existing way and the files that use it.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
   Name the docs and the files on each side.
@@ -51,6 +53,8 @@ Read the note, then report each of these:
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
   Name the values and the place in that caller they move to.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
+  A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
+  Name the path.
 
 Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
 

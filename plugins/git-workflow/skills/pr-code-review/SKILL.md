@@ -34,6 +34,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    The lean reviewer gets the fix commits alone, as the range from the last reviewed commit to the head; the correctness pass reviews the whole branch again, since `code-review` takes a branch target.
 6. Repeat from step 4 until both passes return clean, a finding stands that you genuinely disagree with, or you have run three rounds.
    Rejecting a finding follows `writing-review`'s **Standing to disagree**.
+   A finding that is a **missed requirement** (`design-reviewer-prompt.md`'s Step 2) is settled per `design-review`'s step 4.
 7. Mint the code receipt on every file the gate still lists, those the fixes touched included: `python <gate> mint --kind code --pending`.
    Then open the PR.
 
