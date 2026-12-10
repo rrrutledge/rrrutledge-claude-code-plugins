@@ -40,6 +40,9 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from how the rest of the project does it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
+  Where the project keeps a kind of rule as entries an engine reads, that is the existing way for every rule of that kind, so a new rule written as its own function or branch is this finding, even when the code beside it was written the same way.
+  So is a new function shaped like its siblings when one table could hold it and them as entries; that table is part of the job, as merging copies is, so it is no bigger design.
+  Name the data home, or the table an existing engine could read, and the entry that replaces the code.
 - **The same edit made to several copies.** The design makes one edit in each of several places that repeat the same job, where your sketch merges them into one function and makes the edit there.
   Name the copies and the one function they become.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.

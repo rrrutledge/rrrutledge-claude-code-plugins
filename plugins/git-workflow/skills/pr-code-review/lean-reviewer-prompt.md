@@ -11,6 +11,7 @@ Read the change with `git diff <base>...<head> -- <files>`, or `git diff <range>
 The note names the design and its rough size.
 Net lines added well beyond the note's count, or mechanism the note doesn't name (any kind listed under **A bigger design** in the design-reviewer prompt), is a finding: name what the note's design would do in its place.
 Code that does a technical job differently from how the rest of the project does it, or leaves a sibling place the note names doing it the old way, is a finding too: name the project's existing way and the files that use it.
+So is code that the **A second way of doing something** item in the design-reviewer prompt says belongs as entries in a table: name what that item names.
 So is one edit repeated across several copies of the same job, per **The same edit made to several copies** in the design-reviewer prompt: name the copies and the one function the edit belongs in.
 When no note was given, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
