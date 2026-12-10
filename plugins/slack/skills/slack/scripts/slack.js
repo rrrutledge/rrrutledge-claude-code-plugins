@@ -101,6 +101,15 @@
 //                 `attachment: <absolute path>` line per attached file after the saved line)
 // Delete draft:  node slack.js --delete-draft=<draft id>
 //                (drafts.delete of one unsent draft, found via --list-drafts; it never reaches anyone)
+// Send draft (REAL): node slack.js --send-draft=<draft id> --channel=<C> [--thread-ts=<tts>] [--keep-unread] [--json]
+//                (chat.postMessage of the staged draft's saved blocks, Russell's edits in Slack included, to
+//                 the draft's own conversation, thread, and broadcast setting, then drafts.delete so no
+//                 sendable copy is left. The draft was gated by writing-review when --create-draft staged
+//                 it, like gmail.js/mail.js --send-draft, and runs only as "Sending" in SKILL.md allows.
+//                 --channel/--thread-ts name the target it was staged for; a draft addressed elsewhere is
+//                 refused. An id no longer active exits 2, posting nothing: gone, or stale with the
+//                 conversation's current draft id. A draft carrying files is refused. --keep-unread as for --send. --json prints {status, draftId,
+//                 draftDeleted, text, channel, ts, permalink, cursor}, where text is the plain text posted)
 // Find DM:       node slack.js --find-dm=<name substring> [--json]
 //                (users.list matched against real name, then conversations.open per match to resolve the
 //                 1:1 DM channel id — conversations.open only opens/returns the existing DM, it never
@@ -909,23 +918,72 @@ async function send() {
   const params = { channel: args.channel, text };
   if (args['thread-ts']) params.thread_ts = args['thread-ts'];
   if (args.broadcast) params.reply_broadcast = 'true';
-  // --keep-unread leaves the conversation exactly as unread as it was: it reads the read cursors before
-  // the post and again after, and puts back any cursor the post moved. The drainer's acknowledgement
-  // sweep sends with it, because its ack must not mark the person's still-unhandled message read.
+  report(await post(params));
+}
+
+// REAL SEND of a staged draft: post what the draft holds now, Russell's edits in Slack included, to the
+// draft's own destination, then delete the draft so no sendable copy is left. Slack has no API that
+// sends a draft, so this posts its saved rich_text blocks the way --send posts a body. --channel (and
+// --thread-ts for a thread reply) name the conversation it was staged for, and a draft addressed
+// anywhere else is refused, so a mistyped id can't post another conversation's draft. An id no longer
+// active exits 2: as gone when that conversation holds no draft (he sent or deleted it), as stale when
+// it holds another one (re-staged), naming it. A draft carrying files is refused, since its uploads
+// can't be attached to a posted message; Russell sends that one from Slack.
+async function sendDraft() {
+  const id = args['send-draft'];
+  if (!id || id === true) throw new Error('--send-draft requires a draft id (see --list-drafts)');
+  if (!args.channel || args.channel === true) throw new Error('--send-draft requires --channel, the conversation the draft was staged for');
+  const threadTs = args['thread-ts'] && args['thread-ts'] !== true ? args['thread-ts'] : '';
+  const found = findStagedDraft(await activeDrafts(), id, args.channel, threadTs);
+  if (!found.draft) {
+    process.exitCode = 2;
+    if (args.json) { console.log(JSON.stringify({ ...found, draftId: id }, null, 2)); return; }
+    console.log(found.status === 'stale'
+      ? `Draft ${id} is no longer active, but draft ${found.current} is staged there now. Nothing posted.`
+      : `Draft ${id} is gone: it was sent or deleted in Slack. Nothing posted.`);
+    return;
+  }
+  const draft = found.draft;
+  const params = draftPostParams(draft);
+  const sent = await post(params);
+  let draftDeleted = true;
+  try {
+    await deleteDraftById(draft);
+  } catch (e) {
+    draftDeleted = false;
+    console.error(`Warning: sent, but draft ${id} is still in Slack and could be sent again; delete it with --delete-draft: ${e.message}`);
+  }
+  report(sent, { status: 'sent', draftId: id, draftDeleted, text: params.text });
+}
+
+// Post one message and settle its read cursor; --send and --send-draft both post through here.
+// --keep-unread leaves the conversation exactly as unread as it was: it reads the read cursors before
+// the post and again after, and puts back any cursor the post moved. The drainer's acknowledgement
+// sweep sends with it, because its ack must not mark the person's still-unhandled message read.
+async function post(params) {
   const keepUnread = !!args['keep-unread'];
-  const before = keepUnread ? await cursors(args.channel, params.thread_ts) : null;
+  const before = keepUnread ? await cursors(params.channel, params.thread_ts) : null;
   const r = await call('chat.postMessage', params);
   let cursor = null;
   if (keepUnread) {
-    const after = await cursors(r.channel, params.thread_ts);
-    const restored = [];
-    for (const which of Object.keys(before)) {
-      if (before[which] && after[which] && after[which] !== before[which]) {
-        await markRead(r.channel, before[which], which === 'thread' ? params.thread_ts : '');
-        restored.push(which);
+    // The message is already out, so a cursor failure here is a warning: throwing would read as a
+    // failed send and invite a second one.
+    try {
+      const after = await cursors(r.channel, params.thread_ts);
+      const restored = [];
+      for (const which of Object.keys(before)) {
+        if (before[which] && after[which] && after[which] !== before[which]) {
+          await markRead(r.channel, before[which], which === 'thread' ? params.thread_ts : '');
+          restored.push(which);
+        }
       }
+      cursor = { before, after, restored };
+    } catch (e) {
+      // Exit 3: sent, but the conversation may now read as read, which a caller has to flag.
+      console.error(`Warning: sent, but failed to put the read cursor back: ${e.message}`);
+      cursor = { before, error: e.message, restored: [] };
+      process.exitCode = 3;
     }
-    cursor = { before, after, restored };
   } else {
     // A post doesn't advance the read cursor the way the Slack client does, so the conversation
     // stays bold forever with our own reply as the only "unread" message. Mark it ourselves —
@@ -940,12 +998,16 @@ async function send() {
   try {
     permalink = (await call('chat.getPermalink', { channel: r.channel, message_ts: r.ts })).permalink || '';
   } catch { /* permalink optional — the send already succeeded */ }
+  return { channel: r.channel, ts: r.ts, permalink, cursor };
+}
+
+function report({ channel, ts, permalink, cursor }, extra = {}) {
   if (args.json) {
-    console.log(JSON.stringify({ channel: r.channel, ts: r.ts, permalink, ...(cursor ? { cursor } : {}) }, null, 2));
+    console.log(JSON.stringify({ ...extra, channel, ts, permalink, ...(cursor ? { cursor } : {}) }, null, 2));
     return;
   }
-  console.log(`Sent to ${r.channel} at ts ${r.ts}.${permalink ? ` Link: ${permalink}` : ''}`);
-  if (cursor) {
+  console.log(`Sent to ${channel} at ts ${ts}.${permalink ? ` Link: ${permalink}` : ''}`);
+  if (cursor && !cursor.error) {
     console.log(cursor.restored.length
       ? `Read cursor moved on send and was put back (${cursor.restored.join(', ')}).`
       : 'Read cursor did not move on send.');
@@ -968,24 +1030,7 @@ function readBody(verb) {
   return text;
 }
 
-const { richTextBlocks, rawTokensIn } = require('./draft-body');
-
-// The plain text of a draft's rich_text blocks, for listing.
-function draftText(blocks) {
-  const out = [];
-  const walk = (els) => {
-    for (const e of els || []) {
-      if (e.type === 'text') out.push(e.text || '');
-      else if (e.type === 'link') out.push(e.text || e.url || '');
-      else if (e.type === 'user') out.push(`<@${e.user_id}>`);
-      else if (e.type === 'channel') out.push(`<#${e.channel_id}>`);
-      else if (e.type === 'emoji') out.push(`:${e.name}:`);
-      else if (e.elements) walk(e.elements);
-    }
-  };
-  for (const b of blocks || []) walk(b.elements);
-  return out.join('');
-}
+const { richTextBlocks, rawTokensIn, draftText, draftPostParams, findStagedDraft } = require('./draft-body');
 
 async function listDrafts() {
   const drafts = await activeDrafts();
@@ -1237,6 +1282,7 @@ async function findByDomain() {
   if (args.unreact) return await unreact();
   if (args.mark) return await mark();
   if (args['read-cursor']) return await readCursorCmd();
+  if (args['send-draft']) return await sendDraft();
   if (args.send) return await send();
   if (args['list-drafts']) return await listDrafts();
   if (args['create-draft']) return await createDraft();
@@ -1246,5 +1292,5 @@ async function findByDomain() {
   if ('find-channel' in args) return await findChannel();
   if (args['find-by-domain']) return await findByDomain();
   if (args['resolve-name']) return await resolveName();
-  throw new Error('Specify --check, --list-unread, --show, --history, --sent-since, --search, --react, --unreact, --mark, --read-cursor, --send, --list-drafts, --create-draft, --delete-draft, --find-dm, --open-dm, --find-channel, --find-by-domain, or --resolve-name');
+  throw new Error('Specify --check, --list-unread, --show, --history, --sent-since, --search, --react, --unreact, --mark, --read-cursor, --send, --send-draft, --list-drafts, --create-draft, --delete-draft, --find-dm, --open-dm, --find-channel, --find-by-domain, or --resolve-name');
 })().catch(e => { console.error('Error:', e.message); process.exit(1); });
