@@ -180,6 +180,18 @@ CASES = [
     {"id": "git_reflog_ref_runs_show", "tool": "Bash", "command": "git reflog HEAD", "expect": "ALLOW"},
     {"id": "git_reflog_count_runs_show", "tool": "Bash", "command": "git reflog -n 10", "expect": "ALLOW"},
     {"id": "git_remote_unknown_nested_prompts", "tool": "Bash", "command": "git remote frob", "expect": "PROMPT"},
+    # A lone -h passes only where it just prints usage (engine.py, "Where a call lands").
+    {"id": "git_usage_stash_list", "tool": "Bash", "command": "git stash list -h 2>&1", "expect": "ALLOW"},
+    {"id": "git_usage_stash", "tool": "Bash", "command": "git stash -h", "expect": "ALLOW"},
+    {"id": "git_usage_stash_clear", "tool": "Bash", "command": "git stash clear -h", "expect": "ALLOW"},
+    {"id": "git_usage_push", "tool": "Bash", "command": "git push -h", "expect": "ALLOW"},
+    {"id": "git_usage_clean", "tool": "Bash", "command": "git clean -h", "expect": "ALLOW"},
+    {"id": "git_usage_stash_create_prompts", "tool": "Bash", "command": "git stash create -h", "expect": "PROMPT"},
+    {"id": "git_usage_bisect_run_prompts", "tool": "Bash", "command": "git bisect run -h", "expect": "PROMPT"},
+    {"id": "git_usage_with_another_word_prompts", "tool": "Bash", "command": "git clean -fd -h", "expect": "PROMPT"},
+    {"id": "git_usage_after_global_option_prompts", "tool": "Bash", "command": "git -c core.pager=other push -h", "expect": "PROMPT"},
+    {"id": "git_usage_unlisted_subcommand_prompts", "tool": "Bash", "command": "git frob -h", "expect": "PROMPT"},
+    {"id": "git_usage_gh_still_blocks", "tool": "Bash", "command": "git gh -h", "expect": "BLOCK"},
     # Options read from a value can refuse a call but never satisfy requires_any.
     {"id": "git_apply_check_as_exclude_value_prompts", "tool": "Bash", "command": "git apply --exclude --check p.diff", "cwd": "plain", "expect": "PROMPT"},
     {"id": "git_clean_dry_run_as_exclude_value_prompts", "tool": "Bash", "command": "git clean -e -n -fd", "expect": "PROMPT"},
