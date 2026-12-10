@@ -12,10 +12,8 @@ Used by ensure-session.py (register a worker) and worker-done.py (check results,
 import json
 import os
 import re
-import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bg_session  # noqa: E402
+import bg_session
 
 JOB_FILE = "job.json"
 LOCK_FILE = ".resume.lock"
