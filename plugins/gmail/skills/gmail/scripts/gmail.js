@@ -819,7 +819,8 @@ function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) }
   const to = args.to && !reaction
     ? args.to
     : (fromSelf
-        ? (orig.to ? orig.to.text : '') // .text quotes a name holding a comma, so the entry splits whole
+        // Bare addresses, group members included, so --bcc and --exclude match every one whatever its name holds.
+        ? (orig.to ? orig.to.value.flatMap(a => a.group || a).map(a => a.address).filter(Boolean).join(', ') : '')
         : (replyTo || (orig.from ? orig.from.text : '')));
   const ccSource = fromSelf
     ? (orig.cc ? orig.cc.value : [])
@@ -1037,9 +1038,9 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
 (async () => {
   // A valueless one would be ignored, leaving visible a person meant to be hidden or dropped.
   for (const flag of ['bcc', 'exclude']) {
-    if (flag in args && typeof args[flag] !== 'string') throw new Error(`--${flag} requires =<addr[,addr]>`);
+    if ([true, ''].includes(args[flag])) throw new Error(`--${flag} requires =<addr[,addr]>`);
   }
-  if (args['list-inbox-imap']|| args['show-imap'] || args['auth-imap'] || args['save-attachments-imap']) {
+  if (args['list-inbox-imap'] ||args['show-imap'] || args['auth-imap'] || args['save-attachments-imap']) {
     exitIfStillRunningAfter(IMAP_RUN_DEADLINE_MS, 'IMAP operation');
   }
   if (args['list-inbox-imap']) return await listInboxImap(); // IMAP paths below - no REST/OAuth client needed
