@@ -177,6 +177,11 @@ CASES = [
     {"id": "git_push_delete_namespace_prompts", "tool": "Bash", "command": "git --namespace=foo push origin --delete feature", "expect": "PROMPT"},
     # A call naming no nested subcommand runs the default one; an unlisted word there is its positional.
     {"id": "git_stash_message_runs_push", "tool": "Bash", "command": "git stash -m wip", "expect": "ALLOW"},
+    {"id": "git_stash_list_format", "tool": "Bash", "command": "git stash list --format=\"%H %gs\"", "expect": "ALLOW"},
+    {"id": "git_stash_list_log_options", "tool": "Bash", "command": "git stash list --oneline -n 3", "expect": "ALLOW"},
+    {"id": "git_stash_show_diff_options", "tool": "Bash", "command": "git stash show --stat --name-only", "expect": "ALLOW"},
+    {"id": "git_stash_list_output_outside", "tool": "Bash", "command": "git stash list --output=/etc/hosts", "expect": "PROMPT"},
+    {"id": "git_stash_show_output_outside", "tool": "Bash", "command": "git stash show --output=/etc/hosts", "expect": "PROMPT"},
     {"id": "git_reflog_ref_runs_show", "tool": "Bash", "command": "git reflog HEAD", "expect": "ALLOW"},
     {"id": "git_reflog_count_runs_show", "tool": "Bash", "command": "git reflog -n 10", "expect": "ALLOW"},
     {"id": "git_remote_unknown_nested_prompts", "tool": "Bash", "command": "git remote frob", "expect": "PROMPT"},
