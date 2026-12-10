@@ -67,10 +67,10 @@ _SENTINELS = ['-sc-sentinel1', '-sc-sentinel2']
 def _git_root():
     """The Git for Windows install folder, found from `git` on PATH, which may
     be its `cmd` or its `mingw64/bin` copy."""
-    git = shutil.which('git')
+    git = _which('git')
     if not git:
         return None
-    folder = os.path.dirname(os.path.abspath(git))
+    folder = os.path.dirname(git)
     for _ in range(3):
         if os.path.isdir(os.path.join(folder, 'usr', 'bin')):
             return folder
@@ -78,12 +78,24 @@ def _git_root():
     return None
 
 
+def _which(program):
+    """`program` on PATH, resolved through any link, unless it is in or under
+    the working directory, which Windows searches first and a PATH entry like
+    `node_modules/.bin` or `.venv/bin` points into."""
+    path = os.pathsep.join(entry for entry in os.environ.get('PATH', '').split(os.pathsep)
+                           if os.path.isabs(entry))
+    found = shutil.which(program, path=path)
+    if not found:
+        return None
+    found = os.path.realpath(found)
+    cwd = os.path.join(os.path.normcase(os.path.realpath(os.getcwd())), '')
+    return None if os.path.normcase(found).startswith(cwd) else found
+
+
 def _find(program):
     """The file bash would run for `program`: Git's own folders first on
-    Windows, as Git Bash searches them. Never one in or under the working
-    directory, which Windows searches first and a PATH entry like
-    `node_modules/.bin` or `.venv/bin` points into. On Windows, only an `.exe`: a `.cmd`
-    or `.bat` shim runs through cmd.exe, which would read an `&` in an argument
+    Windows, as Git Bash searches them. On Windows, only an `.exe`: a `.cmd` or
+    `.bat` shim runs through cmd.exe, which would read an `&` in an argument
     as the start of another command."""
     root = _git_root() if os.name == 'nt' else None
     if root:
@@ -91,14 +103,8 @@ def _find(program):
             own = os.path.join(root, *folder, program + '.exe')
             if os.path.isfile(own):
                 return own
-    path = os.pathsep.join(entry for entry in os.environ.get('PATH', '').split(os.pathsep)
-                           if os.path.isabs(entry))
-    found = shutil.which(program, path=path)
-    if not found or (os.name == 'nt' and not found.lower().endswith('.exe')):
-        return None
-    found = os.path.abspath(found)
-    cwd = os.path.join(os.path.normcase(os.getcwd()), '')
-    return None if os.path.normcase(found).startswith(cwd) else found
+    found = _which(program)
+    return None if not found or (os.name == 'nt' and not found.lower().endswith('.exe')) else found
 
 
 def _ask(program, args):

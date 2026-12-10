@@ -250,6 +250,14 @@ def test_the_lookup_never_runs_a_program_under_the_working_directory(tmp_path, m
     assert unknown_flags._find('pandoc') is None
     monkeypatch.setenv('PATH', str(tool.parent))
     assert unknown_flags._find('pandoc') is None
+    # A Git install planted in the repo doesn't count as Git's own folders.
+    exe = '.exe' if os.name == 'nt' else ''
+    (tmp_path / 'usr' / 'bin').mkdir(parents=True)
+    for planted in (tmp_path / f'git{exe}', tmp_path / 'usr' / 'bin' / f'sort{exe}'):
+        planted.write_text('')
+        planted.chmod(0o755)
+    monkeypatch.setenv('PATH', str(tmp_path))
+    assert unknown_flags._find('sort') is None
 
 
 def test_a_repeated_flag_is_looked_up_once():
