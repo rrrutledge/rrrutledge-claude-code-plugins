@@ -82,6 +82,7 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
     'gh my-extension --nosuchflag',
     'gh pr list $FLAGS --nosuchflag',
     'gh pr view 1 --j{q=.a,son=a}',
+    'gh pr create --title \\\n  "-x is broken"',
     'tofu plan -destroy -out=p -var=a=1 -state-out=s',
     'tofu plan -out -nosuchflag',
     'tofu plan -parallelism -5',

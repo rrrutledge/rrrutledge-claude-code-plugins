@@ -90,11 +90,12 @@ For each tool call the hook produces one of:
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
   A call that would prompt runs instead when it is an eligible shape and your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
-  "forbidden". It means the command is in a form whose safety can't be
-  statically determined, so the hook asks for an equivalent form it can validate -
+  "forbidden". It means the hook asks for a different call: an equivalent form it
+  can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
-  check), or use the Write tool instead of `>` redirection.
-  A block overrides your allow rules, so it is kept for calls that have such an equivalent form, and for calls that would fail as written ([nonexistent flags](#what-it-does)).
+  check), or use the Write tool instead of `>` redirection - or a corrected one
+  when the call would fail as written ([nonexistent flags](#what-it-does)).
+  A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
 
@@ -341,7 +342,7 @@ List every subcommand and flag from its `--help` pages and its documentation, ne
 Trust the program outright when every form passes, and otherwise write the rule for the subcommands and flags that do, with a comment that records why each remaining one prompts.
 A later prompt for that program then means a form nobody reviewed, and the last fix left no gap.
 
-A program getting its first rule also gets a nonexistent-flag check, or a `NOT_CHECKED` entry, in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
+A program judged for the first time also gets its flag-check decision in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
 
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR (an investigation session pushes its branch instead, per [Investigating prompts](#investigating-prompts)).
 

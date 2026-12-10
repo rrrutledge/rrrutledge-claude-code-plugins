@@ -25,8 +25,8 @@ when no such form exists or the program isn't installed to try. The comment on
 `NOT_CHECKED` says why each entry is there.
 
 A call keeps prompting when its program has no check, when it holds a shell
-expansion that could turn into any flag, or when the lookup fails or gets an
-unrecognized answer.
+expansion that could turn into any flag, when the command has a `||` fallback,
+or when the lookup fails or gets an unrecognized answer.
 """
 import itertools
 import os
@@ -53,16 +53,21 @@ def _ask(program, args):
     """What `program args` prints, or '' when it can't be asked. A program in
     the working directory, which Windows searches first, is never run. Neither
     is a Windows `.cmd` or `.bat` shim: cmd.exe would read an `&` in an
-    argument as the start of another command."""
+    argument as the start of another command.
+
+    `gh` and `glab` get an empty config folder, so no alias exists: a shell
+    alias nested under a built-in group would run despite `--help`."""
     found = shutil.which(program)
-    if (not found or os.path.dirname(os.path.abspath(found)) == os.getcwd()
+    if (not found or os.path.normcase(os.path.dirname(os.path.abspath(found))) == os.path.normcase(os.getcwd())
             or found.lower().endswith(('.cmd', '.bat'))
             or os.environ.get('SAFE_COMPOUNDS_NO_FLAG_LOOKUP')):
         return ''
     try:
-        result = subprocess.run([os.path.abspath(found), *args], capture_output=True, timeout=5,
-                                stdin=subprocess.DEVNULL, cwd=tempfile.gettempdir(),
-                                encoding='utf-8', errors='replace')
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
+            result = subprocess.run([os.path.abspath(found), *args], capture_output=True, timeout=5,
+                                    stdin=subprocess.DEVNULL, cwd=empty,
+                                    env={**os.environ, 'GH_CONFIG_DIR': empty, 'GLAB_CONFIG_DIR': empty},
+                                    encoding='utf-8', errors='replace')
     except (OSError, subprocess.SubprocessError):
         return ''
     return result.stdout + result.stderr
@@ -127,7 +132,9 @@ def find_unknown_flag_block(segments):
     """A block reason for the first segment that passes a flag its program
     doesn't have, else None."""
     for seg in segments:
-        tokens = shell_tokenize((strip_redirections(seg) or '').strip())
+        # bash joins a continued line; the tokenizer would keep the newline.
+        joined = re.sub(r'\\\r?\n', '', seg)
+        tokens = shell_tokenize((strip_redirections(joined) or '').strip())
         if not tokens or tokens[0] not in _CHECKS or any(_EXPANDS.search(t) for t in tokens):
             continue
         program = tokens[0]

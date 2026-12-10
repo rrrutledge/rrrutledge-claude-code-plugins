@@ -168,8 +168,10 @@ def handle_bash(command):
 
     untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
     if untrusted is not None:
+        # With `||`, a call that fails on its flag can be the intended path to
+        # the fallback.
         block = (scripts.get_block_reason() or find_unquoted_url_block(non_empty)
-                 or find_unknown_flag_block(non_empty))
+                 or ('||' not in command and find_unknown_flag_block(non_empty)))
         if block:
             log_debug(f"DECISION: Deny (script, URL or flag check): {block[:80]}")
             deny(block)
