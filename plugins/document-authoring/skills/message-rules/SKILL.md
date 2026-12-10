@@ -169,6 +169,7 @@ Use for: Confluence specs, how-to guides, PRDs, PR descriptions, Word docs, publ
 - Neutral tone in reference data, tables, and specs; warm in narrative and intro sections.
 - Center the reader with "you/your"; use "we're" for the team or product, "I" for what Russell personally did or perceived, even when the same sentence goes on to a shared "we could".
 - **"We" for coordinating follow-up** — next steps that involve reaching out, scheduling, or connecting are "we'll", even when Russell executes them personally.
+  **Exception - steps in a plan still awaiting colleagues' OK** take "I'd", per **Put a plan of your own up for colleagues' OK**.
   **A topic you may take up with the recipient later is "we can"**, which leaves it open as an offer.
 - Short sentences.
   One idea per sentence.
@@ -298,6 +299,7 @@ A single clear sentence ending in a question is usually the whole message — re
   **In a reply answering questions from someone still deciding whether to take part, leave out the confirm-by date and project milestones they didn't ask about,** and keep the dates of any work they'd do.
   A "Please" request lands softer than a direct question for a small internal or family favor; prefer "can" over "should", "let's", or a wished-for "it would be great to" in a joint ask - except Russell's view on the framing of a whole piece (see **Phrase a requested edit** under **Asks**) and a question about a decision the two of you share, which takes "Should we bring X over?" so the decision stays joint instead of landing on the reader with the work - and frame a call Russell has already made as an option open to the group ("we can skip X"), since "let's" reads as a command.
   **Ask someone to create a deliverable on whether they're able to,** as a question or as an if-clause that says it would be welcome.
+  **Put a plan of your own up for colleagues' OK as an idea still open:** lead with its main move as what you're thinking of doing ("What I'm thinking of doing is..."), give the steps with "I'd", leave out how you'll handle whatever only comes up after their yes, and end the message on "Sound OK?", with no closing thanks after it.
   **As with a call he has already made, declining an idea others floated in a group channel opens by acknowledging the suggestion, states the reason as his current lean ("My feeling now is..."), and leaves out the apology because the idea stays open.**
   Name each group the reason covers, and name the goal the decline serves as a result the group wants.
   **Word a forwarded joint opportunity as a shared choice** - when you and the reader would take it up together, apply the "we can" offer under **"We" for coordinating follow-up**, conditional on both of you wanting to, and leave the item's details to the original below, as a threaded reply does under **Links**.
@@ -333,6 +335,7 @@ A single clear sentence ending in a question is usually the whole message — re
   A question about that step stays in the domain-expert case, where you're genuinely putting a decision to them, an unverified fix keeps its request to retry (see **Confirming a root cause or closing out an inquiry with an outside party** under **Asks**), and a deliverable handed over for their reaction closes as **Handing off a finished deliverable** sets.
   **Exception - the completed task changed how the recipient themselves is represented (their bio, quote, or wording):** close with a direct confirming question ("Looks good?") anyway. Its accuracy is inherently their call, the same domain-expert case as above, not a routine report being relayed to them.
   Give a plan as one plain line and a decision on your own side as a bare fact - the timing mechanics behind the plan and the parenthetical justifying the decision both come out.
+  A plan still awaiting colleagues' OK follows **Put a plan of your own up for colleagues' OK** under **Keep asks open and tentative** instead.
   When that plan hangs on an appointment of your own, name its timing roughly ("early next week"), since the exact date is detail the recipient doesn't need.
   **Exception - a plan slipped and the recipient is actively coordinating on it:** keep the concrete reason and where things actually stand, rather than compressing to the bare next step. They're depending on the outcome, so the snag and the current state are the orientation they need, not diagnostic play-by-play about work they're not part of.
   **Exception - a promised action finished later than expected:** name the one concrete thing that ate the time, right at the completion statement before any other content, not compressed to a bare "done." Pair it with a brief, genuine apology (see **Apologize genuinely and briefly** below).
@@ -379,6 +382,7 @@ The specifics that most often separate a message that reads as Russell's from on
   That evidence only supports a decision already made; the asker wanted the answer, not the paper trail behind it.
   A yes to whether something they sent (an application, a submission) arrived still closes with the thank-you from **Brevity**.
 - **When Russell owns the next step, say "I'll" — not "we'll" — and drop the trailing offer.**
+  **Exception - steps in a plan still awaiting colleagues' OK** take "I'd", per **Put a plan of your own up for colleagues' OK**, which holds over the "I can" exception below.
   **Word a step he already committed to and the reader still awaits as one he knows he owes,** which shows he is still tracking it and holds over the "I can" exception below.
   Announce work already done actively in the first person ("I drafted the posts"), not agent-less passive ("the posts are drafted"), except in the shared-effort ask that **Core voice**'s own-good-news bullet words as a piece being ready.
   **Exception - the step hangs on something the same message leaves open, or hands over a document still being made**: "I can" names his part in the plan without announcing it as settled, so it isn't a tail.
@@ -405,7 +409,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Offer visibility, not a future action.**
   "Let me know if you're blocked" asks to be kept informed and commits Russell to nothing; "let me know and I'll [do X]" promises a step tied to a response that hasn't come in yet.
   The same holds when what's missing is coming from someone else entirely - "I'll build theirs as soon as those come in" ties a deliverable to photos still missing, so name only what's missing now and leave the follow-through unstated.
-  A concrete deliverable tied to something not yet in hand is the trigger, with four named exceptions: a step already committed to and worded as owed under **Holding the voice**'s next-step rule, an immediate, self-initiated "I'll" for work already decided or already underway, apart from handing over a document still being made (see **Holding the voice**'s next-step rule and **A commitment already carries its own strength** below), an "I can" under that same next-step rule's exception, and the one reciprocal future-ask case under **Persona modes**' `1on1` job-search-resource bullet.
+  A concrete deliverable tied to something not yet in hand is the trigger, with five named exceptions: the steps of a plan still awaiting colleagues' OK (**Put a plan of your own up for colleagues' OK**), a step already committed to and worded as owed under **Holding the voice**'s next-step rule, an immediate, self-initiated "I'll" for work already decided or already underway, apart from handing over a document still being made (see **Holding the voice**'s next-step rule and **A commitment already carries its own strength** below), an "I can" under that same next-step rule's exception, and the one reciprocal future-ask case under **Persona modes**' `1on1` job-search-resource bullet.
 - **Answer an own-side pending decision with "We'll let you know."**
   When the decision or list they're waiting on is still yours, say "We'll let you know" - it tells them what happens next.
   It promises an update rather than a concrete deliverable, so it sits outside the trigger in the **Offer visibility** bullet above.
@@ -584,8 +588,8 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Document a sequence as short bullets, and open with the current status** — not a defensive framing line.
   This is for a chronological record proving you acted (what happened and when), not a recap of supporting facts about one topic offered as context, or a few simple actions on one item asked of a family member or other personal recipient, which stay a flowing paragraph per **Keep a short message plain** above.
   Let the record carry the point; skip the "I've been responsive" editorializing.
-- **Open groups with "Hey guys / folks / everyone"** - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it.
-  When replying or continuing a thread, the greeting alone is what drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
+- **Open groups with "Hey guys / folks / everyone"** - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it, along with any opening @-mentions of people already in that conversation (answering someone by name per **Persona modes** stays).
+  When replying or continuing a thread, only that opening address drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
   A post that continues his own run opens per **Adding a new item mid-thread** above.
 - **Deliver difficult words as your own experience or a suggestion.**
   Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
@@ -775,7 +779,7 @@ These registers reach outside the palette, and most also stack past the one-emoj
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
 - Land on a single concrete question or request (see **Asks**).
-- Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group.
+- Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK**.
 - Plain framing over clever phrasing — drop quoted catchphrases, and state what a commitment costs plainly rather than selling how small or easy it is.
 - **Don't pitch why someone or their org is a good fit when asking them to participate.**
   Trust the context; the ask stands on its own — cut the "your experience in A, B, C is exactly what we need" list.
