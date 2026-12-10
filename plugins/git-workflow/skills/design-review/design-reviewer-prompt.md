@@ -12,8 +12,9 @@ Before opening the note, search the whole project at two levels:
 - **Function.** A feature that already serves the same need, or a close one, for Russell.
   The new behavior joins it as one feature.
 - **Implementation.** The scripts, skills, files, and conventions that already do each technical job the change needs done.
-  For each job, the project's existing way is the one its README or docs set down, including a spec or table the code reads its rules from; read those before the neighboring code.
-  The new code does that job that way.
+  For each job, read both what the README or docs set down, including a spec or table the code reads its rules from, and how the code does that job across the project.
+  Where the two agree, that is the project's existing way, and the new code does the job that way.
+  Where they disagree, that is a finding under **Docs and code disagree** in Step 2.
 
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
@@ -41,6 +42,8 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way.
   Name the existing way and the files that use it.
+- **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
+  Name the docs and the files on each side.
 - **The same edit made to several copies.** The design makes one edit in each of several places that repeat the same job, where your sketch merges them into one function and makes the edit there.
   Name the copies and the one function they become.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
@@ -52,4 +55,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
