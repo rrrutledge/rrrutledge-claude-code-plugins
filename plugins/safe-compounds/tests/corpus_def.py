@@ -392,7 +392,10 @@ CASES = [
     {"id": "timeout_sh_c", "tool": "Bash", "command": "timeout 5 sh -c 'ls'", "expect": "BLOCK"},
     {"id": "find_exec_sh_c", "tool": "Bash", "command": "find . -name '*.txt' -exec sh -c 'wc -l \"$0\"' {} ';'", "expect": "BLOCK"},
     {"id": "xargs_replace_wrapped_sh_c", "tool": "Bash", "command": "cat list.txt | xargs -I{} timeout 5 sh -c 'echo {}'", "expect": "BLOCK"},
-    {"id": "bash_script_own_c_flag", "tool": "Bash", "command": "bash run-tool -c config.json", "expect": "PROMPT"},
+    {"id": "bash_c_after_assignment", "tool": "Bash", "command": "LC_ALL=C sh -c 'ls'", "expect": "BLOCK"},
+    {"id": "bash_c_in_subshell", "tool": "Bash", "command": "(bash -c 'ls')", "expect": "BLOCK"},
+    {"id": "bash_c_after_rcfile", "tool": "Bash", "command": "bash --rcfile /dev/null -c 'ls'", "expect": "BLOCK"},
+    {"id": "bash_rcfile_no_c", "tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
     # --- glab mr update -----------------------------------------------------

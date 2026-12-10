@@ -220,49 +220,31 @@ SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. Fo
                        'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
-def _has_shell_command_flag(args):
-    """True if a shell's own options, those ahead of its script file, include
-    `-c`, alone or bundled (`-lc`)."""
-    words = iter(args)
-    for word in words:
-        if word == '--' or not word.startswith(('-', '+')):
-            return False
-        if word.startswith('--'):
-            continue
-        if word.startswith('-') and 'c' in word:
-            return True
-        # `-o pipefail` and `-euo pipefail` take the next word as their value.
-        if word.endswith(('o', 'O')):
-            next(words, None)
-    return False
-
-
 def detect_inline_script(command):
     """The inline-code flag a python, node or shell segment uses, with its
-    rewrite. A shell's script string is code the hook doesn't read.
+    rewrite. A shell's script string is code the hook doesn't read, and any
+    single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
+    the shell.
     Words after python's `-m <module>` belong to the module, so a `-c` there
     (pytest's config file) is not inline code.
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
-    launches. Under `xargs -I`, unwrap refuses to read past a second wrapper
-    (`xargs -I{} timeout 5 sh -c ...`), so there the first shell word decides."""
+    launches. When unwrap can't read what xargs runs, as with a second wrapper
+    under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
+    decides."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         runs = unwrap(tokens)
-        shells = [strip_command_prefixes(tokens)] if runs is None else [list(run.tokens) for run in runs or []]
-        if runs is False:
-            words = strip_command_prefixes(tokens)
-            if words and _program(words[0]) == 'xargs':
-                shells = [words[i:] for i, word in enumerate(words) if _program(word) in SCRIPT_SHELLS][:1]
-        for words in shells:
-            if words and _program(words[0]) in SCRIPT_SHELLS and _has_shell_command_flag(words[1:]):
-                return f'{_program(words[0])} -c', SHELL_SCRIPT_REMEDY
-
         launched = [seg.strip().split()]
         for run in runs or []:
             launched.append(list(run.tokens))
+        if runs is False and first_word(seg) == 'xargs':
+            launched += [tokens[i:] for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
         for words in launched:
             word = first_word(' '.join(words))
-            if word in ('python', 'python3', 'py'):
+            if word in SCRIPT_SHELLS:
+                if any(re.match(r'-[^-]*c', w) for w in words[1:]):
+                    return f'{word} -c', SHELL_SCRIPT_REMEDY
+            elif word in ('python', 'python3', 'py'):
                 if '-m' in words:
                     words = words[:words.index('-m')]
                 if '-c' in words:
