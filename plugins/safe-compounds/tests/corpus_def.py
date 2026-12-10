@@ -385,7 +385,14 @@ CASES = [
     {"id": "glab_mr_merge_xargs", "tool": "Bash", "command": "echo 1 | xargs -I{} glab mr merge {}", "expect": "PROMPT"},
     {"id": "xargs_replace_in_sh_script", "tool": "Bash", "command": "cat list.txt | xargs -P 4 -I{} sh -c 'id=$(echo \"{}\" | cut -c1-3); tool --in=\"{}\" --out=out-$id.json'", "expect": "BLOCK"},
     {"id": "xargs_replace_in_bash_script", "tool": "Bash", "command": "cat list.txt | xargs -I{} bash -c 'echo {}'", "expect": "BLOCK"},
-    {"id": "xargs_sh_script_positional", "tool": "Bash", "command": "cat list.txt | xargs -I{} sh -c 'echo \"$1\"' _ {}", "expect": "PROMPT"},
+    {"id": "xargs_sh_script_positional", "tool": "Bash", "command": "cat list.txt | xargs -I{} sh -c 'echo \"$1\"' _ {}", "expect": "BLOCK"},
+    {"id": "xargs_parallel_sh_script", "tool": "Bash", "command": "ls tests/test_*.py | xargs -n1 -P4 sh -c 'python \"$0\" && echo \"ok $0\"' | grep ok", "expect": "BLOCK"},
+    {"id": "bash_c_direct", "tool": "Bash", "command": "bash -c 'ls'", "expect": "BLOCK"},
+    {"id": "bash_bundled_c", "tool": "Bash", "command": "bash -euo pipefail -c 'ls'", "expect": "BLOCK"},
+    {"id": "timeout_sh_c", "tool": "Bash", "command": "timeout 5 sh -c 'ls'", "expect": "BLOCK"},
+    {"id": "find_exec_sh_c", "tool": "Bash", "command": "find . -name '*.txt' -exec sh -c 'wc -l \"$0\"' {} ';'", "expect": "BLOCK"},
+    {"id": "xargs_replace_wrapped_sh_c", "tool": "Bash", "command": "cat list.txt | xargs -I{} timeout 5 sh -c 'echo {}'", "expect": "BLOCK"},
+    {"id": "bash_script_own_c_flag", "tool": "Bash", "command": "bash run-tool -c config.json", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
     # --- glab mr update -----------------------------------------------------
