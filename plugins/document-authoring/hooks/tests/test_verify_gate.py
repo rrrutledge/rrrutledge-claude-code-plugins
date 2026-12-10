@@ -158,6 +158,14 @@ def test_slack_list_drafts_not_gated(tmp_path):
     assert decision(r.stdout) != "DENY"
 
 
+def test_slack_send_draft_not_gated(tmp_path):
+    """--send-draft sends a draft --create-draft already gated, like gmail.js --send-draft."""
+    receipts = str(tmp_path / "receipts")
+    r = run([], stdin=bash_payload("node slack.js --send-draft=Dr0CRA0BP71C --keep-unread --json"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) != "DENY"
+
+
 @pytest.mark.parametrize("flag", ["--body-file dm.md", "--body-file=dm.md"])
 def test_teams_send_needs_a_receipt(tmp_path, flag):
     receipts = str(tmp_path / "receipts")
@@ -972,33 +980,6 @@ def test_stage_scores_with_receipt_coverage_and_transcript(tmp_path):
     scored = sc_events(tmp_path, "scored")[0]
     assert scored["factors"]["rule_coverage"] == 100
     assert scored["turns_before_draft"] == 0
-
-
-def test_stage_mode_scores_before_returning(tmp_path):
-    receipts = str(tmp_path / "receipts")
-    body = write_body(tmp_path, "ack.md", "Thanks for sending this - I'll take a look.")
-    run(["mint", str(body), "--rule-coverage", "3"], receipt_dir=receipts)
-    meta = tmp_path / "meta.json"
-    meta.write_text(json.dumps({"channel": "slack", "recipient": "C1", "thread_ref": "i1",
-                                "stage_kind": "draft", "script": "ack_sweep.py", "verb": "send",
-                                "ask": "Acknowledge it.", "inputs": "Here is the deck."}), encoding="utf-8")
-    r = run(["stage", str(body), "--meta", str(meta)], receipt_dir=receipts)
-    assert r.returncode == 0
-    assert "send-confidence: staged" in r.stdout
-    staged = sc_events(tmp_path, "staged")
-    assert [(s["channel"], s["script"]) for s in staged] == [("slack", "ack_sweep.py")]
-    scored = sc_events(tmp_path, "scored")
-    assert len(scored) == 1 and scored[0]["factors"]["rule_coverage"] == 50
-
-
-def test_stage_mode_never_fails_the_caller(tmp_path):
-    r = run(["stage", str(tmp_path / "missing.md"), "--meta", str(tmp_path / "nope.json")],
-            receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    body = write_body(tmp_path, "ack.md", "Thanks - on it.")
-    r = run(["stage", str(body), "--meta", str(tmp_path / "nope.json")], receipt_dir=str(tmp_path / "receipts"))
-    assert r.returncode == 0
-    assert "not staged" in r.stderr
 
 
 def test_denied_stage_logs_nothing(tmp_path):

@@ -29,7 +29,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Open the last exchange with them however old it is, since it can show a meeting in person that its date alone leaves out.
    When the message is part of a conversation already under way there, on the same topic - even if it isn't a direct response, and even when the most recent message is one Russell sent himself - word it from where that conversation stands: continue a run of Russell's own posts and build on a tie or exchange already on record.
    When it's unrelated to what's there, write it as a new message that stands on its own: a new channel post, or a new email thread.
-   Two checks are worth holding from the start, since they're the ones most often missed: cold/first-touch outreach opens with the *soft* ask (gauge interest, invite a conversation) and names any hard commitment only lightly and later — **a scheduling link is a hard ask**, so don't propose a call or drop a calendar-booking link in the first cold-touch message; link instead to the event/program itself and let a reply be the next step, saving the calendar link for once they've shown interest; never restate a link, date, or detail already shared upthread; land on one ask; close with "let me/us know." And **every named event, program, or document gets its link on first mention, every single time** — including a card or ticket on an internal tracking board when the reader can open it themselves.
+   Two checks are worth holding from the start, since they're the ones most often missed: cold/first-touch outreach opens with the *soft* ask (gauge interest, invite a conversation) and names any hard commitment only lightly and later — **a scheduling link is a hard ask**, so the first cold-touch message links to the event/program itself, lets a reply be the next step, and holds the calendar link as `message-rules`' **Links** sets; never restate a link, date, or detail already shared upthread; land on one ask; close with "let me/us know", except where `message-rules`' **First introduction via an intermediary** sets the close. And **every named event, program, or document gets its link on first mention, every single time** — including a card or ticket on an internal tracking board when the reader can open it themselves.
 2. **Write** — draft the message.
    When the message is a follow-up on an open ask, look for news of your own on the initiative before drafting a question, per `message-rules`' **Follow-up nudges**.
    When the Read step finds the message is part of a conversation already under way, anchor it there so the history stays together: in Teams, use Reply on a message in that topic; in email, reply into the existing thread on that subject.
@@ -49,6 +49,8 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **This step applies every time this skill is used to draft or edit a message, in every caller** — a provider doc or another skill that says "invoke document-authoring" gets Verify as part of that, with no separate reminder needed at the call site.
 4. **Stage** - a draft that survives verify is staged where Russell reviews it, and **When a message sends**, below, decides whether it goes out from there.
    Put the text where it'll be sent, so he sees it in context, edits inline, and clicks the app's own Send: an email draft through its stage script, a Slack draft or the Teams compose box through `message-draft`, a ticket comment box through `browser-chauffeur`.
+   **Every Slack message is saved as a Slack server draft before Russell sees its text, whatever the flow.**
+   The one exception is a `slack.js --create-draft` failure that neither a corrected body (the `slack` skill's `--create-draft`) nor Russell signing back in (`message-draft`'s `slack` mode) clears: that message goes to the chat hand-over below, which names the error.
    A GitLab merge-request comment stages as a pending review comment (a draft note), visible only to its author until the review is submitted: `cat <body file> | glab mr note draft create <iid> -R <group/repo>`, with no browser.
    A reaction has its own command: for Slack, the proposal in `send-confidence.md`, **Reactions**, which adds the reaction at once when send-confidence releases it, and for Gmail, the `gmail` skill's `gmail.js --react`, which stages a draft.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in a plain fenced code block rather than a blockquote - a blockquote's per-line `>` prefix rides along when Russell copies the text and corrupts the paste into the destination composer.
@@ -82,7 +84,8 @@ A staged message waits for Russell, and by default he sends it himself.
 A session sends it in two cases:
 
 - **When Russell says to send.**
-  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send` for a message and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
+  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send-draft` for a staged message, `--send` for a message with files, and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
+  `gmail.js --send-draft`, `mail.js --send-draft`, and `slack.js --send-draft` send the staged draft as it stands, his edits included, and take no body file.
   For a proposed Slack reaction, his approval, or his pick of another emoji, is that instruction, carried out through the commands `send-confidence.md`, **Reactions**, points to.
   His answer to a batch counts for exactly the entries it names.
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
@@ -91,15 +94,17 @@ A session sends it in two cases:
 
 ### Direct sends
 
-A direct send posts the body file it is handed, as `slack.js --send` and `teams-chat.js send` do.
-**The terminal preview is the review surface for a direct send, and it shows a body that has passed `writing-review`.**
-Before printing it:
+A direct send posts the body file it is handed, as `teams-chat.js send` and `slack.js --send` do.
+**A direct send follows the whole drafting loop, Stage included.**
+Before Russell sees the text:
 
 1. Put the body in a file in the channel's format, reusing the one a draft was staged from when it fits.
 2. Run the drafting loop's **Verify** step on that file; a fresh receipt for those exact bytes from staging satisfies it.
-3. Print the exact message text in the terminal, with the name of the conversation it goes to - that is what Russell reads to decide, usually without opening the staged draft.
+3. When the body isn't staged yet, stage it per the drafting loop's **Stage** step, so the draft is in the app before he reads the text.
+4. Print the exact message text in the terminal, with the name of the conversation it goes to and where the draft is staged - that is what Russell reads to decide, usually without opening the staged draft.
 
 Two outcomes follow from what he reads there:
 
-- **Looks good:** he says to send it, and you send that exact body.
+- **Looks good:** he says to send it.
+  Read the staged draft back first: when it still matches, send that exact body and clear the staged draft, and when he has edited it, leave it for him to send from the app and tell him his edited draft is waiting there.
 - **Wants changes:** he edits the staged draft in the app and sends it there himself, so the send is his.

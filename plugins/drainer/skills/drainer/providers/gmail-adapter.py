@@ -32,7 +32,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
                            node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
-                           drop_look_line, attachments_section)
+                           drop_look_line, attachments_section, draft_body)
 
 
 class Provider(ProviderBase):
@@ -184,20 +184,17 @@ class Provider(ProviderBase):
             return None
         return {**found[0], "uid": None}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply in the thread (gmail.js appends the account's signature), then send exactly that
-        draft."""
-        message_id = item.get("id") or item.get("messageId")
-        staged = run_node([self.gmailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
-        m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
-        if staged.returncode != 0 or not m:
-            raise ProviderError(f"gmail reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={m.group(1)}"])
+    def send_reply(self, item, draft_id):
+        """Read the staged draft as it stands, then send it."""
+        shown = run_node([self.gmailjs, f"--show-draft={draft_id}"])
+        if shown.returncode != 0:
+            raise ProviderError(f"gmail draft read failed: {shown.stderr.strip()[:300]}")
+        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"gmail reply send failed: {sent.stderr.strip()[:300]}")
         sent_id = re.search(r"^sent-id: (\S+)", sent.stdout or "", re.MULTILINE)
-        return {"draftId": m.group(1), "sentId": sent_id.group(1) if sent_id else None,
-                "threadId": item.get("threadId")}
+        return {"draftId": draft_id, "sentId": sent_id.group(1) if sent_id else None,
+                "threadId": item.get("threadId"), "text": draft_body(shown.stdout)}
 
     def still_in_inbox_ids(self):
         try:

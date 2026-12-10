@@ -195,8 +195,8 @@ def strip_command_prefixes(words):
 
 
 def _is_node_path_in_trusted_location(words):
-    """True for `export NODE_PATH=<one absolute folder>` where the folder sits
-    in a trusted location (paths.is_in_trusted_location, the one definition
+    """True for `export NODE_PATH=<one folder>`, full or relative to the
+    folder the command runs in, where it sits in a trusted location (paths.is_in_trusted_location, the one definition
     the README's Trusted locations section gives). NODE_PATH only adds a place
     node looks for modules, so a folder in a trusted location adds no code
     from outside one. A value naming several folders (a `:` beyond a leading
@@ -205,10 +205,11 @@ def _is_node_path_in_trusted_location(words):
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
-    if value is None or len(value) != 1 or not os.path.isabs(value[0]):
+    if value is None or len(value) != 1:
         return False
     path = value[0]
-    if ';' in path or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
+    # A `$`, `%` or leading `~` bash_words left is literal to node, while the location check expands it.
+    if re.search(r'[$%;]|^~', path) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
         return False
     from .paths import is_in_trusted_location
     return is_in_trusted_location(path)
@@ -244,6 +245,23 @@ def variables_may_change():
     return _variables_may_change
 
 
+# Set per hook run: True when every segment that sets a variable is an `export`
+# of names that load no code (approve.only_harmless_exports). Such a command
+# can't change which code an interpreter loads, so command_words (scripts.py)
+# reads past it for a python or node command; a `$` word still can't be read,
+# since the value is unknown.
+_exports_are_harmless = False
+
+
+def set_exports_are_harmless(value):
+    global _exports_are_harmless
+    _exports_are_harmless = value
+
+
+def exports_are_harmless():
+    return _exports_are_harmless
+
+
 def _variable_value(name):
     from .paths import HOOK_ONLY_VARS, assigned_vars
     if _variables_may_change or name == 'OLDPWD' or name in HOOK_ONLY_VARS or name in assigned_vars():
@@ -256,6 +274,37 @@ def _variable_value(name):
     return value
 
 
+# The backslash escapes of a `$'...'` string that bash_words decodes.
+# Any other escape can build a character the hook can't see in the text, so it
+# leaves the word unsure.
+_ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"'}
+
+
+def _ansi_c_string(segment, start):
+    """Decode the body of a `$'...'` string that opens just before `start`.
+
+    Returns (text, index just past the closing quote), or (None, None) when the
+    quote never closes or the body holds an escape outside `_ANSI_C_ESCAPES`.
+    Inside `$'...'` bash reads only backslash escapes; a `$`, backtick or
+    wildcard is literal text, so a commit message with newlines can be written
+    on one line this way.
+    """
+    out, i, n = [], start, len(segment)
+    while i < n:
+        c = segment[i]
+        if c == "'":
+            return ''.join(out), i + 1
+        if c == '\\':
+            if i + 1 >= n or segment[i + 1] not in _ANSI_C_ESCAPES:
+                return None, None
+            out.append(_ANSI_C_ESCAPES[segment[i + 1]])
+            i += 2
+            continue
+        out.append(c)
+        i += 1
+    return None, None
+
+
 def bash_words(segment, wildcards=False, expansions=False):
     """Return the words bash hands the program for `segment`, or None when unsure.
 
@@ -264,6 +313,8 @@ def bash_words(segment, wildcards=False, expansions=False):
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
     does a `$` in double quotes before a _LITERAL_AFTER_DOLLAR character.
+    A `$'...'` string is decoded for the escapes in `_ANSI_C_ESCAPES`, and
+    leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), a value that word
@@ -300,6 +351,14 @@ def bash_words(segment, wildcards=False, expansions=False):
             current.append(following)
             in_word = True
             i += 2
+            continue
+        if c == '$' and quote is None and segment.startswith("'", i + 1):
+            decoded, end = _ansi_c_string(segment, i + 2)
+            if decoded is None:
+                return None
+            current.append(decoded)
+            in_word = True
+            i = end
             continue
         if c == '$' and not (quote == '"' and segment[i + 1:i + 2] in _LITERAL_AFTER_DOLLAR):
             match = _BASH_VARIABLE.match(segment, i)

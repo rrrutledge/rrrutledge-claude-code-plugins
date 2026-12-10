@@ -26,7 +26,12 @@ because its subcommands run several words deep (`gcloud compute instances list`)
   attached     - short value flags whose value may be written against them (`-ojson`)
   prefixes     - release-track words allowed ahead of a path
   info_flags   - flags that approve the tool when no subcommand is given
-  help_depth   - how many subcommand words may precede a trailing --help
+  help_depth   - how many subcommand words may precede a trailing help flag
+                 (`--help`, `-h`, or Terraform's `-help`, when in info_flags),
+                 with no other flag; the tool prints usage and runs nothing.
+                 Each word must be a plain lowercase name, since the shell can
+                 expand `{--,}` or `$X` into `--`, which turns the help flag
+                 into an ordinary argument
   guard        - callable(words, args) that can veto an approved path
 """
 import itertools
@@ -37,6 +42,8 @@ from .paths import is_in_trusted_location, is_path_within_cwd
 from .shell import shell_tokenize
 
 _EXECUTABLE_SUFFIX = re.compile(r'\.(exe|cmd|bat)$')
+HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
+_SHELL_EXPANDS = re.compile(r'[$`%{}*?\[]')
 
 
 def _paths(groups, verbs):
@@ -198,7 +205,7 @@ def _writable_target(target, chdir):
     """Terraform resolves a relative path against -chdir. A variable, brace group
     or glob in either is expanded by the shell to a place this can't see, so it
     doesn't pass."""
-    if not target or re.search(r'[$`%{}*?\[]', chdir + target):
+    if not target or _SHELL_EXPANDS.search(chdir + target):
         return False
     path = os.path.normpath(os.path.join(chdir, target))
     return is_path_within_cwd(path) or is_in_trusted_location(path)
@@ -209,14 +216,16 @@ def _terraform_guard(words, args):
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
     prints sensitive values), output files outside the working directory and
     .tmp/, and any `init` that neither asks for `-help` nor passes
-    `_init_is_safe`.
+    `_init_is_safe`. A `-help` beside a variable, brace group or glob doesn't
+    count, for the reason `help_depth` in the module docstring gives.
 
     `fmt` rewrites whitespace in the .tf files of the folders or files it names,
     so it passes when each one (the `-chdir` folder when none is named) is in the
     working directory or a trusted location, where Git keeps the original. A dash
     word after the first file or folder is unreviewed and prompts."""
     if words[0] == 'init':
-        return '-help' in args or _init_is_safe(args)
+        asks_help = '-help' in args and not _SHELL_EXPANDS.search(''.join(args))
+        return asks_help or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
     if words[0] == 'providers' and 'mirror' in words:
@@ -255,7 +264,7 @@ TERRAFORM_SPEC = _spec(
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
-    info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
+    help_depth=2, info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,
 )
 
 CLOUD_SPECS = {
@@ -387,9 +396,9 @@ def check_nested_tokens(tokens, spec):
     # A bare tool, or one given only help and version flags, prints usage.
     if all(a in info_flags for a in args):
         return True
-    if args[-1] in ('--help', '-h') and args[-1] in info_flags:
+    if args[-1] in ('--help', '-h', '-help') and args[-1] in info_flags:
         preceding = args[:-1]
-        if len(preceding) <= spec.get('help_depth', 1) and not any(a.startswith('-') for a in preceding):
+        if len(preceding) <= spec.get('help_depth', 1) and all(map(HELP_WORD.fullmatch, preceding)):
             return True
 
     words = _subcommand_words(args, spec)
