@@ -49,6 +49,8 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **This step applies every time this skill is used to draft or edit a message, in every caller** — a provider doc or another skill that says "invoke document-authoring" gets Verify as part of that, with no separate reminder needed at the call site.
 4. **Stage** - a draft that survives verify is staged where Russell reviews it, and **When a message sends**, below, decides whether it goes out from there.
    Put the text where it'll be sent, so he sees it in context, edits inline, and clicks the app's own Send: an email draft through its stage script, a Slack draft or the Teams compose box through `message-draft`, a ticket comment box through `browser-chauffeur`.
+   **Every Slack message is saved as a Slack server draft before Russell sees its text, whatever the flow.**
+   The one exception is a `slack.js --create-draft` failure that neither a corrected body (the `slack` skill's `--create-draft`) nor Russell signing back in (`message-draft`'s `slack` mode) clears: that message goes to the chat hand-over below, which names the error.
    A GitLab merge-request comment stages as a pending review comment (a draft note), visible only to its author until the review is submitted: `cat <body file> | glab mr note draft create <iid> -R <group/repo>`, with no browser.
    A reaction has its own command: for Slack, the proposal in `send-confidence.md`, **Reactions**, which adds the reaction at once when send-confidence releases it, and for Gmail, the `gmail` skill's `gmail.js --react`, which stages a draft.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in a plain fenced code block rather than a blockquote - a blockquote's per-line `>` prefix rides along when Russell copies the text and corrupts the paste into the destination composer.
@@ -92,14 +94,16 @@ A session sends it in two cases:
 ### Direct sends
 
 A direct send posts the body file it is handed, as `slack.js --send` and `teams-chat.js send` do.
-**The terminal preview is the review surface for a direct send, and it shows a body that has passed `writing-review`.**
-Before printing it:
+**A direct send follows the whole drafting loop, Stage included.**
+Before Russell sees the text:
 
 1. Put the body in a file in the channel's format, reusing the one a draft was staged from when it fits.
 2. Run the drafting loop's **Verify** step on that file; a fresh receipt for those exact bytes from staging satisfies it.
-3. Print the exact message text in the terminal, with the name of the conversation it goes to - that is what Russell reads to decide, usually without opening the staged draft.
+3. When the body isn't staged yet, stage it per the drafting loop's **Stage** step, so the draft is in the app before he reads the text.
+4. Print the exact message text in the terminal, with the name of the conversation it goes to and where the draft is staged (Slack: **Drafts & sent**) - that is what Russell reads to decide, usually without opening the staged draft.
 
 Two outcomes follow from what he reads there:
 
-- **Looks good:** he says to send it, and you send that exact body.
+- **Looks good:** he says to send it.
+  Read the staged draft back first: when it still matches, send that exact body and clear the staged draft, and when he has edited it, leave it for him to send from the app and tell him his edited draft is waiting there.
 - **Wants changes:** he edits the staged draft in the app and sends it there himself, so the send is his.

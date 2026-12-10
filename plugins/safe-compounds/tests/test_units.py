@@ -556,7 +556,20 @@ class TestGitEngine:
         commit_on("closed-pr")
         git(work, "push", "-q", "origin", "closed-pr:refs/pull/7/head")
         git(work, "branch", "-D", "closed-pr")
+        git(work, "config", "user.email", "t@example.com")
+        # `teammate` was pushed from this clone but its commit has another author.
+        git(work, "checkout", "-q", "-b", "teammate", "trunky")
+        git(work, "-c", "user.email=o@example.com", "commit", "-q", "--allow-empty", "--author=O <o@example.com>",
+            "-m", "teammate")
+        git(work, "push", "-q", "origin", "teammate")
+        git(work, "checkout", "-q", "trunky")
+        git(work, "branch", "-D", "teammate")
         subprocess.run(["git", "clone", "-q", str(origin), str(other)], check=True)
+        # `fetched` has the user's email but was pushed from another clone and only fetched here.
+        git(other, "checkout", "-q", "-b", "fetched", "origin/trunky")
+        git(other, "commit", "-q", "--allow-empty", "-m", "fetched")
+        git(other, "push", "-q", "origin", "fetched")
+        git(work, "fetch", "-q", "origin")
         # The check reads the folder the command runs in, not the hook's own.
         monkeypatch.setenv('CLAUDE_CWD', str(work))
         monkeypatch.chdir(tmp_path)
@@ -565,11 +578,16 @@ class TestGitEngine:
                     "git push -q origin --delete refs/heads/merged", "git push origin --delete landed",
                     "git push origin --delete closed-pr"):
             assert git_decision(cmd) == 'allow', cmd
+        # Your own pushed work passes although no local branch holds it (`gone` was deleted,
+        # `behind` was reset, `remote-only` pushed under another name).
         for cmd in ("git push origin --delete behind", "git push origin --delete gone",
-                    "git push origin --delete remote-only", "git push origin --delete kept gone",
+                    "git push origin --delete remote-only", "git push origin --delete kept gone"):
+            assert git_decision(cmd) == 'allow', cmd
+        for cmd in ("git push origin --delete teammate", "git push origin --delete fetched",
+                    "git push origin --delete kept fetched",
                     "git push origin --delete no-such-branch", "git push origin --delete main",
                     "git push --delete origin", "git push elsewhere --delete kept",
-                    "git push -qd origin gone", "git -c a.b=c push origin --delete kept"):
+                    "git push -qd origin teammate", "git -c a.b=c push origin --delete kept"):
             assert git_decision(cmd) == 'prompt', cmd
         assert git_decision("git push origin :kept") == 'block'
         assert git_decision("git push origin --delete kept", alone=False) == 'block'
@@ -2185,6 +2203,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('SC_DIR', '.tmp')
         assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is True
         monkeypatch.setattr(shell, '_variables_may_change', True)
+        monkeypatch.setattr(shell, '_exports_are_harmless', False)
         assert is_segment_trusted('python "$SC_DIR/x.py"', set()) is False
         assert is_segment_trusted('python ~/x.py', set()) is False
         assert is_segment_trusted('node --test', set()) is False
@@ -2199,15 +2218,17 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
 
-    def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path):
+    def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert sets_variables('export NODE_PATH=.tmp/node_modules') is False
+        assert sets_variables('export NODE_PATH=../../../../../../../../../../usr/lib') is True
         folder = (tmp_path / '.tmp' / 'node_modules').as_posix()
         assert sets_variables(f'export NODE_PATH={folder}') is False
         assert sets_variables(f'export NODE_PATH="{folder}"') is False
         assert sets_variables(f'export NODE_PATH={folder}:/elsewhere') is True
         assert sets_variables(f'export NODE_PATH="{folder};/elsewhere"') is True
         assert sets_variables('export NODE_PATH=/usr/lib/node_modules') is True
-        assert sets_variables('export NODE_PATH=relative/node_modules') is True
         assert sets_variables(f'export NODE_PATH={folder} NODE_OPTIONS=x') is True
         assert sets_variables(f'export NODE_OPTIONS={folder}') is True
 
