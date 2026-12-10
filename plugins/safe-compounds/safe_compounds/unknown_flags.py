@@ -28,12 +28,14 @@ the call itself, so each program is asked in a form verified to only print:
 On Windows the copy Git Bash runs is the one asked, since the hook's own PATH
 finds Windows' `sort.exe` and `find.exe` first.
 
-Every program safe-compounds has a rule for belongs in `_CHECKS` or
-`NOT_CHECKED`, and a test fails until it is in one. Give a new program a check:
+Every program with a spec, an entry in tool_rules.json, or a checker in
+program_forms.py or `SUBCOMMAND_SPECS` belongs in `_CHECKS` or `NOT_CHECKED`,
+and a test fails until it is in one. Give a new program a check:
 run it with a made-up flag in a form that only prints, from a script so the hook
 isn't asked about the made-up flag, and add the form to `_CHECKS` when it
-rejects the flag. It goes in `NOT_CHECKED`, with its reason, only when no such
-form exists or the program isn't installed to try.
+rejects the flag. A new program goes in `NOT_CHECKED` only when no such form
+exists or the program isn't installed to try. The comment on `NOT_CHECKED` says
+why each entry is there.
 
 A call keeps prompting when its program has no check, when it holds a shell
 expansion that could turn into any flag, or when the lookup fails or gets an
@@ -50,10 +52,13 @@ from .approve import _HELP_WORD, HELP_GROUPS
 from .shell import shell_tokenize, strip_redirections
 
 _COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.items()}
-_COBRA_UNKNOWN = re.compile(r"unknown flag: (--[\w-]+)|unknown shorthand flag: '(\w)' in", re.I)
+# Anchored to the line's start, since an error about a bad value echoes the value.
+_COBRA_UNKNOWN = re.compile(r"^\W*(?:unknown flag: (--[\w-]+)|unknown shorthand flag: '(\w)' in)", re.I | re.M)
 _TF_UNKNOWN = re.compile(r'flag provided but not defined: -+([\w-]+)')
 _TF_FLAG = re.compile(r'--?[A-Za-z][\w-]*')
 _HELP_FLAGS = {'-h', '-help', '--help'}
+# A variable or substitution anywhere, or a brace or wildcard in a flag.
+_EXPANDS = re.compile(r'[$`]|^-[^=]*[{*?\[]')
 _SENTINELS = ['-sc-sentinel1', '-sc-sentinel2']
 
 
@@ -73,8 +78,10 @@ def _git_root():
 
 def _find(program):
     """The file bash would run for `program`: Git's own folders first on
-    Windows, as Git Bash searches them, and never one in the working directory,
-    which Windows would otherwise search first."""
+    Windows, as Git Bash searches them. Never one in the working directory,
+    which Windows would otherwise search first, and never a Windows `.cmd` or
+    `.bat` shim, since cmd.exe would read an `&` in an argument as the start of
+    another command."""
     root = _git_root() if os.name == 'nt' else None
     if root:
         for folder in (('mingw64', 'bin'), ('usr', 'bin')):
@@ -82,7 +89,8 @@ def _find(program):
             if os.path.isfile(own):
                 return own
     found = shutil.which(program)
-    if not found or os.path.dirname(os.path.abspath(found)) == os.getcwd():
+    if (not found or os.path.dirname(os.path.abspath(found)) == os.getcwd()
+            or found.lower().endswith(('.cmd', '.bat'))):
         return None
     return os.path.abspath(found)
 
@@ -307,9 +315,8 @@ def find_unknown_flag_block(segments):
     """A block reason for the first segment that passes a flag its program
     doesn't have, else None."""
     for seg in segments:
-        command_text = (strip_redirections(seg) or '').strip()
-        tokens = shell_tokenize(command_text)
-        if not tokens or tokens[0] not in _CHECKS or any('$' in t or '`' in t for t in tokens):
+        tokens = shell_tokenize((strip_redirections(seg) or '').strip())
+        if not tokens or tokens[0] not in _CHECKS or any(_EXPANDS.search(t) for t in tokens):
             continue
         program = tokens[0]
         found = _CHECKS[program](program, tokens[1:])

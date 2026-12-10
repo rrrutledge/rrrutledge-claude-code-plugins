@@ -147,6 +147,8 @@ def block(command):
     ('gh api --version 2>&1 | head -3; gh --version', '--version'),
     ('gh api --help --nosuchflag', '--nosuchflag'),
     ('gh api --help -o', '-o'),
+    ('gh api --help -Z -i', '-Z'),
+    ('gh api --help -iZ', '-Z'),
     ('glab api --help -Z', '-Z'),
     ('glab api --help --nosuchflag', '--nosuchflag'),
     ('gh pr -R o/r view 12 --nosuchflag=3', '--nosuchflag'),
@@ -178,6 +180,7 @@ def test_blocks_a_flag_the_program_lacks(command, flag):
     'gh api repos/o/r -- --nosuchflag',
     'gh my-extension --nosuchflag',
     'gh pr list $FLAGS --nosuchflag',
+    'gh pr view 1 --j{q=.a,son=a}',
     'tofu plan -destroy -out=p -var=a=1 -state-out=s',
     'tofu plan -out -nosuchflag',
     'tofu plan -parallelism -5',
@@ -218,6 +221,12 @@ def test_every_program_with_a_rule_has_a_flag_check_decision():
     missing = ruled - checked - unknown_flags.NOT_CHECKED
     assert not missing, f'give each a flag check (see the unknown_flags.py docstring): {sorted(missing)}'
     assert not checked & unknown_flags.NOT_CHECKED
+
+
+def test_an_echoed_value_is_not_a_rejected_flag(monkeypatch):
+    monkeypatch.setattr(unknown_flags, '_ask',
+                        lambda program, args: 'invalid argument "unknown flag: --zzz" for "-L, --limit" flag')
+    assert block('gh pr list -L "unknown flag: --zzz"') is None
 
 
 def test_a_lookup_that_fails_blocks_nothing(monkeypatch):
