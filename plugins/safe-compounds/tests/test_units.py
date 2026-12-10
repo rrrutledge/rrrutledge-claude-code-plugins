@@ -2292,6 +2292,16 @@ class TestBashWords(object):
         assert bash_words('node x.js --target="^a$" "b$"c "$"') == [
             'node', 'x.js', '--target=^a$', 'b$c', '$']
 
+    @pytest.mark.parametrize('follower', list('\'/).|,:;^]}=+%&<>~ \t\n'))
+    def test_dollar_that_starts_no_expansion_is_literal_in_double_quotes(self, follower):
+        assert bash_words(f'x "a${follower}b"') == ['x', f'a${follower}b']
+
+    @pytest.mark.parametrize('follower', list('a1_*@#?-$!({[`') + ['\\\n'])
+    def test_dollar_that_may_expand_stays_unsure_in_double_quotes(self, follower, monkeypatch):
+        monkeypatch.delenv('a', raising=False)
+        monkeypatch.delenv('ab', raising=False)
+        assert bash_words(f'x "${follower}b"') is None
+
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',

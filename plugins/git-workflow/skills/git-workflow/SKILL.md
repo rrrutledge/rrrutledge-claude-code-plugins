@@ -49,11 +49,18 @@ The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
 `gh pr close --delete-branch` deletes it via the GitHub API as part of the close and is already on the trusted `gh pr` allowlist regardless of flags - it never prompts for approval.
 
+**A change that needs a refactor ships as two stacked PRs: the refactor first, then the behavior change.**
+The refactor PR reshapes the existing code and keeps behavior as it is.
+The behavior PR branches from the refactor's branch, takes that branch as its base, and adds the new behavior in the place the refactor made.
+Each diff then shows Russell one thing: the first how the code is now arranged, the second what it now does.
+Hand him both links in the same reply, refactor first.
+
 When Russell asks for a further review on a PR that is already open, run `pr-code-review` on its branch and push the fixes as that round's one commit to the same branch.
 
 **Always branch new work from main.**
 Before creating a branch, check `git status` - if HEAD is not on main, create a worktree from main.
 Branching from a feature branch silently inherits its unmerged commits into the new PR.
+The behavior PR of a refactor stack (above) is the one branch cut from a feature branch, since the refactor's commits are the base it builds on.
 
 ```bash
 git worktree add .claude/worktrees/<name> -b <branch-name> main

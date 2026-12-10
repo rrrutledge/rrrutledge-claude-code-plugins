@@ -47,7 +47,8 @@ def make_job(tmp, **extra):
     job = {"job": "demo", "card_id": "card1", "resume_command": "echo resume", "sealed": False,
            "workers": []}
     job.update(extra)
-    worker_job.write_job(folder, job)
+    with open(os.path.join(folder, worker_job.JOB_FILE), "w", encoding="utf-8") as f:
+        json.dump(job, f)
     return folder
 
 
