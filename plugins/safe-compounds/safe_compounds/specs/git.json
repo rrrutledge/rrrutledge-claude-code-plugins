@@ -2,6 +2,7 @@
  "program": "git",
  "fallback": "prompt",
  "bare": "allow",
+ "usage_flag": "-h",
  "global_options": {
   "-v": {"value": "none"},
   "--version": {"value": "none"},
@@ -1546,9 +1547,11 @@
    "option_sets": ["stash"],
    "subcommands": {
     "list": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     },
     "show": {
+     "usage_flag": true,
      "options": {
       "-u --include-untracked --no-include-untracked": {"value": "none"},
       "--only-untracked": {"value": "none"}
@@ -1556,12 +1559,14 @@
      "option_sets": ["stash"]
     },
     "drop": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"}
      },
      "option_sets": ["stash"]
     },
     "pop": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "--index --no-index": {"value": "none"}
@@ -1569,6 +1574,7 @@
      "option_sets": ["stash"]
     },
     "apply": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "--index --no-index": {"value": "none"}
@@ -1576,9 +1582,11 @@
      "option_sets": ["stash"]
     },
     "branch": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     },
     "push": {
+     "usage_flag": true,
      "options": {
       "-k --keep-index --no-keep-index": {"value": "none"},
       "-S --staged --no-staged": {"value": "none"},
@@ -1597,6 +1605,7 @@
      "option_sets": ["stash"]
     },
     "save": {
+     "usage_flag": true,
      "options": {
       "-k --keep-index --no-keep-index": {"value": "none"},
       "-S --staged --no-staged": {"value": "none"},
@@ -1612,12 +1621,14 @@
      "option_sets": ["stash"]
     },
     "clear": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     },
     "create": {
      "option_sets": ["stash"]
     },
     "store": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "-m --message": {"value": "required"},
@@ -1626,6 +1637,7 @@
      "option_sets": ["stash"]
     },
     "export": {
+     "usage_flag": true,
      "options": {
       "--print": {"value": "none"},
       "--to-ref": {"value": "required"},
@@ -1634,6 +1646,7 @@
      "option_sets": ["stash"]
     },
     "import": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     }
    },
@@ -2602,7 +2615,6 @@
   },
   "mktree": {
    "options": {
-    "-h": {"value": "none"},
     "-z": {"value": "none"},
     "--batch": {"value": "none"},
     "--missing": {"value": "none", "role": "prompts", "why": "lets in a tree that names objects missing from the object store"}
