@@ -84,7 +84,8 @@ A staged message waits for Russell, and by default he sends it himself.
 A session sends it in two cases:
 
 - **When Russell says to send.**
-  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send` for a message and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
+  He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send-draft` for a staged message, `--send` for a drainer ack, and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
+  `gmail.js --send-draft`, `mail.js --send-draft`, and `slack.js --send-draft` send the staged draft as it stands, his edits included, and take no body file.
   For a proposed Slack reaction, his approval, or his pick of another emoji, is that instruction, carried out through the commands `send-confidence.md`, **Reactions**, points to.
   His answer to a batch counts for exactly the entries it names.
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
@@ -93,14 +94,14 @@ A session sends it in two cases:
 
 ### Direct sends
 
-A direct send posts the body file it is handed, as `slack.js --send` and `teams-chat.js send` do.
+A direct send posts the body file it is handed, as `teams-chat.js send` and `slack.js --send` do.
 **A direct send follows the whole drafting loop, Stage included.**
 Before Russell sees the text:
 
 1. Put the body in a file in the channel's format, reusing the one a draft was staged from when it fits.
 2. Run the drafting loop's **Verify** step on that file; a fresh receipt for those exact bytes from staging satisfies it.
 3. When the body isn't staged yet, stage it per the drafting loop's **Stage** step, so the draft is in the app before he reads the text.
-4. Print the exact message text in the terminal, with the name of the conversation it goes to and where the draft is staged (Slack: **Drafts & sent**) - that is what Russell reads to decide, usually without opening the staged draft.
+4. Print the exact message text in the terminal, with the name of the conversation it goes to and where the draft is staged - that is what Russell reads to decide, usually without opening the staged draft.
 
 Two outcomes follow from what he reads there:
 
