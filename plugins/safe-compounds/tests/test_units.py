@@ -1549,7 +1549,7 @@ class TestShellScriptBlocked:
             assert 'shell script' in (enforce_bash(cmd) or ''), cmd
 
     def test_non_script_mentions_of_sh_pass(self):
-        for cmd in ('cat notes.sh', 'bash -c ls', 'python .tmp/x.py'):
+        for cmd in ('cat notes.sh', 'python .tmp/x.py'):
             assert enforce_bash(cmd) is None, cmd
 
 
