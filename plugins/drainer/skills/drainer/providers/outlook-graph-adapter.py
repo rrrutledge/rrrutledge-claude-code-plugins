@@ -133,17 +133,23 @@ class Provider(ProviderBase):
                 "forwarded": bool(headers.get("forwardedFor")),
                 "link": item.get("webLink") or item.get("url") or ""}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply-all draft in the thread, then send exactly that draft."""
+    def stage_reply(self, item, body_file):
+        """A reply-all draft in the thread."""
         message_id = item.get("id") or item.get("messageId")
         staged = run_node([self.mailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
         m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
         if staged.returncode != 0 or not m:
             raise ProviderError(f"outlook-graph reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.mailjs, "--send-draft", f"--message-id={m.group(1)}"])
+        return m.group(1)
+
+    def send_draft(self, item, draft_id, body_file):
+        sent = run_node([self.mailjs, "--send-draft", f"--message-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"outlook-graph reply send failed: {sent.stderr.strip()[:300]}")
-        return {"draftId": m.group(1), "conversationId": item.get("conversationId")}
+        return {"draftId": draft_id, "conversationId": item.get("conversationId")}
+
+    def delete_draft(self, draft_id):
+        return run_node([self.mailjs, f"--delete-draft={draft_id}"]).returncode == 0
 
     def clear(self, item):
         """Archive a message (the provider CLEAR: `mail.js --delete` moves it to Archive, reversible and

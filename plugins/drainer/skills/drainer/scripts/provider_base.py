@@ -1028,15 +1028,25 @@ class ProviderBase:
 
     def find_message(self, message_id):
         """This source's own copy of an email, by RFC822 Message-ID, as an item `thread_state` and
-        `send_reply` accept; None when the source doesn't hold it or isn't a mailbox. Raises
+        `stage_reply` accept; None when the source doesn't hold it or isn't a mailbox. Raises
         ProviderError when the lookup fails."""
         return None
 
-    def send_reply(self, item, body_file):
-        """Send the reviewed body in `body_file` into the item's conversation through the source's own
-        human-in-the-loop send path, leaving the item itself untouched (still in the inbox, still unread).
-        Returns a reference to the sent message; raises ProviderError on any failure."""
+    def stage_reply(self, item, body_file):
+        """Save the reviewed body in `body_file` as an unsent reply draft in the item's conversation, on the
+        source's server, leaving the item itself untouched. Returns the draft's id; raises ProviderError on
+        any failure."""
+        raise ProviderError(f"{self.name} has no reply draft path", kind="config")
+
+    def send_draft(self, item, draft_id, body_file):
+        """Send the draft `stage_reply` saved from `body_file`, leaving the item itself untouched (still in
+        the inbox, still unread). Returns a reference to the sent message; raises ProviderError on any
+        failure."""
         raise ProviderError(f"{self.name} has no reply send path", kind="config")
+
+    def delete_draft(self, draft_id):
+        """Delete an unsent draft `stage_reply` saved. False when it couldn't (already sent or deleted)."""
+        return False
 
     def still_in_inbox_ids(self):
         """Optional: the set of this provider's message ids currently sitting in the live Inbox. This

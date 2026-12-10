@@ -91,6 +91,7 @@ class Demo(ProviderBase):
 
     def __init__(self):
         self.thread_calls, self.threads, self.sent, self.cleared, self.listing = [], {}, [], [], []
+        self.drafts, self.deleted = [], []
 
     def correspondent(self, item):
         return item.get("corr")
@@ -105,9 +106,18 @@ class Demo(ProviderBase):
     def triage_text(self, item):
         return f"text of {item['_id']}"
 
-    def send_reply(self, item, body_file):
+    def stage_reply(self, item, body_file):
+        with open(body_file, encoding="utf-8") as f:
+            self.drafts.append((item["_id"], f.read().strip()))
+        return f"d-{item['_id']}"
+
+    def send_draft(self, item, draft_id, body_file):
         self.sent.append((item["_id"], body_file))
-        return {"draftId": f"d-{item['_id']}"}
+        return {"draftId": draft_id}
+
+    def delete_draft(self, draft_id):
+        self.deleted.append(draft_id)
+        return True
 
     def clear(self, item):
         self.cleared.append(item["_id"])
@@ -489,6 +499,7 @@ BODY = os.path.join(tempfile.mkdtemp(), "ack.md")
 with open(BODY, "w", encoding="utf-8") as f:
     f.write("Thanks, Justin - I'll take a look.\n")
 with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_stage(r, "demo|c-taken", BODY)
     ack_sweep.cmd_send(r, "demo|c-taken", BODY)
 check("and sends its ack into the live thread", demo.sent, [("taken", BODY)])
 r, demo = review_for([due_entry(taken)], [], opened={"demo|c-taken": "Capture Rate next wave"})
@@ -548,10 +559,19 @@ with open(body, "w", encoding="utf-8") as f:
 
 covered = item("w0", "c-w0", OLD)
 r, demo = review_for([due_entry(waiting, covers=[{"key": "demo|c-w0", "itemId": "w0", "subject": "x"}])], [waiting])
-try:
-    r_out = ack_sweep.cmd_send(r, "demo|c-w", body)
-except SystemExit as e:
-    r_out = e
+ack_sweep.cmd_stage(r, "demo|c-w", body)
+check("stage saves the body as a draft on the source, sending nothing",
+      (demo.drafts, demo.sent), ([("w", "Thanks for sending this - I'll take a look.")], []))
+check("and notes the draft on the due entry", r.entry("demo|c-w")["draft"]["id"], "d-w")
+check("and stages it for scoring, with the message it answers", staged_calls[-1][:3], (body, "text of w", "stage"))
+demo.threads["c-w"] = {"messages": [], "hasDraft": True, "listUnsubscribe": False, "link": ""}
+buf = io.StringIO()
+with contextlib.redirect_stdout(buf):
+    ack_sweep.cmd_prepare(r)
+check("a re-run of prepare doesn't mistake that draft for one already in progress",
+      json.loads(buf.getvalue())[0]["hasDraft"], False)
+ack_sweep.cmd_send(r, "demo|c-w", body)
+check("sending the unchanged body sends the staged draft as it is", (len(demo.drafts), demo.deleted), (1, []))
 ledger = load_ack_ledger(r.runtime_dir)
 check("send goes through the source's send path", demo.sent, [("w", body)])
 check("the ledger records the sent ack with its reference and text",
@@ -561,10 +581,41 @@ check("the person's other waiting thread is written as covered", ledger["demo|c-
 check("the item itself is left alone (not cleared, not recorded seen)",
       (demo.cleared, load_seen(r.runtime_dir, "demo")), ([], {}))
 check("the send-confidence outcome is recorded as sent", sent_outcomes[-1][-2:], ("--sent-file", body))
-check("the ack is staged for scoring, with the message it answers, before the outcome",
-      staged_calls[-1], (body, "text of w", "send", len(sent_outcomes) - 1))
+
+edited = os.path.join(body_dir, "edited.md")
+with open(edited, "w", encoding="utf-8") as f:
+    f.write("Thanks, this is great - I'll take a look.\n")
+real_receipt = ack_sweep.has_receipt
+ack_sweep.has_receipt = lambda path: True
+r, demo = review_for([due_entry(waiting)], [waiting])
+ack_sweep.cmd_stage(r, "demo|c-w", body)
+ack_sweep.cmd_send(r, "demo|c-w", edited)
+ack_sweep.has_receipt = real_receipt
+check("an edited body replaces the staged draft before it goes out",
+      (demo.deleted, demo.drafts[-1][1], demo.sent), (["d-w"], "Thanks, this is great - I'll take a look.", [("w", edited)]))
+check("and the outcome compares it with the body first staged",
+      sent_outcomes[-1], ("--body-file", os.path.abspath(body), "--sent-file", edited))
 
 r, demo = review_for([due_entry(waiting)], [waiting])
+try:
+    ack_sweep.cmd_send(r, "demo|c-w", body)
+    refused = False
+except SystemExit:
+    refused = True
+check("send refuses an ack that was never staged", (refused, demo.sent), (True, []))
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+demo.threads["c-w"] = {"messages": [], "hasDraft": True, "listUnsubscribe": False, "link": ""}
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        ack_sweep.cmd_stage(r, "demo|c-w", body)
+    code = 0
+except SystemExit as e:
+    code = e.code
+check("stage leaves a thread that already has a draft alone", (code, demo.drafts), (3, []))
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+ack_sweep.cmd_stage(r, "demo|c-w", body)
 ack_sweep.cmd_send(r, "demo|c-w", body, handles=True)
 check("a reply that handles the item clears it", demo.cleared, ["w"])
 check("and records it seen so it never dispatches", "w" in load_seen(r.runtime_dir, "demo"), True)
@@ -598,6 +649,9 @@ except SystemExit:
 check("a by-hand entry has no programmatic send", (refused, demo.sent), (True, []))
 ack_sweep.cmd_hand_done(r, "demo|c-w")
 check("hand-done records it sent by hand", load_ack_ledger(r.runtime_dir)["demo|c-w"]["ref"], {"byHand": True})
+ack_sweep.cmd_hand_done(r, "demo|c-w", body)
+check("hand-done keeps the text Russell sent", load_ack_ledger(r.runtime_dir)["demo|c-w"]["text"],
+      "Thanks for sending this - I'll take a look.")
 
 r, demo = review_for([due_entry(waiting)], [waiting])
 ack_sweep.cmd_skip(r, "demo|c-w", body)
@@ -606,6 +660,13 @@ check("and records the draft as discarded and moot", ("--moot" in sent_outcomes[
       (True, True))
 check("and stages the skipped draft for scoring before that outcome",
       staged_calls[-1][::2], (body, "skip"))
+
+r, demo = review_for([due_entry(waiting)], [waiting])
+ack_sweep.cmd_stage(r, "demo|c-w", body)
+scored_before = len(staged_calls)
+ack_sweep.cmd_skip(r, "demo|c-w", body)
+check("skipping a staged ack deletes its draft and doesn't score it twice",
+      (demo.deleted, len(staged_calls) - scored_before), (["d-w"], 0))
 
 
 # --- a forwarded copy is answered from the mailbox it was forwarded from -----------------------------------
@@ -679,6 +740,7 @@ with contextlib.redirect_stdout(buf):
     ack_sweep.cmd_prepare(r)
 check("prepare names the mailbox the reply goes out from", json.loads(buf.getvalue())[0]["repliesFrom"], "origin")
 with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_stage(r, "demo|c-fwd", body)
     ack_sweep.cmd_send(r, "demo|c-fwd", body)
 check("the ack goes out from the original mailbox, not the forwarded copy's", (origin.sent, demo.sent),
       ([("orig", body)], []))
@@ -692,6 +754,7 @@ demo.threads = forwarded_demo().threads
 origin = Origin({KING_ID: original})
 r.providers["origin"] = origin
 with contextlib.redirect_stdout(io.StringIO()):
+    ack_sweep.cmd_stage(r, "demo|c-fwd", body)
     ack_sweep.cmd_send(r, "demo|c-fwd", body, handles=True)
 check("a reply that handles a forwarded copy clears both copies", (demo.cleared, origin.cleared), (["fwd"], ["orig"]))
 check("and records both seen", ("fwd" in load_seen(r.runtime_dir, "demo"), "orig" in load_seen(r.runtime_dir, "origin")),

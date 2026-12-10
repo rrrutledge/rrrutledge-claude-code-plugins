@@ -220,23 +220,37 @@ class Provider(ProviderBase):
                 pass
         return {"messages": msgs, "hasDraft": has_draft, "listUnsubscribe": False, "link": link}
 
-    def send_reply(self, item, body_file):
-        """Post the reviewed body into the conversation with --keep-unread, which reads the read cursor
-        before and after the post and puts it back if the post moved it, so the item stays unread."""
-        cmd = [self.slackjs, "--send", "--keep-unread", "--json", f"--channel={item['channel']}",
-               f"--body-file={body_file}"]
+    def _reply_cmd(self, verb, item, body_file):
+        cmd = [self.slackjs, verb, f"--channel={item['channel']}", f"--body-file={body_file}"]
         post_thread = self._reply_thread(item)
         if post_thread:
             cmd.append(f"--thread-ts={post_thread}")
-        res = run_node(cmd)
+        return cmd
+
+    def stage_reply(self, item, body_file):
+        res = run_node(self._reply_cmd("--create-draft", item, body_file))
+        m = re.search(r"^Draft (\S+) saved", res.stdout or "", re.MULTILINE)
+        if res.returncode != 0 or not m:
+            raise ProviderError(f"slack reply draft failed: {(res.stderr or res.stdout).strip()[:300]}")
+        return m.group(1)
+
+    def send_draft(self, item, draft_id, body_file):
+        """Slack has no send-a-draft call, so this posts the body the draft was saved from and then deletes
+        the draft. --keep-unread reads the read cursor before and after the post and puts it back if the
+        post moved it, so the item stays unread."""
+        res = run_node(self._reply_cmd("--send", item, body_file) + ["--keep-unread", "--json"])
         if res.returncode != 0:
             raise ProviderError(f"slack reply send failed: {res.stderr.strip()[:300]}")
+        self.delete_draft(draft_id)
         try:
             sent = json.loads(res.stdout or "{}")
         except ValueError:
             raise ProviderError(f"slack reply sent but its output didn't parse: {res.stdout[:300]}")
         return {"channel": sent.get("channel"), "ts": sent.get("ts"), "permalink": sent.get("permalink"),
                 "cursor": sent.get("cursor")}
+
+    def delete_draft(self, draft_id):
+        return run_node([self.slackjs, f"--delete-draft={draft_id}"]).returncode == 0
 
     def conversation_key(self, item):
         """A thread is one conversation, keyed by its root; a DM, a group DM, or a channel's top-level

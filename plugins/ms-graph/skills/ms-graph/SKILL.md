@@ -68,6 +68,7 @@ All under `scripts/`:
     The reply presenting a draft with `--attach` files or inline images sends those files to Russell, per `document-authoring:writing-flow`'s **Stage** step.
   - Send to self: `node mail.js --send-self --subject="..." --body-file=note.txt`
   - Send a staged draft: `node mail.js --send-draft --message-id=<draftId>` (promotes a draft from `--reply`/`--draft-new` to a real send via Graph's own send action, transmitting exactly what's saved in Drafts; load `document-authoring:document-authoring` and run it only as its **When a message sends** allows)
+  - Delete a draft: `node mail.js --delete-draft=<draftId>` (moves one unsent draft to Deleted Items)
   - Delete one (reversible): `node mail.js --delete=<messageId>` (moves to Deleted Items, never a permanent purge)
   - Reusable from other scripts: `require('<…>/mail.js')` exports `createDraft(client, {to, subject, body, cc, attach, replace, contentType, baseDir})` (CLI is `require.main`-guarded).
     Pass `baseDir` when the body places inline images by relative path.

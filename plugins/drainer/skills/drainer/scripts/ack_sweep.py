@@ -13,18 +13,20 @@ written down in advance:
   worker already took it, since a worker can close, or hand its work to another session, without Russell
   ever replying. A conversation a live or paused session still holds waits until that session ends;
 - the ack ledger reads (writes go through seen-state.js, the one writer of seen.json);
-- the review session's script steps: re-checking each due item, sending an approved ack through the
-  source's own send path (or, for a copy another mailbox auto-forwarded, that mailbox's), writing the ledger, clearing a reply that fully handles its item, and recording
-  the send-confidence outcome.
+- the review session's script steps: re-checking each due item, saving each ack as a draft on the
+  source's server (or, for a copy another mailbox auto-forwarded, that mailbox's), sending an approved
+  one, writing the ledger, clearing a reply that fully handles its item, and recording the
+  send-confidence stage and outcome. A staged draft is noted on its due entry (`draft`).
 
 Drafting the ack, the "deeply personal" call, the "does a short reply fully handle this" call, and
 presenting the batch stay with the review session (engine/ack-review.md).
 
 CLI (the review session and workers run these):
     python ack_sweep.py prepare   --repo <repo>                                  # re-check the due list, print the batch
-    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles] [--scored-body <f0>]
-    python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]
-    python ack_sweep.py hand-done --repo <repo> --key <k>
+    python ack_sweep.py stage     --repo <repo> --key <k> --body-file <f>        # save it as a server draft
+    python ack_sweep.py send      --repo <repo> --key <k> --body-file <f> [--handles]
+    python ack_sweep.py skip      --repo <repo> --key <k> [--body-file <f>]      # deletes any staged draft
+    python ack_sweep.py hand-done --repo <repo> --key <k> [--sent-file <f>]      # Russell sent it himself
     python ack_sweep.py lookup    --repo <repo> --item <captured item json>     # the ledger entry a worker checks
 """
 import argparse
@@ -506,9 +508,9 @@ def _python(script, *args):
 
 
 def has_receipt(body_file):
-    """True when the body file carries a fresh writing-review receipt. The send runs inside this script,
-    out of sight of the PreToolUse gate on a direct send command, so the script asks the gate itself and
-    refuses when it can't."""
+    """True when the body file carries a fresh writing-review receipt. The stage and the send run inside
+    this script, out of sight of the PreToolUse gate on a direct stage or send command, so the script asks
+    the gate itself and refuses when it can't."""
     gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
     return bool(gate) and _python(gate, "check", body_file).returncode == 0
 
@@ -522,8 +524,8 @@ ACK_ASK = ("Acknowledge this message in Russell's voice: one short positive line
 
 
 def stage_for_scoring(runtime_dir, source, current, body_file, inputs, verb):
-    """Record and score the ack draft Russell reviewed, the way the stage gate does for a staged
-    draft, under the channel of the source it goes out through. The send runs inside this script,
+    """Record and score the ack draft Russell reviews, the way the stage gate does for a staged
+    draft, under the channel of the source it goes out through. The stage runs inside this script,
     out of the gate's sight, so the script hands the gate its stage itself - with the ack's ask and
     the message it answers as the scoring context. Fail-open."""
     gate = _doc_authoring_script(os.path.join("hooks", "verify_gate.py"))
@@ -707,7 +709,9 @@ def cmd_prepare(review):
                 m = _LINKEDIN_THREAD_RX.search(text or "")
                 link = m.group(0) if m else link
             linkedin = "linkedin.com" in (current.get("fromAddress") or "").lower()
-            row.update(status="ready", link=link, hasDraft=bool(info.get("hasDraft")), message=text,
+            # A draft this review staged itself is no reason to leave the row undrafted on a re-run.
+            has_draft = bool(info.get("hasDraft")) and not entry.get("draft")
+            row.update(status="ready", link=link, hasDraft=has_draft, message=text,
                        linkedin=linkedin, repliesFrom=(info.get("replyVia") or {}).get("source", entry["source"]))
         out.append(row)
     print(json.dumps(out, indent=2))
@@ -723,7 +727,15 @@ def _cover_entries(review, entry, at):
                                                   "coveredBy": entry["key"]})
 
 
-def cmd_send(review, key, body_file, handles=False, scored_body=None):
+def _refuse(key, reason):
+    print(json.dumps({"key": key, "done": False, "reason": reason}))
+    sys.exit(3)
+
+
+def _sendable(review, key, body_file):
+    """The checks `stage` and `send` share: a programmatic reply path, a reviewed body, and an entry that
+    still qualifies (exit 3 when it doesn't). Returns (entry, current item, thread info, the provider the
+    reply goes out through, the item it replies to)."""
     entry = review.entry(key)
     if entry["sendPath"] != "api":
         raise SystemExit(f"{key} has no programmatic send path; Russell sends it by hand (hand-done)")
@@ -731,15 +743,57 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
         raise SystemExit(f"{body_file} has no fresh writing-review receipt; review and mint it first")
     current, reason, info = review.recheck(entry)
     if not current:
-        print(json.dumps({"key": key, "sent": False, "reason": reason}))
-        sys.exit(3)
+        _refuse(key, reason)
+    via = info.get("replyVia")
+    sender = review.providers[via["source"] if via else entry["source"]]
+    return entry, current, info, sender, via["item"] if via else current
+
+
+def _read_body(body_file):
+    with open(body_file, encoding="utf-8") as f:
+        return f.read().strip()
+
+
+def _put_draft(review, entry, sender, item, body_file):
+    """Save the body as the entry's one server draft, replacing any this review staged before, and note it
+    on the due entry."""
+    old = entry.get("draft")
+    if old:
+        sender.delete_draft(old["id"])
+    draft = {"id": sender.stage_reply(item, body_file), "source": sender.name,
+             "bodyFile": os.path.abspath(body_file), "text": _read_body(body_file)}
+    path = os.path.join(review.runtime_dir, DUE_FILE)
+    data = _read_json(path, {})
+    for e in data.get("due") or []:
+        if e["key"] == entry["key"]:
+            e["draft"] = draft
+    _write_json(path, data)
+    return draft
+
+
+def cmd_stage(review, key, body_file):
+    entry, current, info, sender, item = _sendable(review, key, body_file)
+    if info.get("hasDraft") and not entry.get("draft"):
+        _refuse(key, "a draft is already on the thread")
+    _put_draft(review, entry, sender, item, body_file)
+    p = review.providers[entry["source"]]
+    scored = stage_for_scoring(review.runtime_dir, sender.name, current, body_file, p.triage_text(current), "stage")
+    print(json.dumps({"key": key, "staged": True, "link": info.get("link") or entry.get("link") or "",
+                      "sendConfidence": scored}, indent=2))
+
+
+def cmd_send(review, key, body_file, handles=False):
+    entry, current, info, sender, item = _sendable(review, key, body_file)
+    staged = entry.get("draft")
+    if not staged:
+        raise SystemExit(f"{key} has no staged draft; run stage first")
+    # An edited body replaces the draft, so what goes out is always the reviewed file.
+    draft = staged if _read_body(body_file) == staged["text"] else _put_draft(review, entry, sender, item, body_file)
+    ref = sender.send_draft(item, draft["id"], body_file)
     p = review.providers[entry["source"]]
     via = info.get("replyVia")
-    sender = review.providers[via["source"]] if via else p
-    ref = sender.send_reply(via["item"] if via else current, body_file)
     at = _iso(_now())
-    with open(body_file, encoding="utf-8") as f:
-        text = f.read().strip()
+    text = _read_body(body_file)
     result = {"key": key, "sent": True, "ref": ref}
     # A forwarded copy and the original it was answered on are one message: each gets the same handling.
     copies = [(p, current)] + ([(sender, via["item"])] if via else [])
@@ -759,31 +813,34 @@ def cmd_send(review, key, body_file, handles=False, scored_body=None):
             if ckey:
                 ledger_set(review.runtime_dir, ckey, {"status": "sent", "itemId": it.get("_id") or src.stable_id(it),
                                                       "at": at, "ref": ref, "text": text})
-    staged = stage_for_scoring(review.runtime_dir, sender.name, current, scored_body or body_file,
-                               p.triage_text(current), "send")
-    result["sendConfidence"] = "\n".join(filter(None, [
-        staged, record_outcome("--body-file", scored_body or body_file, "--sent-file", body_file)]))
+    result["sendConfidence"] = record_outcome("--body-file", staged["bodyFile"], "--sent-file", body_file)
     print(json.dumps(result, indent=2))
 
 
 def cmd_skip(review, key, body_file=None):
     entry = review.entry(key)
+    draft = entry.get("draft")
+    if draft:
+        review.providers[draft["source"]].delete_draft(draft["id"])
     ledger_set(review.runtime_dir, key, {"status": "skipped", "itemId": entry["itemId"], "at": _iso(_now())})
     result = {"key": key, "skipped": True}
     if body_file:
-        staged = stage_for_scoring(review.runtime_dir, entry["source"], {"_id": entry["itemId"]}, body_file,
-                                   None, "skip")
-        result["sendConfidence"] = "\n".join(filter(None, [staged, record_outcome(
+        # A body that was never staged (a by-hand row's) is scored here, so its outcome has a row.
+        scored = None if draft else stage_for_scoring(review.runtime_dir, entry["source"], {"_id": entry["itemId"]},
+                                                      body_file, None, "skip")
+        result["sendConfidence"] = "\n".join(filter(None, [scored, record_outcome(
             "--body-file", body_file, "--discarded", "--moot",
             "--reason", "ack skipped in review (about the recipient, not the text)")]))
     print(json.dumps(result, indent=2))
 
 
-def cmd_hand_done(review, key):
+def cmd_hand_done(review, key, sent_file=None):
     entry = review.entry(key)
     at = _iso(_now())
-    ledger_set(review.runtime_dir, key, {"status": "sent", "itemId": entry["itemId"], "at": at,
-                                         "ref": {"byHand": True}})
+    record = {"status": "sent", "itemId": entry["itemId"], "at": at, "ref": {"byHand": True}}
+    if sent_file:
+        record["text"] = _read_body(sent_file)  # how a worker later tells this ack from a real reply
+    ledger_set(review.runtime_dir, key, record)
     _cover_entries(review, entry, at)
     print(json.dumps({"key": key, "recorded": "sent by hand"}))
 
@@ -809,11 +866,11 @@ def cmd_lookup(repo, item_file):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("command", choices=["prepare", "send", "skip", "hand-done", "lookup"])
+    ap.add_argument("command", choices=["prepare", "stage", "send", "skip", "hand-done", "lookup"])
     ap.add_argument("--repo", required=True)
     ap.add_argument("--key")
     ap.add_argument("--body-file")
-    ap.add_argument("--scored-body")
+    ap.add_argument("--sent-file")
     ap.add_argument("--handles", action="store_true")
     ap.add_argument("--item")
     args = ap.parse_args()
@@ -824,13 +881,15 @@ def main():
         return cmd_prepare(review)
     if not args.key:
         raise SystemExit(f"{args.command} needs --key")
-    if args.command == "send":
+    if args.command in ("stage", "send"):
         if not args.body_file:
-            raise SystemExit("send needs --body-file")
-        return cmd_send(review, args.key, args.body_file, args.handles, args.scored_body)
+            raise SystemExit(f"{args.command} needs --body-file")
+        if args.command == "stage":
+            return cmd_stage(review, args.key, args.body_file)
+        return cmd_send(review, args.key, args.body_file, args.handles)
     if args.command == "skip":
         return cmd_skip(review, args.key, args.body_file)
-    return cmd_hand_done(review, args.key)
+    return cmd_hand_done(review, args.key, args.sent_file)
 
 
 if __name__ == "__main__":

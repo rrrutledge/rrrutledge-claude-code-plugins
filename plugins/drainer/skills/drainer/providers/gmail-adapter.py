@@ -169,7 +169,7 @@ class Provider(ProviderBase):
 
     def find_message(self, message_id):
         """This mailbox's copy of a message, by RFC822 Message-ID, wherever it is filed (All Mail), as an
-        item `thread_state` and `send_reply` accept; None when the mailbox doesn't hold it. A REST search,
+        item `thread_state` and `stage_reply` accept; None when the mailbox doesn't hold it. A REST search,
         so call it per item, never per listing. The copy carries no `uid`: that field is an INBOX UID on
         the IMAP paths, and this copy may not be in the inbox at all."""
         res = run_node([self.gmailjs, f"--search=rfc822msgid:{message_id.strip('<>')}", "--top=1", "--json"])
@@ -184,20 +184,25 @@ class Provider(ProviderBase):
             return None
         return {**found[0], "uid": None}
 
-    def send_reply(self, item, body_file):
-        """Stage a reply in the thread (gmail.js appends the account's signature), then send exactly that
-        draft."""
+    def stage_reply(self, item, body_file):
+        """A reply draft in the thread (gmail.js appends the account's signature)."""
         message_id = item.get("id") or item.get("messageId")
         staged = run_node([self.gmailjs, "--reply", f"--message-id={message_id}", f"--body-file={body_file}"])
         m = re.search(r"^draft-id: (\S+)", staged.stdout or "", re.MULTILINE)
         if staged.returncode != 0 or not m:
             raise ProviderError(f"gmail reply draft failed: {(staged.stderr or staged.stdout).strip()[:300]}")
-        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={m.group(1)}"])
+        return m.group(1)
+
+    def send_draft(self, item, draft_id, body_file):
+        sent = run_node([self.gmailjs, "--send-draft", f"--draft-id={draft_id}"])
         if sent.returncode != 0:
             raise ProviderError(f"gmail reply send failed: {sent.stderr.strip()[:300]}")
         sent_id = re.search(r"^sent-id: (\S+)", sent.stdout or "", re.MULTILINE)
-        return {"draftId": m.group(1), "sentId": sent_id.group(1) if sent_id else None,
+        return {"draftId": draft_id, "sentId": sent_id.group(1) if sent_id else None,
                 "threadId": item.get("threadId")}
+
+    def delete_draft(self, draft_id):
+        return run_node([self.gmailjs, f"--delete-draft={draft_id}"]).returncode == 0
 
     def still_in_inbox_ids(self):
         try:
