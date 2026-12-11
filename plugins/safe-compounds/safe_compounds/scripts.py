@@ -342,24 +342,38 @@ def is_unread_script_call(seg):
     return bool(script) and _runs_unread(script)
 
 
+def split_chdir_option(args):
+    """(DIR, the words after it) when `args`, the words after `env`, start with
+    `-C DIR`, `--chdir DIR` or `--chdir=DIR`, else None."""
+    if not args:
+        return None
+    option, has_value, folder = args[0].partition('=')
+    if option == '--chdir' and has_value:
+        return folder, args[1:]
+    if args[0] in ('-C', '--chdir') and len(args) > 1:
+        return args[1], args[2:]
+    return None
+
+
+def has_parent_part(path):
+    """True when `path` has a `..` part."""
+    return '..' in re.split(r'[/\\]', path)
+
+
 def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the form is_env_chdir_script_safe describes, else None."""
     words = command_words(seg)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
         return None
-    option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
-    rest = words[2:]
-    if option == '--chdir' and has_value:
-        pass
-    elif option in ('-C', '--chdir') and not has_value and rest:
-        folder, rest = rest[0], rest[1:]
-    else:
+    found = split_chdir_option(words[1:])
+    if not found:
         return None
+    folder, rest = found
     if not rest or rest[0] not in ('node', 'python', 'python3', 'py'):
         return None
     script = extract_script_filename(shlex.join(rest), rest[0])
-    if not folder or not script or any('..' in re.split(r'[/\\]', part) for part in (folder, script)):
+    if not folder or not script or has_parent_part(folder) or has_parent_part(script):
         return None
     base = local_script_path(folder)
     if base is None:
