@@ -3,18 +3,18 @@
 During a session the hook asks the AI about each command no rule covers, lets
 that verdict decide only that one call, and appends the command, the verdict,
 and the judge's reason to the journal (safe_compounds/journal.py). This script
-turns the journal into rule proposals. A daily scheduled task the machine's
-owner registers runs it, and `/safe-compounds:sync-learned` runs it on demand;
-`--detach` starts it as a detached process and returns at once.
+turns the journal into rule proposals. The hook starts it in the background
+after a SAFE verdict (journal.start_proposer), and
+`/safe-compounds:sync-learned` runs it on demand.
 
 Each run:
-1. Claims the journal by renaming it, so runs that overlap (the scheduled one
-   and an on-demand one) take separate batches, and picks up the subcommands and program names that
-   earlier versions remembered in the learned store, once.
+1. Claims the journal by renaming it, so runs that overlap take separate
+   batches, and picks up the subcommands and program names that earlier versions
+   remembered in the learned store, once.
 2. Groups the commands by program and keeps a program only when the AI judged
    at least one of its commands SAFE, it isn't private (`share_exclusions`),
-   it isn't already trusted in
-   every form, and the hook would consult a rule for it.
+   it isn't already trusted in every form, and the hook would consult a rule
+   for it.
 3. Makes one AI call for the whole batch, which picks for each program the
    widest scope that keeps every form it approves read-only or surely
    reversible: the whole program, some subcommands, flags that make a form
@@ -26,9 +26,9 @@ Each run:
    proposal's examples into tests/rule_cases.json, which the characterization
    test runs.
 5. Adds one commit on top of the rolling BRANCH and opens its PR when none is
-   open, or comments the batch on the open one, so batches from several
-   machines build up in one PR; `prepare_branch` says when the branch starts
-   again from main.
+   open, or comments the batch on the open one when it wrote a rule, so batches
+   from several runs and machines build up in one PR; `prepare_branch` says when
+   the branch starts again from main.
 
 The repo is public, so the PR carries only the rule, a one-line reason, and
 example commands the AI writes itself; a command from the journal never
@@ -53,7 +53,7 @@ import time
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
-from safe_compounds import ai, rules, session_mgr  # noqa: E402
+from safe_compounds import ai, rules  # noqa: E402
 from safe_compounds.approve import has_own_checker  # noqa: E402
 from safe_compounds.commands import GH_SPECIALS, GH_TRUSTED_SUBCOMMANDS, SUBCOMMAND_SPECS  # noqa: E402
 from safe_compounds.journal import journal_path  # noqa: E402
@@ -597,9 +597,9 @@ def prepare_branch():
                 tip = gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"]
                 return tip, pr, None
             aside = keep_aside(tip)
-            # Another machine's commit since the first read is on neither branch yet.
-            if gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"] != tip:
-                raise RuntimeError(f"{BRANCH} moved while it was being set aside")
+        # A commit another run or machine added since the first read would be deleted with the branch.
+        if gh_api(f"repos/{REPO}/git/ref/heads/{BRANCH}")["object"]["sha"] != tip:
+            raise RuntimeError(f"{BRANCH} moved while it was being replaced")
         gh_api("-X", "DELETE", f"repos/{REPO}/git/refs/heads/{BRANCH}")
     main_sha = gh_api(f"repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     gh_api("-X", "POST", f"repos/{REPO}/git/refs", payload={"ref": f"refs/heads/{BRANCH}", "sha": main_sha})
@@ -629,28 +629,29 @@ def publish(proposals, tip, pr, aside, original):
         batch += "\n\nNeeds a hand-written checker (nothing written):\n" + "\n".join(notes)
     if summary:
         commit_files(tip, original, files, "safe-compounds: propose rules from judged commands\n\n" + batch)
-    if pr is not None:
-        if summary or notes:
-            gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
-        return summary + notes, f"https://github.com/{REPO}/pull/{pr}"
-    # A commit from a run that stopped before opening its PR still gets one here.
-    if not summary and not gh_api(f"repos/{REPO}/compare/main...{BRANCH}").get("ahead_by"):
-        return notes, None
-    body = ("Rules proposed from commands the AI judged safe during sessions, one commit per batch. "
-            "Each rule's examples are added to `tests/rule_cases.json`; run the tests before merging. "
-            "Drop any rule you don't want by editing this branch.\n\n" + (batch or "See the commits.")
-            + (f"\n\nEarlier commits that conflicted with main, with no open PR, are kept on `{aside}`."
-               if aside else "")
-            + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
-    try:
-        url = gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
-                     "--title", "safe-compounds: proposed command rules", "--body", body).strip()
-    except RuntimeError:
-        pr = open_pr()
-        if pr is None:
-            raise
-        url = f"https://github.com/{REPO}/pull/{pr}"
-    return summary + notes or ["Opened the PR for rules already on the branch."], url
+    if pr is None:
+        # A commit from a run that stopped before opening its PR still gets one here.
+        if not summary and not gh_api(f"repos/{REPO}/compare/main...{BRANCH}").get("ahead_by"):
+            return notes, None
+        body = ("Rules proposed from commands the AI judged safe during sessions, one commit per batch. "
+                "Each rule's examples are added to `tests/rule_cases.json`; run the tests before merging. "
+                "Drop any rule you don't want by editing this branch.\n\n" + (batch or "See the commits.")
+                + (f"\n\nEarlier commits that conflicted with main, with no open PR, are kept on `{aside}`."
+                   if aside else "")
+                + "\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)")
+        try:
+            url = gh_cli("pr", "create", "--repo", REPO, "--head", BRANCH, "--base", "main",
+                         "--title", "safe-compounds: proposed command rules", "--body", body).strip()
+            return summary + notes or ["Opened the PR for rules already on the branch."], url
+        except RuntimeError:
+            # Another run opened it first; this batch is still announced on it below.
+            pr = open_pr()
+            if pr is None:
+                raise
+    # A needs-checker note is recorded nowhere on the branch, so alone it would be posted again on every run.
+    if summary:
+        gh_cli("pr", "comment", str(pr), "--repo", REPO, "--body", "New batch:\n\n" + batch)
+    return summary + notes, f"https://github.com/{REPO}/pull/{pr}"
 
 
 # ---------------------------------------------------------------------- main --
@@ -699,6 +700,7 @@ def run():
             done, message = propose(groups, exclude)
         else:
             done, message = True, "Nothing new to propose."
+        log_debug(f"sync_learned: {message}")  # a background run's output goes nowhere
         print(message)
     except Exception as e:
         print(f"Failed ({type(e).__name__}: {e}); the batch waits for the next run.")
@@ -709,22 +711,5 @@ def run():
             clear_old_store()
 
 
-def detach():
-    """Start this script again as a process that outlives the session, and return.
-    It needs the session-mgr plugin; without it the journal waits for a run of
-    `/safe-compounds:sync-learned`."""
-    launcher = session_mgr.load_module("background_process")
-    if launcher is None:
-        log_debug("sync_learned: session-mgr is missing or out of date, so no background run started")
-        return
-    launcher.spawn_background([sys.executable, os.path.abspath(__file__)])
-
-
 if __name__ == "__main__":
-    try:
-        if "--detach" in sys.argv:
-            detach()
-        else:
-            run()
-    except Exception:
-        pass  # best-effort: never disrupt session end
+    run()

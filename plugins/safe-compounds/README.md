@@ -267,7 +267,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
-- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -281,8 +281,8 @@ The judge applies [Philosophy](#philosophy), and the hook appends the command, t
 
 `tools/sync_learned.py` turns the journal into proposed rules in one rolling PR from the `safe-compounds-learned` branch.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
-The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
-Run `python plugins/safe-compounds/tools/sync_learned.py` daily from a scheduled task; the plugin registers none, so each machine uses its own scheduler.
+The script's docstring gives its steps, and what it does when a run fails.
+As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
 Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
@@ -409,7 +409,7 @@ safe_compounds/
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    rule proposer (scheduled + on demand): journal -> commits in a rolling PR
+tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> commits in a rolling PR
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
 tools/explain.py         gives each call that prompted an investigation; its ledger and trace
@@ -453,4 +453,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
-- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts).
+- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts) and the [rule proposer](#proposed-rules).
