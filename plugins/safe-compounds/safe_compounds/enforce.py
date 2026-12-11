@@ -1278,6 +1278,24 @@ def _runs_of(command, program):
     return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == program)
 
 
+def detect_py_spy_module(command):
+    """True if python or py runs `-m py_spy`. The py-spy package installs a
+    program and no Python module, so the call fails as written, with any
+    arguments, ones xargs adds included. The `py` launcher's version word
+    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
+    it."""
+    for run in _program_runs(command):
+        program, words = _program(run.tokens[0]), list(run.tokens)
+        if program not in ('python', 'python3', 'py'):
+            continue
+        if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
+            words = [words[0], *words[2:]]
+        kind, value = classify_interpreter_call(join(words), program)
+        if kind == 'module' and value[0] == 'py_spy':
+            return True
+    return False
+
+
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
 
 
@@ -1459,6 +1477,11 @@ def enforce_bash(command, written=None):
     if detect_tofu_plan_state_flags(command):
         return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
                 'it create and lock a state file at that path. Re-run the same `plan` without them.')
+
+    if detect_py_spy_module(command):
+        return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
+                'module. Run the program with the same arguments: `py-spy <args>`. If it is not on PATH, '
+                '`pip show -f py-spy` lists where it was installed.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
