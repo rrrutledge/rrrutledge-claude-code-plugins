@@ -122,30 +122,25 @@ def remote_branch_held(call):
     return True, 'every deleted branch tip stays held or is your own pushed work'
 
 
-def _is_throwaway_clone(folder):
-    """True when git, run in `folder`, acts on a repository that lives wholly in
-    a temp folder: its work tree is there, and its git folder is that work
-    tree's own `.git`. Git answers both, so a plain subfolder of a temp folder
-    (which acts on the repository around it), a linked worktree (which shares
-    branches with its main repository) and a `core.worktree` pointing elsewhere
-    all fail."""
+def throwaway_clone(call):
+    """A command that discards work or deletes refs passes when git, run where
+    the call acts, uses a repository that lives wholly in a temp folder, since
+    everything the command can lose is there: the work tree is in a temp folder,
+    and the git folder is that work tree's own `.git`. Git reports both, so a
+    plain subfolder of a temp folder (which acts on the repository around it), a
+    linked worktree (which shares branches with its main repository) and a
+    `core.worktree` pointing elsewhere all fail."""
+    folder = call.folder()
+    refused = False, f'{folder} is not in a clone that lives wholly in a temp folder'
     if not (os.path.isdir(folder) and is_in_temp_location(folder)):
-        return False
+        return refused
     found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
                        '--git-common-dir') or '').splitlines()
     if len(found) != 2:
-        return False
+        return refused
     top, git_dir = (os.path.normcase(os.path.realpath(p)) for p in found)
-    return (git_dir == os.path.normcase(os.path.join(top, '.git'))
-            and is_in_temp_location(top) and is_in_temp_location(git_dir))
-
-
-def throwaway_clone(call):
-    """A command that discards work or deletes refs passes in a throwaway clone
-    (_is_throwaway_clone), since everything it can lose is in a temp folder."""
-    folder = call.folder()
-    if not _is_throwaway_clone(folder):
-        return False, f'{folder} is not in a clone that lives wholly in a temp folder'
+    if git_dir != os.path.normcase(os.path.join(top, '.git')) or not is_in_temp_location(top):
+        return refused
     return True, 'changes only a clone in a temp folder'
 
 
@@ -156,10 +151,12 @@ def work_tree_discard(call):
     discards uncommitted changes in a work tree whose committed work is in Git
     (the README's "Trusted locations" says why the rest is disposable, as it
     does for `rm`), and it moves no branch, so every commit stays. A reset to
-    another commit moves the branch and prompts."""
+    another commit moves the branch and prompts, except to an `origin/` branch,
+    which the `--hard` entry in specs/git.json lets through."""
+    passed, reason = throwaway_clone(call)
+    if passed:
+        return passed, reason
     folder = call.folder()
-    if _is_throwaway_clone(folder):
-        return True, 'changes only a clone in a temp folder'
     words = call.positional_words()
     if words not in ([], ['HEAD']):
         return False, 'a reset to another commit moves the branch'

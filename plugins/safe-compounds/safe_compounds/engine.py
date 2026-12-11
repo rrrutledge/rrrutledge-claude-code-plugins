@@ -26,10 +26,8 @@ last one `"repeat": true` to take the rest), `subcommands`,
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
 any option, whose options pass unread), `requires_any` (options of which
 the call must carry one, unless `unless_in_work_tree` is true and the folder
-the call acts in is a git work tree, where a change stays in Git; a `check`
-beside `requires_any`, with its `with_only`, approves a call that carries none
-of them when it passes), and the role fields below, which apply to every
-call of that subcommand.
+the call acts in is a git work tree, where a change stays in Git), and the
+role fields below, which apply to every call of that subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
 `-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
@@ -48,8 +46,9 @@ Role fields, on an option, positional or subcommand entry:
                        reaches only files that are throwaway or kept in Git
     on_use             "block" to block, with `message`, where the role
                        would otherwise prompt
-    check              a named check (checks.py) that lifts a deletes or
-                       forces role when it passes
+    check              a named check (checks.py) that, when it passes, lifts a
+                       deletes or forces role, or a subcommand's
+                       `requires_any`
     with_only          beside `check`: the options the call may carry, any
                        other sending it to a prompt, since the check reads
                        the call as only these options leave it

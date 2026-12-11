@@ -103,7 +103,7 @@ For each tool call the hook produces one of:
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
   The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved, your own pushed work among them, so a branch you renamed or rewrote can be cleaned up.
   `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
-  In a clone that lives wholly in a temp folder, `reset --hard` to any commit, `checkout -f`, `switch -f` and `--discard-changes`, `tag -d`, and `clean` are approved, since all they can lose is throwaway (the `_is_throwaway_clone` docstring in `checks.py` says which repositories count).
+  In a clone that lives wholly in a temp folder, `reset --hard` to any commit, `checkout -f`, `switch -f` and `--discard-changes`, `tag -d`, and `clean` are approved, since all they can lose is throwaway (the `throwaway_clone` docstring in `checks.py` says which repositories count).
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
