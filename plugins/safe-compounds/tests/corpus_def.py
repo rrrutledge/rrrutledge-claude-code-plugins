@@ -1447,6 +1447,13 @@ CASES = [
      "command": "env --chdir=.tmp node step.js --port=9222", "expect": "ALLOW"},
     {"id": "env_chdir_other_command_prompts", "tool": "Bash",
      "command": "env -C .tmp git push", "expect": "PROMPT"},
+    {"id": "env_chdir_gh_pr_create_blocked", "tool": "Bash",
+     "command": "env -C .tmp gh pr create --draft --base main --head topic --title t --body-file body.md",
+     "expect": "BLOCK"},
+    {"id": "env_chdir_equals_gh_repo_pr_create_blocked", "tool": "Bash",
+     "command": "env --chdir=.tmp gh -R o/r pr create --head topic --fill", "expect": "BLOCK"},
+    {"id": "env_chdir_gh_pr_view_prompts", "tool": "Bash",
+     "command": "env -C .tmp gh pr view 3", "expect": "PROMPT"},
 
     # --- env NAME=value before a script run unread -----------------------------
     {"id": "env_inert_variable_node_script", "tool": "Bash",
