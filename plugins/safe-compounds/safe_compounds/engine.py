@@ -206,6 +206,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
     """Read words from `i` against `table`, adding each option to `call`.
     Returns the index of the first positional when `stop_at_positional`, else
     reads to the end, adding positionals to `call.positionals` unmatched.
+    An empty word that follows an option as its value is the value `''`;
+    None means the call gives the option no value.
     `lenient` reads past an unlisted option or a missing value."""
     while i < len(words):
         word = words[i]
@@ -263,7 +265,7 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
                         raise _Stop('fallback', f'{name} is missing its value')
                     rest, separate = words[i], True
                     i += 1
-                call.uses.append((Use(name, option, rest or None, separate), owner))
+                call.uses.append((Use(name, option, rest if (rest or separate) else None, separate), owner))
                 break
             continue
         if stop_at_positional:
