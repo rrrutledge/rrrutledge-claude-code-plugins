@@ -27,6 +27,7 @@ from safe_compounds.commands import (  # noqa: E402
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
+from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
 from safe_compounds import writes  # noqa: E402
 from safe_compounds import procs  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
@@ -2005,6 +2006,35 @@ class TestMissingScriptBlocks(object):
     def test_posix_tmp_is_system_temp(self):
         set_config()
         assert check_python_segment('python /tmp/no-such-tool.py', 'python') is True
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Git Bash mounts exist only on Windows')
+class TestGitBashTmpIsUserTemp(object):
+    """rm reads /tmp/... as the user temp folder, with the checks any temp path gets."""
+
+    @pytest.fixture
+    def temp(self, tmp_path, monkeypatch):
+        set_config()
+        temp = tmp_path / "usertemp"
+        (temp / "repo" / ".git").mkdir(parents=True)
+        (temp / "work" / "session").mkdir(parents=True)
+        (temp / "probe-1").write_text("", encoding="utf-8")
+        monkeypatch.setenv('TMP', str(temp))
+        monkeypatch.setenv('CLAUDE_CWD', str(temp / "work" / "session"))
+        return temp
+
+    @pytest.mark.parametrize('seg', [
+        'rm -f /tmp/probe-1 /tmp/no-such-probe', 'rm -f /tmp/probe-*', 'rm -rf /tmp/scratch',
+    ])
+    def test_scratch_delete_is_approved(self, temp, seg):
+        assert is_program_form_safe('rm', seg) is True
+
+    @pytest.mark.parametrize('seg', [
+        'rm -rf /tmp', 'rm -rf /tmp/', 'rm -rf /tmp/claude', 'rm -rf /tmp/repo',
+        'rm -rf /tmp/work', 'rm -rf /tmp/scratch/../..', 'rm -f /tmp/../etc/profile',
+    ])
+    def test_wide_delete_prompts(self, temp, seg):
+        assert is_program_form_safe('rm', seg) is False
 
 
 class TestInterpreterRunsOnlyCheckedCode(object):
