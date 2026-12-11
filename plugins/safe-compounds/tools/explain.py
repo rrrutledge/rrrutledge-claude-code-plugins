@@ -4,8 +4,7 @@ The hook writes each deferred call to a file of its own
 (safe_compounds/prompts.py) and starts `launch` on it in the background once
 Claude Code is about to show the call's prompt.
 Each other subcommand's entry below, or the prompt of the session that runs it
-(`investigate-prompt.md`, `daily-lessons-prompt.md`, `to-main-prompt.md` in
-plugins/safe-compounds), says when it runs.
+(`plugins/safe-compounds/investigate-prompt.md`), says when it runs.
 
 launch CALL_FILE
     Writes a brief, and the call as a JSON file, under
@@ -20,9 +19,8 @@ launch CALL_FILE
     Removes CALL_FILE either way.
 
 record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
-    Appends an investigation's verdict to the ledger. V is one of VERDICTS,
-    `fixed-on-main` as a synonym for `covered`, or `to-main-declined` from a
-    to-main session that opened no PR. C, given with a `stays-prompt`
+    Appends an investigation's verdict to the ledger. V is one of VERDICTS, or
+    `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
 
@@ -34,45 +32,14 @@ trace CALL_FILE
     journal, so a trace proposes no rules.
 
 trace-waiting CALL_FILE
-    Traces the call through the rules waiting to reach main: on each branch
-    `waiting_branches` picks, it runs this plugin as origin/main would hold it
-    with that branch merged, with the AI off, so only code can decide. Prints
-    each branch's decision, and for a branch that decides, its hook log and the
-    rule verdicts that could stand behind the decision. With `--shape S`, also
-    traces each earlier launch of shape S whose lesson branch origin holds
-    unmerged with no verdict recorded (`earlier_branches`), and prints whether
-    that launch's session is live, gone, or unknown.
-
-to-main --branch B --shape S
-    Gets the rule on waiting branch B to main now: a second call it handles
-    prompted before the daily run gathered it, so it goes to main now, in a
-    PR of its own. Prints who is already taking
-    it there and starts nothing when main holds B, when the lessons branch
-    holds it (the daily lessons session's PR takes it), when an open PR holds
-    it, or when a session started to open its PR is still starting or live
-    (`to_main_session_live`). Otherwise records the launch in the ledger as
-    `to-main`, readies a worktree on the branch with main merged in
-    (`to_main_worktree`), then starts a session on `to-main-prompt.md` to open
-    that PR, recording `to-main-failed` when none starts.
-
-daily
-    Runs once a day, from a scheduled task the machine's owner registers. Runs sync_learned
-    onto the fixed branch `safe-compounds-lessons` with no PR (sync_learned starts
-    it again from main once its PR has merged), then, in a fresh worktree on
-    that branch, merges every origin lesson branch that is neither on main nor
-    on its way there in a PR of its own (`to-main`), and the rolling
-    `safe-compounds-learned` branch when it is unmerged, lists
-    any that conflict, and pushes. Writes the lessons session's brief under
-    `<repo>/.tmp/safe-compounds-daily/`, starts that session, and only then
-    deletes the merged lesson branches from origin and appends a `daily` marker
-    holding the session's id to the ledger, so a failed launch leaves the work
-    to retry. The next run reports the ledger's questions and its verdicts
-    other than `covered` after the last marker. Starts nothing when there is no
-    lesson branch, proposal, question, or verdict other than `covered`.
-
-delete-merged
-    Deletes from origin every lesson branch origin's lessons branch holds,
-    leaving out those going to main in a PR of their own (`to-main`).
+    Traces the call through the rules waiting to reach main: on each lesson
+    branch with an open PR (`waiting_branches`), it runs this plugin as
+    origin/main would hold it with that branch merged, with the AI off, so only
+    code can decide. Prints each branch's decision, and for a branch that
+    decides, its hook log and the rule verdicts recorded on it. With
+    `--shape S`, also traces each earlier launch of shape S whose lesson branch
+    origin holds unmerged with no verdict recorded (`earlier_branches`), and
+    prints whether that launch's session is live, gone, or unknown.
 
 The ledger (prompts.ledger_path) holds one JSON line per launch or verdict. The
 call files and the briefs hold the full calls, private paths included, so they
@@ -87,7 +54,6 @@ import os
 import re
 import secrets
 import shlex
-import shutil
 import subprocess
 import sys
 import tarfile
@@ -100,7 +66,7 @@ sys.path.insert(0, PLUGIN_DIR)
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
-    BRIEF_DIR, DAILY_BRIEF_DIR, TO_MAIN_BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
+    BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
 )
 
 STALE_CALL_SECONDS = 3600
@@ -108,22 +74,13 @@ HISTORY_LINES = 15
 LESSON_PREFIX = 'safe-compounds-lesson/'
 # `transcript-rule`: the shape joins transcript_approvable.json, approved when Russell asks for the call.
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
-# `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
+# `covered`: main or a waiting branch already handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-TO_MAIN = 'to-main'
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
 # A repeat call `settled_cover` found already settled as a prompt, so nothing started for it.
 SETTLED_REPEAT = 'settled-repeat'
-# A launch that started no session, or a session that opened no PR, ends its branch's `to-main` launches.
-TO_MAIN_ENDED = ('to-main-failed', 'to-main-declined')
-# How long a `to-main` launch still waiting on ensure-session (start_session's timeout, with margin) blocks another.
-PENDING_SECONDS = 420
-WORKTREE_DIR = os.path.join('.claude', 'worktrees', 'safe-compounds-daily')
-LESSONS_BRANCH = 'safe-compounds-lessons'
-LEARNED_BRANCH = 'safe-compounds-learned'
-NO_BRANCH_VERDICTS = ('stays-prompt', 'timing')
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -224,9 +181,8 @@ def shape_key(entry):
     NAME=value words and wrappers such as `sudo -u root` or `timeout 5`. A new
     option makes a new shape, so a brief lists only the verdicts on the exact
     form its investigation sees.
-    The shape reaches the public lessons PR (through the daily brief) and the
-    lesson branch's hash, so it carries option names and a script's file name,
-    and leaves out folders and option values.
+    The shape shows in a session title, so it carries option names and a
+    script's file name, and leaves out folders and option values.
     For Write/Edit: the tool and folder. Any other tool: its name, with a
     Workflow's name or an ExitWorktree action."""
     tool = entry.get('tool', '')
@@ -298,7 +254,7 @@ def branches_on_origin(repo, shape):
 def history_lines(repo, shape, history):
     """The brief's account of the shape's last HISTORY_LINES launches and
     verdicts, with whether each verdict's lesson branch is still on origin,
-    waiting for the daily job. A launch's planned branch shows only while
+    not yet merged and deleted. A launch's planned branch shows only while
     origin holds it, since an investigation pushes one only for a rule."""
     if not history:
         return ['This is the first prompt of this shape.']
@@ -316,8 +272,8 @@ def history_lines(repo, shape, history):
             line = f'- {when}: verdict `{e.get("status")}` - {e.get("reason") or "no reason recorded"}'
         if branch:
             where = ('origin unread' if on_origin is None else
-                     'still on origin, not yet gathered by the daily job' if branch in on_origin else
-                     'gone from origin: gathered into the `safe-compounds-lessons` PR, or merged')
+                     'still on origin' if branch in on_origin else
+                     'gone from origin: merged, or its PR closed')
             line += f'; branch `{branch}` ({where})'
         if e.get('question'):
             line += f'; open question: {e["question"]}'
@@ -407,46 +363,38 @@ HANDOVER_NOTE = ('Another `{shape}` call prompted while your investigation of th
 
 
 class Handed(str):
-    """start_session's result when session-mgr handed the brief to a live
-    session already on the same work instead of starting one: that session's id."""
+    """spawn's result when session-mgr handed the brief to a live session
+    already on the same work instead of starting one: that session's id."""
 
 
 def spawn(repo, shape, brief):
-    """Start the session on the shape's work, or hand the brief to the running
-    session already on it; return start_session's result."""
-    # Forward slashes, so the relay that sends the note has no backslash to mangle.
-    note = HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/'))
-    return start_session(repo, f'safe-compounds: why `{shape}` prompted'[:80], brief,
-                         f'safe-compounds:{shape}', note)
-
-
-def start_session(repo, title, brief, work=None, note=None):
     """Start a Sonnet session in `repo` on the brief; return its full session id
-    (empty when it can't be read), or None when the launch failed. Given the
-    `work` it is for and a `note`, session-mgr hands the note to a running
-    session already on that work instead (ensure-session.py --work); then this
-    returns that session's id as Handed."""
+    (empty when it can't be read), or None when the launch failed. The launch
+    names the shape as its work, so session-mgr hands a note pointing at the
+    brief to a running session already on that work instead
+    (ensure-session.py --work); then this returns that session's id as Handed."""
+    title = f'safe-compounds: why `{shape}` prompted'[:80]
     script = session_mgr.script_path('ensure-session.py')
     if script is None:
         log_debug(f'explain: session-mgr is missing, so no session started for {title}')
         return None
     args = [sys.executable, script, '--title', title,
             '--cwd', repo, '--prompt-file', brief, '--model', 'sonnet', '--keep-open']
-    if work:
-        with open(f'{brief}.note', 'w', encoding='utf-8') as f:
-            f.write(note)
-        args += ['--work', work, '--note', f'{brief}.note']
+    with open(f'{brief}.note', 'w', encoding='utf-8') as f:
+        # Forward slashes, so the relay that sends the note has no backslash to mangle.
+        f.write(HANDOVER_NOTE.format(shape=shape, brief=brief.replace(os.sep, '/')))
+    args += ['--work', f'safe-compounds:{shape}', '--note', f'{brief}.note']
     # Without the prompting session's id, ensure-session's duplicate check lists that session as a live
     # peer rather than as the parent that handed the work over.
     env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CODE_SESSION_ID'}
     try:
         result = subprocess.run(args, env=env, capture_output=True, text=True, timeout=300)
-        if work and result.returncode == 2:
+        if result.returncode == 2:
             # An installed session-mgr older than --work rejects the flag, so the call gets a session of its own.
             result = subprocess.run(args[:args.index('--work')], env=env, capture_output=True, text=True,
                                     timeout=300)
     finally:
-        if work and os.path.exists(f'{brief}.note'):
+        if os.path.exists(f'{brief}.note'):
             os.remove(f'{brief}.note')
     if result.returncode not in (0, 3):
         log_debug(f'explain: launch failed for {title}: {(result.stderr or result.stdout)[-300:]}')
@@ -486,9 +434,9 @@ def settled_cover(ledger, shape, call):
     with no verdict newer than it means an investigation may still be open,
     so the call launches and session-mgr hands it over. A `stays-prompt`
     verdict with an open question ends the walk, as does any other verdict
-    or entry: a `covered` one in particular, since a repeat after it is what
-    sends a waiting rule to main. The call is settled when, before the walk
-    ends, a `stays-prompt` verdict carries a `covers` regex Russell agreed to
+    or entry: a `covered` one in particular, since a repeat after it means
+    the covering rule still isn't deciding the call. The call is settled when,
+    before the walk ends, a `stays-prompt` verdict carries a `covers` regex Russell agreed to
     that matches the whole of the call's `match_text`. The match only
     settles that the call prompts: another refused segment in the same Bash
     call goes uninvestigated this time."""
@@ -566,48 +514,12 @@ def launch(call_file):
         os.remove(call_file)
 
 
-# ------------------------------------------------------------------- daily ---
+# --------------------------------------------------------------------- git ---
 def git(repo, *args, timeout=300):
-    """Run git with no credential prompt, since nobody watches the background launcher or the daily job."""
+    """Run git with no credential prompt, since nobody watches the background launcher."""
     return subprocess.run(['git', '-C', repo, *args], capture_output=True, text=True, encoding='utf-8',
                           env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GCM_INTERACTIVE='never'),
                           timeout=timeout)
-
-
-def run_sync(branch):
-    """Run sync_learned for the lessons branch, with no PR; return what it printed."""
-    result = subprocess.run(
-        [sys.executable, os.path.join(PLUGIN_DIR, 'tools', 'sync_learned.py'),
-         '--branch', branch, '--no-pr'],
-        capture_output=True, text=True, encoding='utf-8', timeout=600)
-    return (result.stdout or '').strip()
-
-
-def fresh_worktree(repo, branch, date):
-    """Re-create the day's worktree on the lessons branch (from origin's copy when
-    it exists, else from origin/main); return its path. Each day has its own
-    path, so the lessons session still open on yesterday's keeps its folder."""
-    path = os.path.join(repo, f'{WORKTREE_DIR}-{date}')
-    git(repo, 'worktree', 'remove', '--force', path)
-    shutil.rmtree(path, ignore_errors=True)
-    git(repo, 'worktree', 'prune')
-    start = f'origin/{branch}' if git(repo, 'rev-parse', '--verify', '--quiet',
-                                      f'origin/{branch}').returncode == 0 else 'origin/main'
-    added = git(repo, 'worktree', 'add', '-f', '--detach', path, start)
-    if added.returncode != 0:
-        raise RuntimeError(f'worktree add failed: {added.stderr.strip()}')
-    return path
-
-
-def unmerged_branches(repo, own_prs):
-    """The origin lesson branches not yet on main, leaving out the `own_prs`
-    on their way to main in a PR of their own, and whether the rolling learned
-    branch is one of the unmerged."""
-    listed = git(repo, 'for-each-ref', '--format=%(refname:short)',
-                 'refs/remotes/origin/safe-compounds-lesson').stdout.split()
-    lessons = [b for b in listed if b.removeprefix('origin/') not in own_prs
-               and git(repo, 'merge-base', '--is-ancestor', b, 'origin/main').returncode != 0]
-    return sorted(lessons), unmerged(repo, 'origin/' + LEARNED_BRANCH)
 
 
 def open_pr_heads(repo):
@@ -631,168 +543,10 @@ def live_session_ids():
     return {a['sessionId'] for a in agents if a.get('pid') and a.get('sessionId')}
 
 
-def to_main_session_live(entry, live):
-    """Whether the session a `to-main` entry started may still be opening its PR.
-    An entry written before its launch returned has no id and counts for
-    PENDING_SECONDS; an unreadable session list counts every session as live."""
-    session = entry.get('session_id')
-    if not session:
-        return time.time() - entry.get('time', 0) < PENDING_SECONDS
-    return live is None or session in live
-
-
-def active_to_main(ledger):
-    """The ledger's `to-main` launches, with their index, leaving out a launch
-    a later `to-main-failed` or `to-main-declined` entry on its branch ends."""
-    ended = {e.get('branch'): i for i, e in enumerate(ledger) if e.get('status') in TO_MAIN_ENDED}
-    return [(i, e) for i, e in enumerate(ledger)
-            if e.get('status') == TO_MAIN and i > ended.get(e.get('branch'), -1)]
-
-
-def taken_to_main(ledger, heads, live):
-    """The lesson branches on their way to main on their own: each has an open
-    PR, or an active `to-main` launch (`active_to_main`) since the last daily
-    run or whose session is still live. When the open PRs can't be read
-    (`heads` None), every branch with an active launch counts, so the daily run
-    never gathers, and deletes, a branch whose own PR is open."""
-    launches = active_to_main(ledger)
-    if heads is None:
-        return {e['branch'] for _, e in launches}
-    return {h for h in heads if h.startswith(LESSON_PREFIX)} | launched_to_main(ledger, live)
-
-
-def launched_to_main(ledger, live):
-    """The branches with an active `to-main` launch since the last daily run,
-    or whose session is still live (`to_main_session_live`)."""
-    launches = active_to_main(ledger)
-    start = len(ledger) - len(since_last_marker(ledger))
-    recent = {e['branch'] for i, e in launches if i >= start}
-    live_ones = {e['branch'] for _, e in launches if to_main_session_live(e, live)}
-    return recent | live_ones
-
-
-def declined_to_main(ledger):
-    """The branches whose latest `to-main` record is a `to-main-declined`."""
-    latest = {e.get('branch'): e['status'] for e in ledger
-              if e.get('status') in (TO_MAIN,) + TO_MAIN_ENDED}
-    return {b for b, status in latest.items() if status == 'to-main-declined'}
-
-
 def unmerged(repo, ref):
     """Whether `ref` exists and holds work that main lacks."""
     return (git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode == 0
             and git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode != 0)
-
-
-def merge_all(path, branches):
-    """Merge each branch into the worktree's branch; return (merged, conflicting)."""
-    merged, conflicting = [], []
-    for branch in branches:
-        result = git(path, 'merge', '--no-ff', '--no-edit', branch)
-        if result.returncode == 0:
-            merged.append(branch)
-        else:
-            git(path, 'merge', '--abort')
-            conflicting.append(branch)
-    return merged, conflicting
-
-
-def since_last_marker(ledger):
-    last = max((i for i, e in enumerate(ledger) if e.get('status') == 'daily'), default=-1)
-    return ledger[last + 1:]
-
-
-def write_daily_brief(repo, date, branch, path, merged, conflicting, carried, sync_output, new_entries):
-    by_branch = {e['branch']: e for e in new_entries
-                 if e.get('branch') and e.get('status') in VERDICTS and e['status'] != 'covered'}
-    lines = [
-        f'# safe-compounds lessons from {date}',
-        '',
-        'Follow `plugins/safe-compounds/daily-lessons-prompt.md` in this repo.',
-        '',
-        f'Lessons branch: `{branch}` (pushed to origin)',
-        f'Worktree: `{path}`',
-        f'Rolling `safe-compounds-learned` branch (find its open PR with `gh pr list --head safe-compounds-learned`) carried onto the lessons branch: {"yes" if carried else "no"}',
-        '',
-        f'## Lessons merged ({len(merged)})',
-    ]
-    for branch in merged:
-        name = branch.removeprefix('origin/')
-        e = by_branch.get(name, {})
-        lines.append(f'- `{name}`: {e.get("status", "no verdict recorded")} - {e.get("reason") or "no reason recorded"}')
-    lines += ['', f'## Branches that conflict, for you to merge ({len(conflicting)})']
-    lines += [f'- `{b.removeprefix("origin/")}`' for b in conflicting]
-    lines += ['', '## Rule proposals from the judged commands', sync_output or 'Nothing new to propose.']
-    lines += ['', '## Verdicts with no branch']
-    shapes = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS]
-    lines += [f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}' for e in shapes]
-    lines += ['', '## Rules a to-main session declined to take to main']
-    lines += [f'- `{e.get("branch")}`: {e.get("reason") or "no reason recorded"}'
-              for e in new_entries if e.get('status') == 'to-main-declined']
-    lines += ['', '## Questions for Russell']
-    asked = [e for e in new_entries if e.get('question')]
-    lines += [f'- `{e.get("shape")}`: {e["question"]}' for e in asked]
-    folder = os.path.join(repo, DAILY_BRIEF_DIR)
-    os.makedirs(folder, exist_ok=True)
-    brief = os.path.join(folder, f'{date}.md')
-    with open(brief, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
-    return brief
-
-
-def daily():
-    """Gather the day's lessons onto one branch and start the session that opens its PR."""
-    repo = config.get_config().get('auto_explain_repo')
-    if not repo:
-        return
-    repo = os.path.abspath(os.path.expanduser(repo))
-    date = datetime.date.today().isoformat()
-    sync_output = run_sync(LESSONS_BRANCH)
-    fetched = git(repo, 'fetch', 'origin', '--prune')
-    if fetched.returncode != 0:
-        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
-    ledger = read_lines(ledger_path())
-    new_entries = since_last_marker(ledger)
-    lessons, carried = unmerged_branches(repo, taken_to_main(ledger, open_pr_heads(repo), live_session_ids()))
-    proposed = sync_output.startswith('Proposed:')
-    verdicts = [e for e in new_entries if e.get('status') in NO_BRANCH_VERDICTS or e.get('question')]
-    if not (lessons or carried or proposed or verdicts):
-        return
-    path = fresh_worktree(repo, LESSONS_BRANCH, date)
-    merged, conflicting = merge_all(path, lessons + (['origin/' + LEARNED_BRANCH] if carried else []))
-    carried = 'origin/' + LEARNED_BRANCH in merged
-    pushed = git(path, 'push', 'origin', f'HEAD:refs/heads/{LESSONS_BRANCH}')
-    if pushed.returncode != 0:
-        raise RuntimeError(f'push failed: {pushed.stderr.strip()}')
-    brief = write_daily_brief(repo, date, LESSONS_BRANCH, path, [b for b in merged if b in lessons],
-                              conflicting, carried, sync_output, new_entries)
-    session = start_session(repo, f'safe-compounds: lessons from {date}', brief)
-    if session is None:
-        return
-    # A to-main launched since the ledger was read keeps its branch, which the lessons PR now also holds.
-    taken = {e.get('branch') for e in read_lines(ledger_path())[len(ledger):] if e.get('status') == TO_MAIN}
-    for branch in merged:
-        if branch in lessons and branch.removeprefix('origin/') not in taken:
-            git(repo, 'push', 'origin', '--delete', branch.removeprefix('origin/'))
-    marker = {'status': 'daily', 'time': int(time.time()), 'branch': LESSONS_BRANCH}
-    if session:
-        marker['session_id'] = session
-    append(ledger_path(), marker)
-
-
-def delete_merged():
-    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
-    fetched = git(repo, 'fetch', 'origin', '--prune')
-    if fetched.returncode != 0:
-        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
-    taken = taken_to_main(read_lines(ledger_path()), open_pr_heads(repo), live_session_ids())
-    listed = git(repo, 'for-each-ref', f'--merged=origin/{LESSONS_BRANCH}',
-                 '--format=%(objectname) %(refname:lstrip=3)', 'refs/remotes/origin/safe-compounds-lesson')
-    for sha, name in (line.split() for line in listed.stdout.splitlines()):
-        if name not in taken:
-            pushed = git(repo, 'push', f'--force-with-lease=refs/heads/{name}:{sha}',
-                         'origin', f':refs/heads/{name}')
-            print(f'Deleted {name}.' if pushed.returncode == 0 else f'Kept {name}: {pushed.stderr.strip()}')
 
 
 # ------------------------------------------------------------ record/trace ---
@@ -833,24 +587,13 @@ def trace(args):
         print('Hook log: empty')
 
 
-def waiting_branches(repo, ledger, heads, live):
-    """The unmerged origin branches that can hold a rule on its way to main.
-    A branch the daily run has had its turn at, or the lessons branch already
-    holds, is left to the lessons branch, since review may have changed or
-    dropped its rule: so only verdicts after the last daily marker count.
-    A branch taken to main on its own (`taken_to_main`) waits too, since the
-    daily run leaves it out; with the open PRs unreadable (`heads` None), only
-    its launch counts, so a doubtful branch leaves the call to Russell. A
-    branch a to-main session declined (`declined_to_main`) waits for nothing."""
-    names = {e['branch'] for e in since_last_marker(ledger)
-             if e.get('status') in RULE_VERDICTS and e.get('branch')}
-    names |= taken_to_main(ledger, set() if heads is None else heads, live)
-    names -= declined_to_main(ledger)
-    lessons = f'origin/{LESSONS_BRANCH}'
-    return [name for name in sorted(names | {LESSONS_BRANCH})
-            if unmerged(repo, f'origin/{name}')
-            and (name == LESSONS_BRANCH
-                 or git(repo, 'merge-base', '--is-ancestor', f'origin/{name}', lessons).returncode != 0)]
+def waiting_branches(repo, heads):
+    """The lesson branches whose rule is waiting to reach main: each head of an
+    open PR (`heads`) that is a lesson branch holding work main lacks. An
+    investigation opens that PR once Russell picks the rule, and a PR he closes
+    stops counting. With the open PRs unreadable (`heads` None) no branch
+    counts, so the call reaches Russell."""
+    return sorted(h for h in heads or () if h.startswith(LESSON_PREFIX) and unmerged(repo, f'origin/{h}'))
 
 
 def earlier_branches(repo, ledger, shape, live):
@@ -910,12 +653,16 @@ def trace_waiting(args):
         raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
     ledger = read_lines(ledger_path())
     live = live_session_ids()
-    names = waiting_branches(repo, ledger, open_pr_heads(repo), live)
+    heads = open_pr_heads(repo)
+    if heads is None:
+        print("gh can't list the open PRs, so no waiting rule is traced.")
     earlier = {}
     if getattr(args, 'shape', None):
-        earlier = {b: (s, st) for b, s, st in earlier_branches(repo, ledger, args.shape, live) if b not in names}
+        earlier = {b: (s, st) for b, s, st in earlier_branches(repo, ledger, args.shape, live)}
+    # A branch with no verdict yet shows as an earlier investigation even once its PR is open.
+    names = [b for b in waiting_branches(repo, heads) if b not in earlier]
     if not names and not earlier:
-        print('No branch is waiting to reach main.')
+        print('No branch to trace.')
     for name in names + sorted(earlier):
         try:
             output = trace_branch(repo, name, os.path.abspath(args.call_file))
@@ -932,112 +679,9 @@ def trace_waiting(args):
         if name in earlier:
             continue
         print('Recorded rule verdicts:')
-        # The lessons branch's merge commits name the lesson branches it gathered, which then leave origin.
-        gathered = (git(repo, 'log', '--format=%B', f'origin/main..origin/{name}').stdout
-                    if name == LESSONS_BRANCH else '')
         for e in ledger:
-            branch = e.get('branch')
-            if e.get('status') in RULE_VERDICTS and branch and (
-                    branch == name or f"origin/{branch}'" in gathered):
+            if e.get('status') in RULE_VERDICTS and e.get('branch') == name:
                 print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
-
-
-# ----------------------------------------------------------------- to-main ---
-def heading_to_main(repo, branch, ledger):
-    """Who already takes `branch` to main, or None when nobody does. When gh
-    can't list the open PRs, the PR check is skipped, so a session still
-    starts: it surfaces the gh failure to Russell when it opens the PR."""
-    ref = f'origin/{branch}'
-    if git(repo, 'rev-parse', '--verify', '--quiet', ref).returncode != 0:
-        return 'nobody needs to: it is gone from origin, merged or gathered into the lessons branch'
-    if git(repo, 'merge-base', '--is-ancestor', ref, 'origin/main').returncode == 0:
-        return 'nobody needs to: main holds it'
-    if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{LESSONS_BRANCH}').returncode == 0:
-        return 'the daily lessons session, in its PR, since the lessons branch holds it'
-    for head in sorted(open_pr_heads(repo) or ()):
-        if git(repo, 'merge-base', '--is-ancestor', ref, f'origin/{head}').returncode == 0:
-            return f'the open PR from `{head}`'
-    if branch in launched_to_main(ledger, live_session_ids()):
-        return 'the to-main session started for it, which is opening its PR'
-    return None
-
-
-def to_main_worktree(repo, branch):
-    """Check out origin/`branch` detached in a fresh worktree and merge
-    origin/main into it; return the path and whether that merge conflicted.
-    A conflicting merge is aborted, for the session to redo and resolve."""
-    path = os.path.join(repo, '.claude', 'worktrees', f'safe-compounds-to-main-{branch.rsplit("/", 1)[-1]}')
-    git(repo, 'worktree', 'remove', '--force', path)
-    shutil.rmtree(path, ignore_errors=True)
-    git(repo, 'worktree', 'prune')
-    added = git(repo, 'worktree', 'add', '-f', '--detach', path, f'origin/{branch}')
-    if added.returncode != 0:
-        raise RuntimeError(f'worktree add failed: {added.stderr.strip()}')
-    if git(path, 'merge', '--no-edit', 'origin/main').returncode != 0:
-        git(path, 'merge', '--abort')
-        return path, True
-    return path, False
-
-
-def write_to_main_brief(repo, branch, shape, ledger, worktree, conflicts):
-    lines = [
-        f'# Take `{branch}` to main now',
-        '',
-        'Follow `plugins/safe-compounds/to-main-prompt.md` in this repo.',
-        '',
-        f'Branch: `{branch}`',
-        f'Worktree: `{worktree}`',
-        f'Merging origin/main conflicts: {"yes" if conflicts else "no, it is merged"}',
-        f'Shape that prompted again: `{shape}`',
-        '',
-        '## Rule verdicts recorded on the branch',
-    ]
-    lines += [f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}'
-              for e in ledger if e.get('status') in RULE_VERDICTS and e.get('branch') == branch]
-    folder = os.path.join(repo, TO_MAIN_BRIEF_DIR)
-    os.makedirs(folder, exist_ok=True)
-    brief = os.path.join(folder, f'{slug(shape)}-{secrets.token_hex(3)}.md')
-    with open(brief, 'w', encoding='utf-8') as f:
-        f.write('\n'.join(lines) + '\n')
-    return brief
-
-
-def to_main(args):
-    repo = os.path.dirname(os.path.dirname(PLUGIN_DIR))
-    fetched = git(repo, 'fetch', 'origin', '--prune')
-    if fetched.returncode != 0:
-        raise RuntimeError(f'fetch failed: {fetched.stderr.strip()}')
-    if not args.branch.startswith(LESSON_PREFIX) and args.branch != LESSONS_BRANCH:
-        print(f'`{args.branch}` is no lesson branch; copy the `## <branch>` name trace-waiting printed.')
-        return
-    ledger = read_lines(ledger_path())
-    taker = heading_to_main(repo, args.branch, ledger)
-    if taker:
-        print(f'`{args.branch}` is on its way to main: {taker}.')
-        return
-    # Recorded before the launch, so a second investigation, or the daily run, reading the ledger
-    # while ensure-session runs counts the branch as taken.
-    entry = {'time': int(time.time()), 'shape': args.shape, 'status': TO_MAIN, 'branch': args.branch}
-    append(ledger_path(), entry)
-    try:
-        worktree, conflicts = to_main_worktree(repo, args.branch)
-        brief = write_to_main_brief(repo, args.branch, args.shape, ledger, worktree, conflicts)
-        session = start_session(repo, f'safe-compounds: `{args.shape}` rule to main'[:80], brief)
-    except subprocess.TimeoutExpired:
-        # ensure-session may still have started the session, so the pending entry stays until the next daily run.
-        print(f'The launch for `{args.branch}` timed out; its session may still start.')
-        return
-    except Exception as e:
-        log_debug(f'explain: to-main launch failed for {args.branch}: {type(e).__name__}: {e}')
-        session = None
-    if session is None:
-        append(ledger_path(), {'time': int(time.time()), 'shape': args.shape,
-                               'status': 'to-main-failed', 'branch': args.branch})
-        print(f'Launch failed, so nobody is taking `{args.branch}` to main yet; the hook debug log says why.')
-        return
-    if session:
-        append(ledger_path(), dict(entry, time=int(time.time()), session_id=session))
-    print(f'Started session {session or "(id unread)"} to open the PR that takes `{args.branch}` to main.')
 
 
 def _regex(pattern):
@@ -1055,7 +699,7 @@ def main():
     launch_parser.add_argument('call_file')
     rec = sub.add_parser('record')
     rec.add_argument('--shape', required=True)
-    rec.add_argument('--verdict', required=True, choices=VERDICTS + ('fixed-on-main', 'to-main-declined'))
+    rec.add_argument('--verdict', required=True, choices=VERDICTS + ('fixed-on-main',))
     rec.add_argument('--reason', required=True)
     rec.add_argument('--branch')
     rec.add_argument('--question')
@@ -1065,30 +709,16 @@ def main():
     tw = sub.add_parser('trace-waiting')
     tw.add_argument('call_file')
     tw.add_argument('--shape')
-    tm = sub.add_parser('to-main')
-    tm.add_argument('--branch', required=True)
-    tm.add_argument('--shape', required=True)
-    sub.add_parser('daily')
-    sub.add_parser('delete-merged')
     args = parser.parse_args()
     if args.command == 'launch':
         try:
             launch(args.call_file)
         except Exception as e:
             log_debug(f'explain: launch failed: {type(e).__name__}: {e}')
-    elif args.command == 'daily':
-        try:
-            daily()
-        except Exception as e:
-            log_debug(f'explain: daily failed: {type(e).__name__}: {e}')
-    elif args.command == 'delete-merged':
-        delete_merged()
     elif args.command == 'record':
         record(args)
     elif args.command == 'trace-waiting':
         trace_waiting(args)
-    elif args.command == 'to-main':
-        to_main(args)
     else:
         trace(args)
 

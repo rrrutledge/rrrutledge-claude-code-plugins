@@ -278,7 +278,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
-- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
+- `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 
 The AI fallback uses `ANTHROPIC_HOOK_API_KEY` / `ANTHROPIC_API_KEY`, or Vertex
@@ -290,10 +290,11 @@ via `ANTHROPIC_VERTEX_PROJECT_ID`. With no credentials, AI calls return
 When no rule covers a command - a program the hook doesn't recognize, run from outside a [trusted location](#trusted-locations), or a new subcommand of `npm`, `yarn`, `pip`, `pnpm`, `bun`, or `gh` - the AI judges that one call, and its verdict decides only that call (the `judge_command` docstring in `commands.py` says why).
 The judge applies [Philosophy](#philosophy), and the hook appends the command, the verdict, and the judge's one-line reason to `~/.claude/safe-compounds-journal.jsonl`, a machine-local journal it never reads back.
 
-Once the [daily task](#daily-lessons-pr) is installed, `tools/sync_learned.py` runs each day and turns the journal into proposed rules, committed to that day's lessons branch ([Daily lessons PR](#daily-lessons-pr)).
+`tools/sync_learned.py` turns the journal into proposed rules in one rolling PR from the `safe-compounds-learned` branch.
 You decide every rule by reviewing that PR: edit the branch to drop one, and merge to accept the rest.
-The script's docstring gives its steps, and what it does when `gh` or the AI is unavailable.
-Run **`/safe-compounds:sync-learned`** to propose rules on demand, in the rolling `safe-compounds-learned` PR.
+The script's docstring gives its steps, and what it does when a run fails.
+As soon as the AI judges a command safe, the hook starts the script in the background through the `session-mgr` plugin.
+Run **`/safe-compounds:sync-learned`** to propose rules on demand.
 
 A rule takes the widest scope that keeps every form it approves read-only or surely reversible; [Rule or code](#rule-or-code) says where a proposed rule lands.
 
@@ -319,26 +320,17 @@ With `auto_explain_repo` set in your config, a call the hook defers that goes on
 The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
-Neither does a call from one of safe-compounds' own sessions (an investigation, daily lessons, or to-main session), whose probe commands would otherwise start investigations of their own.
+Neither does a call from an investigation session, whose probe commands would otherwise start investigations of their own.
 Nor does a repeat you already settled as stays-a-prompt: when you settle that verdict, the session proposes a pattern for the calls its reason covers, and a later call the pattern matches is recorded in the ledger as `settled-repeat` in place of a launch (the `settled_cover` docstring in `explain.py` says when).
-When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
+When main, or a rule you chose whose PR is still open, already handles the call, it records that and closes without bringing you anything.
 It closes on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input, first asking you to agree to a covers pattern that matches the call.
-Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
-A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
+Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, and records the verdict you settle on in a ledger on this machine.
+When you pick a rule (allow, block, or approvable on your word), it opens a draft PR for that rule and stays open until you ship or drop it.
 Any other repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
 Each launch names its shape to session-mgr as the work it is for, so a repeat that arrives while an investigation of its shape is still running is handed to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
-
-## Daily lessons PR
-
-Once a day `tools/explain.py daily` gathers everything learned that day onto one branch, `safe-compounds-lessons`: the day's rule proposals from `sync_learned.py`, every `safe-compounds-lesson/*` branch the investigations pushed except one going to main in its own PR ([Investigating prompts](#investigating-prompts)), and the rolling `safe-compounds-learned` branch when it is unmerged.
-It then starts a Sonnet session that follows [`daily-lessons-prompt.md`](daily-lessons-prompt.md): it reviews the branch, opens one draft PR (or adds the day's lessons to the one still open), and stays open so you can ask it questions.
-The branch starts again from main once its PR merges.
-The `explain.py` docstring gives the steps.
-
-Run `python plugins/safe-compounds/tools/explain.py daily` from a scheduled task; the plugin registers none, so each machine uses its own scheduler.
 
 ## Adding a safe command
 
@@ -368,7 +360,7 @@ A later prompt for that program then means a form nobody reviewed, and the last 
 
 A program judged for the first time also gets its flag-check decision in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
 
-For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR (an investigation session pushes its branch instead, per [Investigating prompts](#investigating-prompts)).
+For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ### Rule or code
 
@@ -379,7 +371,7 @@ Two differences between the homes settle most cases:
   A form a `tool_rules.json` rule doesn't pass goes to the AI judge (`is_unknown_command_safe` in `commands.py`), and a form a `program_forms.py` rule refuses prompts.
   A program's rule goes in code when a form it refuses runs another program, deletes, writes a file outside the folders the rule allows, or changes system or account settings, so that form always prompts.
   A write outside those folders sends a rule to code because writing to a shell startup or config file changes settings.
-  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the daily proposals land there for that reason.
+  Where the AI already judges a program for want of a rule ([Proposed rules](#proposed-rules)), a `tool_rules.json` rule only approves some forms without a call; the proposed rules land there for that reason.
 - **What the `tool_rules.json` keys can read.**
   Its keys read a subcommand in first place, a flag by name, and every path argument.
   A program's rule goes in code when its safe forms turn on more than that: the shape of a positional argument, an option's value, a program text to parse, or a live process lookup.
@@ -396,7 +388,7 @@ safe_compounds/
   ai.py                  single Claude Haiku request impl (fallback classifier)
   standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
-  journal.py             machine-local journal of AI verdicts, read by the daily run
+  journal.py             machine-local journal of AI verdicts, read by the rule proposer
   prompts.py             records each deferred call and starts its investigation when it prompts
   transcript_approval.py approves an eligible call you asked for in the current turn
   transcript_approvable.json  the shapes it may approve
@@ -429,13 +421,11 @@ safe_compounds/
   workflow.py            Workflow tool classification
   worktree_tool.py       EnterWorktree / ExitWorktree classification
 commands/sync-learned.md slash command to propose rules on demand
-tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
+tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> commits in a rolling PR
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat, and starts the daily lessons run and the to-main session; its ledger and trace
+tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
-daily-lessons-prompt.md  what the daily lessons session does
-to-main-prompt.md        what a session taking a waiting rule to main does
 ```
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
@@ -475,4 +465,4 @@ no CI; run these locally when you change the hook.
 ## Requirements
 
 - Python 3 on `PATH` (the harness runs `python "${CLAUDE_PLUGIN_ROOT}/hook.py"`).
-- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts) and the [daily lessons session](#daily-lessons-pr).
+- The `session-mgr` plugin, to start the [investigation sessions](#investigating-prompts) and the [rule proposer](#proposed-rules).

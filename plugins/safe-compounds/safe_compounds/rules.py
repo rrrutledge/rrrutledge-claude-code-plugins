@@ -29,7 +29,7 @@ it carries passes:
 A command a rule doesn't pass goes to the AI, which judges that one call
 (commands.is_unknown_command_safe).
 Rules reach this file through a reviewed PR, which tools/sync_learned.py
-proposes each day.
+proposes.
 """
 import json
 import os

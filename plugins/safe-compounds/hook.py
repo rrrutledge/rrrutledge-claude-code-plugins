@@ -39,6 +39,9 @@ The README's "Three decisions" says which calls deny, ask, and defer. A defer
 that carries a reason for Claude puts it in additionalContext, which adds no
 decision.
 
+After deciding, a run in which the AI judged a command SAFE starts the rule
+proposer in the background (journal.start_proposer).
+
 The same entrypoint also takes the PermissionRequest event, which Claude Code
 sends only when it is about to show a prompt. For that event the hook starts
 the call's investigation (prompts.on_prompt) and decides nothing.
@@ -53,7 +56,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, paths, prompts, scripts, transcript_approval  # noqa: E402
+from safe_compounds import config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted, only_harmless_exports  # noqa: E402
 from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
@@ -227,6 +230,8 @@ def main():
     except Exception:
         log_debug(f"HOOK CRASHED, deferring to normal permission flow:\n{traceback.format_exc()}")
         defer(f'the hook crashed: {traceback.format_exc(limit=1).strip()[-300:]}')
+    finally:
+        journal.start_proposer()  # every decision leaves by sys.exit, so this runs after it
 
 
 def dispatch(data):

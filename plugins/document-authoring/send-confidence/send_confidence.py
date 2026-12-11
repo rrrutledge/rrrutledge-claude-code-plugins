@@ -1166,7 +1166,7 @@ def _write_brief(draft_id, scored, outcome_event, draft_text, sent_text):
         "```",
         "",
         "## Files you may change",
-        "- plugins/document-authoring/skills/message-rules/SKILL.md",
+        "- plugins/document-authoring/skills/message-rules/SKILL.md and plugins/document-authoring/skills/message-rules/situations/*.md",
         "- plugins/document-authoring/skills/authoring-rules/SKILL.md",
         "- plugins/document-authoring/skills/document-authoring/SKILL.md",
         "",

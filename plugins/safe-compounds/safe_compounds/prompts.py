@@ -17,8 +17,7 @@ Off until the config names the local checkout of this repo in
 off under the test suite and a trace (`SAFE_COMPOUNDS_NO_LAUNCH=1`), for a
 hook input with no `session_id` (Claude Code sends one with every call, so an
 input without it is `hook.py` run by hand on a made-up command), and for a call
-from one of safe-compounds' own sessions (`from_own_session`): an investigation,
-daily lessons, or to-main session.
+from one of safe-compounds' own investigation sessions (`from_own_session`).
 
 Recording never changes the decision: any failure here is logged, and the call
 still defers.
@@ -37,10 +36,8 @@ from .transcript_approval import _text
 
 CALLS_DIR = os.path.expanduser('~/.claude/safe-compounds-prompts')
 LEDGER_FILE = os.path.expanduser('~/.claude/safe-compounds-explained.jsonl')
-# Where tools/explain.py writes the brief each of safe-compounds' own sessions starts from.
+# Where tools/explain.py writes the brief each investigation session starts from.
 BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
-DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
-TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 _MAX_INPUT_CHARS = 4000
 _EXPLAIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'tools', 'explain.py')
 # The pointer session-mgr's `prompt_seed` (bg_session.py) seeds a session with, after an optional lead.
@@ -70,9 +67,9 @@ def call_key(session_id, tool_name, tool_input):
 def from_own_session(transcript_path):
     """Whether the transcript is one of safe-compounds' own sessions: the text of a user message
     (a tool result has none) among its first SEED_LINES lines is session-mgr's seed pointing at a brief in
-    BRIEF_DIR, DAILY_BRIEF_DIR, or TO_MAIN_BRIEF_DIR. The seed exists before the session's
-    first call, and stays in the transcript when the session is resumed."""
-    folders = tuple('/' + d.replace(os.sep, '/') + '/' for d in (BRIEF_DIR, DAILY_BRIEF_DIR, TO_MAIN_BRIEF_DIR))
+    BRIEF_DIR. The seed exists before the session's first call, and stays in the transcript when the
+    session is resumed."""
+    folder = '/' + BRIEF_DIR.replace(os.sep, '/') + '/'
     try:
         with open(transcript_path, encoding='utf-8', errors='replace') as f:
             for line in itertools.islice(f, SEED_LINES):
@@ -83,7 +80,7 @@ def from_own_session(transcript_path):
                 if not isinstance(entry, dict) or entry.get('type') != 'user' or not isinstance(entry.get('message'), dict):
                     continue
                 for path in _SEED.findall(_text(entry['message'].get('content'))):
-                    if any(folder in path.replace('\\', '/') for folder in folders):
+                    if folder in path.replace('\\', '/'):
                         return True
     except (OSError, TypeError):
         pass

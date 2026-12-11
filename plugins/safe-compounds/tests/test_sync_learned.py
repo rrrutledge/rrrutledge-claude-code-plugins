@@ -1,4 +1,4 @@
-"""Unit tests for the session-end rule proposer and the per-program rules (no gh/network)."""
+"""Unit tests for the rule proposer and the per-program rules (no gh/network)."""
 import json
 import os
 import sys
@@ -31,14 +31,25 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
-# ----------------------------------------------------------------- detach ---
-def test_detach_starts_the_run_through_session_mgr(env, monkeypatch):
+# ----------------------------------------------------------------- launch ---
+@pytest.mark.parametrize("verdicts,no_launch,runs", [
+    ([True, False, True], False, 1),
+    ([False], False, 0),
+    ([None], False, 0),
+    ([True], True, 0),
+])
+def test_a_safe_verdict_starts_one_proposer_run(env, monkeypatch, verdicts, no_launch, runs):
     launcher = session_mgr.load_module("background_process")
     started = []
-    monkeypatch.setattr(launcher, "spawn_background", started.append)
+    monkeypatch.setattr(launcher, "spawn_background", lambda args, cwd=None: started.append(args))
     monkeypatch.setattr(session_mgr, "load_module", lambda name: launcher)
-    sl.detach()
-    assert started == [[sys.executable, os.path.abspath(sl.__file__)]]
+    monkeypatch.setattr(journal, "_recorded_safe", False)
+    if not no_launch:
+        monkeypatch.delenv("SAFE_COMPOUNDS_NO_LAUNCH")
+    for verdict in verdicts:
+        journal.record("foo", "foo a", verdict)
+    journal.start_proposer()
+    assert started == [[sys.executable, os.path.abspath(sl.__file__)]] * runs
 
 
 @pytest.mark.parametrize("versions,newest", [([], None), (["1.9.0", "1.10.1"], "1.10.1")])
@@ -115,6 +126,21 @@ def test_branch_that_moves_while_set_aside_is_left_alone(env, monkeypatch):
     with pytest.raises(RuntimeError, match="moved"):
         sl.prepare_branch()
     assert repo.refs[sl.BRANCH] == "other-machine-sha"
+
+
+def test_finished_branch_that_moved_is_not_deleted(env, monkeypatch):
+    repo = FakeRepo(OLD, [{"state": "closed", "number": 7, "head": {"sha": OLD}}])
+
+    def gh_api(*args, payload=None):
+        out = repo.gh_api(*args, payload=payload)
+        if "/pulls?" in args[-1]:
+            repo.refs[sl.BRANCH] = "other-run-sha"
+        return out
+
+    monkeypatch.setattr(sl, "gh_api", gh_api)
+    with pytest.raises(RuntimeError, match="moved"):
+        sl.prepare_branch()
+    assert repo.refs[sl.BRANCH] == "other-run-sha"
 
 
 @pytest.mark.parametrize("prs,merge_error,tip,pr", [
@@ -414,6 +440,29 @@ def test_apply_skips_unchanged_rule():
     assert summary == []
 
 
+@pytest.mark.parametrize("proposal,comments", [
+    ({"program": "odd", "scope": "needs_checker", "reason": "r"}, 0),
+    ({"program": "pdfinfo", "scope": "program", "reason": "r", "allow": [], "prompt": []}, 1),
+])
+@pytest.mark.parametrize("lost_the_create", [False, True])
+def test_the_pr_is_commented_only_for_a_written_rule(env, monkeypatch, proposal, comments, lost_the_create):
+    calls = []
+
+    def gh_cli(*args):
+        calls.append(args[1])
+        if args[1] == "create":
+            raise RuntimeError("a pull request already exists")
+        return ""
+
+    monkeypatch.setattr(sl, "gh_cli", gh_cli)
+    monkeypatch.setattr(sl, "commit_files", lambda *a: None)
+    monkeypatch.setattr(sl, "gh_api", lambda *a, **k: {"ahead_by": 1})
+    monkeypatch.setattr(sl, "open_pr", lambda: 7)
+    _, url = sl.publish([proposal], "tip", None if lost_the_create else 7, None, files())
+    assert calls.count("comment") == comments
+    assert url.endswith("/pull/7")
+
+
 def test_run_without_entries_touches_nothing(env, monkeypatch):
     monkeypatch.setattr(sl, "gh_api", lambda *a, **k: pytest.fail("nothing to propose"))
     sl.run()
@@ -444,31 +493,3 @@ def test_fresh_claim_is_not_taken_as_stale(env):
     _, first = sl.claim_journal()
     entries, second = sl.claim_journal()
     assert first and not second and not entries
-
-
-def test_branch_and_no_pr_options(monkeypatch):
-    monkeypatch.setattr(sl, "BRANCH", sl.BRANCH)
-    monkeypatch.setattr(sl, "NO_PR", False)
-    sl.read_options(["--branch", "safe-compounds-lessons/2026-12-01", "--no-pr"])
-    assert sl.BRANCH == "safe-compounds-lessons/2026-12-01" and sl.NO_PR
-
-
-def test_no_pr_run_prepares_its_branch_even_with_nothing_to_propose(monkeypatch, capsys):
-    prepared = []
-    monkeypatch.setattr(sl, "NO_PR", True)
-    monkeypatch.setattr(sl.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
-    monkeypatch.setattr(sl, "can_push", lambda: True)
-    monkeypatch.setattr(sl, "prepare_branch", lambda: prepared.append(sl.BRANCH))
-    monkeypatch.setattr(sl, "claim_journal", lambda: ([], []))
-    monkeypatch.setattr(sl, "load_learned", lambda: {})
-    sl.run()
-    assert prepared == [sl.BRANCH]
-
-
-def test_no_pr_publish_commits_without_opening_or_commenting(monkeypatch):
-    monkeypatch.setattr(sl, "NO_PR", True)
-    monkeypatch.setattr(sl, "apply_proposals", lambda proposals, files: (files, ["- `foo`: whole program - r"], []))
-    monkeypatch.setattr(sl, "commit_files", lambda *a: None)
-    monkeypatch.setattr(sl, "gh_cli", lambda *a: pytest.fail("no PR call expected"))
-    lines, url = sl.publish([], "tip", 7, None, {})
-    assert lines == ["- `foo`: whole program - r"] and url is None
