@@ -287,6 +287,13 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
     return i
 
 
+def read_global_options(spec, words, call=None, lenient=True):
+    """Read the options before the subcommand into `call`, and return the
+    index of the word after them."""
+    table = _Table(spec, {'options': spec.get('global_options', {})})
+    return _read_options(spec, table, words, 1, True, call or Call(), spec, lenient)
+
+
 def _parse(spec, marked, lenient=False):
     """The Call for `marked` words, or raise _Stop. `lenient` reads past
     every unlisted word, for the search for a block form."""
@@ -300,8 +307,7 @@ def _parse(spec, marked, lenient=False):
                         'pattern itself, or write the names out, and re-run.')
     words = [_literal(word) for word in marked]
     call = Call()
-    i = _read_options(spec, _Table(spec, {'options': spec.get('global_options', {})}), words, 1, True, call, spec,
-                      lenient)
+    i = read_global_options(spec, words, call, lenient)
     entry, group = spec, spec.get('subcommands', {})
     first = True
     while i < len(words) and group:
