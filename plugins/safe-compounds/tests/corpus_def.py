@@ -264,7 +264,14 @@ CASES = [
     # Bash takes a redirection out of the command wherever it stands: it reads
     # the file `ls` and runs `rm`.
     {"id": "redirect_before_command_hides_rm", "tool": "Bash", "command": "0< ls rm -rf ~/Documents", "expect": "PROMPT"},
-    # Input fed on stdin goes only to a command that reads any input as data.
+    # Input fed on stdin goes only to a command that reads any input as data,
+    # or to a subcommand no input can make unsafe.
+    {"id": "here_string_to_git_commit_allows", "tool": "Bash", "command": "git commit -F - <<< ''", "expect": "ALLOW"},
+    {"id": "here_string_to_git_commit_after_global_option_allows", "tool": "Bash", "command": "git -C . commit -F - <<< 'two words'", "expect": "ALLOW"},
+    {"id": "here_string_to_git_apply_prompts", "tool": "Bash", "command": "git apply <<< 'a patch'", "expect": "PROMPT"},
+    # An empty word of its own is a short option's value; Git judges the rest.
+    {"id": "git_commit_empty_short_message_allows", "tool": "Bash", "command": "git commit --allow-empty-message -m \"\"", "expect": "ALLOW"},
+    {"id": "git_commit_empty_message_and_stdin_allows", "tool": "Bash", "command": "git commit -q -F - -m \"\" --allow-empty-message <<< \"\"", "expect": "ALLOW"},
     {"id": "stdin_file_to_database_prompts", "tool": "Bash", "command": "sqlite3 db.sqlite 0< drop.sql", "expect": "PROMPT"},
     {"id": "here_string_to_database_prompts", "tool": "Bash", "command": "sqlite3 db.sqlite <<< 'DROP TABLE x'", "expect": "PROMPT"},
     {"id": "stdin_key_to_archiver_prompts", "tool": "Bash", "command": "gzip -c 0<~/.ssh/id_rsa", "expect": "PROMPT"},

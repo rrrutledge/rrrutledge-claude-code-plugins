@@ -1404,6 +1404,7 @@
    }
   },
   "commit": {
+   "takes_stdin": true,
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
     "-v --verbose --no-verbose": {"value": "none"},

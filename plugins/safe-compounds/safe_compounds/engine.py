@@ -29,9 +29,10 @@ last one `"repeat": true` to take the rest), `subcommands`,
 any option, whose options pass unread), `requires_any` (options of which
 the call must carry one, unless a `check` passes, or `unless_in_work_tree` is
 true and the folder the call acts in is a git work tree, where a change stays
-in Git), `usage_flag` (above), and the role fields below, which apply to every
-call of that
-subcommand.
+in Git), `usage_flag` (above), `takes_stdin` (true when no input fed to the
+subcommand through a redirection, which the hook never reads, could make it
+unsafe: `git commit` can only put it in a local commit), and the role fields
+below, which apply to every call of that subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
 `-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
@@ -276,7 +277,8 @@ def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenien
                         raise _Stop('fallback', f'{name} is missing its value')
                     rest, separate = words[i], True
                     i += 1
-                call.uses.append((Use(name, option, rest or None, separate), owner))
+                # An empty word of its own (`-m ""`) is a value; no attached text is none.
+                call.uses.append((Use(name, option, rest if rest or separate else None, separate), owner))
                 break
             continue
         if stop_at_positional:
@@ -540,6 +542,19 @@ def spelling_block(words, alone, readable):
         return _block_form(load(_program(words[0])), words)
     verdict = judge(words, alone=alone, run_checks=False)
     return verdict.reason if verdict.decision == 'block' else None
+
+
+def takes_stdin(words):
+    """True when the call's subcommand has `takes_stdin` in its spec. The
+    call's words are judged separately."""
+    spec = load(_program(words[0])) if words else None
+    if spec is None:
+        return False
+    try:
+        call = _parse(spec, words)
+    except _Stop:
+        return False
+    return bool(call.entries) and call.entries[-1].get('takes_stdin', False)
 
 
 def allows(words, alone=True):
