@@ -545,6 +545,9 @@ The specifics that most often separate a message that reads as Russell's from on
   - "flag" for raising something: the rule in `authoring-rules` ("Plain words over corporate and AI filler") holds the alternatives; a literal command-line flag keeps the word.
   - "Wishing you all the best" and other stock well-wishes closing a reply that already thanks them: they read impersonal, so close on the thanks itself (**Warm sandwich**); a well-wish the situation calls for keeps its own rule.
   - "Happy to" opening an offer, and "I'm on it": their own rules ("Never open an offer with" and "type a casual bare acknowledgment") hold the detail.
+- **Treat the reader as a partner.**
+  Where **Register** calls for warmth, say what is good about their taking part and how it adds to what you're creating together.
+  Where a narrower rule limits a message's length or leaves this praise out, that rule holds.
 - **Open with warmth** — open on a short thanks or positive reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
   - **Thank event participants separately.** A reply to input from someone who took part in an event Russell's org ran thanks them for taking part, in a line of its own beside the thanks for the input; critical feedback is the exception, and **Answer critical feedback instead of closing warmly** governs it.
