@@ -30,7 +30,7 @@ It isn't forbidden; it just falls through to a manual prompt so you decide.
 The hook is deliberately **deny-by-default**: it approves from an allowlist of known-safe forms rather than trying to enumerate everything dangerous.
 Two exceptions approve outside the allowlist: what happens in a [trusted location](#trusted-locations), approved by where it sits, and a call you asked for in the current turn ([Calls you ask for](#calls-you-ask-for)).
 
-Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup and test runs named in the [`cloud.py` docstring](safe_compounds/cloud.py).
+Cloud, container, infrastructure, and database CLIs reach live systems, so for them safe means looking, plus the local setup named in the [`cloud.py` docstring](safe_compounds/cloud.py).
 
 When no rule covers a command or a script, the command and script judges apply this same two-part standard, written for the model once in [`standard.py`](safe_compounds/standard.py), which also says where the curl and workflow judges differ.
 `tools/judge_eval.py` measures a change to that text; its docstring says when and how to run it.
