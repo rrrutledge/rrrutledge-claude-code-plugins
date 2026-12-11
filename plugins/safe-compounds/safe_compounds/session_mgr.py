@@ -1,7 +1,7 @@
 """Finds session-mgr's scripts, which start this plugin's background work.
 
 safe-compounds works without session-mgr; the work that needs it (an
-investigation session for a deferred call, the daily lessons session, the rule
+investigation session for a call that prompted, the daily lessons session, the rule
 proposer's background run) is skipped when it is missing. The repo sibling
 wins, so a checkout uses its own copy; otherwise the highest installed version.
 """
