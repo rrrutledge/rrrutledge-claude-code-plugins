@@ -64,6 +64,7 @@ def spawn_silent(prompt_file, model, cwd):
     args = ["claude", "--print"]
     if model:
         args += ["--model", model]
+    args += ONE_SHOT_CACHE_FLAGS
     args.append(prompt_seed(prompt_file))
     _load_session_mgr("background_process").spawn_background(args, cwd=cwd)
 
@@ -429,6 +430,8 @@ write_receipt = bg_session.write_receipt
 prompt_seed = bg_session.prompt_seed
 session_name = bg_session.session_name
 claude_agents = bg_session.claude_agents
+# An older session-mgr has no one-shot cache flags, so those calls keep the default cache.
+ONE_SHOT_CACHE_FLAGS = getattr(bg_session, "ONE_SHOT_CACHE_FLAGS", [])
 # The launch-time duplicate check every launched session gets. The two plugins update separately, so an
 # installed session-mgr older than this builder adds no section rather than breaking every launch.
 duplicate_check_section = getattr(bg_session, "duplicate_check_section", lambda agents, parent_id=None: "")

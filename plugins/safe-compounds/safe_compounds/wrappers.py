@@ -90,10 +90,6 @@ def _unwrap(tokens, appended, env_set):
         return False
     i, assignments, replace = options
     env_set = env_set + assignments
-    if program == 'timeout':
-        if i >= len(tokens) or not _DURATION.fullmatch(tokens[i]):
-            return False
-        i += 1
     # Bash expands a brace group into more words, so in the wrapper's own words
     # it can move where the command starts (`env -u {X,./evil.cmd} ls`).
     if any(re.search(r'\{[^}]*(,|\.\.)', t) for t in tokens[1:i]):
@@ -109,10 +105,10 @@ def _unwrap(tokens, appended, env_set):
 
 
 def wrapper_options(program, tokens):
-    """Step over the options of `tokens`, a call of the wrapper `program`.
-    Returns (index of the first word after them, the assignments `env` makes, the
-    `xargs -I` replace string or None), or None for an option outside the
-    wrapper's allowlist."""
+    """Step over the options of `tokens`, a call of the wrapper `program`, and
+    over `timeout`'s duration. Returns (index of the first word after them, the
+    assignments `env` makes, the `xargs -I` replace string or None), or None for
+    an option outside the wrapper's allowlist or a `timeout` with no duration."""
     value_flags, bare_flags = WRAPPERS[program]
     env_set, replace, i = (), None, 1
     while i < len(tokens):
@@ -135,6 +131,10 @@ def wrapper_options(program, tokens):
             i += 1
         else:
             break
+    if program == 'timeout':
+        if i >= len(tokens) or not _DURATION.fullmatch(tokens[i]):
+            return None
+        i += 1
     return i, env_set, replace
 
 

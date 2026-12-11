@@ -38,8 +38,9 @@ from .paths import (
     stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap
-from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
+from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
+from .scripts import (classify_interpreter_call, env_chdir_script, extract_script_filename, has_parent_part,
+                      split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -1204,10 +1205,7 @@ def detect_node_report_outside(command):
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
         folder = ''
         if len(tokens) > 2 and _program(tokens[0]) == 'env':
-            if tokens[1] in ('-C', '--chdir'):
-                folder, tokens = tokens[2], tokens[3:]
-            elif tokens[1].startswith('--chdir='):
-                folder, tokens = tokens[1].partition('=')[2], tokens[2:]
+            folder, tokens = split_chdir_option(tokens[1:]) or (folder, tokens)
         runs = unwrap(tokens)
         for words in [run.tokens for run in runs] if runs else [tokens]:
             if not words or _program(words[0]) != 'node':
@@ -1223,6 +1221,38 @@ def detect_node_report_outside(command):
                     continue
                 if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
                     return value
+    return None
+
+
+def detect_env_chdir_rewrite(command):
+    """Return a block message for the first `env -C DIR` call, behind other
+    wrappers too, that does the same job in a form the hook approves, else None:
+    `git` takes the folder as its own `-C`, and a `python` or `node` script
+    runs under `env -C` only when neither DIR nor the script path has a `..`
+    (`is_env_chdir_safe` in `scripts.py`). Any other call is left to the
+    approval check."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
+        while words and (program := _program(words[0])) in WRAPPERS:
+            found = split_chdir_option(words[1:]) if program == 'env' else None
+            if found:
+                folder, run = found
+                target = run[0] if run else ''
+                if target in ('git', 'git.exe'):
+                    return (f'BLOCKED: `env -C {folder} git ...` runs git in another folder, which git does '
+                            'itself. Re-send it as `git -C <folder> ...`, with the folder quoted as you had it.')
+                if target in ('node', 'python', 'python3', 'py'):
+                    script = extract_script_filename(shlex.join(run), target)
+                    if script and (has_parent_part(folder) or has_parent_part(script)):
+                        return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
+                                'link could make land elsewhere than the text says. Re-send it with `env` as '
+                                'the first word, and give the full path of the script and of the folder after '
+                                '`-C`, with no `..` in either.')
+                break
+            options = wrapper_options(program, words)
+            if options is None:
+                break
+            words = words[options[0]:]
     return None
 
 
@@ -1551,6 +1581,10 @@ def enforce_bash(command, written=None):
     if report:
         return (f'BLOCKED: node would write its test report to "{report}", outside the folders a command may '
                 'write. Write the report to a file in the working directory or .tmp/ instead.')
+
+    env_chdir = detect_env_chdir_rewrite(command)
+    if env_chdir:
+        return env_chdir
 
     inline_flag, inline_alternative = detect_inline_script(command)
     if inline_flag:
