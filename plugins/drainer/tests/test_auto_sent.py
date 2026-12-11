@@ -24,7 +24,7 @@ os.environ["SEND_CONFIDENCE_DIR"] = tempfile.mkdtemp()
 os.environ["SEND_CONFIDENCE_JUDGE"] = "off"
 
 import auto_sent  # noqa: E402
-import slack_reaction  # noqa: E402
+import reaction  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS, "run-digest.py"))
 digest = importlib.util.module_from_spec(spec)
@@ -41,8 +41,8 @@ def check(name, got, want):
         failures.append(name)
 
 
-slack_reaction.slack = lambda *a: None
-sc = slack_reaction.send_confidence()
+reaction.slack = lambda *a: None
+sc = reaction.send_confidence()
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
 model = {"version": 3, "fitted_at": "2026-10-28T22:15:00-05:00", "binary_terms": [["kind:reaction"]],
          "value_terms": [], "values": {}, "latent": {}, "intercept": [0.0] * 4, "beta": [[5.0]] * 4,
@@ -53,8 +53,8 @@ with open(sc.model_path(), "w", encoding="utf-8") as f:
 
 
 def propose(ts, emoji):
-    return slack_reaction.cmd_propose(argparse.Namespace(channel="C0123ABCD", ts=ts, thread_ts=None,
-                                                         emoji=emoji, permalink=PERMALINK))
+    return reaction.cmd_propose(argparse.Namespace(channel="C0123ABCD", ts=ts, thread_ts=None, message_id=None,
+                                                   emoji=emoji, permalink=PERMALINK))
 
 
 def fake_slack(*args):
@@ -70,7 +70,7 @@ def fake_slack(*args):
 
 
 def section(rt, queue=()):
-    return auto_sent.section(sc, rt, list(queue), slack_reaction.undo_command, fake_slack)
+    return auto_sent.section(sc, rt, list(queue), reaction.undo_command, fake_slack)
 
 
 def now():
@@ -81,13 +81,13 @@ rt = tempfile.mkdtemp()
 print("with nothing auto-sent, the section says so")
 check("nothing, and nothing to report", section(rt), (auto_sent.NOTHING, []))
 check("send-confidence missing sends nothing",
-      auto_sent.section(None, rt, [], slack_reaction.undo_command), (auto_sent.NOTHING, []))
+      auto_sent.section(None, rt, [], reaction.undo_command), (auto_sent.NOTHING, []))
 
 print("an auto-sent reaction is listed with its emoji, permalink, and undo")
 kept = propose("1761700003.000100", "heart")
 undone = propose("1761700004.000100", "tada")
 check("both went out on their own", (kept["auto_sent"], undone["auto_sent"]), (True, True))
-slack_reaction.cmd_undo(argparse.Namespace(draft_id=undone["draft_id"]))
+reaction.cmd_undo(argparse.Namespace(draft_id=undone["draft_id"]))
 block, ids = section(rt)
 check("counts both, oldest first", ("(2):" in block, ids), (True, [kept["draft_id"], undone["draft_id"]]))
 check("names the channel, real emoji, author, and quoted text",
@@ -96,10 +96,10 @@ check("names the channel, real emoji, author, and quoted text",
 check("no permalink and no :name: shortcode in what Russell sees",
       PERMALINK in block or "Reacted :" in block, False)
 check("the undo command sits under the digest-session-only line",
-      block.index("for you alone") < block.index(slack_reaction.undo_command(kept["draft_id"])), True)
+      block.index("for you alone") < block.index(reaction.undo_command(kept["draft_id"])), True)
 check("an undone one reads as undone, with no undo of its own",
       "🎉 on Paul Berschick" in block and "(undone since)" in block
-      and slack_reaction.undo_command(undone["draft_id"]) not in block, True)
+      and reaction.undo_command(undone["draft_id"]) not in block, True)
 check("emoji map", [auto_sent.emoji_display(sc, n) for n in ("heart", "+1", "thumbsup", "isc", "heart::skin-tone-3")],
       ["❤️", "👍", "👍", "custom :isc: emoji", "❤️"])
 
@@ -115,6 +115,25 @@ facts = auto_sent.reaction_facts({"channel": "C0123ABCD", "ts": "1"}, broken)
 check("a Slack failure degrades to the id",
       auto_sent.describe(sc, {"scored": {"reaction": {"channel": "C0123ABCD", "emoji": "heart"}}, "undone": False},
                          facts), "- **C0123ABCD** - ❤️:\n  > (message text unavailable)")
+
+print("a Gmail reaction is listed from the message it answers, and says it can't be unsent")
+SHOWN = ('Subject: Lunch\nFrom: "Pat Lee" <pat@example.com>\nTo: me@example.com\n\n'
+         'Sounds good, see you then.\n\nOn Mon, Russ wrote:\n> Noon?\n')
+gfacts = auto_sent.gmail_facts({"message_id": "x@y", "from": "pat@example.com"}, lambda _: SHOWN)
+check("subject, author, and their own words",
+      (gfacts["where"], gfacts["author"], gfacts["text"]), ("Email: Lunch", "Pat Lee", "Sounds good, see you then."))
+line = auto_sent.describe(sc, {"scored": {"reaction": {"emoji": "👍"}}, "undone": False}, gfacts)
+check("shows the emoji and that it went for good",
+      ("👍 on Pat Lee" in line, "can't be unsent" in line), (True, True))
+
+
+def no_mail(_):
+    raise RuntimeError("down")
+
+
+check("a Gmail failure degrades to the sender",
+      auto_sent.gmail_facts({"message_id": "x@y", "from": "pat@example.com"}, no_mail)["where"],
+      "Email from pat@example.com")
 
 print("any other kind of send is listed too, and a malformed event is skipped")
 sc._append_event({"event": "scored", "draft_id": "d-email1", "ts": now(), "message_type": "reply",
