@@ -38,7 +38,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Connecting two people in a brand-new group chat: address the one who owns the ask, not the group.**
   Open with a real @-mention to the person the ask is actually for rather than a shared "Hey both" greeting, and drop any aside to the other party that doesn't serve them. When the other party's own stated constraint or detail is the reason for the ask, let them supply it themselves in the same conversation rather than relaying it on their behalf.
 - **Introducing two people together.**
-  When neither party owns an ask, write one shared email from Russell's own experience: greet everyone together per the email greetings in **Persona modes**, follow it with one short sentence of gladness about connecting them, then say how he met each person and what he took away, and close on why he's connecting them.
+  When neither party owns an ask, write one shared email from Russell's own experience: greet everyone together per the core's **Email greeting** and the multi-recipient greetings in `groups-and-org.md`, follow it with one short sentence of gladness about connecting them, then say how he met each person and what he took away, and close on why he's connecting them.
 
 ## Core voice
 
@@ -48,7 +48,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - Under **Email greeting**: **When someone hands you off to a third party within the same thread — introducing them and stepping back ("feel free to coordinate directly with him")** — treat the reply as two parts, not one shared greeting: a brief close with the person handing off (thank them for connecting you, and react to any news or next step of their own with a line of Russell's own), then a fresh open with the new contact as a first introduction.
   **In email, move the person handing off to BCC and open the message on an italic line of its own saying so ("*Priya to BCC*")**, so the thread carries on with the new contact.
-  That first introduction says it's great to meet them, then asks tentatively whether they would like to have a chat to get to know each other, with the booking link held back per **Links**.
+  That first introduction says it's great to meet them, then asks tentatively whether they would like to have a chat to get to know each other, with the booking link held back per the booking-link rules in `scheduling.md`.
   It closes as **First introduction via an intermediary** sets.
   Skip the plural "Hi both" here too - the message is closing one relationship-thread and opening another, not addressing two people at once.
   **When the sender copies in a new person as the only other recipient and stays in the conversation, greet the sender alone on a standalone line and open on thanks for looping that person in**, as warm as **Register** allows and adding any history Russell has with the newcomer that a source shows; this takes precedence over every multi-recipient case in the core's **Email greeting** and in `groups-and-org.md`, the skip-the-greeting-line ones included, even when the newcomer shares in this message's news.

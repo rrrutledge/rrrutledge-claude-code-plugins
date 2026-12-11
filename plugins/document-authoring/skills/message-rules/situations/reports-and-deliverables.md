@@ -72,6 +72,7 @@ Builds on the formal-writing basics above.
 
 ## Core voice
 
+- Under **Open with warmth**: **A fast-moving thread of repeat status updates carries the warmth opener only on its first message or two, not on every later one.** Once the relationship's warmth is already on record earlier in that same thread, a later update goes straight to the status; repeating the opener on each one reads as filler rather than genuine warmth.
 - Under **Answer the question first.**: **When the recipient did ask for that record itself, retell it in flowing prose rather than a literal quoted transcript of the old messages.** Name who said what and the figure or fact it settled on; a paraphrased retelling reads faster than block-quoted excerpts and still carries the proof.
 - **Document a sequence as short bullets, and open with the current status** — not a defensive framing line.
   This is for a chronological record proving you acted (what happened and when), not a recap of supporting facts about one topic offered as context, or a few simple actions on one item asked of a family member or other personal recipient, which stay a flowing paragraph per **Keep a short message plain**.

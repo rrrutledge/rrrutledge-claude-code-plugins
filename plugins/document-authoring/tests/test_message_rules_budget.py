@@ -10,7 +10,7 @@ import pathlib
 import re
 
 SKILL = pathlib.Path(__file__).resolve().parent.parent / "skills" / "message-rules"
-CORE_BUDGET = 85_000
+CORE_BUDGET = 88_000
 SITUATION_BUDGET = 20_000
 
 

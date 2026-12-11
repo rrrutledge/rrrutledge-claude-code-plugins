@@ -64,7 +64,6 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 ## Core voice
 
-- Under **Open with warmth**: **A fast-moving thread of repeat status updates carries the warmth opener only on its first message or two, not on every later one.** Once the relationship's warmth is already on record earlier in that same thread, a later update goes straight to the status; repeating the opener on each one reads as filler rather than genuine warmth.
 - Under **Close nearly any ask, offer, or unsolicited handoff with an explicit no-pressure release**: **Exception - a repeat nudge on a matter genuinely stalled with real external stakes** (a compliance filing) **states the stake plainly instead of releasing pressure** - "We really want to get this done with the state tax agency" carries the urgency; save the release for a favor or a lower-stakes ask.
 
 ## Emoji

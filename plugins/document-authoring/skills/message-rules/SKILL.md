@@ -14,7 +14,7 @@ Where a rule here builds on a medium-independent one, it points back rather than
 
 **This file is the core: every rule in it binds every message.**
 Rules that apply only to one kind of message live in `situations/`, and the **Situation index** at the end says which file each kind of message reads.
-Read every file whose row matches; a pointer here that names a situation file points at a rule in it.
+A pointer here that names a situation file points at a rule in it.
 
 **How you compose toward these rules - the drafting loop, staging, and learning from the send - lives in `document-authoring`.**
 Those are process rules: how you get to a finished message, not what the finished message must be.
@@ -22,7 +22,7 @@ A reviewer holding only the message can't evaluate them, so they stay out of thi
 
 **Everything here applies to every medium by default** - Teams, Slack, email, Jira comments, Confluence, Word, PRs.
 A rule is medium- or register-specific *only* when its bullet or section says so.
-The **Formal writing** and **Conversational writing** sections describe **register** (how warm, how structured), not which rules are in scope; their guidance applies wherever you're writing in that register, across all channels.
+The **Formal writing** (in `reports-and-deliverables.md`) and **Conversational writing** sections describe **register** (how warm, how structured), not which rules are in scope; their guidance applies wherever you're writing in that register, across all channels.
 
 ---
 
@@ -449,7 +449,6 @@ If you'd have to invent a personal detail (including a fact about Russell's own 
 ## Situation index
 
 Read every file below whose row matches the message, after this core; a message that matches none reads the core alone.
-Name the situations you read to the `writing-review` reviewer.
 
 | File | Read it when the message is |
 |---|---|
@@ -459,6 +458,6 @@ Name the situations you read to the `writing-review` reviewer.
 | `situations/declines-setbacks-feedback.md` | a decline either way, bad news, a mistake of Russell's, critical feedback, a problem report or closing out an inquiry about one, reporting a fix, or a delay |
 | `situations/job-search.md` | anything to a recruiter, interviewer, referrer, or contact helping with Russell's job search |
 | `situations/scheduling.md` | proposing, accepting, confirming, or moving a call or meeting, inviting someone to something at short notice, or a calendar invite body |
-| `situations/groups-and-org.md` | a channel or group post, a multi-recipient reply, a message speaking for an org Russell leads, work handed to or reviewed with colleagues, or a message where someone else owns the answer, the work, or the plan (routing to an owner, writing to a domain expert, sharing meeting notes) |
-| `situations/reports-and-deliverables.md` | a formal document, a report or status update, a report-back on a completed task, a plan, or research, a handoff of a finished deliverable, a record proving what you did, or a message carrying an attachment or image |
+| `situations/groups-and-org.md` | a channel or group post, a multi-recipient message or reply, a message speaking for an org Russell leads, work handed to or reviewed with colleagues, or a message where someone else owns the answer, the work, or the plan (routing to an owner, writing to a domain expert, sharing meeting notes) |
+| `situations/reports-and-deliverables.md` | a formal document or any message in the formal register (a formal email, a PR description, a public announcement), a report or status update, a run of status updates in one thread, a report-back on a completed task, a plan, or research, a handoff of a finished deliverable, a record proving what you did, or a message that carries an attachment, an image, or a link, or shares a document or resource |
 | `situations/family-friends-church.md` | anything to family, a personal friend, or in a church or ward role |
