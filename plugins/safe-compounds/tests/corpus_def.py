@@ -1618,6 +1618,12 @@ CASES = [
     {"id": "write_browser_chauffeur_nested", "tool": "Write",
      "file_path": "{HOME}/.claude/browser-chauffeur/node_modules/browser-chauffeur-helpers/index.js",
      "expect": "BLOCK"},
+    # The files the harness saves (tool results, chat attachments) sit under ~/.claude too.
+    {"id": "write_tool_results", "tool": "Write",
+     "file_path": "{HOME}/.claude/projects/p/s/tool-results/list.py", "expect": "BLOCK"},
+    {"id": "edit_uploads", "tool": "Edit", "file_path": "{HOME}/.claude/uploads/a/notes.md", "expect": "BLOCK"},
+    {"id": "write_repo_tool_results", "tool": "Write", "file_path": "{CWD}/docs/tool-results/a.md",
+     "cwd": "git", "expect": "ALLOW"},
     # ~/.claude/jobs/<id>/tmp/ is a background job's runtime dir; Claude Code always re-prompts
     # there, even for a .tmp/ path inside it, so it is redirected like drainer/plugin-cache.
     {"id": "write_claude_jobs_tmp", "tool": "Write",

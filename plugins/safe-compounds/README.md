@@ -194,6 +194,7 @@ For each tool call the hook produces one of:
   The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
+  A write into a saved tool result folder or `~/.claude/uploads/` is BLOCKed with a redirect to `.tmp/`, since Claude Code confirms it whatever the hook decides (`SAVED_FILE_PATTERN` in `paths.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
   A trusted destination folder takes new files only (the reason: the trusted-destination check in `writes.py`).
   A new file or folder directly in home or a drive root is BLOCKed, as [Trusted locations](#trusted-locations) says.
