@@ -46,9 +46,9 @@ Which mode each case collects - diff or whole-document - is "How to run it" step
    Different rules apply to them, so reviewing them against this rubric produces false findings.
 3. Dispatch a subagent using `reviewer-prompt.md`, giving it the text, the rubric path, and any skill file and script paths from step 1.
 4. Revise against the findings you accept, then dispatch a **fresh** reviewer on the revised text.
-   A first review that leaves the text unchanged ends the loop.
    A reviewer that has already seen an earlier draft reads its own prior findings rather than the words in front of it.
-5. That second review is the last.
+   A first review that leaves the text unchanged ends the loop.
+5. The fresh reviewer's pass on the revised text is the second and last review.
    Revise against the findings you accept from it, and go straight to step 6.
 6. Mint the review receipt on the exact file the gate will check, so it lets the work through:
    `python "${CLAUDE_PLUGIN_ROOT}/hooks/verify_gate.py" mint <file>`.
@@ -68,7 +68,7 @@ What reaches him depends on how the loop ended:
 The Verify step is contractual, not advisory: a PreToolUse hook (`hooks/verify_gate.py` in this plugin) blocks the moment a piece of writing would reach Russell until a fresh receipt exists for that exact content.
 It guards the two surfaces that reach him - an outward message when a stage command puts it where he sends it, and a PR when it opens for him to read on the Files Changed tab.
 On a PR the same gate also holds the diff's code to a code review, and its one block message lists both kinds; the `git-workflow` plugin's `pr-code-review` skill is the code half.
-The receipt attests that a review ran against this exact text; it never judges the verdict, so the standing-to-disagree rules below still hold - text you reviewed and chose to keep over a finding mints the same way a clean one does.
+The receipt attests that the review loop ran and ended on this exact text; it never judges the verdict, so the standing-to-disagree rules below still hold - text you reviewed and chose to keep over a finding mints the same way a clean one does.
 
 **Outward messages.**
 The gate blocks the mail-staging commands until a receipt exists for the body file's content.
