@@ -29,12 +29,12 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 _SCRIPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
-from provider_base import ProviderBase, ProviderError, slug  # noqa: E402
+from provider_base import ProviderBase, ProviderError, load_seen, slug  # noqa: E402
 from zoom_client import ZoomClient  # noqa: E402
 
 _STEP_LINK = re.compile(
@@ -56,6 +56,8 @@ class Provider(ProviderBase):
         self.cooldown_minutes = 30       # a summary is "final" only once unmodified this long
         self.poll_interval_minutes = 20  # self-throttle: skip the heavy template walk between cycles
         self._me_names = None            # /users/me-derived owner names, resolved lazily
+        self._hold_anchor = False        # this walk's transient errors (see _note_transient)
+        self._retry_from = None
 
     # --------------------------------------------------------------- config
     def configure(self, cfg):
@@ -128,15 +130,26 @@ class Provider(ProviderBase):
         own name from /users/me (first name + display name), so a fresh install works with no name config."""
         if self.owner_names:
             return self.owner_names
-        if self._me_names is None:
-            self._me_names = []
+        if not self._me_names:  # the next cycle retries a failed lookup
+            names = []
             status, me = self._zoom.get("/v2/users/me")
             if status == 200 and isinstance(me, dict):
                 for key in ("first_name", "display_name"):
                     v = (me.get(key) or "").strip()
                     if v:
-                        self._me_names.append(v.split()[0] if key == "display_name" else v)
+                        names.append(v.split()[0] if key == "display_name" else v)
+            self._me_names = names
         return self._me_names
+
+    def _note_transient(self, status, start=None):
+        """Remember a rate-limit or server error, so the next walk reaches back to it: to the earliest
+        meeting `start` whose summary fetch met one, or, for a call with no meeting start (an instances
+        listing), to where this walk itself began."""
+        if status == 429 or status >= 500:
+            if start is None:
+                self._hold_anchor = True
+            elif self._retry_from is None or start < self._retry_from:
+                self._retry_from = start
 
     def _collect_instances(self, from_ts, to_ts):
         """Every previousMeetings template + its past instances whose start_time is in [from_ts, to_ts]
@@ -161,6 +174,7 @@ class Provider(ProviderBase):
             # type, and only fall back to the listed uuid if that call finds nothing in-window.
             found = False
             status, body = self._zoom.get(f"/v2/past_meetings/{m.get('id')}/instances")
+            self._note_transient(status)
             if status == 200:
                 for inst in body.get("meetings", []) or []:
                     ist = inst.get("start_time")
@@ -196,6 +210,30 @@ class Provider(ProviderBase):
         which is present and so counts as done (recap only)."""
         return summary.get("next_steps") is not None
 
+    # --------------------------------------------------------------- walk anchor
+    # `<runtime_dir>/zoom-walk-state.json` holds `walked_to`: when the last walk that finished without a rate
+    # limit or server error started. Each walk reaches lookback_hours behind it, so a stretch with no finished
+    # walk is covered once walks finish again. Kept apart from the throttle's state, which counts every attempt.
+    def _walk_state_path(self):
+        return os.path.join(self.runtime_dir, "zoom-walk-state.json") if self.runtime_dir else None
+
+    def _walked_to(self):
+        p = self._walk_state_path()
+        try:
+            with open(p, encoding="utf-8") as f:
+                return datetime.fromisoformat(json.load(f)["walked_to"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def _save_walked_to(self, when):
+        p = self._walk_state_path()
+        if not p:
+            return
+        os.makedirs(self.runtime_dir, exist_ok=True)
+        with open(f"{p}.tmp", "w", encoding="utf-8") as f:
+            json.dump({"walked_to": when.isoformat()}, f)
+        os.replace(f"{p}.tmp", p)
+
     # --------------------------------------------------------------- finalized-summary cache
     # A once-a-meeting summary is FINAL after the cooldown (Zoom stops refining it), so there's no reason to
     # re-fetch it every cycle for the whole lookback window. This client-side cache keeps each finalized
@@ -203,7 +241,8 @@ class Provider(ProviderBase):
     # counterpart to the teams provider's per-conversation message horizons. Candidates are still rebuilt
     # from the cached summary every cycle, so the poller's seen-state stays the single authority on what
     # gets dispatched (an item held at the concurrency cap still resurfaces) - the cache only skips the
-    # network fetch, never the dedup.
+    # network fetch, never the dedup. Each entry also keeps the meeting's instance (topic, ids, start), so a
+    # meeting that has aged out of the lookback window can still offer its unrecorded items (see enumerate).
     def _summary_cache_path(self):
         return os.path.join(self.runtime_dir, "zoom-summary-cache.json") if self.runtime_dir else None
 
@@ -254,8 +293,15 @@ class Provider(ProviderBase):
     def enumerate(self, limit):
         self.skip_if_polled_within(self.poll_interval_minutes)  # the meeting walk is heavy
         owner_tokens = self._owner_tokens()
+        if not owner_tokens:
+            # Without owner names no action item is anyone's, so a listing would offer recaps only and the
+            # poller would prune every waiting action item; fail the listing so its pending entries stay.
+            raise ProviderError("zoom: no owner names - /v2/users/me failed or carries no name; "
+                                "set providers.zoom.owner_names if this persists", kind="auth")
         now = datetime.now(timezone.utc)
-        from_ts = (now.timestamp() - self.lookback_hours * 3600)
+        # The walk reaches lookback_hours behind the last finished walk (see the walk-anchor block).
+        self._hold_anchor, self._retry_from = False, None
+        from_ts = (self._walked_to() or now).timestamp() - self.lookback_hours * 3600
         from_iso = datetime.fromtimestamp(from_ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         to_iso = now.strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -273,6 +319,7 @@ class Provider(ProviderBase):
             if s is None:  # not cached (or cached-shell) - fetch it
                 enc = self._zoom.double_encode(uuid)
                 status, fetched = self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
+                self._note_transient(status, inst["start_time"])
                 if status != 200 or not isinstance(fetched, dict):
                     continue  # 404 = no AI summary; other non-200 = transient, retry next cycle
                 # Content gate: for the first tens of minutes after a meeting ends, this endpoint returns a
@@ -282,7 +329,7 @@ class Provider(ProviderBase):
                 # _summary_generated). Caching a shell would freeze an empty summary as "final", and the real
                 # one, generated later, would never be fetched (the uuid is already cached) - so a summary
                 # whose next_steps have not landed is skipped and re-fetched next cycle, exactly like a 404,
-                # until they arrive or the meeting ages out of the lookback window. This is what keeps a
+                # until they arrive or the meeting falls out of the walk. This is what keeps a
                 # meeting's recap from being captured ahead of the action items that belong with it.
                 if not self._summary_generated(fetched):
                     continue
@@ -292,13 +339,38 @@ class Provider(ProviderBase):
                 if modified and self._age_seconds(modified) < self.cooldown_minutes * 60:
                     continue
                 s = fetched
-                cache[uuid] = {"cached_at": to_iso, "summary": s}  # finalized -> never re-fetched
+            # finalized -> never re-fetched; the entry stores the instance so items can be rebuilt after the
+            # meeting leaves the walk
+            cache[uuid] = {"inst": inst, "summary": s}
             items.extend(self._meeting_items(inst, s, owner_tokens))
 
-        # Bound the cache to the current window - finalized summaries never change, and a meeting that has
-        # aged out of the lookback window is done, so drop it rather than let the cache grow forever.
-        self._save_summary_cache({u: e for u, e in cache.items() if u in in_window})
+        # The lookback window bounds only the discovery of new meetings. A cached meeting that has aged out
+        # of it keeps offering every item of its own the poller has not yet recorded (dispatched, or queued
+        # for the digest), however old; it leaves the cache
+        # once all of its items are recorded. Without this, an item still waiting for a worker slot when its
+        # meeting aged out would stop being offered, and the poller would prune it from the pending list.
+        seen = load_seen(self.runtime_dir, self.name) if self.runtime_dir else {}
+        kept = {}
+        for uuid, entry in cache.items():
+            if uuid in in_window:
+                kept[uuid] = entry
+                continue
+            inst, s = entry.get("inst"), entry.get("summary")
+            if not inst:
+                continue  # an entry cached by an older build carries nothing to rebuild its items from
+            waiting = [it for it in self._meeting_items(inst, s, owner_tokens) if not self.recorded(it, seen)]
+            if waiting:
+                kept[uuid] = entry
+                items.extend(waiting)
+        self._save_summary_cache(kept)
         items.sort(key=lambda it: it.get("received") or "", reverse=True)
+        if self._retry_from and not self._hold_anchor:
+            # Meetings are walked oldest first, so those before the earliest failure are done; the next walk
+            # reaches back just far enough to retry it.
+            retry = datetime.fromisoformat(self._retry_from.replace("Z", "+00:00"))
+            self._save_walked_to(min(now, retry + timedelta(hours=self.lookback_hours)))
+        elif not self._hold_anchor:
+            self._save_walked_to(now)
         self.mark_polled()
         return items[:limit]
 
