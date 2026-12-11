@@ -68,6 +68,8 @@ APPROVED = [
     'powercfg //setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 100',
     'powercfg -SETACVALUEINDEX scheme_current sub_processor SHORTSCHEDPOLICY 2',
     'powercfg //setactive SCHEME_CURRENT', 'powercfg //s SCHEME_CURRENT',
+    'powercfg //powerthrottling list', 'powercfg //powerthrottling disable //path "C:\\\\Tools\\\\app.exe"',
+    'powercfg -powerthrottling reset -path C:/Tools/app.exe', 'powercfg //PowerThrottling disable //pfn Some.App_abc123',
 ]
 
 PROMPTED = [
@@ -163,6 +165,9 @@ PROMPTED = [
     'powercfg //change standby-timeout-ac 0', 'powercfg //hibernate off', 'powercfg //import x.pow',
     'powercfg //export .tmp/x.pow', 'powercfg //batteryreport', 'powercfg //requestsoverride PROCESS x.exe SYSTEM',
     'powercfg.exe //deviceenablewake mouse',
+    'powercfg //powerthrottling', 'powercfg //powerthrottling disable', 'powercfg //powerthrottling disable //path',
+    'powercfg //powerthrottling enable //path app.exe', 'powercfg //powerthrottling disable app.exe x',
+    'powercfg //powerthrottling disable //path app.exe extra',
 ]
 
 
