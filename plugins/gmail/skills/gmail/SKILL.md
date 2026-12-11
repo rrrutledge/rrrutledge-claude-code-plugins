@@ -166,7 +166,7 @@ Under `scripts/` (run with `node`):
     The reply presenting a draft with `--attach` files or inline images sends those files to Russ, per `document-authoring:writing-flow`'s **Stage** step.)
   - React to a message (never sends): `node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]`
     stages a Gmail emoji reaction to that message as a draft and prints its `draft-id`, which `--send-draft` takes.
-    In the default mailbox, propose the reaction through the drainer instead (`document-authoring`'s `send-confidence.md`, **Reactions**), which runs this command and scores it.
+    To react, follow `document-authoring`'s `send-confidence.md`, **Reactions**, which says when to run this command directly.
     The emoji defaults to 👍.
     When to acknowledge with a reaction is `message-rules`' **Acknowledge with the channel's native 👍 reaction** rule.
     A Gmail recipient sees it as the same "👍 1" chip on their message that Gmail's own reaction button produces.

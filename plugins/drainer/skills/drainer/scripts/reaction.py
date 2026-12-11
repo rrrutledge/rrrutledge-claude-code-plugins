@@ -35,29 +35,33 @@ import sys
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
-from provider_base import find_skill_script, run_node  # noqa: E402
+from provider_base import run_skill_script  # noqa: E402
 from ack_sweep import send_confidence  # noqa: E402
 
 
 def slack(verb, channel, ts, emoji):
-    """Add (`--react`) or take off (`--unreact`) one reaction; raises with slack.js's error on failure."""
-    path = find_skill_script(__file__, "slack", os.path.join("scripts", "slack.js"))
-    if not path:
-        raise SystemExit("the slack skill's slack.js was not found")
-    res = run_node([path, verb, f"--channel={channel}", f"--ts={ts}", f"--emoji={emoji}"])
-    if res.returncode != 0:
-        raise SystemExit(f"slack.js {verb} failed: {(res.stderr or res.stdout).strip()[-300:]}")
+    """Add (`--react`) or take off (`--unreact`) one reaction."""
+    run_skill_script("slack", verb, f"--channel={channel}", f"--ts={ts}", f"--emoji={emoji}")
 
 
 def gmail(*argv):
-    """One gmail.js call, returning its output; raises with gmail.js's error on failure."""
-    path = find_skill_script(__file__, "gmail", os.path.join("scripts", "gmail.js"))
-    if not path:
-        raise SystemExit("the gmail skill's gmail.js was not found")
-    res = run_node([path, *argv])
-    if res.returncode != 0:
-        raise SystemExit(f"gmail.js {argv[0].split('=')[0]} failed: {(res.stderr or res.stdout).strip()[-300:]}")
-    return res.stdout
+    """One gmail.js call, returning its output."""
+    return run_skill_script("gmail", *argv)
+
+
+def already_reacted(message_id):
+    """Whether a reaction email on this message ever went out, whatever was recorded about it since."""
+    sc = send_confidence()
+    if not sc:
+        return False
+    events = sc.load_events()
+    drafts = sc.fold_drafts(events)
+
+    def target(draft_id):
+        return ((drafts.get(draft_id) or {}).get("scored") or {}).get("reaction") or {}
+
+    return any(e.get("event") == "outcome" and e.get("disposition") in ("auto-sent", "sent-as-is", "edited")
+               and target(e.get("draft_id")).get("message_id") == message_id for e in events)
 
 
 class Slack:
@@ -100,6 +104,9 @@ class Gmail:
         return {"message_id": args.message_id.strip("<>"), "exclude": args.exclude, "permalink": args.permalink}
 
     def prepare(self, target, emoji):
+        # A second send is a second email, so a message gets one reaction.
+        if already_reacted(target["message_id"]):
+            raise RuntimeError("a reaction already went on this message; nothing was sent")
         argv = [f"--react={target['message_id']}", f"--emoji={emoji}", "--json"]
         if target.get("exclude"):
             argv.append(f"--exclude={target['exclude']}")
@@ -111,23 +118,20 @@ class Gmail:
             gmail(f"--delete-draft={r['gmail_draft']}")
 
     def on(self, r):
-        return f"gmail/{r['message_id']}"
+        # Who is left off is part of the draft: another list is another email.
+        without = f" without {r['exclude']}" if r.get("exclude") else ""
+        return f"gmail/{r['message_id']}{without}"
 
     def staging(self, r):
         return {"recipient": r["from"], "thread_ref": None}
 
     def add(self, r, emoji):
         if r.get("gmail_draft") and emoji == r.get("emoji"):
-            try:
-                gmail("--send-draft", f"--draft-id={r['gmail_draft']}")
-                return
-            except SystemExit as e:
-                # A later reply drafted on the thread replaces the staged reaction; stage it again.
-                if "No draft with id" not in str(e):
-                    raise
+            draft = r["gmail_draft"]
         else:
             self.release(r)
-        gmail("--send-draft", f"--draft-id={self.prepare(r, emoji)['gmail_draft']}")
+            draft = self.prepare(r, emoji)["gmail_draft"]
+        gmail("--send-draft", f"--draft-id={draft}")
 
 
 CHANNELS = {c.name: c for c in (Slack(), Gmail())}
@@ -170,9 +174,6 @@ def cmd_propose(args):
     # An earlier row for this reaction came back: drop what this call prepared.
     if scored["reaction"].get("gmail_draft") != target.get("gmail_draft"):
         channel.release(target)
-        target = scored["reaction"]
-    if (sc.fold_drafts()[scored["draft_id"]]["outcome"] or {}).get("disposition"):
-        return {"auto_sent": False, "draft_id": scored["draft_id"], "already_sent": True}
     model = scored.get("model") or {}
     out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": model or None}
     if model.get("auto_send"):
@@ -245,7 +246,11 @@ def main():
     elif not args.draft_id:
         raise SystemExit(f"{args.command} needs --draft-id")
     handler = {"propose": cmd_propose, "approve": cmd_approve, "discard": cmd_discard, "undo": cmd_undo}
-    print(json.dumps(handler[args.command](args), indent=2))
+    try:
+        out = handler[args.command](args)
+    except RuntimeError as e:
+        raise SystemExit(str(e))
+    print(json.dumps(out, indent=2))
 
 
 if __name__ == "__main__":

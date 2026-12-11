@@ -990,14 +990,13 @@ def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, se
     """Stage and score a proposed reaction; returns its scored event, whose `model` block
     carries the auto-send verdict. `target` is what the proposer needs to add the reaction later,
     logged with the emoji as the event's `reaction`; `on` names the message in the snapshot.
-    A row for the same emoji on the same message that is still pending, or already went out, is
-    returned as is, so proposing it twice stages it once and never sends it twice."""
+    A still-pending row for the same emoji on the same message is returned as is, so proposing it
+    twice stages it once."""
     emoji = emoji.strip().strip(":")
     text = reaction_text(emoji, on)
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     for d in fold_drafts().values():
-        if (d["scored"] and d["scored"].get("sha256") == sha256
-                and (d["outcome"] or {}).get("disposition") in (None, "auto-sent", "sent-as-is")):
+        if d["scored"] and d["scored"].get("sha256") == sha256 and d["outcome"] is None:
             return d["scored"]
     meta = {"channel": channel, "recipient": recipient, "thread_ref": thread_ref, "stage_kind": "draft",
             "script": "reaction.py", "verb": "propose", "session_id": session_id,

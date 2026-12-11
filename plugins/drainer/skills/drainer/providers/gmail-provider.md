@@ -71,7 +71,8 @@ python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=👍
 ```
 
 `--emoji` takes the emoji itself, and `--exclude` leaves those people off the reaction.
-It fails with the reason on a message Gmail takes no reaction on (mailing-list mail, for one); write a reply or just clear it.
+It fails with the reason on a message that takes no reaction; write a reply or just clear it.
+A reply drafted on the thread replaces the staged reaction, so when `approve` reports no draft with that id, check the thread, and if no reaction went, `discard --moot` and propose it again.
 For a proposal that printed no `draft_id`, the `approve` that sends it takes the same `--message-id`, `--emoji`, and `--exclude`.
 
 ## DRAFT-MODE CLI commands

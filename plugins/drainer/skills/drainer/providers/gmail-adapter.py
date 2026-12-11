@@ -32,7 +32,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 from provider_base import (ProviderBase, ProviderError, run_node, readable_id, tagged_id, find_skill_script,  # noqa: E402
                            node_failure_kind, parse_email_auth, parse_attachments, parse_inline_images,
-                           drop_look_line, attachments_section, draft_body)
+                           new_message_excerpt, drop_look_line, attachments_section, draft_body)
 
 
 class Provider(ProviderBase):
@@ -97,7 +97,7 @@ class Provider(ProviderBase):
         show = run_node([self.gmailjs, f"--show-imap={uid}"])
         if show.returncode != 0:
             return item.get("preview") or ""
-        return self._new_message_excerpt(show.stdout)
+        return new_message_excerpt(show.stdout)
 
     def screen_signal(self, item):
         """Surface this message's envelope-authentication verdict into the security screen payload. Runs
@@ -127,21 +127,7 @@ class Provider(ProviderBase):
         if not uid:
             return ""
         show = run_node([self.gmailjs, f"--show-imap={uid}"])
-        return self._new_message_excerpt(show.stdout) if show.returncode == 0 else ""
-
-    @staticmethod
-    def _new_message_excerpt(raw, limit=1500):
-        """From a `gmail.js --show` dump (Subject/From/To/Cc/Date header lines, then the body), keep the
-        header lines and the new message text, dropping the quoted reply chain. The To/Cc lines are kept
-        on purpose - they're how triage tells a message aimed at Russell from one where he's only a CC.
-        The quote chain begins at the first `On <date> … wrote:` attribution or the first `>`-quoted line."""
-        kept = []
-        for line in drop_look_line(raw).splitlines():
-            s = line.strip()
-            if s.startswith(">") or re.match(r"^On .*wrote:\s*$", s):
-                break
-            kept.append(line)
-        return "\n".join(kept).strip()[:limit]
+        return new_message_excerpt(show.stdout) if show.returncode == 0 else ""
 
     def thread_state(self, item):
         """The thread's messages (Russell's sent replies and any staged draft included, over REST, so

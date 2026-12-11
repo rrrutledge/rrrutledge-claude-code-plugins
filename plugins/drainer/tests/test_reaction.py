@@ -124,27 +124,43 @@ check("nothing sent while it waits", (p["auto_sent"], sends()), (False, []))
 a = gm("approve", draft_id=p["draft_id"])
 check("approval sends the staged draft", sends(), ["--draft-id=r0"])
 check("and is sent as-is", a["disposition"], "sent-as-is")
-again = gm("propose", message_id="a_b*c*@mail.example.com", emoji="👍")
-check("proposing a sent reaction sends nothing and drops the new draft",
-      (again.get("already_sent"), len(sends()), mail[-1]), (True, 1, ("--delete-draft=r1",)))
+
+
+def refused(**kw):
+    before = len(mail)
+    try:
+        gm("propose", **kw)
+    except RuntimeError:
+        return len(mail) == before
+    return False
+
+
+check("a message already reacted to takes no second reaction",
+      refused(message_id="a_b*c*@mail.example.com", emoji="🎉"), True)
+
+p = gm("propose", message_id="five@mail.example.com", emoji="👍")
+q = gm("propose", message_id="five@mail.example.com", emoji="👍", exclude="bob@example.com")
+check("leaving someone off is a new proposal with its own draft",
+      (p["draft_id"] != q["draft_id"], "--exclude=bob@example.com" in mail[-1]), (True, True))
 
 p = gm("propose", message_id="two@mail.example.com", emoji="👍")
 a = gm("approve", draft_id=p["draft_id"], emoji="🎉")
-check("another emoji replaces the draft", (sends()[-1], ("--delete-draft=r2",) in mail), ("--draft-id=r3", True))
+check("another emoji replaces the draft", (sends()[-1], (f"--delete-draft={drafts[-2]}",) in mail), (f"--draft-id={drafts[-1]}", True))
 check("and counts as an edit", (a["disposition"], a["emoji"]), ("edited", {"proposed": "👍", "sent": "🎉"}))
 
 p = gm("propose", message_id="three@mail.example.com", emoji="👍")
 d = gm("discard", draft_id=p["draft_id"], reason="a written reply fits better")
-check("a discard deletes the draft", (d["disposition"], mail[-1]), ("discarded", ("--delete-draft=r4",)))
+check("a discard deletes the draft", (d["disposition"], mail[-1]), ("discarded", (f"--delete-draft={drafts[-1]}",)))
 
 with open(sc.model_path(), "w", encoding="utf-8") as f:
     json.dump(model, f)
 p = gm("propose", message_id="four@mail.example.com", emoji="👍")
-check("a passing model sends it", (p["auto_sent"], sends()[-1]), (True, "--draft-id=r5"))
+check("a passing model sends it", (p["auto_sent"], sends()[-1]), (True, f"--draft-id={drafts[-1]}"))
 before = len(mail)
 u = gm("undo", draft_id=p["draft_id"])
 check("undo records a discard and sends nothing",
       (u["removed"], u["disposition"], len(mail)), (None, "discarded", before))
+check("and the undone message takes no second email", refused(message_id="four@mail.example.com", emoji="👍"), True)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
