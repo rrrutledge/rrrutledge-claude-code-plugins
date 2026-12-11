@@ -253,7 +253,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call that prompts ([Investigating prompts](#investigating-prompts)) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
 
 ### Environment variables
 
@@ -304,16 +304,17 @@ Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.json
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers that goes on to prompt you is investigated automatically.
+With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you is investigated automatically, apart from the cases below.
 The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
 Neither does a call from one of safe-compounds' own sessions (an investigation, daily lessons, or to-main session), whose probe commands would otherwise start investigations of their own.
+Nor does a repeat you already settled as stays-a-prompt: when you settle that verdict, the session proposes a pattern for the calls its reason covers, and a later call the pattern matches is recorded in the ledger as `settled-repeat` in place of a launch (the `settled_cover` docstring in `explain.py` says when).
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
-It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
+It closes on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input, first asking you to agree to a covers pattern that matches the call.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
 A waiting rule that handles a second call before the daily run gathers it goes to main at once, in a draft PR of its own ([`to-main-prompt.md`](to-main-prompt.md)); the `explain.py to-main` docstring gives the steps.
-A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
+Any other repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
 Each launch names its shape to session-mgr as the work it is for, so a repeat that arrives while an investigation of its shape is still running is handed to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
@@ -420,7 +421,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         gives each call that prompted an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
+tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
 to-main-prompt.md        what a session taking a waiting rule to main does
