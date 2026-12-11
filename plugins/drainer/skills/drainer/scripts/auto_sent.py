@@ -7,7 +7,7 @@ not its worker closed out an item, and whatever kind of send it was.
 
 The digest launcher (`run-digest.py`) renders the section into the digest seed. The session presents the
 entries, turns each `[raw context ...]` line into one sentence or drops it, and keeps the undo commands
-(listed under a line marking them for the session alone) from Russell. A send undone since (`slack_reaction.py undo`) is listed as undone. The section lists
+(listed under a line marking them for the session alone) from Russell. A send undone since (`reaction.py undo`) is listed as undone. The section lists
 every auto-sent draft id missing from `<runtime_dir>/auto-sent-reported.json`, and the digest session
 adds the ids it listed by running `reported` once Russell has seen the section, so a digest that never
 reaches him leaves its sends for the next one.

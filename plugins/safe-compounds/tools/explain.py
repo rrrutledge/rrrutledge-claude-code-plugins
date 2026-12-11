@@ -1,7 +1,8 @@
-"""Start an investigation for every call the hook handed to the user, and keep their verdicts.
+"""Start an investigation for every call that prompted the user, and keep their verdicts.
 
 The hook writes each deferred call to a file of its own
-(safe_compounds/prompts.py) and starts `launch` on it in the background.
+(safe_compounds/prompts.py) and starts `launch` on it in the background once
+Claude Code is about to show the call's prompt.
 Each other subcommand's entry below, or the prompt of the session that runs it
 (`investigate-prompt.md`, `daily-lessons-prompt.md`, `to-main-prompt.md` in
 plugins/safe-compounds), says when it runs.
@@ -95,7 +96,9 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
-from safe_compounds.prompts import calls_dir, ledger_path, read_lines  # noqa: E402
+from safe_compounds.prompts import (  # noqa: E402
+    BRIEF_DIR, DAILY_BRIEF_DIR, TO_MAIN_BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
+)
 
 STALE_CALL_SECONDS = 3600
 HISTORY_LINES = 15
@@ -104,9 +107,6 @@ LESSON_PREFIX = 'safe-compounds-lesson/'
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main or a waiting branch already handles the call, so the daily brief leaves it out.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
-BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-investigations')
-DAILY_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-daily')
-TO_MAIN_BRIEF_DIR = os.path.join('.tmp', 'safe-compounds-to-main')
 TO_MAIN = 'to-main'
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
@@ -466,20 +466,21 @@ def launch(call_file):
     (or one it resumed or handed off as), that session gets a note pointing at
     the brief and nothing starts, and the ledger records `handed-over` in place
     of a launch. That includes an investigation that already recorded its
-    verdict but is still open, and one whose own command of its shape prompted;
-    either folds the call into what it has. When none is running, or the note
+    verdict but is still open, which folds the call into what it has. When none is running, or the note
     can't be delivered, a new session starts on the brief as usual. A repeat
     that arrives within session-mgr's WORK_STARTING of the first launch, before
     that session can take a note, starts a session of its own, and
     session-mgr's duplicate check in its brief settles the pair. Also removes
-    call files an earlier launcher left behind when it was killed."""
-    try:
-        for name in os.listdir(calls_dir()):
-            old = os.path.join(calls_dir(), name)
-            if time.time() - os.path.getmtime(old) > STALE_CALL_SECONDS:
-                os.remove(old)
-    except OSError:
-        pass
+    call files an earlier launcher left behind when it was killed, and pending
+    files of deferred calls that never prompted (prompts.py)."""
+    for folder in (calls_dir(), pending_dir()):
+        try:
+            for name in os.listdir(folder):
+                old = os.path.join(folder, name)
+                if time.time() - os.path.getmtime(old) > STALE_CALL_SECONDS:
+                    os.remove(old)
+        except OSError:
+            pass
     try:
         repo = config.get_config().get('auto_explain_repo')
         entry = read_lines(call_file)[0]
