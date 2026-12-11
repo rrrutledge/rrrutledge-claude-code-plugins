@@ -616,7 +616,11 @@ CASES = [
     # --- schtasks / reg (case-insensitive Windows switches) ------------------
     {"id": "schtasks_query_lower", "tool": "Bash", "command": "schtasks /query /TN MyTask", "expect": "ALLOW"},
     {"id": "schtasks_query_capitalized", "tool": "Bash", "command": "schtasks /Query /TN MyTask", "expect": "ALLOW"},
-    {"id": "schtasks_change_prompts", "tool": "Bash", "command": "schtasks /Create /TN MyTask /TR notepad.exe /SC once", "expect": "PROMPT"},
+    {"id": "schtasks_showsid", "tool": "Bash", "command": "schtasks /ShowSid /TN MyTask", "expect": "ALLOW"},
+    {"id": "schtasks_create_prompts", "tool": "Bash", "command": "schtasks /Create /TN MyTask /TR notepad.exe /SC once", "expect": "PROMPT"},
+    {"id": "schtasks_change_prompts", "tool": "Bash", "command": "schtasks /Change /TN MyTask /TR notepad.exe", "expect": "PROMPT"},
+    {"id": "schtasks_change_disable_prompts", "tool": "Bash", "command": "schtasks //Change //TN MyTask //DISABLE", "expect": "PROMPT"},
+    {"id": "schtasks_delete_prompts", "tool": "Bash", "command": "schtasks //Delete //TN MyTask //F", "expect": "PROMPT"},
     {"id": "reg_query_capitalized", "tool": "Bash", "command": "reg QUERY HKLM\\Software\\Foo", "expect": "ALLOW"},
 
     # --- wevtutil (read-only verbs allowed, write/destructive verbs prompt) --

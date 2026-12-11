@@ -279,7 +279,11 @@ YARN_TRUSTED_SUBCOMMANDS = {
 PIP_TRUSTED_SUBCOMMANDS = {'2>&1', 'check', 'freeze', 'install', 'list', 'show', 'uninstall', 'download', 'index'}
 PNPM_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'list', 'outdated', 'prune', 'run', 'start', 'test'}
 BUN_TRUSTED_SUBCOMMANDS = {'install', 'add', 'update', 'remove', 'test', 'run'}
-SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/change', '//change', '/disable', '//disable', '/enable', '//enable'}
+# Reads only: /query lists tasks and /showsid prints the SID for a task name.
+# The rest prompt: /create schedules any program to run unattended, /change can
+# repoint an existing task at any program or account, /delete discards a task's
+# definition, /run starts whatever the task runs, and /end kills it mid-work.
+SCHTASKS_TRUSTED_SUBCOMMANDS = {'/query', '//query', '/showsid', '//showsid'}
 # Read-only verbs only: qe/el/gl/gli/ep/gp just read the event log or its
 # metadata. sl/im/um mutate log config or publishers, and cl/epl/al clear,
 # export, or archive a log - all excluded so they keep prompting.
