@@ -95,7 +95,7 @@ For each tool call the hook produces one of:
   can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection - or a corrected one
-  when the call would fail as written ([nonexistent flags](#what-it-does)).
+  when the call would fail as written ([nonexistent flags and commands bash can't parse](#what-it-does)).
   A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
@@ -103,6 +103,7 @@ For each tool call the hook produces one of:
 - **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
   The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved, your own pushed work among them, so a branch you renamed or rewrote can be cleaned up.
   `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
+  In a clone that lives wholly in a temp folder, `reset --hard` to any commit, `checkout -f`, `switch -f` and `--discard-changes`, `tag -d`, and `clean` are approved, since all they can lose is throwaway (the `throwaway_clone` docstring in `checks.py` says which repositories count).
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
@@ -119,6 +120,7 @@ For each tool call the hook produces one of:
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
+  `env` may also give that script a `PATH` made only of admin-only folders, since every name looked up on it finds only what an administrator installed (the `is_admin_only_path_assignment` docstring).
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
@@ -177,11 +179,13 @@ For each tool call the hook produces one of:
   So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
+  So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
   So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
+  So is a command headed for a prompt that bash can't parse, with bash's own error in the message (the `detect_syntax_error` docstring).
   Each returns a message pointing at the validatable alternative.
 - **Nonexistent flags (BLOCK)** - a call headed for a prompt that passes a flag its program doesn't have is blocked with the flag's name, since it would fail however you answered.
   The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.

@@ -2,6 +2,7 @@
 operations. The orchestrator (hook.py) approves a command when every segment
 passes this check."""
 import re
+import shlex
 
 from . import ai, archives, commands, engine, program_forms, rules, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
@@ -13,7 +14,7 @@ from .scripts import (
     is_unread_script_call,
 )
 from .shell import (
-    SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
@@ -105,19 +106,33 @@ def is_help_request(seg):
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
 
 
+def is_admin_only_path_assignment(word):
+    """True for `PATH=<folder>[:<folder>...]` where a program in every folder
+    is admin-only (is_admin_only_program), so each name looked up on it finds
+    only what an administrator installed. An empty entry, which means the
+    working directory, fails, as does a variable or a relative folder. So does
+    a `;`, which a Windows program reads as one more separator."""
+    name, _, value = word.partition('=')
+    return name == 'PATH' and ';' not in value and all(
+        is_admin_only_program(folder.rstrip('/') + '/x') for folder in value.split(':'))
+
+
 def sets_path(seg):
     """True when a segment sets PATH, inline before a command or as any
     argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
     finds first, so a PATH the command chooses for itself would turn a
-    trusted name into any file the command points at. A writable folder
-    already on PATH is an accepted risk: anything that can plant a file there
-    can already edit the shell profile."""
+    trusted name into any file the command points at. `env` giving its command
+    a PATH of admin-only folders (is_admin_only_path_assignment) can't do
+    that, so it doesn't count; is_run_trusted judges what it runs. A writable
+    folder already on PATH is an accepted risk: anything that can plant a file
+    there can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
     if 'PATH' in names:
         return True
     words = shell_tokenize(rest)
     return bool(words) and words[0] in PATH_SETTERS and any(
-        re.match(r'^PATH\+?=', w) for w in words[1:])
+        re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_admin_only_path_assignment(w))
+        for w in words[1:])
 
 
 def check_shell_keyword(word, seg, trusted):
@@ -212,25 +227,37 @@ def is_run_trusted(run, trusted, words):
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. Given arguments the hook can't
-    see, so does any command that doesn't start with an entry of
-    READ_ONLY_FOR_UNSEEN_ARGS, and any program run by its path in a trusted
-    location, whatever its name says it reads (`find -execdir` also resolves
-    its path in another folder).
+    no interpreter reads reaches only it. It may also be given a PATH of
+    admin-only folders (is_admin_only_path_assignment).
+
+    A command given arguments the hook can't see prompts when it doesn't start
+    with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
+    its path in a trusted location, whatever its name says it reads
+    (`find -execdir` also resolves its path in another folder).
 
     A program with a spec is judged by the shape engine on `words`, the same
-    run read from the words bash hands over, so its quoting holds; any other
-    program is judged on its rebuilt text (`wrappers.join`)."""
+    run read from the words bash hands over, so its quoting holds. When
+    `words` is known and bash would expand nothing in it, a python or node call
+    is judged on text quoted from `words`, so a quoted `?` or `*` stays
+    literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
+    expanded value, which would reach the debug log and the AI script check.
+    Any other run is judged on its rebuilt text (`wrappers.join`)."""
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         if run.env_set:
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
-    text = wrappers.join(run.tokens)
+    if (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+            and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
+            and not any(re.search(r'[$~]', token) for token in run.tokens)):
+        text = shlex.join(words.tokens)
+    else:
+        text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
+    names = [word.partition('=')[0] for word in run.env_set if not is_admin_only_path_assignment(word)]
     if run.env_set and not (
-            sets_only_inert_variables(run.env_set) and not run.appended and is_unread_script_call(text)):
+            sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended and (not takes_unseen_args(text) or is_trusted_location_program(text)):
         return False
@@ -243,9 +270,9 @@ def find_unquoted_url_block(segments):
     program as written and the hook can read the argument that holds it.
 
     A call counts when its segment, as the command wrote it, starts with the
-    interpreter or script. A wrapper's rebuilt inner command (`wrappers.join`)
-    drops the quotes around such an argument, so the rebuilt text can't show
-    whether the command quoted it."""
+    interpreter or script. A wrapped call doesn't count: `wrappers.join` drops
+    the quotes around such an argument, so its text can't show whether the
+    command quoted it."""
     for seg in segments:
         word = first_word(seg)
         if word in ('node', 'python', 'python3', 'py') or word.endswith(CONTENT_CHECKED_SUFFIXES):

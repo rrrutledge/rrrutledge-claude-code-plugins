@@ -16,14 +16,16 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import itertools
 import os
 import re
 import shlex
 import shutil
 import string
+import subprocess
 
 from .approve import runs_unvetted_copy
-from .cloud import _program, cloud_tool_name
+from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
 from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
                        sed_has_inplace_flag)
@@ -207,6 +209,43 @@ def detect_html_escape(command):
     return None
 
 
+_BASH_SYNTAX_ERRORS = ('syntax error', 'unexpected EOF while looking for')
+
+
+def detect_syntax_error(command):
+    """The block message when bash itself can't parse `command`, else None.
+
+    `bash -n` reads the command and runs none of it. The hook asks only about a
+    call headed for a prompt, since a malformed call it approves just fails and
+    shows the session the same error. The hook's own tokenizer can misread valid
+    bash, so only bash's syntax-error output blocks: a bash that is missing,
+    broken, or slow leaves the call to prompt. So does a command using `shopt`,
+    whose parser options `-n` never turns on. Only Git Bash, the shell Claude
+    Code runs commands in on Windows, is asked: another shell on PATH may parse
+    differently from the one that will run the command. The command goes in as
+    bytes on stdin, which keeps Windows from rewriting its quotes or
+    newlines."""
+    if re.search(r'\bshopt\b', command):
+        return None
+    bash = os.environ.get('CLAUDE_CODE_GIT_BASH_PATH') or r'C:\Program Files\Git\bin\bash.exe'
+    if not os.path.isfile(bash):
+        return None
+    env = {name: value for name, value in os.environ.items() if name != 'BASH_ENV'}
+    env['LC_ALL'] = 'C'  # the messages matched below are English
+    try:
+        result = subprocess.run([bash, '--norc', '--noprofile', '-n'], input=command.encode('utf-8', 'replace'),
+                                capture_output=True, env=env, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    errors = result.stderr.decode('utf-8', 'replace').splitlines()
+    error = next((line for line in errors if any(text in line for text in _BASH_SYNTAX_ERRORS)), None)
+    if result.returncode == 0 or not error:
+        return None
+    # Drop the leading shell path, which says nothing about the command.
+    error = error[max(error.find('line '), 0):]
+    return f'BLOCKED: bash can\'t parse this command ({error}). Fix the quoting or syntax and run it again.'
+
+
 def detect_powershell_cmdlet(command):
     for seg in command_segments(command):
         word = first_word(seg.strip())
@@ -230,17 +269,20 @@ def detect_inline_script(command):
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
-    decides."""
+    decides.
+    Words are split as the shell splits them, so a `-c` inside a quoted
+    argument is part of that argument."""
     for seg in command_segments(command):
+        seg = seg.replace('\\\n', '')  # bash drops a line continuation
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg.strip().lstrip('({'))[1]))
         runs = unwrap(tokens)
-        launched = [seg.strip().split(), tokens]
+        launched = [shell_tokenize(seg.strip()), tokens]
         for run in runs or []:
             launched.append(list(run.tokens))
         if runs is False and tokens and _program(tokens[0]) == 'xargs':
             launched += [tokens[i:] for i, token in enumerate(tokens) if _program(token) in SCRIPT_SHELLS][:1]
         for words in launched:
-            word = _program(first_word(' '.join(words)))
+            word = _program(first_word(shlex.join(words)))
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
@@ -985,13 +1027,31 @@ def detect_tofu_show_json(command):
     he can't read for secrets. The call is blocked with a pointer to
     tools/tofu_plan_view.py, which prints the same plan with each value the plan
     marks sensitive replaced."""
+    return any('show' in words and '-json' in words for words in _tofu_calls(command))
+
+
+def _tofu_calls(command):
+    """The words of each segment that runs `tofu` or `terraform`."""
     for seg in command_segments(command):
-        if _program(command_token(seg)) not in ('tofu', 'terraform'):
-            continue
-        words = bash_words(seg) or seg.split()
-        if 'show' in words and '-json' in words:
-            return True
-    return False
+        if _program(command_token(seg)) in ('tofu', 'terraform'):
+            yield bash_words(seg) or seg.split()
+
+
+def detect_tofu_plan_state_flags(command):
+    """True if a `tofu` or `terraform` `plan` passes `-state-out` or `-backup`.
+    A plan saves no state, so the same call without them shows the same plan. `-state-out` also makes the plan create and
+    lock a file at that path, which an interrupted run can overwrite. A call with
+    either flag is blocked with a request to drop it."""
+    return any(_tofu_subcommand(words) == 'plan'
+               and any(w.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for w in words)
+               for words in _tofu_calls(command))
+
+
+def _tofu_subcommand(words):
+    """The first non-flag word after `tofu` or `terraform` in `words`."""
+    after = itertools.dropwhile(lambda w: _program(w) not in ('tofu', 'terraform'), words)
+    next(after, None)
+    return next((w for w in after if not w.startswith('-')), None)
 
 
 _GIT_VALUE_GLOBALS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace'}
@@ -1314,6 +1374,10 @@ def enforce_bash(command, written=None):
                 '`python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py '
                 '[-chdir=<dir>] <planfile>` (in a checkout of this repo, '
                 '`python plugins/safe-compounds/tools/tofu_plan_view.py ...`).')
+
+    if detect_tofu_plan_state_flags(command):
+        return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
+                'it create and lock a state file at that path. Re-run the same `plan` without them.')
 
     spec_block = detect_spec_block(command)
     if spec_block:

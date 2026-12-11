@@ -13,6 +13,8 @@ The spec format
     fallback           where an unlisted subcommand or option goes: "prompt"
                        (an `any_options` subcommand passes its options)
     bare               "allow" when the program with no subcommand is safe
+    usage_flag         the flag that makes the program only print usage
+                       ("Where a call lands" says on which calls)
     global_options     the options read before the subcommand
     option_sets        named groups of options that several subcommands take
     subcommands        name -> entry, nested to any depth
@@ -25,9 +27,11 @@ last one `"repeat": true` to take the rest), `subcommands`,
 `default_subcommand` (the nested one a call naming none runs, as `git stash
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
 any option, whose options pass unread), `requires_any` (options of which
-the call must carry one, unless `unless_in_work_tree` is true and the folder
-the call acts in is a git work tree, where a change stays in Git), and the role fields below, which apply to every
-call of that subcommand.
+the call must carry one, unless a `check` passes, or `unless_in_work_tree` is
+true and the folder the call acts in is a git work tree, where a change stays
+in Git), `usage_flag` (above), and the role fields below, which apply to every
+call of that
+subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
 `-x v`) or "optional" (`--x=v` or `-xv` only). A key "-<number>" matches
@@ -46,8 +50,9 @@ Role fields, on an option, positional or subcommand entry:
                        reaches only files that are throwaway or kept in Git
     on_use             "block" to block, with `message`, where the role
                        would otherwise prompt
-    check              a named check (checks.py) that lifts a deletes or
-                       forces role when it passes
+    check              a named check (checks.py) that, when it passes, lifts a
+                       deletes or forces role, or a subcommand's
+                       `requires_any`
     with_only          beside `check`: the options the call may carry, any
                        other sending it to a prompt, since the check reads
                        the call as only these options leave it
@@ -85,6 +90,11 @@ program reads each path from the last folder `-C` names, wherever the path
 stands.
 
 Where a call lands, in this order:
+- A call that is only subcommand words and the usage flag is approved, whatever
+  roles those subcommands carry, since the program only prints usage. An
+  `on_use: block` subcommand is left to the steps below. A nested subcommand
+  needs its own `"usage_flag": true` because some read the flag as an argument
+  and act.
 - A spelling the shapes don't read blocks with the standard spelling: an
   abbreviated long option, a brace group or unquoted wildcard bash would
   expand, and any `on_use: block` form. A block form
@@ -411,7 +421,9 @@ def _judge(spec, call, alone, run_checks):
         required = entry.get('requires_any')
         if (required and not any(use.name in required for use, _ in call.uses)
                 and not (entry.get('unless_in_work_tree') and is_in_git_work_tree(call.folder()))):
-            raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            if not entry.get('check'):
+                raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            pending.append(entry)
     words = call.positionals
     for k, (word, slot, _) in enumerate(words):
         if slot is None:
@@ -465,6 +477,20 @@ def _block_form(spec, words):
     return None
 
 
+def asks_usage(spec, words):
+    """True when the call is only subcommand words and the spec's usage flag,
+    on a path where that flag prints usage."""
+    flag = spec.get('usage_flag')
+    if not flag or len(words) < 3 or words[-1] != flag:
+        return False
+    entry = spec
+    for depth, word in enumerate(words[1:-1]):
+        entry = entry.get('subcommands', {}).get(word)
+        if entry is None or entry.get('on_use') == 'block' or (depth and not entry.get('usage_flag')):
+            return False
+    return True
+
+
 def judge(words, alone=True, run_checks=True):
     """The Verdict for one call, `words` as segment_words gives them:
     'allow', 'prompt', 'block' (its reason the message), or 'fallback'."""
@@ -473,6 +499,8 @@ def judge(words, alone=True, run_checks=True):
         return Verdict('fallback', 'no spec')
     if len(words) == 1:
         return Verdict('allow' if spec.get('bare') == 'allow' else 'fallback', 'no subcommand')
+    if asks_usage(spec, words):
+        return Verdict('allow', 'only prints usage')
     try:
         call = _parse(spec, words)
         if not call.entries and spec.get('bare') != 'allow':
