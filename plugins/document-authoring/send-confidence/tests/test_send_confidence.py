@@ -1606,7 +1606,8 @@ def test_sweep_skips_a_second_gmail_mailbox():
 # --- reactions ---
 
 def _propose(emoji="thumbsup", channel="C0123ABCD", ts="1761700000.000100", **kw):
-    return sc.stage_reaction(emoji, channel, ts, permalink="https://example.slack.com/archives/x", **kw)
+    target = {"channel": channel, "ts": ts, "permalink": "https://example.slack.com/archives/x"}
+    return sc.stage_reaction(emoji, "slack", target, on=f"{channel}/{ts}", recipient=channel, **kw)
 
 
 def test_a_reaction_is_staged_and_scored_without_the_judge(monkeypatch):
@@ -1638,12 +1639,12 @@ def test_a_reaction_outcome_is_all_or_nothing_and_never_labelled(monkeypatch):
     monkeypatch.setattr(sc, "label_edits", lambda *a: (_ for _ in ()).throw(AssertionError("no labelling")))
     same = _propose()
     # `+1` is another name for the proposed `thumbsup`, so the same emoji went out.
-    out = sc.record_outcome(same["draft_id"], sc.reaction_text("+1", "C0123ABCD", "1761700000.000100"),
+    out = sc.record_outcome(same["draft_id"], sc.reaction_text("+1", "C0123ABCD/1761700000.000100"),
                             discarded=False, edit_nature=[], reason=None)
     assert (out["disposition"], out["edit_distance"], out["dispatch"]) == ("sent-as-is", 0.0, None)
     assert out["edit_nature"] == []
     other = _propose(ts="1761700001.000100")
-    out = sc.record_outcome(other["draft_id"], sc.reaction_text("tada", "C0123ABCD", "1761700001.000100"),
+    out = sc.record_outcome(other["draft_id"], sc.reaction_text("tada", "C0123ABCD/1761700001.000100"),
                             discarded=False, edit_nature=[], reason=None)
     assert (out["disposition"], out["edit_distance"]) == ("edited", 1.0)
     assert out["edit_nature"] == ["different-emoji"] and "material" not in out

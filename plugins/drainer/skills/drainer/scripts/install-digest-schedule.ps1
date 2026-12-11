@@ -57,8 +57,9 @@ if ($DryRun) {
     return
 }
 
+# Priority 4 is normal priority; a task with no priority set runs below normal (7).
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
-    -StartWhenAvailable -MultipleInstances IgnoreNew
+    -StartWhenAvailable -MultipleInstances IgnoreNew -Priority 4
 
 # Russell's interactive logon. The background digest session needs no desktop; the interactive logon
 # is what runs the task under his user profile and credentials (his Claude login, plugin installs, and

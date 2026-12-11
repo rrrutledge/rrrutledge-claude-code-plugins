@@ -175,8 +175,8 @@ _INTERPRETER_OPTIONS = {
 #   --pdb and --trace start a debugger that runs whatever arrives on stdin.
 #   --pdbcls, --pyargs, and -p (except `no:`) load code from anywhere Python
 #   can import it.
-#   -o/--override-ini sets any config value, including import paths, the cache
-#   folder, and extra command-line options (addopts).
+#   -o/--override-ini sets any config value, so it passes only for the settings
+#   in _PYTEST_INI_OVERRIDES.
 #   An option a plugin adds hasn't been reviewed.
 _PYTEST_FLAGS = {
     '-q', '-qq', '-v', '-vv', '-x', '-s', '-l', '--lf', '--ff', '--nf', '--sw', '--co', '--collect-only',
@@ -198,6 +198,34 @@ def _is_worker_count(value):
     return re.fullmatch(r'\d+|auto|logical', value) is not None
 
 
+# Config settings `-o name=value` may override: each only changes hang
+# diagnostics, strictness, or what is printed or logged. Any other setting
+# prompts, among them:
+#   addopts adds any command-line option.
+#   pythonpath, testpaths, python_files, and the other discovery settings change
+#   which code is imported or collected, and so do usefixtures, required_plugins,
+#   and filterwarnings (it imports the module a warning category names).
+#   cache_dir and log_file name where pytest writes, and log_file_mode and the
+#   tmp_path_retention settings decide what it overwrites or deletes.
+#   rsyncdirs, rsyncignore, and looponfailroots belong to the xdist modes that
+#   send code elsewhere or wait forever.
+#   A setting a plugin adds hasn't been reviewed.
+_PYTEST_INI_OVERRIDES = {
+    'faulthandler_timeout', 'faulthandler_exit_on_timeout',
+    'strict', 'strict_config', 'strict_markers', 'strict_xfail', 'xfail_strict', 'strict_parametrization_ids',
+    'console_output_style', 'verbosity_assertions', 'verbosity_subtests', 'verbosity_test_cases',
+    'truncation_limit_chars', 'truncation_limit_lines', 'assertion_text_diff_style',
+    'log_level', 'log_format', 'log_date_format', 'log_auto_indent',
+    'log_cli', 'log_cli_level', 'log_cli_format', 'log_cli_date_format',
+    'log_file_level', 'log_file_format', 'log_file_date_format',
+}
+
+
+def _is_safe_ini_override(value):
+    name, has_value, _ = value.partition('=')
+    return bool(has_value) and name in _PYTEST_INI_OVERRIDES
+
+
 _PYTEST_VALUED = {
     **dict.fromkeys({
         '-k', '-m', '-r', '--report-chars', '--tb', '--maxfail', '--max-warnings', '--durations',
@@ -215,6 +243,8 @@ _PYTEST_VALUED = {
     }),
     '-n': _is_worker_count,
     '--numprocesses': _is_worker_count,
+    '-o': _is_safe_ini_override,
+    '--override-ini': _is_safe_ini_override,
     '-p': lambda v: v.startswith('no:'),  # only turns a plugin off
     '-W': lambda v: '.' not in v,
 }

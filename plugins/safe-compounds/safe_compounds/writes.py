@@ -10,10 +10,10 @@ or a .claude config dir is approved *before* the temp-name check, so e.g.
 ".tmp/commit_tmp.txt" is allowed rather than redirected, and a temp-named file
 in a git work tree outside its temp folders is redirected.
 
-Creating a non-dotfile directly in the home folder or a drive root is BLOCKed
-with a redirect to .tmp/ or a git repo (paths.is_stray_root_file gives the
-reason). A trusted destination dir takes new files only; the reason sits
-beside that check in decide_write_edit.
+A write that would create a file or folder directly in the home folder or a
+drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
+destination dir takes new files only; the reason sits beside that check in
+decide_write_edit.
 """
 import os
 import re
@@ -23,7 +23,7 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_stray_root_file, is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -66,15 +66,6 @@ def _temp_redirect_reason(file_path):
         f'BLOCKED: "{base}" looks like a temporary file but is not in .tmp/. '
         'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt). '
         'Per CLAUDE.md, .tmp/ is the only location for temporary staging files.'
-    )
-
-
-def _stray_root_reason(file_path):
-    base = os.path.basename(file_path.replace('\\', '/'))
-    return (
-        f'BLOCKED: "{base}" would be a loose file at the root of your home folder or a drive. '
-        'For a scratch file, write it to .tmp/ in your working repo; otherwise put it inside a git repo. '
-        'If the user named this exact path, tell them it needs to go somewhere else or that they should write it themselves.'
     )
 
 
@@ -151,6 +142,11 @@ def decide_write_edit(file_path):
     if is_new_loose_project_file(file_path):
         return 'block', _loose_project_file_reason(file_path)
 
+    # Ahead of the temp approval, since writing into a temp folder also creates any missing parent folders.
+    stray = stray_root_entry(file_path)
+    if stray:
+        return 'block', stray_root_reason(stray)
+
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
 
     # A temp folder (paths.is_in_temp_location) is the place a temp-named file belongs, so it is
@@ -170,20 +166,14 @@ def decide_write_edit(file_path):
     if (is_in_git_repo(cwd) and is_path_within_cwd(file_path)) or is_in_git_work_tree(file_path):
         return 'allow', None
 
-    # The same places cp/mv/ln may write outside the repo. A dir the user already covered with an
+    # The same places cp/mv/ln/mkdir may write outside the repo. A dir the user already covered with an
     # Edit/Write allow rule is theirs to have granted. A trusted destination dir (~/Downloads plus
     # config extras) is allowed only for a file that doesn't exist yet: a Write or Edit replaces
     # contents in place, and outside git an overwrite can't be undone.
     if is_path_within_allowed_edits(file_path):
         return 'allow', None
-    exists = file_exists(file_path)
-    if is_path_within_trusted_destination(file_path) and not exists:
+    if is_path_within_trusted_destination(file_path) and not file_exists(file_path):
         return 'allow', None
-
-    # Only a new loose file is blocked: that is the write that creates the stray. An existing one
-    # was put there deliberately (or earlier), so editing it prompts as usual.
-    if is_stray_root_file(file_path) and not exists:
-        return 'block', _stray_root_reason(file_path)
 
     if ask_ai_if_temp_file(file_path):
         return 'block', _temp_redirect_reason(file_path)

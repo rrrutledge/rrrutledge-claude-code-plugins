@@ -43,8 +43,8 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    A staged draft can wait hours for him, so test the plan, offer, or deadline it names against the earliest plausible send time, and when the moment it was about may already have passed, say so in the hand-over.
 3. **Verify** — dispatch the `writing-review` skill on your actual draft text, marked as an outward message so the reviewer checks it against both `authoring-rules` and `message-rules`.
    This step is a cold, independent check, not a self-walk - for why a separate dispatched reviewer is required rather than a re-read of the rules, see `writing-review`.
-   Revise against what it finds, then dispatch a **fresh** reviewer on the revised text; repeat until it returns clean, a finding stands that you genuinely disagree with, or you've run three rounds — see `writing-review` for the disagreement and convergence rules.
-   When the loop converges, mint the review receipt on the exact body file you'll stage (see `writing-review`'s **The stage gate**): the mail-staging commands are gated and refuse a draft that has no fresh receipt for its content, which is what makes this step contractual rather than a documented "should."
+   Revise and re-review per `writing-review`'s **How to run it**, which sets the round limit.
+   When the loop ends, mint the review receipt on the exact body file you'll stage (see `writing-review`'s **The stage gate**): the mail-staging commands are gated and refuse a draft that has no fresh receipt for its content, which is what makes this step contractual rather than a documented "should."
    For an outward message, pass the reviewer's rule coverage and uncertain spots on that mint, per `send-confidence.md`; the gate scores the draft when it's staged.
    **This step applies every time this skill is used to draft or edit a message, in every caller** — a provider doc or another skill that says "invoke document-authoring" gets Verify as part of that, with no separate reminder needed at the call site.
 4. **Stage** - a draft that survives verify is staged where Russell reviews it, and **When a message sends**, below, decides whether it goes out from there.
@@ -52,7 +52,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **Every Slack message is saved as a Slack server draft before Russell sees its text, whatever the flow.**
    The one exception is a `slack.js --create-draft` failure that neither a corrected body (the `slack` skill's `--create-draft`) nor Russell signing back in (`message-draft`'s `slack` mode) clears: that message goes to the chat hand-over below, which names the error.
    A GitLab merge-request comment stages as a pending review comment (a draft note), visible only to its author until the review is submitted: `cat <body file> | glab mr note draft create <iid> -R <group/repo>`, with no browser.
-   A reaction has its own command: for Slack, the proposal in `send-confidence.md`, **Reactions**, which adds the reaction at once when send-confidence releases it, and for Gmail, the `gmail` skill's `gmail.js --react`, which stages a draft.
+   A reaction has its own command, which `send-confidence.md`, **Reactions**, points to; a proposed one is added at once when send-confidence releases it.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in the format **Draft text in chat** gives below.
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
    **An email address on file beats LinkedIn.**
@@ -89,7 +89,7 @@ A session sends it in two cases:
 - **When Russell says to send.**
   He has reviewed the exact draft this turn, he gives an explicit instruction to send it, and the channel has a programmatic send path (today Gmail through the `gmail` skill's `gmail.js --send-draft`, personal Outlook through `ms-graph`'s `mail.js --send-draft`, work Outlook through `ms-rest`'s `outlook-mail.js send-draft <id> --yes`, Teams through the `teams` skill's `teams-chat.js send`, Slack through the `slack` skill's `slack.js --send-draft` for a staged message, `--send` for a message with files, and `--react` for a reaction, and a GitLab pending review comment through `glab mr note draft publish <iid> -R <group/repo>`, which publishes every pending comment of his on that merge request).
   `gmail.js --send-draft`, `mail.js --send-draft`, and `slack.js --send-draft` send the staged draft as it stands, his edits included, and take no body file.
-  For a proposed Slack reaction, his approval, or his pick of another emoji, is that instruction, carried out through the commands `send-confidence.md`, **Reactions**, points to.
+  For a proposed reaction, his approval, or his pick of another emoji, is that instruction, carried out through the commands `send-confidence.md`, **Reactions**, points to.
   His answer to a batch counts for exactly the entries it names.
   Silence, ambiguous phrasing, and a general go-ahead from earlier in the conversation leave the draft waiting, and an autonomous run has nobody to give that instruction.
 - **On a send-confidence release.**

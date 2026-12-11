@@ -285,7 +285,7 @@ def test_write_climbing_out_of_tmp_is_judged_where_it_lands():
 
 def test_write_inside_tmp_is_approved(cwd):
     assert writes.decide_write_edit('.tmp/a/../b.txt') == ('allow', None)
-    assert writes.decide_write_edit(os.path.join(os.path.expanduser('~'), 'x', '.tmp', 'y.txt')) == ('allow', None)
+    assert writes.decide_write_edit(os.path.join(os.path.expanduser('~'), '.x', '.tmp', 'y.txt')) == ('allow', None)
 
 
 def test_redirect_climbing_out_of_tmp_is_judged_where_it_lands():

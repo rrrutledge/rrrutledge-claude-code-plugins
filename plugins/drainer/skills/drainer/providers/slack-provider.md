@@ -92,7 +92,7 @@ The poller's triage-time clear of a Slack fyi/junk item (`../engine/poller-core.
 Add an emoji reaction to a message: `node slack.js --react --channel=<channel> --ts=<ts> --emoji=<name>` (`reactions.add`).
 Emoji name without colons - e.g. `thumbsup`, `tada`, `white_check_mark`.
 Take one off with `node slack.js --unreact --channel=<channel> --ts=<ts> --emoji=<name>` (`reactions.remove`).
-A reaction is reversible, and every one goes through REACTION-PROPOSAL below, which adds it at once when send-confidence's auto-send test passes for it and otherwise puts it to Russell first.
+A reaction is reversible, and every one goes through REACTION-PROPOSAL below.
 
 Whether the answer is a reaction or a written reply follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native 👍 reaction**.
 A question, a lament, or a "where is everyone?" takes no 👍 in Slack: it reads as tone-deaf, and others see it before it comes off.
@@ -138,20 +138,10 @@ Learning from the send applies: after the user sends, run the document-authoring
 - **A reply to an earlier message in the span:** pass the ts of the message it answers as `slack.js --create-draft --thread-ts=<that ts>`; the `message-draft` skill's Slack carve-out says when a reply is threaded and when it is the next top-level message.
 
 ## REACTION-PROPOSAL
-A reaction goes through send-confidence like a written draft, so the model learns, from Russell's answers, which reactions can go out without him.
-Which message gets a reaction, and which emoji, is the worker's call per REACT above; the drainer's `slack_reaction.py` script does everything after that:
+Propose the reaction with this command, then follow `../engine/reaction-proposal.md`:
 
 ```
-python <skill>/scripts/slack_reaction.py propose --channel=<channel> --ts=<ts of the message> --emoji=<name> --permalink=<message permalink> [--thread-ts=<threadTs>]
+python <skill>/scripts/reaction.py propose --channel=<channel> --ts=<ts of the message> --emoji=<name> --permalink=<message permalink> [--thread-ts=<threadTs>]
 ```
 
-- **`auto_sent` true:** the model's auto-send test passed, and the script already added the reaction.
-  List the reaction among what you did.
-  When the reaction was the whole of what the item needed, close out per worker-core §6a with `disposition` `advanced`, recording the printed `draft_id` per `engine/auto-handle.md` step 4's `autoSent` list.
-- **`auto_sent` false:** present the reaction to Russell like a staged draft, with the emoji and the message's permalink, and wait for his answer.
-  When more than one emoji fits, propose the best one and name the others as alternatives he can pick.
-  Record his answer with the printed `draft_id`:
-  - **He approves:** `slack_reaction.py approve --draft-id=<id>`; this adds the reaction.
-  - **He picks a different emoji:** the same `approve`, adding `--emoji=<his pick>`, whether he named it here or already added it himself in Slack.
-  - **He declines:** `slack_reaction.py discard --draft-id=<id> --reason="<why, in one phrase>"`, adding `--moot` when he answered the matter some other way.
-  - **No `draft_id` printed:** the reaction wasn't staged (the printed `staged` says why); on approval, run `approve` with the same `--channel`, `--ts`, and `--emoji` in place of `--draft-id`.
+For a proposal that printed no `draft_id`, the `approve` that adds it takes the same `--channel`, `--ts`, and `--emoji`.
