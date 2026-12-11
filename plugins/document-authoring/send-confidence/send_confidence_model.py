@@ -20,7 +20,7 @@ judge rates on; a missing attribute leaves its flag at 0 and the "no value" mark
 The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
-A reaction (an emoji added to a message) is a draft of kind `reaction`. It has no text, so its judged
+A reaction (an emoji added to a message, on any channel) is a draft of kind `reaction`. It has no text, so its judged
 attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
 alike, never drawn from the population, its flags on them stay 0, and the `kind:reaction` term alone
 carries what sets a reaction apart from a written draft.

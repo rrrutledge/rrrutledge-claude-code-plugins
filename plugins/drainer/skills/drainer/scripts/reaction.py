@@ -95,7 +95,7 @@ class Slack:
 
 class Gmail:
     """A Gmail reaction: an email answering one message. Proposing it stages that email as a Gmail draft,
-    which refuses a message Gmail takes no reaction on before anyone is asked; adding it sends the draft."""
+    which refuses a message Gmail takes no reaction on before anyone is asked."""
     name = "gmail"
     needs = ("message_id",)
     can_remove = False
@@ -126,11 +126,10 @@ class Gmail:
         return {"recipient": r["from"], "thread_ref": None}
 
     def add(self, r, emoji):
-        if r.get("gmail_draft") and emoji == r.get("emoji"):
-            draft = r["gmail_draft"]
-        else:
-            self.release(r)
-            draft = self.prepare(r, emoji)["gmail_draft"]
+        # Staged afresh at the moment of sending: a reply drafted since may have replaced the proposal's
+        # draft, and `prepare` is where a message already reacted to is refused.
+        draft = self.prepare(r, emoji)["gmail_draft"]
+        self.release(r)
         gmail("--send-draft", f"--draft-id={draft}")
 
 
@@ -177,7 +176,10 @@ def cmd_propose(args):
     model = scored.get("model") or {}
     out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": model or None}
     if model.get("auto_send"):
-        channel.add(scored["reaction"], emoji)
+        try:
+            channel.add(scored["reaction"], emoji)
+        except RuntimeError as e:  # the proposal stays pending, for Russell to answer
+            return {**out, "error": str(e)}
         sc.record_auto_sent(scored["draft_id"])
         out.update(auto_sent=True, undo=undo_command(scored["draft_id"]))
     return out

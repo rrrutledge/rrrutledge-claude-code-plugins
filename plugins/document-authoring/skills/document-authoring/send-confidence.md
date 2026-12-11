@@ -30,14 +30,12 @@ A message that reaches Russell through no stage command has nothing for the gate
 ## Reactions
 
 A proposed emoji reaction on Slack or in the default Gmail mailbox is a draft too, with message type `reaction`, where a written draft has type `words`.
-In a named Gmail mailbox, the `gmail` skill's `gmail.js --react` stages a draft instead.
 The drainer's `reaction.py` stages it, since a reaction has no body file for the gate and no prose for a writing review (the REACTION-PROPOSAL section of the drainer's `providers/slack-provider.md` or `providers/gmail-provider.md` has the `propose` command, and its `engine/reaction-proposal.md` what follows it).
+In a named Gmail mailbox, the `gmail` skill's `gmail.js --react` stages a draft instead.
 Its kind is `reaction`, set by the stager rather than judged from text, and the snapshot names the emoji and the message it goes on.
 No judge runs, so the stage scores at once, and the model's auto-send verdict decides whether the reaction goes out or goes to Russell.
-The model reads both channels' reactions as one kind, so each channel's record counts toward the other's.
 His answer is the outcome, one of three: approving the emoji as proposed counts as sent as-is, choosing a different emoji counts as a full edit labelled `different-emoji` with both emoji recorded, and declining is a discard.
 A reaction the model sent on its own stays out of the fit until Russell undoes it, since he never ruled on it; the undo records a discard, which counts against it.
-A Slack undo also takes the reaction off; a Gmail reaction is an email that has already gone, so its undo only records the discard.
 
 ## Pull requests
 

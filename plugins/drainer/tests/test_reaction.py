@@ -122,7 +122,8 @@ check("scored as a Gmail reaction to its sender",
       (scored["channel"], scored["message_type"], scored["recipient"]), ("gmail", "reaction", "pat@example.com"))
 check("nothing sent while it waits", (p["auto_sent"], sends()), (False, []))
 a = gm("approve", draft_id=p["draft_id"])
-check("approval sends the staged draft", sends(), ["--draft-id=r0"])
+check("approval sends a fresh draft and drops the proposal's",
+      (sends(), ("--delete-draft=r0",) in mail), (["--draft-id=r1"], True))
 check("and is sent as-is", a["disposition"], "sent-as-is")
 
 
@@ -142,6 +143,13 @@ p = gm("propose", message_id="five@mail.example.com", emoji="👍")
 q = gm("propose", message_id="five@mail.example.com", emoji="👍", exclude="bob@example.com")
 check("leaving someone off is a new proposal with its own draft",
       (p["draft_id"] != q["draft_id"], "--exclude=bob@example.com" in mail[-1]), (True, True))
+gm("approve", draft_id=p["draft_id"])
+sent = len(sends())
+try:
+    gm("approve", draft_id=q["draft_id"])
+except RuntimeError:
+    pass
+check("approving the second proposal on a message sends nothing", len(sends()), sent)
 
 p = gm("propose", message_id="two@mail.example.com", emoji="👍")
 a = gm("approve", draft_id=p["draft_id"], emoji="🎉")

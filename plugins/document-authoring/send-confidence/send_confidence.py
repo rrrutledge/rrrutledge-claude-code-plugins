@@ -1251,7 +1251,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             reaction_emoji = {"proposed": (scored.get("reaction") or {}).get("emoji"),
                               "sent": sent_emoji.group(1) if sent_emoji else None}
             # Two names of one emoji (`thumbsup`, `+1`) are the same emoji; a custom one has only its name.
-            if len({emoji_character(n) or n for n in reaction_emoji.values()}) > 1:
+            if len({emoji_character(n) or (n or "").replace("\ufe0f", "") for n in reaction_emoji.values()}) > 1:
                 edit_nature = [REACTION_EMOJI_CHANGE]
         elif sweep is not None:
             # The sweep's sent text is its comparable reading, so the draft gets the same one.
