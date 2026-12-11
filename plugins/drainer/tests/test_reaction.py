@@ -1,10 +1,10 @@
-"""Tests for Slack reaction proposals (scripts/slack_reaction.py): a proposal is staged and scored as a
+"""Tests for Slack reaction proposals (scripts/reaction.py): a proposal is staged and scored as a
 `reaction` draft, it waits for Russell until the model's auto-send test passes, his approve or discard is
 its outcome, and undoing an auto-sent reaction records a discard. slack.js is stubbed; send-confidence is
 the dev-repo sibling, pointed at a temp log.
 
 Run directly:
-    python plugins/drainer/tests/test_slack_reaction.py
+    python plugins/drainer/tests/test_reaction.py
 """
 import argparse
 import json
@@ -19,7 +19,7 @@ sys.path.insert(0, SCRIPTS)
 os.environ["SEND_CONFIDENCE_DIR"] = tempfile.mkdtemp()
 os.environ["SEND_CONFIDENCE_JUDGE"] = "off"
 
-import slack_reaction  # noqa: E402
+import reaction  # noqa: E402
 
 failures = []
 
@@ -33,16 +33,16 @@ def check(name, got, want):
 
 
 calls = []
-slack_reaction.slack = lambda verb, channel, ts, emoji: calls.append((verb, channel, ts, emoji))
-sc = slack_reaction.send_confidence()
+reaction.slack = lambda verb, channel, ts, emoji: calls.append((verb, channel, ts, emoji))
+sc = reaction.send_confidence()
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
 
 
 def run(command, **kw):
     args = {"channel": "C0123ABCD", "ts": None, "thread_ts": None, "emoji": None, "permalink": PERMALINK,
             "draft_id": None, "reason": None, "moot": False, **kw}
-    handler = {"propose": slack_reaction.cmd_propose, "approve": slack_reaction.cmd_approve,
-               "discard": slack_reaction.cmd_discard, "undo": slack_reaction.cmd_undo}[command]
+    handler = {"propose": reaction.cmd_propose, "approve": reaction.cmd_approve,
+               "discard": reaction.cmd_discard, "undo": reaction.cmd_undo}[command]
     return handler(argparse.Namespace(**args))
 
 

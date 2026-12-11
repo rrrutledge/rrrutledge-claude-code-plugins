@@ -975,34 +975,36 @@ def cmd_auto_score(job_path):
 #
 # A proposed reaction is a draft like any written one: it is staged and scored, and Russell's
 # approve or discard is its outcome. The stager is the script that proposes it (the drainer's
-# slack_reaction.py), since a reaction has no body file for the stage gate to see and no prose for
+# reaction.py), since a reaction has no body file for the stage gate to see and no prose for
 # a writing review. Scoring runs no judge, so it finishes in-process and the proposer gets the
 # model's auto-send verdict back at once.
 
-def reaction_text(emoji, channel, ts):
+def reaction_text(emoji, on):
     """A reaction draft's snapshot and hashed text: the emoji and the message it goes on, so a
     different emoji or a different message is a different draft."""
-    return f":{emoji.strip().strip(':')}: on {channel}/{ts}"
+    return f":{emoji.strip().strip(':')}: on {on}"
 
 
-def stage_reaction(emoji, channel, ts, *, permalink=None, thread_ts=None, session_id=None,
+def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, session_id=None,
                    session_kind=None):
-    """Stage and score a proposed Slack reaction; returns its scored event, whose `model` block
-    carries the auto-send verdict. A still-pending row for the same emoji on the same message is
-    returned as is, so proposing it twice stages it once."""
-    text = reaction_text(emoji, channel, ts)
+    """Stage and score a proposed reaction; returns its scored event, whose `model` block
+    carries the auto-send verdict. `target` is what the proposer needs to add the reaction later,
+    logged with the emoji as the event's `reaction`; `on` names the message in the snapshot.
+    A still-pending row for the same emoji on the same message is returned as is, so proposing it
+    twice stages it once."""
+    emoji = emoji.strip().strip(":")
+    text = reaction_text(emoji, on)
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     for d in fold_drafts().values():
         if d["scored"] and d["scored"].get("sha256") == sha256 and d["outcome"] is None:
             return d["scored"]
-    meta = {"channel": "slack", "recipient": channel, "thread_ref": thread_ts, "stage_kind": "draft",
-            "script": "slack_reaction.py", "verb": "propose", "session_id": session_id,
+    meta = {"channel": channel, "recipient": recipient, "thread_ref": thread_ref, "stage_kind": "draft",
+            "script": "reaction.py", "verb": "propose", "session_id": session_id,
             "session_kind": session_kind}
     _append_staged(sha256, meta)
     ctx = {**meta, "account": None, "iid": None, "message_type": REACTION,
-           "reaction": {"emoji": emoji.strip().strip(":"), "channel": channel, "ts": ts,
-                        "thread_ts": thread_ts, "permalink": permalink},
-           "sent_count": prior_session_count(channel, session_id)}
+           "reaction": {"emoji": emoji, **target},
+           "sent_count": prior_session_count(recipient, session_id)}
     draft_id = score_and_log(text, sha256, ctx)
     return fold_drafts()[draft_id]["scored"]
 
