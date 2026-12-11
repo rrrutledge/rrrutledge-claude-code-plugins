@@ -126,6 +126,13 @@ _PYTHON_X_OPTIONS = {
 # hook can't tell whether it takes a value or loads code.
 # A 'valued' option maps to a test its value must pass, or None for any value.
 # `python -i` is left out: it reads code from stdin after the script ends.
+_NODE_BUILTIN_REPORTERS = {'dot', 'junit', 'lcov', 'spec', 'tap'}
+
+
+def _is_whole_number(value):
+    return value.isascii() and value.isdigit()
+
+
 _INTERPRETER_OPTIONS = {
     'python': {
         'no_code': {'--version', '-V', '-VV', '--help', '-h', '--help-all'},
@@ -148,16 +155,29 @@ _INTERPRETER_OPTIONS = {
             '--throw-deprecation', '--pending-deprecation', '--expose-gc', '--preserve-symlinks',
             '--experimental-vm-modules', '--experimental-strip-types', '--experimental-transform-types',
             '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
+            # Snapshot updates rewrite files for tests whose code can already write them.
+            '--test-only', '--test-force-exit', '--test-update-snapshots',
         },
+        # Two test runner options are left out, so they prompt:
+        #   --test-global-setup runs the file it names.
+        #   --test-rerun-failures writes its state to the path it names.
         'valued': {
             **dict.fromkeys({
                 '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
+                '--test-coverage-include', '--test-coverage-exclude',
                 '--input-type', '--title', '--max-old-space-size', '--stack-size',
             }),
-            # A whole number only: a time limit or worker count for the test run
-            # changes how long or how wide it runs, never what code loads.
-            '--test-timeout': lambda v: v.isascii() and v.isdigit(),
-            '--test-concurrency': lambda v: v.isascii() and v.isdigit(),
+            # A whole number only: a time limit, worker count, or coverage
+            # minimum changes how the run goes, never what code loads.
+            **dict.fromkeys({
+                '--test-timeout', '--test-concurrency', '--test-coverage-branches',
+                '--test-coverage-functions', '--test-coverage-lines',
+            }, _is_whole_number),
+            '--test-shard': lambda v: re.fullmatch(r'[0-9]+/[0-9]+', v) is not None,
+            **dict.fromkeys({'--test-isolation', '--experimental-test-isolation'},
+                            lambda v: v in ('process', 'none')),
+            # Any other reporter is a module node loads and runs.
+            '--test-reporter': lambda v: v in _NODE_BUILTIN_REPORTERS,
         },
     },
 }
