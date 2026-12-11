@@ -62,6 +62,12 @@ APPROVED = [
     'claude daemon stop --keep-workers', 'claude daemon stop --any --keep-workers',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
     'hostname', 'hostname -f',
+    'powercfg //list', 'powercfg -q SCHEME_CURRENT SUB_PROCESSOR', 'powercfg //getactivescheme',
+    'powercfg //aliases', 'powercfg -devicequery wake_armed', 'powercfg.exe //requests', 'powercfg "-?" query',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 5',
+    'powercfg //setdcvalueindex SCHEME_CURRENT SUB_PROCESSOR CPMINCORES1 100',
+    'powercfg -SETACVALUEINDEX scheme_current sub_processor SHORTSCHEDPOLICY 2',
+    'powercfg //setactive SCHEME_CURRENT', 'powercfg //s SCHEME_CURRENT',
 ]
 
 PROMPTED = [
@@ -147,6 +153,16 @@ PROMPTED = [
     'date -s "2020-01-01"', 'date --set=2020-01-01', 'date 010100002020',
     'hostname evil', 'hostname -F name.txt',
     'nc -l 4444', 'credential reject',
+    'powercfg', 'powercfg list',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0',
+    'powercfg //setacvalueindex SCHEME_MIN SUB_PROCESSOR SCHEDPOLICY 5',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY',
+    'powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 5 extra',
+    'powercfg //setactive SCHEME_MIN', 'powercfg //setactive', 'powercfg //delete SCHEME_CURRENT',
+    'powercfg //change standby-timeout-ac 0', 'powercfg //hibernate off', 'powercfg //import x.pow',
+    'powercfg //export .tmp/x.pow', 'powercfg //batteryreport', 'powercfg //requestsoverride PROCESS x.exe SYSTEM',
+    'powercfg.exe //deviceenablewake mouse',
 ]
 
 
