@@ -16,6 +16,13 @@ the call itself, so each program is asked in a form verified to only print:
   -sc-sentinel2`, one flag at a time. Go's flag parser stops at the first flag
   it doesn't know, so nothing runs: it names the flag asked about, or a
   sentinel when that flag exists.
+- The git subcommands in `_GIT_SUBCOMMANDS`: `<subcommand> <flag>
+  --sc-sentinel1 --sc-sentinel2`, one flag at a time, the same way. It is asked
+  in a throwaway repo with one empty commit, since `show` and `log` read no
+  flags without one, and with every `GIT_*` variable and the user's config left
+  out, so nothing points it at a real repo. A long flag's value is replaced by
+  `1`, so no path in the call is opened. Add a subcommand once it rejects a
+  made-up flag before acting and the real-git test passes for it.
 - The programs in `_REPLAYED`: the whole call with a stop added, which only
   prints or fails. Each of these parsers reads every flag before acting and
   rejects a flag it doesn't know before it acts, so a call with one is named
@@ -43,6 +50,7 @@ A call keeps prompting when its program has no check, when it holds a shell
 expansion that could turn into any flag, when the command has a `||` fallback,
 or when the lookup fails or gets an unrecognized answer.
 """
+import functools
 import itertools
 import os
 import re
@@ -50,6 +58,7 @@ import shutil
 import subprocess
 import tempfile
 
+from . import engine
 from .approve import HELP_GROUPS
 from .cloud import HELP_WORD
 from .shell import shell_tokenize, strip_redirections
@@ -62,7 +71,15 @@ _TF_FLAG = re.compile(r'--?[A-Za-z][\w-]*')
 _HELP_FLAGS = {'-h', '-help', '--help'}
 # A variable or substitution anywhere, or a brace or wildcard in a flag.
 _EXPANDS = re.compile(r'[$`]|^-[^=]*[{*?\[]')
-_SENTINELS = ['-sc-sentinel1', '-sc-sentinel2']
+# A short git flag is asked with whatever is attached to it (`-n5`, `-Sa=b`).
+_GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
+# `show` and `log` say the first, `diff` the second, `status` and `commit` the third.
+_GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
+                          r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
+_GIT_SUBCOMMANDS = {'commit', 'diff', 'log', 'show', 'status'}
+# Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
+# and `log` and `show` know the others only with `=value` attached.
+_GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
 
 
 def _git_root():
@@ -113,20 +130,46 @@ def _ask(program, args):
     `POSIXLY_CORRECT` is left out, since it makes a GNU program stop reading
     flags at the first other word, which would turn the stop into a file name.
     `gh` and `glab` get an empty config folder, so no alias exists: a shell
-    alias nested under a built-in group would run despite `--help`."""
+    alias nested under a built-in group would run despite `--help`.
+    `git` runs in a throwaway repo (`_git_repo`)."""
     path = _find(program)
     if not path or os.environ.get('SAFE_COMPOUNDS_NO_FLAG_LOOKUP'):
         return ''
     env = {name: value for name, value in os.environ.items() if name != 'POSIXLY_CORRECT'}
     try:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as empty:
-            result = subprocess.run([path, *args], capture_output=True, timeout=5,
-                                    stdin=subprocess.DEVNULL, cwd=empty,
-                                    env={**env, 'GH_CONFIG_DIR': empty, 'GLAB_CONFIG_DIR': empty},
-                                    encoding='utf-8', errors='replace')
+            env.update(GH_CONFIG_DIR=empty, GLAB_CONFIG_DIR=empty)
+            folder = empty
+            if program == 'git':
+                env = _git_env(env)
+                folder = _git_repo(path).name
+            result = _run([path, *args], folder, env)
     except (OSError, subprocess.SubprocessError):
         return ''
     return result.stdout + result.stderr
+
+
+def _run(command, folder, env):
+    return subprocess.run(command, capture_output=True, timeout=5, stdin=subprocess.DEVNULL,
+                          cwd=folder, env=env, encoding='utf-8', errors='replace')
+
+
+def _git_env(env):
+    """`env` with no `GIT_*` variable, which could point git at a real repo,
+    with the user's and system's config off, and with untranslated messages."""
+    kept = {name: value for name, value in env.items() if not name.upper().startswith('GIT_')}
+    return {**kept, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'LC_ALL': 'C'}
+
+
+@functools.lru_cache(maxsize=None)
+def _git_repo(git):
+    """A temp repo with one empty commit, made once and removed at exit."""
+    repo = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    env = _git_env(dict(os.environ))
+    identity = ['-c', 'user.name=sc', '-c', 'user.email=sc@localhost']
+    for args in (['init', '-q'], [*identity, 'commit', '-q', '--allow-empty', '-m', 'sc']):
+        _run([git, *args], repo.name, env).check_returncode()
+    return repo
 
 
 def _check_cobra(program, args):
@@ -151,30 +194,56 @@ def _check_go_flags(program, args):
         if args[:1] != ['plan']:
             return None
         words, args = ['plan'], args[1:]
+    return _ask_each_flag(program, words, args, _TF_UNKNOWN, '-', flags_first=True)
+
+
+def _check_git(program, args):
+    """Global options go unchecked."""
+    start = engine.read_global_options(engine.load(program), [program, *args]) - 1
+    if start >= len(args) or args[start] not in _GIT_SUBCOMMANDS:
+        return None
+    return _ask_each_flag(program, [args[start]], args[start + 1:], _GIT_UNKNOWN, '--', flags_first=False)
+
+
+def _ask_each_flag(program, words, args, unknown, dashes, flags_first):
+    """Ask `program words` about each flag in `args`, followed by two made-up
+    flags that stop it from acting. `unknown` finds the flag its answer
+    rejects: the one asked about, or a made-up one when that flag exists, the
+    second when it took the first as its value. `dashes` starts a made-up flag.
+    `flags_first` is for a parser that reads no flags after the first other
+    word; without it, a short flag may be a cluster or carry its value."""
+    sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
     is_value = False
     answers = {}  # one lookup per flag, however often the call repeats it
     for word in args:
-        if word == '--':
+        if word in ('--', '--end-of-options'):
             break
         if is_value:
             is_value = False
             continue
         if not word.startswith('-') or word == '-':
-            break
-        flag, equals, _ = word.partition('=')
-        if not _TF_FLAG.fullmatch(flag) or flag in _HELP_FLAGS:
+            if flags_first:
+                break
             continue
-        if flag not in answers:
-            answers[flag] = _ask(program, [*words, flag, *_SENTINELS])
-        found = _TF_UNKNOWN.search(answers[flag])
+        is_short = not flags_first and not word.startswith('--')
+        flag, equals, _ = (word, '', '') if is_short else word.partition('=')
+        if flag in _HELP_FLAGS | _GIT_NEEDS_MORE or not (_TF_FLAG if flags_first else _GIT_FLAG).fullmatch(flag):
+            continue
+        # Some git flags exist only with a value attached (`--format=`).
+        asked = f'{flag}=1' if equals and not flags_first else flag
+        if asked not in answers:
+            answers[asked] = _ask(program, [*words, asked, *sentinels])
+        found = unknown.search(answers[asked])
         if not found:
             # Not an answer about any flag, as when the value sentinel doesn't
             # parse as a number: the flag exists and takes the next word.
             is_value = not equals
-        elif found[1] == flag.lstrip('-'):
+        elif found[1] == flag.lstrip('-').partition('=')[0]:
             return words, flag
+        elif is_short and len(found[1]) == 1 and found[1] in flag[1:]:
+            return words, f'-{found[1]}'
         else:
-            is_value = not equals and found[1] == _SENTINELS[1].lstrip('-')
+            is_value = not equals and found[1] == sentinels[1].lstrip('-')
     return None
 
 
@@ -287,13 +356,14 @@ def _check_help_listed(program, args):
 
 
 _CHECKS = {
-    'gh': _check_cobra, 'glab': _check_cobra,
+    'gh': _check_cobra, 'glab': _check_cobra, 'git': _check_git,
     **dict.fromkeys(('tofu', 'terraform', 'gofmt'), _check_go_flags),
     **dict.fromkeys(_REPLAYED, _check_replayed),
     **dict.fromkeys(_HELP_LISTED, _check_help_listed),
 }
 # The flag that prints a program's help, for the block message.
-_HELP_FLAG = {'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
+# `git <subcommand> --help` opens the manual.
+_HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '-h',
               **dict.fromkeys(_HELP_LISTED, '-h')}
 
 # Programs with no verified form that only prints:
@@ -304,19 +374,17 @@ _HELP_FLAG = {'tofu': '-help', 'terraform': '-help', 'find': '-help', 'gofmt': '
 # - decktape, pip: take 7 to 14 seconds to answer, past the 5-second lookup.
 # - ffmpeg: a codec option such as `-crf` is unknown until an output names its
 #   codec, so a real flag can be called unknown.
-# - git: `--help` opens the manual, and several subcommands honor `-h` only
-#   when it is the sole word.
 # - iconv: answers an unknown flag and a missing value with the same bare usage
 #   text, so it never names the flag.
 # - kill: a signal is written as a flag (`-9`, `-TERM`).
 # - npm: takes any flag as a config setting, so none is unknown.
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
-# - fsutil, reg, schtasks, wevtutil: take `/` switches.
+# - fsutil, powercfg, reg, schtasks, wevtutil: take `/` switches.
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
-    awk claude curl decktape ffmpeg git iconv kill npm pip xxd
-    fsutil reg schtasks wevtutil
+    awk claude curl decktape ffmpeg iconv kill npm pip xxd
+    fsutil powercfg reg schtasks wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
     psql rg snyk trivy wmic yarn yt-dlp
 """.split())

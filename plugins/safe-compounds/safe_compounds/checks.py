@@ -1,5 +1,8 @@
-"""The named checks a spec entry's `check` calls (engine.py reads the specs).
-Each takes the parsed call (engine.Call) and returns (passed, reason).
+"""The named checks a spec entry's `check` calls, and the named conditions its
+`unless` names (engine.py reads the specs).
+Each check takes the parsed call (engine.Call) and returns (passed, reason).
+Each condition takes the call and returns True or False from the files on disk,
+running nothing.
 
 Each check reads state where the command acts: the folder the command runs in
 (CLAUDE_CWD), moved by any `-C` the call gives (Call.folder). It reads only a
@@ -10,7 +13,7 @@ it reads.
 import os
 import subprocess
 
-from .paths import is_in_temp_location, is_in_trusted_location, is_path_within_cwd
+from .paths import is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -170,3 +173,11 @@ def work_tree_discard(call):
 
 CHECKS = {'remote_branch_held': remote_branch_held, 'throwaway_clone': throwaway_clone,
           'work_tree_discard': work_tree_discard}
+
+
+def in_work_tree(call):
+    """The folder the call acts in is a git work tree."""
+    return is_in_git_work_tree(call.folder())
+
+
+CONDITIONS = {'in_work_tree': in_work_tree}

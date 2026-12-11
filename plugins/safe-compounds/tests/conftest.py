@@ -26,6 +26,9 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     systmp = tmp_path / "systmp"
     systmp.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(systmp))
+    # Git Bash's /tmp follows these on Windows (paths._convert_msys_tmp).
+    monkeypatch.setenv("TMP", str(systmp))
+    monkeypatch.setenv("TEMP", str(systmp))
     monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
     monkeypatch.setenv("SAFE_COMPOUNDS_DISABLE_AI", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))

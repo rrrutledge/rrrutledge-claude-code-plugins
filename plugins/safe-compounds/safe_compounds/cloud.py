@@ -5,7 +5,7 @@ describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
 `init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
-prompts, including reads that print a secret or token and every psql call. Both
+prompts, `test` included, since a `run` block that applies creates real infrastructure, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
 
@@ -149,7 +149,7 @@ TERRAFORM_TRUSTED = {
     'version', 'validate', 'plan', 'show', 'graph', 'help', 'fmt', 'providers', 'state list',
     'workspace list', 'workspace show', 'init',
 }
-_PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
+_OUTPUT_FILE_FLAGS = ('-out', '-generate-config-out', '-json-into', '-junit-xml')
 # Real flags that `-help` leaves out. enforce.py blocks them on `plan`
 # (`detect_tofu_plan_state_flags`).
 TOFU_STATE_WRITE_FLAGS = ('-state-out', '-backup')
@@ -252,7 +252,7 @@ def _terraform_guard(words, args):
         name, eq, value = arg.partition('=')
         if name == '-chdir':
             chdir = value
-        elif name in _PLAN_FILE_FLAGS:
+        elif name in _OUTPUT_FILE_FLAGS:
             targets.append(value if eq else ''.join(args[i + 1:i + 2]))
     return all(_writable_target(target, chdir) for target in targets)
 
@@ -265,8 +265,10 @@ def _spec(trusted, value_flags=frozenset(), bare_flags=frozenset(), **rules):
 TERRAFORM_SPEC = _spec(
     TERRAFORM_TRUSTED,
     _flags('-chdir -out -generate-config-out -var -var-file -target -replace -lock-timeout '
-           '-parallelism -state -id -platform') | frozenset(TOFU_STATE_WRITE_FLAGS),
+           '-parallelism -state -id -platform -filter -test-directory -deprecation -json-into '
+           '-junit-xml') | frozenset(TOFU_STATE_WRITE_FLAGS),
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
+           '-concise -verbose -consolidate-errors -consolidate-warnings=false '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
     help_depth=2, info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,

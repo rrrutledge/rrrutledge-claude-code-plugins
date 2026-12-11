@@ -58,6 +58,7 @@ on - a separate idea.)
 A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
 
 - **A temp folder anywhere on disk**: a `.tmp` folder anywhere, `jobs` inside a `.claude` or `.claude-*` config folder (`~/.claude/jobs`, `~/.claude-backup/jobs`), and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
+  On Windows, `/tmp/...` is read as the user temp folder, where Git Bash mounts it.
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
   A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
@@ -69,9 +70,12 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
+- **Your own linked worktree takes more**: a session working in a linked worktree (`git worktree add`) is the only one with files there, so it may also delete that worktree's whole `.tmp` folder.
+  That still prompts in a main checkout or another worktree (the `_is_own_worktree_tmp` docstring in `program_forms.py` gives the limits).
+  `git clean -f` still prompts there, since it also deletes ignored files such as `.env`.
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
 - **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
-  `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` still prompts.
+  `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` is judged as deleting `.tmp`.
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
@@ -121,7 +125,7 @@ For each tool call the hook produces one of:
   The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder, or running `pytest` (or `python -m pytest`) when `<dir>` is a trusted location and the run would be approved from there (the `is_env_chdir_safe` docstring in `scripts.py`).
   `env -C <dir> git`, and a `python` or `node` script under `env -C` with `..` in the folder or script path, are BLOCKed with the form to use instead (the `detect_env_chdir_rewrite` docstring in `enforce.py`).
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
-  Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
+  Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it, or a subcommand its spec marks `takes_stdin`, such as `git commit`.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
   `env` may also give that script a `PATH` made only of admin-only folders, since every name looked up on it finds only what an administrator installed (the `is_admin_only_path_assignment` docstring).
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
@@ -161,7 +165,9 @@ For each tool call the hook produces one of:
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
+- **`glab` new merge requests** - `glab mr create` and its alias `glab mr new` are approved like `gh pr create`, assignees and reviewers included, in the forms the `_glab_mr_create_safe` docstring and the flag comment above it in `commands.py` allow.
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
+  A description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
@@ -172,19 +178,22 @@ For each tool call the hook produces one of:
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
+  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c` in any spelling, run directly or through a wrapper the hook reads (the `detect_cmd_c` docstring), `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
+  So is a `cp` or `mv` into a temp-named folder directly under home (`~/sc-tmp`, `~/tmp`), with a request to use `.tmp/` (the `detect_home_temp_folder_copy` docstring).
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
   So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
+  So is `gh pr create` run through `env -C`, with a request to run it from the working directory with `--head` (the `detect_env_chdir_pr_create` docstring).
   So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
+  So is `python -m py_spy`, which fails because the py-spy package has no Python module, with a request to run the `py-spy` program (the `detect_py_spy_module` docstring).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
@@ -194,6 +203,7 @@ For each tool call the hook produces one of:
   The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
+  A write into a saved tool result folder or `~/.claude/uploads/` is BLOCKed with a redirect to `.tmp/`, since Claude Code confirms it whatever the hook decides (`SAVED_FILE_PATTERN` in `paths.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
   A trusted destination folder takes new files only (the reason: the trusted-destination check in `writes.py`).
   A new file or folder directly in home or a drive root is BLOCKed, as [Trusted locations](#trusted-locations) says.

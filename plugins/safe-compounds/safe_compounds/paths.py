@@ -15,22 +15,31 @@ from .log import log_debug
 
 
 def convert_msys_path_to_windows(path):
-    """Convert an MSYS /c/... path to Windows C:/... form (no-op otherwise)."""
+    """Convert an MSYS /c/... path to Windows C:/... form, and on Windows a
+    /tmp path to the user temp folder (no-op otherwise)."""
     match = re.match(r'^/([a-zA-Z])(/.*)?$', path)
     if match:
         drive = match.group(1).upper()
         rest = match.group(2) or ''
         return f'{drive}:{rest}'
-    return path
+    return _convert_msys_tmp(path)
+
+
+def _convert_msys_tmp(path):
+    """On Windows, Git Bash mounts /tmp on the user temp folder, %TMP% or else
+    %TEMP%. A path with `..` is left alone, since bash resolves /tmp/.. to its
+    own root, not to the folder above user temp."""
+    match = re.match(r'^/tmp(/.*)?$', path)
+    temp = os.environ.get('TMP') or os.environ.get('TEMP')
+    if os.name != 'nt' or not match or not temp or '..' in path.split('/'):
+        return path
+    # realpath spells out an 8.3 short name (RUSSEL~1) the variable may hold.
+    return os.path.realpath(temp).replace('\\', '/').rstrip('/') + (match[1] or '')
 
 
 def normalize_path_cross_platform(path):
     """Return a canonical lowercase forward-slash path for comparison."""
-    path = os.path.expanduser(path)
-    msys = re.match(r'^/([a-zA-Z])/(.*)$', path.replace('\\', '/'))
-    if msys:
-        path = msys.group(1).upper() + ':/' + msys.group(2)
-    path = path.replace('\\', '/')
+    path = convert_msys_path_to_windows(os.path.expanduser(path).replace('\\', '/'))
     path = re.sub(r'(?<!:)/+', '/', path)
     return path.lower().rstrip('/')
 
@@ -42,7 +51,7 @@ def _canonical(path):
 
 def _abs_against_cwd(path):
     """Expand ~, then make relative paths absolute against CLAUDE_CWD."""
-    path = os.path.expanduser(path)
+    path = _convert_msys_tmp(os.path.expanduser(path))
     if not os.path.isabs(path) and not re.match(r'^/[a-zA-Z]/', path):
         cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
         path = os.path.join(cwd, path)
@@ -90,6 +99,14 @@ def is_path_within_cwd(path):
     """True if `path` is within (or equal to) CLAUDE_CWD."""
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     return path_under(path, cwd)
+
+
+def first_name_under_home(path):
+    """The name directly under the home folder that `path` is or sits in
+    (`sc-tmp` for ~/sc-tmp/a.py), lowercased; None for a path outside home."""
+    home = _canonical(os.path.expanduser('~')).rstrip('/') + '/'
+    canonical = _canonical(_abs_against_cwd(path))
+    return canonical[len(home):].split('/')[0] if canonical.startswith(home) else None
 
 
 def stray_root_entry(path):
@@ -195,6 +212,14 @@ def is_path_within_claude_plugins(path):
 # raw substring/regex (not home-anchored) since callers pass whole command
 # strings, not just isolated paths.
 PLUGIN_CACHE_PATTERN = re.compile(r'\.claude[/\\]plugins[/\\]cache[/\\]', re.IGNORECASE)
+
+# A file the harness saved: an oversized tool result
+# (~/.claude/projects/<project>/<session>/tool-results/) or a chat attachment
+# (~/.claude/uploads/). Shared by enforce.detect_tool_results_reference() and
+# writes.py's Write/Edit block.
+SAVED_FILE_PATTERN = re.compile(
+    r'\.claude[/\\]projects[/\\][^/\\\s"\']+[/\\][^/\\\s"\']+[/\\]tool-results(?![\w-])'
+    r'|(?<![\w.-])\.claude[/\\]uploads(?![\w.~-])', re.IGNORECASE)
 
 
 def is_within_claude_jobs_dir(path):
@@ -397,7 +422,7 @@ def local_script_path(filename):
 
     The caller expands variables and `~` with bash's rules first, so nothing is
     expanded here: a `$`, `%` or `~` left in the path is literal, as in bash.
-    Returns None for a POSIX root such as /tmp on Windows, a Git Bash mount this
+    Returns None for a POSIX root such as /usr on Windows, a Git Bash mount this
     process can't map to the folder bash would use."""
     path = filename
     if os.name == 'nt':
@@ -449,8 +474,8 @@ def scratch_text(path):
 def system_temp_roots():
     """System temp: the OS temp dir, /tmp, and CLAUDE_CODE_TMPDIR when set.
     Each entry pairs the dir with whether to resolve it against the cwd: /tmp
-    is compared unresolved, because Windows Python would otherwise read it as
-    a folder on the current drive."""
+    is already absolute (on Windows, comparisons read it as the user temp
+    folder, _convert_msys_tmp)."""
     roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
     if os.environ.get('CLAUDE_CODE_TMPDIR'):
         roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))
@@ -566,6 +591,23 @@ def is_in_git_work_tree(path, keep_last=False):
     return git_work_tree_top(path, keep_last) is not None
 
 
+def own_linked_worktree_top():
+    """The top folder of the linked worktree the working directory sits in, or
+    None. A linked worktree is made for one piece of work, so its scratch and
+    untracked files belong to the session working in it, where a main checkout's
+    can be any session's. Its `.git` file names a git dir inside a `worktrees`
+    folder, which a submodule's doesn't."""
+    top = git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not top:
+        return None
+    try:
+        with open(os.path.join(top, '.git'), encoding='utf-8', errors='replace') as f:
+            git_dir = f.readline().removeprefix('gitdir:').strip()
+    except OSError:
+        return None
+    return top if os.path.basename(os.path.dirname(os.path.normpath(git_dir))) == 'worktrees' else None
+
+
 def is_in_trusted_location(path):
     """True if `path` is in a temp folder or a git work tree."""
     return is_in_temp_location(path) or is_in_git_work_tree(path)
@@ -654,23 +696,30 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 }
 
 
-# A program written unquoted at the start of a segment: a forward-slash path of
-# plain characters, with at least one folder, ending in a name with no
-# extension or .exe.
-TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
+# A program at the start of a segment: a forward-slash path of plain
+# characters, with at least one folder, ending in a name with no extension or
+# .exe. It is written bare, or whole inside one pair of quotes, where a folder
+# name may also hold spaces.
+TMP_PROGRAM = re.compile(
+    r'''(?:(?P<quote>["'])(?P<quoted>(?:[\w.+@: -]*/)+[\w+@-]+(?:\.exe)?)(?P=quote)'''
+    r'''|(?P<bare>(?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?))(?=[ \t]|$)''')
 
 
 def is_trusted_location_program(seg):
     """True if a segment starts with a TMP_PROGRAM path into a trusted location
-    (is_in_trusted_location). The match reads the segment's own text, so the
-    path the hook judges is the one the shell runs. A program there is
+    (is_in_trusted_location). The match reads the segment's own text and takes
+    only characters bash leaves as they are, so the path the hook judges is the
+    one the shell runs. A program there is
     trusted, a downloaded one included; is_segment_trusted still judges a name
     with a checker or rule of its own by that. A `..` never qualifies, for the
     reason the is_admin_only_program docstring gives."""
     match = TMP_PROGRAM.match(seg)
-    if not match or '..' in match[1].split('/'):
+    if not match:
         return False
-    local = local_script_path(match[1])
+    program = match['quoted'] or match['bare']
+    if '..' in program.split('/'):
+        return False
+    local = local_script_path(program)
     return local is not None and is_in_trusted_location(local)
 
 

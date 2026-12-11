@@ -27,17 +27,18 @@ import subprocess
 from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
-from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
-                       sed_has_inplace_flag)
+from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _GLAB_MR_UPDATE_VALUE_FLAGS, _dest_allowed,
+                       _gh_find_group, gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
-    is_within_claude_jobs_dir,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
+    is_in_trusted_location, is_new_loose_project_file, is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
+from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (classify_interpreter_call, env_chdir_script, extract_script_filename, has_parent_part,
                       split_chdir_option)
@@ -45,7 +46,7 @@ from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
-    split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
+    split_options, split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -413,17 +414,45 @@ def detect_cloud_batch_spelling(command):
     the same way. A relative path (`.tmp/az.cmd`, `./scripts/az.cmd`)
     is the project's own script, so it is left to the own-batch-file check
     and the normal prompt."""
+    for words in _launched_runs(command):
+        word = words[0]
+        if word.lower().endswith(('.cmd', '.bat')) and not _is_relative_path(word):
+            name = cloud_tool_name(word)
+            if name:
+                return name
+    return None
+
+
+def _launched_runs(command):
+    """The words of each program `command` runs: each segment past its
+    assignments and shell keywords, or what its wrapper launches."""
     for seg in command_segments(command):
-        tokens = strip_command_prefixes(shell_tokenize(strip_redirections(seg).strip()))
-        runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
-        for run in runs:
-            word = run[0] if run else ''
-            relative = (('/' in word or '\\' in word) and ':' not in word
-                        and not word.startswith(('/', '\\', '~')))
-            if word.lower().endswith(('.cmd', '.bat')) and not relative:
-                name = cloud_tool_name(word)
-                if name:
-                    return name
+        text = split_leading_assignments(seg.strip().lstrip('({'))[1]
+        tokens = strip_command_prefixes(shell_tokenize(text))
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [tokens]:
+            if words:
+                yield words
+
+
+def _is_relative_path(word):
+    return ('/' in word or '\\' in word) and ':' not in word and not word.startswith(('/', '\\', '~'))
+
+
+def detect_cmd_c(command):
+    """Return the first word of the command line a segment hands to `cmd /c`
+    or `cmd //c` ('' when none can be read), else None.
+
+    `cmd` counts in any case, with or without `.exe`, by bare name or full
+    path, run directly or by a wrapper. A relative path (`./tools/cmd`) is the
+    project's own program."""
+    for words in _launched_runs(command):
+        if _program(words[0]) != 'cmd' or _is_relative_path(words[0]):
+            continue
+        for i, word in enumerate(words[1:], 1):
+            if word.lower() in ('/c', '//c'):
+                line = words[i + 1].split() if i + 1 < len(words) else []
+                return line[0].lower() if line else ''
     return None
 
 
@@ -729,11 +758,6 @@ def detect_plugin_cache_reference(command):
     return False
 
 
-_TOOL_RESULTS_PATTERN = re.compile(
-    r'\.claude[/\\]projects[/\\][^/\\\s"\']+[/\\][^/\\\s"\']+[/\\]tool-results(?![\w-])'
-    r'|(?<![\w.-])\.claude[/\\]uploads(?![\w.~-])', re.IGNORECASE)
-
-
 def detect_tool_results_reference(command):
     """True if a command segment names a saved tool-result file (the harness
     saves an oversized tool result under
@@ -743,7 +767,7 @@ def detect_tool_results_reference(command):
     (cp, jq, cat, or a python run given it as an argument) prompts however the
     hook decides. A python script in `.tmp/` that opens the path itself never
     names it on the command line, so it runs without a prompt."""
-    return any(_TOOL_RESULTS_PATTERN.search(seg) for seg in split_segments(command))
+    return any(SAVED_FILE_PATTERN.search(seg) for seg in split_segments(command))
 
 
 def _expand_home_spelling(token):
@@ -856,6 +880,20 @@ def detect_loose_project_file_write(command):
         if any(is_new_loose_project_file(t) for t in targets):
             return True
     return False
+
+
+def detect_home_temp_folder_copy(command):
+    """The destination of a cp/mv that lands in a temp-named folder directly
+    under home (~/sc-tmp, ~/tmp), else None. Scratch belongs in `.tmp/`, which
+    needs no approval. A trusted location (~/.tmp, a git work tree) is left
+    alone."""
+    for word, dest, _ in _written_paths(command):
+        if word not in ('cp', 'mv'):
+            continue
+        name = first_name_under_home(dest)
+        if name and looks_like_temp_file_by_name(name) and not is_in_trusted_location(dest):
+            return dest
+    return None
 
 
 _GLOBAL_CLAUDE_MD_READERS = {
@@ -1048,6 +1086,22 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+def detect_glab_mr_update_dash_description(command):
+    """True if a `glab mr update` takes its description from `-`. `-d -` and
+    `--description -` open an editor, and `--description-file -` reads stdin,
+    which the hook can't check for a quick action. `--description-file` with a
+    `.tmp` file sends the same text in a form `_glab_mr_update_safe` approves,
+    so the call is blocked with a pointer to it."""
+    for words in _runs_of(command, 'glab'):
+        if words[1:3] != ['mr', 'update']:
+            continue
+        options, _ = split_options(words[3:], _GLAB_MR_UPDATE_VALUE_FLAGS)
+        if any(name in ('-d', '--description', '--description-file') and value == '-'
+               for name, value in options):
+            return True
+    return False
+
+
 def detect_tofu_by_path(command):
     """True if a segment runs `tofu` or `terraform` by a path that is neither a
     trusted location nor an admin-only folder. The hook's rules for the tool
@@ -1193,6 +1247,30 @@ def detect_spec_block(command):
     return None
 
 
+def _split_env_chdir(tokens):
+    """(DIR, the command's words) for `env -C DIR command` or `env --chdir`,
+    else ('', tokens)."""
+    if len(tokens) > 2 and _program(tokens[0]) == 'env':
+        return split_chdir_option(tokens[1:]) or ('', tokens)
+    return '', tokens
+
+
+def detect_env_chdir_pr_create(command):
+    """True if a segment runs `gh pr create` through `env -C DIR`. The hook
+    reads relative paths from the working directory, so it doesn't approve gh
+    in another folder, and `gh pr create` needs no folder change: `--head`
+    names the branch and `--repo` the repository."""
+    for seg in command_segments(command):
+        folder, words = _split_env_chdir(
+            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
+        if not folder or not words or _program(words[0]) != 'gh':
+            continue
+        start = _gh_find_group(words)[0]
+        if words[start:start + 2] in (['pr', 'create'], ['pr', 'new']):
+            return True
+    return False
+
+
 _NODE_REPORT_FLAG = '--test-reporter-destination'
 
 
@@ -1202,10 +1280,8 @@ def detect_node_report_outside(command):
     Node overwrites that file. A relative path under `env -C DIR` is judged
     from DIR."""
     for seg in command_segments(command):
-        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
-        folder = ''
-        if len(tokens) > 2 and _program(tokens[0]) == 'env':
-            folder, tokens = split_chdir_option(tokens[1:]) or (folder, tokens)
+        folder, tokens = _split_env_chdir(
+            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
         runs = unwrap(tokens)
         for words in [run.tokens for run in runs] if runs else [tokens]:
             if not words or _program(words[0]) != 'node':
@@ -1262,9 +1338,27 @@ _CLAUDE_LAUNCH_FLAGS = {
 }
 
 
-def _claude_runs(command):
-    """The words of each `claude` run in `command`, wrappers removed."""
-    return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == 'claude')
+def _runs_of(command, program):
+    """The words of each run of `program` in `command`, wrappers removed."""
+    return (words for words in _launched_runs(command) if _program(words[0]) == program)
+
+
+def detect_py_spy_module(command):
+    """True if python or py runs `-m py_spy`. The py-spy package installs a
+    program and no Python module, so the call fails as written, with any
+    arguments, ones xargs adds included. The `py` launcher's version word
+    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
+    it."""
+    for run in _program_runs(command):
+        program, words = _program(run.tokens[0]), list(run.tokens)
+        if program not in ('python', 'python3', 'py'):
+            continue
+        if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
+            words = [words[0], *words[2:]]
+        kind, value = classify_interpreter_call(join(words), program)
+        if kind == 'module' and value[0] == 'py_spy':
+            return True
+    return False
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1306,7 +1400,7 @@ def detect_claude_launch(command):
     `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
     grant), else None. A session-mgr handoff is the one way to start a session,
     a one-off question too."""
-    for words in _claude_runs(command):
+    for words in _runs_of(command, 'claude'):
         for word in words[1:]:
             if word == '--':
                 break
@@ -1322,7 +1416,7 @@ def detect_claude_agents_view(command):
     waits for keys and can dispatch sessions, so no rule can approve it; the
     `--json` listing prints and exits, so the block names that form.
     The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
-    for words in _claude_runs(command):
+    for words in _runs_of(command, 'claude'):
         args = words[1:words.index('--')] if '--' in words else words[1:]
         positionals = [w for w in args if not w.startswith('-')]
         flags = {w.partition('=')[0] for w in args if w.startswith('-')}
@@ -1387,6 +1481,12 @@ def enforce_bash(command, written=None):
                 'Add `-R owner/repo` for another repo. `gh pr comment` and `gh issue comment` run when '
                 'Russell asked for the comment in his current message, and ask him otherwise.')
 
+    if detect_env_chdir_pr_create(command):
+        return ('BLOCKED: `gh pr create` is run through `env -C`. Drop `env -C <folder>` and run '
+                '`gh pr create --head <branch> ...` from your working directory. Add '
+                '`--repo <owner>/<name>` if the folder is a different repo, and point `--body-file` '
+                'at the file from your working directory.')
+
     if detect_glab_api_note_write(command):
         return ('BLOCKED: "glab api" is writing a merge request or issue comment by hand. Use '
                 '`glab mr note create <mr-id> -m "text"` instead: add `--reply <discussion-id>` to '
@@ -1401,6 +1501,12 @@ def enforce_bash(command, written=None):
                 '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
                 'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
                 'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
+
+    if detect_glab_mr_update_dash_description(command):
+        return ('BLOCKED: `glab mr update` is taking the description from `-`. `-d -` and '
+                '`--description -` open an editor, and text piped to `--description-file -` can\'t be '
+                'checked. Write the description to .tmp/ with the Write tool (or use the .tmp/ file '
+                'you were piping) and pass `--description-file .tmp/<file>.md`.')
 
     if detect_checkout_stage_whole_tree(command):
         return ('BLOCKED: `git checkout --ours/--theirs -- .` overwrites every conflicted file with one '
@@ -1443,9 +1549,26 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
                 'it create and lock a state file at that path. Re-run the same `plan` without them.')
 
+    if detect_py_spy_module(command):
+        return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
+                'module. Run the program with the same arguments: `py-spy <args>`. If it is not on PATH, '
+                '`pip show -f py-spy` lists where it was installed.')
+
     spec_block = detect_spec_block(command)
     if spec_block:
         return spec_block
+
+    # Ahead of the full-path block, which would only ask for the bare name `cmd`.
+    inner = detect_cmd_c(command)
+    if inner is not None:
+        rewrite = CMD_REWRITE_MAP.get(inner, '')
+        hint = (f' Use "{rewrite}" instead.' if rewrite
+                else (' Call the Windows utility (e.g. fsutil, icacls) directly in Git Bash without cmd //c.'
+                      if inner else ''))
+        return ('BLOCKED: cmd /c or cmd //c detected. Windows utilities run directly in Git Bash - '
+                'no cmd wrapper needed.' + hint +
+                ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
+                ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
 
     full_path = detect_full_path_program(command)
     if full_path:
@@ -1510,6 +1633,11 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '
                 '(~/.claude/projects/<project>/), ' + LOOSE_PROJECT_FILE_REMEDY)
 
+    home_temp = detect_home_temp_folder_copy(command)
+    if home_temp:
+        return (f'BLOCKED: "{home_temp}" is a temp folder in the home folder. Put scratch files in .tmp/ in '
+                'the current directory (or the session scratchpad dir) instead.')
+
     if detect_global_claude_md_read(command):
         return ('BLOCKED: Command reads the global ~/.claude/CLAUDE.md through Bash. Those '
                 'instructions are already loaded in your context, so don\'t re-read them. If you '
@@ -1551,21 +1679,6 @@ def enforce_bash(command, written=None):
                 return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
                         'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
                         'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
-        if word == 'cmd':
-            tokens = shell_tokenize(seg.strip())
-            if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
-                inner = ''
-                for i, t in enumerate(tokens[1:], 1):
-                    if t.lower() in ('/c', '//c') and i + 1 < len(tokens):
-                        inner = tokens[i + 1].strip().split()[0].lower() if tokens[i + 1].strip() else ''
-                        break
-                rewrite = CMD_REWRITE_MAP.get(inner, '')
-                hint = (f' Use "{rewrite}" instead.' if rewrite
-                        else (' Call the Windows utility (e.g. fsutil, icacls) directly in Git Bash without cmd //c.'
-                              if inner else ''))
-                return ('BLOCKED: cmd /c or cmd //c detected. Windows utilities run directly in Git Bash - '
-                        'no cmd wrapper needed.' + hint +
-                        ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
         if sed_has_inplace_flag(seg):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '

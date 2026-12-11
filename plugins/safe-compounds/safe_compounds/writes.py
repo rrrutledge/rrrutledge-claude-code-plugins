@@ -21,7 +21,7 @@ import re
 from . import ai
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
@@ -29,8 +29,8 @@ from .paths import (
 TEMP_FILE_NAME_PATTERNS = [
     re.compile(r'[_.-][Tt][Mm][Pp]$'),
     re.compile(r'[_.-][Tt][Ee][Mm][Pp]$'),
-    re.compile(r'^\s*[Tt][Mm][Pp][_.-]'),
-    re.compile(r'^\s*[Tt][Ee][Mm][Pp][_.-]'),
+    re.compile(r'^\s*[Tt][Mm][Pp]([_.-]|$)'),
+    re.compile(r'^\s*[Tt][Ee][Mm][Pp]([_.-]|$)'),
     re.compile(r'[_.-][Ss][Cc][Rr][Aa][Tt][Cc][Hh]$'),
     re.compile(r'[_.-][Ss][Tt][Aa][Gg][Ii][Nn][Gg]$'),
 ]
@@ -95,6 +95,14 @@ BLOCKED_CLAUDE_DIRS = [
         'alternative': (
             "Point the plugin's checked-out repo source instead, or write scratch/staging "
             'files to .tmp/ in your own working repo.'
+        ),
+    },
+    {
+        'pattern': SAVED_FILE_PATTERN,
+        'target': 'the files the harness saves under ~/.claude (tool results and chat attachments)',
+        'alternative': (
+            'Write the file to .tmp/ in your own working repo instead. A script that reads a '
+            'saved file can open it by its full path inside the script.'
         ),
     },
 ]

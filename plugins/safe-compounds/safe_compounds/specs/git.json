@@ -675,10 +675,9 @@
    }
   },
   "reflog": {
-   "option_sets": ["reflog"],
    "subcommands": {
     "show": {
-     "option_sets": ["reflog"]
+     "option_sets": ["log-command", "revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
     },
     "list": {
      "option_sets": ["reflog"]
@@ -691,23 +690,29 @@
     },
     "delete": {
      "options": {
-      "-n --dry-run --no-dry-run": {"value": "none"},
+      "-n --dry-run": {"value": "none"},
+      "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"},
       "--rewrite --no-rewrite": {"value": "none"},
       "--updateref --no-updateref": {"value": "none"},
       "--verbose --no-verbose": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "requires_any": ["-n", "--dry-run"],
+     "why": "removes reflog entries, the way back to a commit no branch holds; only a dry run keeps them"
     },
     "drop": {
      "options": {
       "--all --no-all": {"value": "none"},
       "--single-worktree --no-single-worktree": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "role": "deletes",
+     "why": "removes whole reflogs, the way back to a commit no branch holds"
     },
     "expire": {
      "options": {
-      "-n --dry-run --no-dry-run": {"value": "none"},
+      "-n --dry-run": {"value": "none"},
+      "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"},
       "--rewrite --no-rewrite": {"value": "none"},
       "--updateref --no-updateref": {"value": "none"},
       "--verbose --no-verbose": {"value": "none"},
@@ -717,7 +722,9 @@
       "--all --no-all": {"value": "none"},
       "--single-worktree --no-single-worktree": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "requires_any": ["-n", "--dry-run"],
+     "why": "removes reflog entries, the way back to a commit no branch holds; only a dry run keeps them"
     }
    },
    "default_subcommand": "show"
@@ -1404,6 +1411,7 @@
    }
   },
   "commit": {
+   "takes_stdin": true,
    "options": {
     "-q --quiet --no-quiet": {"value": "none"},
     "-v --verbose --no-verbose": {"value": "none"},
@@ -2370,7 +2378,7 @@
    "requires_any": ["-n", "--dry-run"],
    "check": "throwaway_clone",
    "with_only": ["-C", "-f", "--force", "-d", "-x", "-X", "-e", "--exclude", "-q", "--quiet"],
-   "why": "only a dry run deletes nothing, outside a throwaway clone"
+   "why": "a dry run deletes nothing. A real clean deletes untracked and ignored files git can't bring back, so it passes only in a throwaway clone"
   },
   "reset": {
    "options": {
@@ -2466,7 +2474,7 @@
     "--build-fake-ancestor": {"value": "required", "role": "writes", "why": "git writes an index to this file"}
    },
    "requires_any": ["--check", "--stat", "--numstat", "--summary"],
-   "unless_in_work_tree": true,
+   "unless": "in_work_tree",
    "why": "a report option makes git describe the patch and leave the files and the index as they are. In a git work tree a patch is reversible with -R, and git refuses a patch whose context doesn't match, so a mismatched patch can't clobber uncommitted edits"
   },
   "push": {

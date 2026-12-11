@@ -18,7 +18,8 @@ from . import procs
 from .commands import _dest_allowed
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
-    path_under, real_path_keep_last, resolve_against_cwd, system_temp_roots,
+    local_script_path, own_linked_worktree_top, path_under, real_path_keep_last, resolve_against_cwd,
+    system_temp_roots,
 )
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
 from .wildcards import quote_fixed_start_wildcards
@@ -121,11 +122,24 @@ def _one_match(target):
     return folder + 'wildcard-match'
 
 
+def _is_own_worktree_tmp(target):
+    """True if `target` is the `.tmp` folder at the top of the session's own
+    linked worktree (paths.own_linked_worktree_top) and holds no repo. Links
+    are followed, so a `.tmp` linking elsewhere doesn't count."""
+    top = own_linked_worktree_top()
+    local = local_script_path(os.path.expanduser(target))
+    if not top or not local:
+        return False
+    own = os.path.normcase(os.path.join(top, '.tmp'))
+    return os.path.normcase(os.path.realpath(local)) == own and _takes_no_repo(target, _TEMP_SCAN_LIMIT)
+
+
 def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. Folder
-    names are matched without case, as Windows matches them.
+    always prompt: each removes far more than one task's own files. The one
+    `.tmp` that passes holds only this session's files (_is_own_worktree_tmp).
+    Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
     since without -r rm removes no folder, and in the pattern _one_match reads;
@@ -145,7 +159,7 @@ def _rm_ok(args):
         if _holds_protected_root(target) or not _deletable(target):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        if '.git' in parts or parts[-1] == '.tmp':
+        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target)):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -442,6 +456,64 @@ def _fsutil_ok(args):
     return words[1].startswith('query') or words[1] in _FSUTIL_READ_VERBS
 
 
+# ------------------------------------------------------------- powercfg -------
+# Every command `powercfg /?` lists, judged once. These only print:
+_POWERCFG_READ_COMMANDS = {
+    'list', 'l', 'query', 'q', 'queryaltitudes', 'qa', 'getactivescheme', 'aliases', 'availablesleepstates',
+    'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
+}
+_POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
+# Prompt for everything else, each for what it does:
+#   setacvalueindex, setdcvalueindex outside the current plan's processor settings   can turn off the
+#                                    password on wake, or change what sleep, the lid and the buttons do
+#   setactive, s to another plan     switches every setting at once, those included
+#   change, x, hibernate, h          change sleep and hibernate behavior
+#   delete, d, deletesetting         delete a plan or a setting
+#   changename, duplicatescheme, import                  edit the set of plans
+#   setsecuritydescriptor            changes who may change power settings
+#   deviceenablewake, devicedisablewake, requestsoverride   change how devices and programs affect
+#                                    sleep
+#   powerthrottling other than list, or disable and reset of one named program   not a documented form
+#   export, energy, batteryreport, sleepstudy, srumutil, systemsleepdiagnostics, systempowerreport,
+#   provisioningxml, pxml            write a file
+
+
+def _powercfg_switch(word):
+    """The lowercase name of a `/x`, `-x`, or `//x` switch, or None."""
+    match = re.match(r'(?://?|-)([a-z]+|\?)$', word.lower())
+    return match[1] if match else None
+
+
+def _powercfg_ok(args):
+    """Approve powercfg's lookups, and tuning the processor settings of the
+    current plan: `/setacvalueindex` or `/setdcvalueindex` with `SCHEME_CURRENT
+    SUB_PROCESSOR <setting> <number>`, and `/setactive SCHEME_CURRENT` to apply
+    it. Those change only speed, heat and battery use on this machine, and
+    setting the old number back undoes them.
+
+    Also approve `/powerthrottling list`, and `/powerthrottling disable` or
+    `reset` naming one program with `/path <file>` or `/pfn <package>`. That
+    changes only that program's speed and battery use, and `reset` undoes
+    `disable`.
+
+    A command or option may be spelled `/x`, `-x`, or `//x` (Git Bash's way to
+    pass `/x`)."""
+    if not args:
+        return False
+    command, rest = _powercfg_switch(args[0]), [a.lower() for a in args[1:]]
+    if command in _POWERCFG_READ_COMMANDS:
+        return True
+    if command == 'powerthrottling':
+        if rest == ['list']:
+            return True
+        return (len(rest) == 3 and rest[0] in ('disable', 'reset')
+                and _powercfg_switch(rest[1]) in ('path', 'pfn'))
+    if command in ('setactive', 's'):
+        return rest == ['scheme_current']
+    return (command in _POWERCFG_VALUE_COMMANDS and len(rest) == 4
+            and rest[:2] == ['scheme_current', 'sub_processor'] and rest[3].isdigit())
+
+
 # --------------------------------------------------------------- snyk ---------
 _SNYK_COMMANDS = {('test',), ('sbom',), ('version',), ('help',), ('code', 'test'),
                   ('container', 'test'), ('iac', 'test')}
@@ -643,6 +715,7 @@ CHECKERS = {
     'find': _find_ok,
     'kill': _kill_ok,
     'fsutil': _fsutil_ok,
+    'powercfg': _powercfg_ok,
     'snyk': _snyk_ok,
     'trivy': _trivy_ok,
     'grype': _grype_ok,
