@@ -1422,6 +1422,7 @@ class TestFindUrlWithUnquotedGlob:
         ("node s.js --url=https://a.test/x?y=1 --n=2", "--url=https://a.test/x?y=1"),
         ("node s.js http://[::1]:3000/", "http://[::1]:3000/"),
         ('node s.js "https://a.test/"x?y', '"https://a.test/"x?y'),
+        ("node s.js --tab=a.test/x?y=1 --n=2", "--tab=a.test/x?y=1"),
     ])
     def test_found(self, segment, word):
         assert find_url_with_unquoted_glob(segment) == word
@@ -1432,6 +1433,9 @@ class TestFindUrlWithUnquotedGlob:
         r"node s.js https://a.test/x\?y=1",
         "node s.js https://a.test/x *.csv",
         'node s.js "see https://a.test/x?y=1"',
+        'node s.js "--tab=a.test/x?y=1"',
+        r"node s.js a.test/x\?y=1",
+        "node s.js file?.csv --n=2",
     ])
     def test_not_found(self, segment):
         assert find_url_with_unquoted_glob(segment) is None

@@ -436,21 +436,27 @@ def has_unquoted_windows_drive_path(segment):
     return False
 
 
+_QUERY_START = re.compile(r'\?[\w.-]+=')
+
+
 def find_url_with_unquoted_glob(segment):
-    """Return the first word of `segment`, as written, that holds `://` and an
-    unquoted, unescaped `?`, `*`, or `[`, else None."""
+    """Return the first word of `segment`, as written, that is a URL with an
+    unquoted, unescaped wildcard, else None. That is a word holding `://` and an
+    unquoted `?`, `*`, or `[`, or one whose unquoted `?` starts a query string
+    (`?name=`), which marks a URL written without its scheme."""
     tok = ShellTokenizer(segment + ' ')  # the space ends the last word
-    start, has_glob = 0, False
+    start, has_glob, has_query = 0, False, False
     while not tok.at_end():
         if tok.consume_escape():
             continue
         if not tok.update_quote_state() and not tok.in_quotes():
             if tok.peek() in ' \t\n':
-                if has_glob and '://' in segment[start:tok.pos]:
+                if has_query or has_glob and '://' in segment[start:tok.pos]:
                     return segment[start:tok.pos]
-                start, has_glob = tok.pos + 1, False
+                start, has_glob, has_query = tok.pos + 1, False, False
             elif tok.peek() in '*?[':
                 has_glob = True
+                has_query = has_query or bool(_QUERY_START.match(segment, tok.pos))
         tok.advance()
     return None
 
