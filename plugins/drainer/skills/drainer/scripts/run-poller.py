@@ -78,7 +78,7 @@ sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
                            spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
-                           band_rank, slug, self_directed, received_dt,
+                           band_rank, slug, self_directed, received_dt, ONE_SHOT_CACHE_FLAGS,
                            load_providers as base_load_providers, load_seen,
                            resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
 _LIVE_UNSET = object()  # reconcile_unhandled sentinel: scan for live sessions itself unless one is passed in
@@ -109,7 +109,7 @@ POLLER_KEY = "_poller"  # the poller's own heartbeat entry in the health file - 
 # ride in every call's prompt (~14K tokens of an ~18.5K fixed prompt). --tools is variadic: follow it
 # with options (a call site appends --system-prompt-file), since a positional there would be swallowed
 # as another tool name.
-HEADLESS_CLAUDE_FLAGS = ["--output-format", "json", "--setting-sources", "",
+HEADLESS_CLAUDE_FLAGS = ["--output-format", "json", "--setting-sources", "", *ONE_SHOT_CACHE_FLAGS,
                          "--tools", ""]
 
 
