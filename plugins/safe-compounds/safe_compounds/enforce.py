@@ -28,7 +28,7 @@ from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
 from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _GLAB_MR_UPDATE_VALUE_FLAGS, _dest_allowed,
-                       gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
+                       _gh_find_group, gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN,is_folder, is_in_trusted_location, is_new_loose_project_file,
@@ -1204,6 +1204,30 @@ def detect_spec_block(command):
     return None
 
 
+def _split_env_chdir(tokens):
+    """(DIR, the command's words) for `env -C DIR command` or `env --chdir`,
+    else ('', tokens)."""
+    if len(tokens) > 2 and _program(tokens[0]) == 'env':
+        return split_chdir_option(tokens[1:]) or ('', tokens)
+    return '', tokens
+
+
+def detect_env_chdir_pr_create(command):
+    """True if a segment runs `gh pr create` through `env -C DIR`. The hook
+    reads relative paths from the working directory, so it doesn't approve gh
+    in another folder, and `gh pr create` needs no folder change: `--head`
+    names the branch and `--repo` the repository."""
+    for seg in command_segments(command):
+        folder, words = _split_env_chdir(
+            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
+        if not folder or not words or _program(words[0]) != 'gh':
+            continue
+        start = _gh_find_group(words)[0]
+        if words[start:start + 2] in (['pr', 'create'], ['pr', 'new']):
+            return True
+    return False
+
+
 _NODE_REPORT_FLAG = '--test-reporter-destination'
 
 
@@ -1213,10 +1237,8 @@ def detect_node_report_outside(command):
     Node overwrites that file. A relative path under `env -C DIR` is judged
     from DIR."""
     for seg in command_segments(command):
-        tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
-        folder = ''
-        if len(tokens) > 2 and _program(tokens[0]) == 'env':
-            folder, tokens = split_chdir_option(tokens[1:]) or (folder, tokens)
+        folder, tokens = _split_env_chdir(
+            strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1])))
         runs = unwrap(tokens)
         for words in [run.tokens for run in runs] if runs else [tokens]:
             if not words or _program(words[0]) != 'node':
@@ -1415,6 +1437,12 @@ def enforce_bash(command, written=None):
                 'write the body to .tmp/ with the Write tool and pass `--body-file .tmp/<file>.md`. '
                 'Add `-R owner/repo` for another repo. `gh pr comment` and `gh issue comment` run when '
                 'Russell asked for the comment in his current message, and ask him otherwise.')
+
+    if detect_env_chdir_pr_create(command):
+        return ('BLOCKED: `gh pr create` is run through `env -C`. Drop `env -C <folder>` and run '
+                '`gh pr create --head <branch> ...` from your working directory. Add '
+                '`--repo <owner>/<name>` if the folder is a different repo, and point `--body-file` '
+                'at the file from your working directory.')
 
     if detect_glab_api_note_write(command):
         return ('BLOCKED: "glab api" is writing a merge request or issue comment by hand. Use '
