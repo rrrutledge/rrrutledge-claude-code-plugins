@@ -196,31 +196,6 @@ class Provider(ProviderBase):
         which is present and so counts as done (recap only)."""
         return summary.get("next_steps") is not None
 
-    # --------------------------------------------------------------- self-throttle
-    def _throttle_path(self):
-        return os.path.join(self.runtime_dir, "zoom-poll-state.json") if self.runtime_dir else None
-
-    def _throttled(self):
-        p = self._throttle_path()
-        if not p:
-            return False
-        try:
-            with open(p, encoding="utf-8") as f:
-                last = datetime.fromisoformat(json.load(f)["last_run"])
-        except (OSError, ValueError, KeyError):
-            return False
-        return (datetime.now(timezone.utc) - last).total_seconds() / 60 < self.poll_interval_minutes
-
-    def _mark_run(self):
-        p = self._throttle_path()
-        if not p:
-            return
-        os.makedirs(self.runtime_dir, exist_ok=True)
-        tmp = f"{p}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"last_run": datetime.now(timezone.utc).isoformat()}, f)
-        os.replace(tmp, p)
-
     # --------------------------------------------------------------- finalized-summary cache
     # A once-a-meeting summary is FINAL after the cooldown (Zoom stops refining it), so there's no reason to
     # re-fetch it every cycle for the whole lookback window. This client-side cache keeps each finalized
@@ -277,8 +252,7 @@ class Provider(ProviderBase):
 
     # --------------------------------------------------------------- the ProviderBase contract
     def enumerate(self, limit):
-        if self._throttled():
-            return []
+        self.skip_if_polled_within(self.poll_interval_minutes)  # the meeting walk is heavy
         owner_tokens = self._owner_tokens()
         now = datetime.now(timezone.utc)
         from_ts = (now.timestamp() - self.lookback_hours * 3600)
@@ -325,7 +299,7 @@ class Provider(ProviderBase):
         # aged out of the lookback window is done, so drop it rather than let the cache grow forever.
         self._save_summary_cache({u: e for u, e in cache.items() if u in in_window})
         items.sort(key=lambda it: it.get("received") or "", reverse=True)
-        self._mark_run()
+        self.mark_polled()
         return items[:limit]
 
     @staticmethod
