@@ -431,6 +431,20 @@ CASES = [
     {"id": "bash_rcfile_no_c","tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
+    # --- glab mr create -----------------------------------------------------
+    {"id": "glab_create_description_file", "tool": "Bash", "command": "glab mr create -R group/repo --source-branch feature --target-branch main --assignee user1 --title \"Add a thing\" --description-file .tmp/mr-body.md --yes", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
+    {"id": "glab_create_flags", "tool": "Bash", "command": "glab mr create -t x -d 'One line' --draft -a user1 --reviewer=user2 -l bug -m v1 -s feature -b main --remove-source-branch --squash-before-merge --auto-merge --signoff --no-editor -y", "expect": "ALLOW"},
+    {"id": "glab_create_alias", "tool": "Bash", "command": "glab mr new -t x -d y -y", "expect": "ALLOW"},
+    {"id": "glab_create_quick_action_file", "tool": "Bash", "command": "glab mr create -t x --description-file .tmp/mr-body.md -y", "files": {".tmp/mr-body.md": "Body\n/merge\n"}, "expect": "PROMPT"},
+    {"id": "glab_create_quick_action_inline", "tool": "Bash", "command": "glab mr create -t x -d 'Body\n/merge' -y", "expect": "PROMPT"},
+    {"id": "glab_create_file_outside_tmp", "tool": "Bash", "command": "glab mr create -t x --description-file body.md -y", "files": {"body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_create_fill", "tool": "Bash", "command": "glab mr create --fill -y", "expect": "PROMPT"},
+    {"id": "glab_create_push", "tool": "Bash", "command": "glab mr create -t x -d y --push -y", "expect": "PROMPT"},
+    {"id": "glab_create_attach", "tool": "Bash", "command": "glab mr create -t x -d y --attach secret.txt -y", "expect": "PROMPT"},
+    {"id": "glab_create_template", "tool": "Bash", "command": "glab mr create -t x --template notes.md -y", "expect": "PROMPT"},
+    {"id": "glab_create_head", "tool": "Bash", "command": "glab mr create -t x -d y -H https://evil.example/o/r -y", "expect": "PROMPT"},
+    {"id": "glab_create_repo_url", "tool": "Bash", "command": "glab mr create -t x -d y -R https://evil.example/o/r -y", "expect": "PROMPT"},
+
     # --- glab mr update -----------------------------------------------------
     {"id": "glab_update_description_file", "tool": "Bash", "command": "glab mr update 10 -R group/repo --description-file .tmp/mr-body.md 2>&1", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
     {"id": "glab_update_flags", "tool": "Bash", "command": "glab mr update 10 -t \"New title\" -d 'One line' --ready -a user1 --reviewer=user2 -l bug -u old -m v1 --target-branch main --remove-source-branch --squash-before-merge --lock-discussion -y", "expect": "ALLOW"},
