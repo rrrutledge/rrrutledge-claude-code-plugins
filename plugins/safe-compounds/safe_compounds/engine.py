@@ -27,9 +27,10 @@ last one `"repeat": true` to take the rest), `subcommands`,
 `default_subcommand` (the nested one a call naming none runs, as `git stash
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
 any option, whose options pass unread), `requires_any` (options of which
-the call must carry one, unless `unless_in_work_tree` is true and the folder
-the call acts in is a git work tree, where a change stays in Git), `usage_flag`
-(above), and the role fields below, which apply to every call of that
+the call must carry one, unless a `check` passes, or `unless_in_work_tree` is
+true and the folder the call acts in is a git work tree, where a change stays
+in Git), `usage_flag` (above), and the role fields below, which apply to every
+call of that
 subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
@@ -49,8 +50,9 @@ Role fields, on an option, positional or subcommand entry:
                        reaches only files that are throwaway or kept in Git
     on_use             "block" to block, with `message`, where the role
                        would otherwise prompt
-    check              a named check (checks.py) that lifts a deletes or
-                       forces role when it passes
+    check              a named check (checks.py) that, when it passes, lifts a
+                       deletes or forces role, or a subcommand's
+                       `requires_any`
     with_only          beside `check`: the options the call may carry, any
                        other sending it to a prompt, since the check reads
                        the call as only these options leave it
@@ -419,7 +421,9 @@ def _judge(spec, call, alone, run_checks):
         required = entry.get('requires_any')
         if (required and not any(use.name in required for use, _ in call.uses)
                 and not (entry.get('unless_in_work_tree') and is_in_git_work_tree(call.folder()))):
-            raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            if not entry.get('check'):
+                raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
+            pending.append(entry)
     words = call.positionals
     for k, (word, slot, _) in enumerate(words):
         if slot is None:
