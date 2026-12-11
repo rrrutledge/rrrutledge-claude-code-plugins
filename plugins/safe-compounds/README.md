@@ -253,7 +253,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call ([Investigating prompts](#investigating-prompts)) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call that prompts ([Investigating prompts](#investigating-prompts)) |
 
 ### Environment variables
 
@@ -265,7 +265,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
-- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
@@ -304,9 +304,11 @@ Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.json
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers to a prompt is investigated automatically.
-The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
+With `auto_explain_repo` set in your config, every call the hook defers that goes on to prompt you is investigated automatically.
+The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
+A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
+Neither does a call from one of safe-compounds' own sessions (an investigation, daily lessons, or to-main session), whose probe commands would otherwise start investigations of their own.
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
@@ -383,7 +385,7 @@ safe_compounds/
   standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
-  prompts.py             records each deferred call and starts its investigation
+  prompts.py             records each deferred call and starts its investigation when it prompts
   transcript_approval.py approves an eligible call you asked for in the current turn
   transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds session-mgr's scripts for background work
@@ -418,7 +420,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
+tools/explain.py         gives each call that prompted an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
 to-main-prompt.md        what a session taking a waiting rule to main does
