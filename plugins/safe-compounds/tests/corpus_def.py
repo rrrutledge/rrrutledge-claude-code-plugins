@@ -85,6 +85,7 @@ CASES = [
     {"id": "git_reset_hard_bare_quiet", "tool": "Bash", "command": "git reset --hard -q", "expect": "ALLOW"},
     {"id": "git_reset_hard_head_in_worktree", "tool": "Bash", "command": "git -C .claude/worktrees/x reset --hard HEAD -q", "files": {".claude/worktrees/x/f.txt": "x\n"}, "expect": "ALLOW"},
     {"id": "git_reset_hard_other_commit", "tool": "Bash", "command": "git reset --hard HEAD~3", "expect": "PROMPT"},
+    {"id": "git_reset_hard_other_commit_in_plain_tmp_folder", "tool": "Bash", "command": "git -C .tmp/plain reset --hard HEAD~3", "files": {".tmp/plain/f.txt": "x\n"}, "expect": "PROMPT"},
     {"id": "git_reset_hard_outside_trusted", "tool": "Bash", "command": "git -C /etc/other reset --hard HEAD", "expect": "PROMPT"},
     {"id": "git_reset_hard_head_in_compound_blocks", "tool": "Bash", "command": "git reset --hard HEAD; git status", "expect": "BLOCK"},
     {"id": "git_reset_hard_pathspec", "tool": "Bash", "command": "git reset --hard -- origin/main", "expect": "PROMPT"},
