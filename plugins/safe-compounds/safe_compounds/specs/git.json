@@ -2376,10 +2376,9 @@
     "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"}
    },
    "requires_any": ["-n", "--dry-run"],
-   "unless": "own_worktree_clean",
    "check": "throwaway_clone",
    "with_only": ["-C", "-f", "--force", "-d", "-x", "-X", "-e", "--exclude", "-q", "--quiet"],
-   "why": "a dry run deletes nothing. A real clean passes in a throwaway clone, or in the session's own linked worktree, where the untracked files are that session's scratch"
+   "why": "a dry run deletes nothing. A real clean deletes untracked and ignored files git can't bring back, so it passes only in a throwaway clone"
   },
   "reset": {
    "options": {

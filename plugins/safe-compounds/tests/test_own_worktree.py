@@ -68,21 +68,3 @@ def test_tmp_holding_a_repo_prompts(trees):
     (trees['own'] / '.tmp' / 'clone' / '.git').mkdir(parents=True)
     assert _rm_approved('rm -rf .tmp') is False
 
-
-@pytest.mark.parametrize('command', ['git clean -f', 'git clean -fd', 'git clean -fdx', 'git clean --force -d'])
-def test_own_worktree_may_be_cleaned(trees, command):
-    assert _git(command) == 'allow'
-
-
-@pytest.mark.parametrize('command', [
-    'git clean -ffd', 'git clean -f --force', 'git clean -fi', 'git clean -n --no-dry-run -f',
-    'git -C "{main}" clean -fd', 'git -C "{other}" clean -fd', 'git --work-tree="{main}" clean -fd',
-])
-def test_other_cleans_are_refused(trees, command):
-    assert _git(command.format(main=trees['main'].as_posix(), other=trees['other'].as_posix())) != 'allow'
-
-
-def test_main_checkout_clean_is_refused_but_its_dry_run_passes(trees):
-    trees['work_in'](trees['main'])
-    assert _git('git clean -fd') != 'allow'
-    assert _git('git clean -nfd') == 'allow'

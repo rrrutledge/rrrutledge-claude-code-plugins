@@ -21,7 +21,7 @@ import re
 from . import ai
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, file_exists,is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )

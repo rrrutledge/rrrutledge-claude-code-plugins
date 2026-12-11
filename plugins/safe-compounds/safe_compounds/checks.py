@@ -13,8 +13,7 @@ it reads.
 import os
 import subprocess
 
-from .paths import (git_work_tree_top, is_in_git_work_tree, is_in_temp_location, is_in_trusted_location,
-                    is_path_within_cwd, own_linked_worktree_top)
+from .paths import is_in_git_work_tree, is_in_temp_location, is_in_trusted_location, is_path_within_cwd
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -181,19 +180,4 @@ def in_work_tree(call):
     return is_in_git_work_tree(call.folder())
 
 
-def own_worktree_clean(call):
-    """`git clean` acts on the session's own linked worktree
-    (paths.own_linked_worktree_top), so the untracked files it deletes are this
-    session's. A second -f also deletes nested repos, -i asks questions the
-    session can't answer, and --git-dir, --work-tree or --bare could point git
-    at other files than the folder shows."""
-    names = [use.name for use, _ in call.uses + call.shadow_uses]
-    if sum(name in ('-f', '--force') for name in names) > 1:
-        return False
-    if {'-i', '--interactive', '--git-dir', '--work-tree', '--bare'}.intersection(names):
-        return False
-    top = own_linked_worktree_top()
-    return top is not None and git_work_tree_top(call.folder()) == top
-
-
-CONDITIONS = {'in_work_tree': in_work_tree, 'own_worktree_clean': own_worktree_clean}
+CONDITIONS = {'in_work_tree': in_work_tree}
