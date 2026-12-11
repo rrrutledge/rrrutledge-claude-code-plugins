@@ -1,9 +1,8 @@
 # Investigate why safe-compounds prompted
 
 The safe-compounds hook gave no verdict on the call in your brief, so Claude Code asked Russell about it.
-When the call is already handled, finish it the way step 3 says and close on your own.
-Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it on a branch, push the branch, and stop there.
-The daily lessons session gathers the day's branches into one PR for Russell to review (`daily-lessons-prompt.md`).
+When the call is already handled, finish it the way step 3 says.
+Otherwise bring Russell the result of tracing the call and judging its shape; when he picks a rule (allow, block, or approvable on his word), make it and open a draft PR for it.
 
 `explain.py` below is `python plugins/safe-compounds/tools/explain.py`.
 
@@ -40,21 +39,20 @@ For an unhandled call, read each earlier verdict's reason and lesson branch agai
 A note can hand you another call of your shape while you work, pointing at that call's own brief.
 From the moment it arrives, treat the handed call as one of your brief's calls in every step, tracing it on your own branch in place of the one its brief names, so your branch, what you bring Russell, and your verdict cover it too.
 
-## 3. Close when the call is already handled
+## 3. Finish when the call is already handled
 
 A call is handled when either of these holds:
 
 - **Main already covers it**: step 2's second result.
-- **A waiting branch covers it**: `trace-waiting` shows a branch giving the decision that one of the recorded rule verdicts listed under that branch intends.
+- **A waiting branch covers it**: `trace-waiting` shows the branch of an open PR giving the decision that one of the recorded rule verdicts listed under that branch intends.
   A branch from another command shape counts.
-  `safe-compounds-lessons` also holds proposed rules Russell has yet to see, so confirm with `git log origin/safe-compounds-lessons` that the rule deciding the call came from one of the listed verdicts.
 - **An earlier investigation of this shape covers it**: `trace-waiting` lists a branch headed "Earlier investigation of this shape, no verdict recorded" and its replay allows or denies the call.
   What you do depends on the state it prints for that session:
   - **live**: that session keeps the work, per the duplicate-sessions rule from "Before you start".
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
-    Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it), then
-    run `explain.py record --shape "<shape from the brief>" --verdict <allow-rule, block-rule, or transcript-rule, whichever the rule is> --branch <that branch> --reason "<one line>"` and close.
+    Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it).
+    Then review it and open its PR (step 6, from the review on), record its verdict with `--branch <that branch>` (step 7), and stay open on the PR (step 8).
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -63,11 +61,7 @@ Each of these leaves the call unhandled, whatever a replay says:
 - **The brief marks the input cut short**: a replay sees only its start.
 - **An earlier investigation is the only cover** and `trace-waiting` did not list its branch, so nothing shows a rule exists.
 
-When every call in the brief is handled by main or a waiting branch:
-
-1. For each waiting branch that covers a call, run `explain.py to-main --branch <branch> --shape "<shape from the brief>"`.
-2. Run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`.
-3. Close on your own with the `session-mgr:close` skill.
+When every call in the brief is handled by main or a waiting branch, run `explain.py record --shape "<shape from the brief>" --verdict covered --reason "<main, or the branch that covers it>"`, then close on your own with the `session-mgr:close` skill.
 
 ### Close when an earlier stays-prompt verdict still applies
 
@@ -107,12 +101,30 @@ When he picks an allow rule, a block rule, or approvable on his word:
 1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, in `enforce.py` for a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
 3. Commit and push the branch.
-   Write the commit, comments, and corpus cases with generic commands and paths, since the repo is public.
+   Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.
+4. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
+   Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
+   An entry approvable on his word covers an irreversible call by design.
+   Run the tests again, then commit and push what the review changed.
+5. Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
+   Its body says what the rule allows or blocks, why that is safe, and an example command.
+   When the review leaves no rule worth keeping, open no PR, tell him why, and record `stays-prompt`.
 
 ## 7. Record the verdict
 
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
-When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
+When he leaves a question open, add `--question "<the question>"`, so a later investigation of this shape sees it in its brief.
 
-Then close with the `session-mgr:close` skill.
+When you opened no PR, close with the `session-mgr:close` skill.
+
+## 8. Stay open on the PR
+
+Hand Russell the PR link (`/changes`), saying what the review changed from what he picked, and wait.
+Answer his questions and push each round of changes as a new commit.
+When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
+When he drops the rule:
+
+1. Run `gh pr close <n> --delete-branch -R <owner/repo>` (`-R` keeps `gh` from switching this worktree's branch).
+2. Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "<why he dropped it>"`, so later calls of the shape see his decision.
+3. Close with the `session-mgr:close` skill.
