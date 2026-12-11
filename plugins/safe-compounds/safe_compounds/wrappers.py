@@ -9,8 +9,8 @@ judges those instead.
 Each wrapper's options are an allowlist: an option it does not list prompts,
 because an unknown option can move where the command starts (`env -S`, a
 bundled `env -iS`) or where it runs (`env -C dir`, which every relative path
-check would then misjudge). The one `env -C` form approved, a script in a
-trusted folder, is judged before this (`scripts.is_env_chdir_script_safe`).
+check would then misjudge). The `env -C` forms approved, which read paths
+from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`), and
