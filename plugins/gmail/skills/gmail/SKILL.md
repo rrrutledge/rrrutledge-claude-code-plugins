@@ -99,6 +99,8 @@ Under `scripts/` (run with `node`):
     Gmail's own search syntax - matches headers + body; `--folder` defaults to `all` (All Mail, covering
     both inbox and sent); results newest-first. Use this to check whether a reply was sent to a contact
     before concluding a thread is unresponded.)
+    A result can be an unsent draft, which has `fromMe` and a date like sent mail: it carries `isDraft: true` in `--json` and `[DRAFT - NOT SENT]` in text, and `--show` opens it with `*** DRAFT - NOT SENT ***`.
+    A reply was sent only when a message without that mark shows it.
     Both sign-in-code lookups (browser-chauffeur **Email-delivered MFA codes**) start from `in:anywhere -in:sent -in:drafts newer_than:1h`, which reaches Spam as well as All Mail: alone for the arrivals list, or with the site's name as words appended for the name search.
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
     angle brackets, e.g. `<abc@mail.gmail.com>`)
