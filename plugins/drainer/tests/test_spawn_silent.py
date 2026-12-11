@@ -1,5 +1,5 @@
 """Test for provider_base.spawn_silent: it starts the `claude --print` worker through session-mgr's
-spawn_background, in the repo.
+spawn_background, in the repo, on the 5-minute prompt cache.
 
 Run directly:
     python plugins/drainer/tests/test_spawn_silent.py
@@ -15,10 +15,10 @@ import provider_base  # noqa: E402
 
 launcher = provider_base._load_session_mgr("background_process")
 started = []
-launcher.spawn_background = lambda args, **kw: started.append((args[:4], kw))
+launcher.spawn_background = lambda args, **kw: started.append((args[:-1], kw))
 provider_base.spawn_silent("seed.prompt.txt", "haiku", "repo")
 
-want = [(["claude", "--print", "--model", "haiku"], {"cwd": "repo"})]
+want = [(["claude", "--print", "--model", "haiku", "--settings", '{"promptCacheTtl": "5m"}'], {"cwd": "repo"})]
 if started == want:
     print("  ok   the worker starts through spawn_background\n\nall checks passed")
 else:

@@ -14,12 +14,15 @@ launch CALL_FILE
     the earlier launches and verdicts on the call's command shape
     (`shape_key`), and which of their lesson branches origin still holds.
     A repeat of a shape whose investigation is still running goes to that
-    session instead of a new one (the `launch` docstring says how).
+    session instead of a new one, and a repeat Russell already settled as a
+    prompt starts nothing (the `launch` docstring says how).
     Removes CALL_FILE either way.
 
-record --shape S --verdict V --reason R [--branch B] [--question Q]
+record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     Appends an investigation's verdict to the ledger. V is one of VERDICTS, or
-    `fixed-on-main` as a synonym for `covered`.
+    `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
+    verdict, is the regex Russell agreed covers the calls that verdict
+    settles (`settled_cover`).
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, and cwd) through
@@ -76,6 +79,8 @@ VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
+# A repeat call `settled_cover` found already settled as a prompt, so nothing started for it.
+SETTLED_REPEAT = 'settled-repeat'
 WRAPPERS = {'sudo', 'env', 'nohup', 'time', 'command', 'exec', 'timeout'}
 
 
@@ -272,21 +277,39 @@ def history_lines(repo, shape, history):
             line += f'; branch `{branch}` ({where})'
         if e.get('question'):
             line += f'; open question: {e["question"]}'
+        if e.get('covers'):
+            line += f'; covers pattern: `{e["covers"]}`'
         lines.append(line)
     return lines
+
+
+def fenced(text):
+    """`text` as a fenced code block whose fence is longer than any backtick run inside it, so
+    the text cannot close it early."""
+    longest = max((len(run) for run in re.findall(r'`+', text)), default=0)
+    fence = '`' * max(3, longest + 1)
+    return [fence, text, fence]
 
 
 def command_block(call):
     """The call's full command text as a fenced code block, for the brief to carry verbatim.
 
-    A Bash call shows its `command`; any other tool shows its input as JSON. The fence is longer
-    than any backtick run inside the text, so the text cannot close it early.
+    A Bash call shows its `command`; any other tool shows its input as the JSON `match_text`
+    gives, so the session quotes Russell the same text a covers pattern is written against.
     """
     tool_input = call.get('input') or {}
-    text = tool_input.get('command') if isinstance(tool_input.get('command'), str) else json.dumps(tool_input, indent=2)
-    longest = max((len(run) for run in re.findall(r'`+', text)), default=0)
-    fence = '`' * max(3, longest + 1)
-    return [fence, text, fence]
+    command = tool_input.get('command')
+    return fenced(command if isinstance(command, str) else json.dumps(tool_input, sort_keys=True))
+
+
+def match_text(call):
+    """The text a covers pattern must match in full (`settled_cover`): the refused segment for
+    Bash, the input as sorted one-line JSON for any other tool, and empty for an input cut short
+    at the length the hook records, since its text is not all there."""
+    tool_input = call.get('input') or {}
+    if call.get('tool') == 'Bash':
+        return call.get('segment') or ''
+    return '' if tool_input.get('truncated') else json.dumps(tool_input, sort_keys=True)
 
 
 def write_brief(repo, shape, call, launch_id, history):
@@ -320,6 +343,9 @@ def write_brief(repo, shape, call, launch_id, history):
         '',
         '### Command' + (' (cut short at the length the hook records)' if tool_input.get('truncated') else ''),
         *command_block(call),
+        '',
+        '### Covers match text (a covers pattern must match all of it)',
+        *(fenced(match_text(call)) if match_text(call) else ['None: a pattern cannot settle this call.']),
         '',
         '## Earlier investigations of this shape',
         *history_lines(repo, shape, history),
@@ -401,12 +427,48 @@ def launch_shape(repo, shape, call, history):
     append(ledger_path(), entry)
 
 
+def settled_cover(ledger, shape, call):
+    """The `stays-prompt` verdict that settles `call` already, or None.
+
+    Walks the shape's ledger entries from the newest. A launch or hand-over
+    with no verdict newer than it means an investigation may still be open,
+    so the call launches and session-mgr hands it over. A `stays-prompt`
+    verdict with an open question ends the walk, as does any other verdict
+    or entry: a `covered` one in particular, since a repeat after it means
+    the covering rule still isn't deciding the call. The call is settled when,
+    before the walk ends, a `stays-prompt` verdict carries a `covers` regex Russell agreed to
+    that matches the whole of the call's `match_text`. The match only
+    settles that the call prompts: another refused segment in the same Bash
+    call goes uninvestigated this time."""
+    text = match_text(call)
+    answered = False
+    for e in reversed([e for e in ledger if e.get('shape') == shape]):
+        status = e.get('status')
+        if status in ('launch-failed', SETTLED_REPEAT):
+            continue
+        if status in ('launched', HANDED_OVER):
+            if not answered:
+                return None
+            continue
+        if status != 'stays-prompt' or e.get('question'):
+            return None
+        answered = True
+        try:
+            if text and e.get('covers') and re.fullmatch(e['covers'], text):
+                return e
+        except re.error:
+            pass
+    return None
+
+
 def launch(call_file):
     """Start an investigation for the call in `call_file`, then remove the file,
-    even after a failure. Every prompt gets an investigation, a new one or the
-    running one of its shape, whatever verdicts its shape already has, and the
-    brief lists them for the session (investigate-prompt.md says what it does
-    with them).
+    even after a failure. A repeat Russell already settled as a prompt
+    (`settled_cover`) starts nothing, and the ledger records `settled-repeat`
+    with the pattern that settled it and that verdict's time. Every
+    other prompt gets an investigation, a new one or the running one of its
+    shape, whatever verdicts its shape already has, and the brief lists them
+    for the session (investigate-prompt.md says what it does with them).
     Each call gets its own brief, and each launch its own lesson branch, so
     investigations of one shape never write over each other.
     The launch names its work, the shape (`safe-compounds:<shape>`), to
@@ -435,8 +497,16 @@ def launch(call_file):
         if not repo:
             return
         shape = shape_key(entry)
-        history = [e for e in read_lines(ledger_path())
-                   if e.get('shape') == shape and e.get('status') not in ('launch-failed', HANDED_OVER)]
+        ledger = read_lines(ledger_path())
+        settled = settled_cover(ledger, shape, entry)
+        if settled:
+            append(ledger_path(), {'time': int(time.time()), 'shape': shape, 'status': SETTLED_REPEAT,
+                                   'covers': settled['covers'],
+                                   'verdict_time': settled.get('time')})
+            return
+        history = [e for e in ledger
+                   if e.get('shape') == shape
+                   and e.get('status') not in ('launch-failed', HANDED_OVER, SETTLED_REPEAT)]
         launch_shape(os.path.abspath(os.path.expanduser(repo)), shape, entry, history)
     except Exception as e:
         log_debug(f'explain: dropped a call after {type(e).__name__}: {e}')
@@ -483,7 +553,7 @@ def unmerged(repo, ref):
 def record(args):
     append(ledger_path(), {'time': int(time.time()), 'shape': args.shape, 'status': args.verdict,
                            'reason': args.reason, 'branch': args.branch or '',
-                           'question': args.question or ''})
+                           'question': args.question or '', 'covers': args.covers or ''})
     print(f'Recorded {args.verdict} for {args.shape}.')
 
 
@@ -614,6 +684,14 @@ def trace_waiting(args):
                 print(f'- `{e.get("shape")}`: {e["status"]} - {e.get("reason") or "no reason recorded"}')
 
 
+def _regex(pattern):
+    try:
+        re.compile(pattern)
+    except re.error as e:
+        raise argparse.ArgumentTypeError(f'not a valid regex: {e}')
+    return pattern
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -625,6 +703,7 @@ def main():
     rec.add_argument('--reason', required=True)
     rec.add_argument('--branch')
     rec.add_argument('--question')
+    rec.add_argument('--covers', type=_regex)
     tr = sub.add_parser('trace')
     tr.add_argument('call_file')
     tw = sub.add_parser('trace-waiting')

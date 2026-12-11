@@ -119,6 +119,7 @@ For each tool call the hook produces one of:
   A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
   A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
   The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder, or running `pytest` (or `python -m pytest`) when `<dir>` is a trusted location and the run would be approved from there (the `is_env_chdir_safe` docstring in `scripts.py`).
+  `env -C <dir> git`, and a `python` or `node` script under `env -C` with `..` in the folder or script path, are BLOCKed with the form to use instead (the `detect_env_chdir_rewrite` docstring in `enforce.py`).
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it.
   A command given a variable through `env` prompts, under any wrapper, except a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
@@ -253,7 +254,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call that prompts ([Investigating prompts](#investigating-prompts)) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
 
 ### Environment variables
 
@@ -305,16 +306,17 @@ Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.json
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers that goes on to prompt you is investigated automatically.
+With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you is investigated automatically, apart from the cases below.
 The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
 A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
 Neither does a call from an investigation session, whose probe commands would otherwise start investigations of their own.
+Nor does a repeat you already settled as stays-a-prompt: when you settle that verdict, the session proposes a pattern for the calls its reason covers, and a later call the pattern matches is recorded in the ledger as `settled-repeat` in place of a launch (the `settled_cover` docstring in `explain.py` says when).
 When main, or a rule you chose whose PR is still open, already handles the call, it records that and closes without bringing you anything.
-It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
+It closes on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input, first asking you to agree to a covers pattern that matches the call.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, and records the verdict you settle on in a ledger on this machine.
 When you pick a rule (allow, block, or approvable on your word), it opens a draft PR for that rule and stays open until you ship or drop it.
-A repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
+Any other repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
 The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
 Each launch names its shape to session-mgr as the work it is for, so a repeat that arrives while an investigation of its shape is still running is handed to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
 The `shape_key` docstring says what a shape holds.
@@ -412,7 +414,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (after a SAFE verdict + on demand): journal -> commits in a rolling PR
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         gives each call that prompted an investigation; its ledger and trace
+tools/explain.py         gives a call that prompted its investigation, or records it as a settled repeat; its ledger and trace
 investigate-prompt.md    what an investigation session does
 ```
 
