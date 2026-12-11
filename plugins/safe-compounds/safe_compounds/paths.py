@@ -92,6 +92,14 @@ def is_path_within_cwd(path):
     return path_under(path, cwd)
 
 
+def first_name_under_home(path):
+    """The name directly under the home folder that `path` is or sits in
+    (`sc-tmp` for ~/sc-tmp/a.py), lowercased; None for a path outside home."""
+    home = _canonical(os.path.expanduser('~')).rstrip('/') + '/'
+    canonical = _canonical(_abs_against_cwd(path))
+    return canonical[len(home):].split('/')[0] if canonical.startswith(home) else None
+
+
 def stray_root_entry(path):
     """The new file or folder that writing `path` would put directly in the
     user's home folder or a drive root, whether that is `path` itself or a
