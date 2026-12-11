@@ -10,7 +10,7 @@ it reads.
 import os
 import subprocess
 
-from .paths import is_in_trusted_location, is_path_within_cwd
+from .paths import is_in_temp_location, is_in_trusted_location, is_path_within_cwd
 
 # Branches a remote delete never takes without a prompt, whatever the remote
 # says is its default.
@@ -122,17 +122,45 @@ def remote_branch_held(call):
     return True, 'every deleted branch tip stays held or is your own pushed work'
 
 
+def throwaway_clone(call):
+    """A command that discards work or deletes refs passes when git, run where
+    the call acts, uses a repository that lives wholly in a temp folder: the
+    work tree is in a temp folder, and the git folder is that work tree's own
+    `.git`. Everything the command can lose is then in a temp folder. Git
+    reports both paths, so a plain folder in a `.tmp` inside a real repository
+    (where git acts on that repository), a linked worktree (which shares
+    branches with its main repository) and a `core.worktree` pointing elsewhere
+    all fail."""
+    folder = call.folder()
+    refused = False, f'{folder} is not in a clone that lives wholly in a temp folder'
+    if not (os.path.isdir(folder) and is_in_temp_location(folder)):
+        return refused
+    found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+                       '--git-common-dir') or '').splitlines()
+    if len(found) != 2:
+        return refused
+    top, git_dir = (os.path.normcase(os.path.realpath(p)) for p in found)
+    if git_dir != os.path.normcase(os.path.join(top, '.git')) or not is_in_temp_location(top):
+        return refused
+    return True, 'changes only a clone in a temp folder'
+
+
 def work_tree_discard(call):
-    """`git reset --hard` with no target, or `HEAD`, passes when the folder it
-    acts in is the working directory or a trusted location. It discards
-    uncommitted changes in a work tree whose committed work is in Git (the README's
-    "Trusted locations" says why the rest is disposable, as it does for `rm`),
-    and it moves no branch, so every commit stays. A reset to another commit
-    moves the branch and still prompts."""
+    """`git reset --hard` to any commit passes in a throwaway clone
+    (throwaway_clone). Elsewhere it passes with no target, or `HEAD`, when the
+    folder it acts in is the working directory or a trusted location: it
+    discards uncommitted changes in a work tree whose committed work is in Git
+    (the README's "Trusted locations" says why the rest is disposable, as it
+    does for `rm`), and it moves no branch, so every commit stays. A reset to
+    another commit moves the branch and prompts, except to an `origin/` branch,
+    which the `--hard` entry in specs/git.json lets through."""
+    passed, reason = throwaway_clone(call)
+    if passed:
+        return passed, reason
+    folder = call.folder()
     words = call.positional_words()
     if words not in ([], ['HEAD']):
         return False, 'a reset to another commit moves the branch'
-    folder = call.folder()
     if not os.path.isdir(folder):
         return False, f'{folder} is not a folder'
     if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
@@ -140,4 +168,5 @@ def work_tree_discard(call):
     return True, 'discards uncommitted changes in a work tree and moves no branch'
 
 
-CHECKS = {'remote_branch_held': remote_branch_held, 'work_tree_discard': work_tree_discard}
+CHECKS = {'remote_branch_held': remote_branch_held, 'throwaway_clone': throwaway_clone,
+          'work_tree_discard': work_tree_discard}
