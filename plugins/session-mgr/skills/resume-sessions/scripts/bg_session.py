@@ -35,6 +35,10 @@ import threading
 import time
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+# For a `claude -p` call that is never resumed: its cache writes use the 5-minute TTL, which bills
+# less than the 1-hour default of a subscription's main conversation. Sessions that wait on Russell
+# keep the default, so a pause doesn't expire their context.
+ONE_SHOT_CACHE_FLAGS = ["--settings", '{"promptCacheTtl": "5m"}']
 
 # Every read-modify-write of a session-mgr record (the live-session registry, the paused record, the wake
 # logs, the account list, a coordinator job's job.json) holds the records lock (records_lock), most
@@ -498,6 +502,7 @@ def send_note(address, message, cwd):
             # Delivery is one SendMessage call with no judgment in it, so the smallest model makes it.
             [claude, "-p", "--model", "haiku", "--permission-mode", "manual",
              "--output-format", "stream-json", "--verbose", "--setting-sources", "",
+             *ONE_SHOT_CACHE_FLAGS,
              "--allowedTools", "SendMessage", "--tools", "SendMessage"],
             timeout=90, input=NOTE_PROMPT.format(to=to, message=message), cwd=cwd, env=env,
             creationflags=NO_WINDOW)
