@@ -1238,7 +1238,8 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
         draft_text = _read_draft_text(draft_id)
         # A reaction's emoji name, read before the reading below turns it into the emoji itself.
         sent_emoji = re.match(r":([^:\s]+):", (sent_text or "").strip())
-        if scored.get("channel") in EMAIL_CHANNELS:
+        # A reaction on an email is not rich text, and rendering would rewrite the Message-ID it names.
+        if scored.get("channel") in EMAIL_CHANNELS and scored.get("message_type") != REACTION:
             draft_text, sent_text = rendered_text(draft_text), rendered_text(sent_text)
         else:
             # The sent text gets the reading the draft got, so a sent file holding the same raw
@@ -1250,7 +1251,7 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             reaction_emoji = {"proposed": (scored.get("reaction") or {}).get("emoji"),
                               "sent": sent_emoji.group(1) if sent_emoji else None}
             # Two names of one emoji (`thumbsup`, `+1`) are the same emoji; a custom one has only its name.
-            if len({emoji_character(n) or n for n in reaction_emoji.values()}) > 1:
+            if len({emoji_character(n) or (n or "").replace("\ufe0f", "") for n in reaction_emoji.values()}) > 1:
                 edit_nature = [REACTION_EMOJI_CHANGE]
         elif sweep is not None:
             # The sweep's sent text is its comparable reading, so the draft gets the same one.

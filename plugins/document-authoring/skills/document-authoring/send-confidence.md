@@ -12,7 +12,7 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 
 This section lists every send that send-confidence releases without Russell, and a new kind is recorded here.
 
-- **A proposed Slack reaction** that passes the auto-send test (**Reactions**, below).
+- **A proposed Slack or Gmail reaction** that passes the auto-send test (**Reactions**, below).
 
 ## How the gate scores a draft
 
@@ -29,8 +29,9 @@ A message that reaches Russell through no stage command has nothing for the gate
 
 ## Reactions
 
-A proposed Slack emoji reaction is a draft too, with message type `reaction`, where a written draft has type `words`.
-The drainer's `reaction.py` stages it, since a reaction has no body file for the gate and no prose for a writing review (the REACTION-PROPOSAL section of the drainer's `providers/slack-provider.md` has the `propose` command, and its `engine/reaction-proposal.md` what follows it).
+A proposed emoji reaction on Slack or in the default Gmail mailbox is a draft too, with message type `reaction`, where a written draft has type `words`.
+The drainer's `reaction.py` stages it, since a reaction has no body file for the gate and no prose for a writing review (the REACTION-PROPOSAL section of the drainer's `providers/slack-provider.md` or `providers/gmail-provider.md` has the `propose` command, and its `engine/reaction-proposal.md` what follows it).
+In a named Gmail mailbox, the `gmail` skill's `gmail.js --react` stages a draft instead.
 Its kind is `reaction`, set by the stager rather than judged from text, and the snapshot names the emoji and the message it goes on.
 No judge runs, so the stage scores at once, and the model's auto-send verdict decides whether the reaction goes out or goes to Russell.
 His answer is the outcome, one of three: approving the emoji as proposed counts as sent as-is, choosing a different emoji counts as a full edit labelled `different-emoji` with both emoji recorded, and declining is a discard.

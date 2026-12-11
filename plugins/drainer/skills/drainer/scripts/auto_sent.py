@@ -65,8 +65,11 @@ QUOTE_LIMIT = 300
 
 def emoji_display(sc, name):
     """The Unicode emoji for a Slack shortcode, from send-confidence's table of Slack's emoji names, or a
-    plain-words note for a custom workspace emoji, which has no Unicode form."""
+    plain-words note for a custom workspace emoji, which has no Unicode form. A Gmail reaction's is the
+    emoji already."""
     base = (name or "?").split("::")[0]
+    if not base.isascii():
+        return base
     return sc.emoji_character(base) or f"custom :{base}: emoji"
 
 
@@ -86,14 +89,32 @@ def _day(ts):
 
 def slack_json(*args):
     """One slack.js call with --json, parsed; raises when the call fails or prints no JSON."""
-    from provider_base import find_skill_script, run_node
-    path = find_skill_script(__file__, "slack", os.path.join("scripts", "slack.js"))
-    if not path:
-        raise RuntimeError("the slack skill's slack.js was not found")
-    res = run_node([path, *args, "--json"])
-    if res.returncode != 0:
-        raise RuntimeError((res.stderr or res.stdout).strip()[-200:])
-    return json.loads(res.stdout)
+    from provider_base import run_skill_script
+    return json.loads(run_skill_script("slack", *args, "--json"))
+
+
+def gmail_show(message_id):
+    """gmail.js --show for one message, as text."""
+    from provider_base import run_skill_script
+    return run_skill_script("gmail", f"--show={message_id}")
+
+
+def gmail_facts(reaction, show=gmail_show):
+    """The same facts for a Gmail reaction: the subject, who wrote the message, and its own words, the
+    quoted chain left off. A failed lookup leaves the sender's address alone."""
+    from provider_base import new_message_excerpt
+    sender = reaction.get("from")
+    facts = {"where": f"Email from {sender or '?'}", "unsendable": True}
+    try:
+        head, _, body = new_message_excerpt(show(reaction.get("message_id")).replace("\r\n", "\n")).partition("\n\n")
+        headers = dict(line.split(": ", 1) for line in head.split("\n") if ": " in line)
+        # --show prints "Message not found." and succeeds, which carries no headers.
+        if headers.get("From"):
+            facts.update(where=f"Email: {headers.get('Subject') or '(no subject)'}",
+                         author=headers["From"].split(" <")[0].strip('"'), text=body.strip())
+    except Exception:
+        pass
+    return facts
 
 
 def reaction_facts(reaction, call=slack_json):
@@ -131,6 +152,8 @@ def describe(sc, sent, facts=None):
     scored = sent["scored"]
     r = scored.get("reaction")
     undone = " (undone since)" if sent["undone"] else ""
+    if facts and facts.get("unsendable"):
+        undone = " (he said no since; the email had already gone)" if sent["undone"] else " (an email, can't be unsent)"
     if not r:
         when = sent["ts"].strftime("%b %d").replace(" 0", " ")
         return (f"- **{scored.get('channel') or '?'}** - sent a {scored.get('message_type') or 'message'} "
@@ -186,7 +209,9 @@ def section(sc, runtime_dir, queue, undo_command, call=slack_json):
     call = breaker(call)
     for n, s in enumerate(sends, 1):
         r = s["scored"].get("reaction")
-        facts = reaction_facts(r, call) if r else None
+        facts = None
+        if r:
+            facts = gmail_facts(r) if s["scored"].get("channel") == "gmail" else reaction_facts(r, call)
         lines += ["    " + e for e in describe(sc, s, facts).split("\n")]
         if r and not s["undone"]:
             undos.append(f"    entry {n} above: {undo_command(s['draft_id'])}")

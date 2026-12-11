@@ -190,6 +190,18 @@ def run_node(args, **kw):
     return run_subprocess_bounded(["node", *args], timeout=timeout, creationflags=NO_WINDOW, **kw)
 
 
+def run_skill_script(plugin, *argv):
+    """One call of a sibling skill's `scripts/<plugin>.js`, returning its output; raises RuntimeError
+    with the script's own error on failure."""
+    path = find_skill_script(__file__, plugin, os.path.join("scripts", f"{plugin}.js"))
+    if not path:
+        raise RuntimeError(f"the {plugin} skill's {plugin}.js was not found")
+    res = run_node([path, *argv])
+    if res.returncode != 0:
+        raise RuntimeError(f"{plugin}.js {argv[0].split('=')[0]} failed: {(res.stderr or res.stdout).strip()[-300:]}")
+    return res.stdout
+
+
 # A Node helper that dies on `Error: Cannot find module 'x'` failed because a required npm package is
 # absent from its skill's shared node_modules store - a broken deploy, not a credential problem. It will
 # fail identically every cycle until someone reinstalls the dependency, so it must be classified "config"
@@ -501,6 +513,20 @@ def parse_attachments(show_text):
 def parse_inline_images(show_text):
     """The inline images named in a show dump's header: pictures the message's body shows."""
     return _header_entries(show_text, INLINE_IMAGES_LINE)
+
+
+def new_message_excerpt(raw, limit=1500):
+    """From a `gmail.js --show` dump (Subject/From/To/Cc/Date header lines, then the body), keep the
+    header lines and the new message text, dropping the quoted reply chain. The To/Cc lines are kept
+    on purpose - they're how triage tells a message aimed at Russell from one where he's only a CC.
+    The quote chain begins at the first `On <date> … wrote:` attribution or the first `>`-quoted line."""
+    kept = []
+    for line in drop_look_line(raw).splitlines():
+        s = line.strip()
+        if s.startswith(">") or re.match(r"^On .*wrote:\s*$", s):
+            break
+        kept.append(line)
+    return "\n".join(kept).strip()[:limit]
 
 
 def drop_look_line(show_text):
