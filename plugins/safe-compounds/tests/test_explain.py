@@ -88,15 +88,38 @@ def test_slugs_of_similar_shapes_differ():
     assert explain.slug('Edit c:/a/b-c') != explain.slug('Edit c:/a-b/c')
 
 
-def call(command, session='s1'):
+def call(command, session='s1', transcript=''):
     prompts.set_call({'tool_name': 'Bash', 'tool_input': {'command': command},
-                      'session_id': session, 'cwd': 'C:/w'})
+                      'session_id': session, 'cwd': 'C:/w', 'transcript_path': transcript})
+
+
+def prompt_for(command, session='s1'):
+    """Claude Code's PermissionRequest for the Bash call, as the hook receives it."""
+    prompts.on_prompt({'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash',
+                       'tool_input': {'command': command}, 'session_id': session})
+
+
+def entries(folder):
+    files = os.listdir(folder) if os.path.isdir(folder) else []
+    return [prompts.read_lines(os.path.join(folder, f))[0] for f in files]
 
 
 def queued():
-    """The entry in each call file the hook wrote."""
-    files = os.listdir(prompts.calls_dir()) if os.path.isdir(prompts.calls_dir()) else []
-    return [prompts.read_lines(os.path.join(prompts.calls_dir(), f))[0] for f in files]
+    """The entry in each call file a prompt handed to the launcher."""
+    return entries(prompts.calls_dir())
+
+
+def pending():
+    """The entry in each pending file the hook wrote for a deferred call."""
+    return entries(prompts.pending_dir())
+
+
+def transcript(tmp_path, *contents):
+    """A transcript whose user messages hold `contents`, in order."""
+    path = tmp_path / 'session.jsonl'
+    path.write_text(''.join(json.dumps({'type': 'user', 'message': {'role': 'user', 'content': c}}) + '\n'
+                            for c in contents), encoding='utf-8')
+    return str(path)
 
 
 def write_call(entry):
@@ -106,32 +129,78 @@ def write_call(entry):
     return path
 
 
-def test_record_defer_writes_the_call_and_starts_the_launcher_on_it(env):
+def test_record_defer_writes_a_pending_call_and_starts_nothing(env):
     call('foo bar')
     prompts.record_defer('segment not trusted: foo bar', 'foo bar')
-    [entry] = queued()
+    [entry] = pending()
     assert (entry['tool'], entry['segment'], entry['session_id']) == ('Bash', 'foo bar', 's1')
+    assert queued() == [] and env == []
+
+
+def test_a_prompt_for_the_call_starts_the_launcher_on_it(env):
+    call('foo bar')
+    prompts.record_defer('segment not trusted: foo bar', 'foo bar')
+    prompt_for('foo bar')
+    [entry] = queued()
+    assert entry['segment'] == 'foo bar' and pending() == []
     assert env and env[0][-2] == 'launch' and os.path.isfile(env[0][-1])
 
 
-def test_record_defer_keeps_a_long_input_as_valid_json(env):
+@pytest.mark.parametrize('command, session', [('other', 's1'), ('foo bar', 's2')])
+def test_a_prompt_for_another_call_starts_nothing(env, command, session):
+    call('foo bar')
+    prompts.record_defer('segment not trusted: foo bar', 'foo bar')
+    prompt_for(command, session)
+    assert queued() == [] and env == [] and len(pending()) == 1
+
+
+def test_the_hook_decides_nothing_on_a_permission_request():
+    data = {'hook_event_name': 'PermissionRequest', 'tool_name': 'Bash', 'session_id': 's1',
+            'tool_input': {'command': 'rm -rf /'}}
+    result = subprocess.run([sys.executable, os.path.join(PLUGIN_DIR, 'hook.py')], input=json.dumps(data),
+                            capture_output=True, text=True, timeout=60)
+    assert (result.returncode, result.stdout) == (0, '')
+
+
+def test_a_prompt_with_no_deferred_call_starts_nothing(env):
+    prompt_for('foo bar')
+    assert queued() == [] and env == []
+
+
+def test_record_defer_keeps_a_long_input_as_valid_json_and_its_prompt_still_matches(env):
     call('foo ' + 'x' * 10000)
     prompts.record_defer('segment not trusted', 'foo')
+    prompt_for('foo ' + 'x' * 10000)
     [entry] = queued()
     assert len(entry['input']['command']) == 4000 and entry['input']['truncated']
 
 
-def test_record_defer_queues_an_investigation_sessions_call_for_the_launcher_to_judge(env):
-    explain.append(prompts.ledger_path(), {'shape': 'x', 'status': 'launched', 'session_id': 'inv-1'})
-    call('git push -u origin lesson', session='inv-1')
-    prompts.record_defer('segment not trusted', 'git push -u origin lesson')
-    assert [e['session_id'] for e in queued()] == ['inv-1']
+@pytest.mark.parametrize('folder', ['safe-compounds-investigations', 'safe-compounds-daily',
+                                    'safe-compounds-to-main'])
+@pytest.mark.parametrize('lead', ['', 'Daily digest for today '])
+def test_record_defer_skips_a_call_from_safe_compounds_own_session(env, tmp_path, folder, lead):
+    seed = f"{lead}Your task instructions are in 'C:\\repo\\.tmp\\{folder}\\x-1.md' - open it and begin"
+    call('git show -o', transcript=transcript(tmp_path, seed))
+    prompts.record_defer('segment not trusted', 'git show -o')
+    assert pending() == []
+
+
+@pytest.mark.parametrize('contents', [
+    ["Your task instructions are in 'C:/repo/.tmp/drainer/seeds/wake.md' - open it"],
+    ['Please look at .tmp/safe-compounds-investigations/x-1.md and tell me what it says'],
+    ['fix the bug', [{'type': 'tool_result', 'tool_use_id': 't',
+                      'content': "Your task instructions are in 'C:/r/.tmp/safe-compounds-investigations/a.md'"}]],
+])
+def test_record_defer_keeps_a_call_from_any_other_session(env, tmp_path, contents):
+    call('git show -o', transcript=transcript(tmp_path, *contents))
+    prompts.record_defer('segment not trusted', 'git show -o')
+    assert len(pending()) == 1
 
 
 def test_record_defer_does_nothing_for_a_call_with_no_session_id(env):
     call('foo', session='')
     prompts.record_defer('segment not trusted: foo', 'foo')
-    assert queued() == [] and env == []
+    assert pending() == [] and queued() == [] and env == []
 
 
 def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path):
@@ -139,7 +208,7 @@ def test_record_defer_does_nothing_without_the_config(env, monkeypatch, tmp_path
     config.reset()
     call('foo')
     prompts.record_defer('segment not trusted: foo', 'foo')
-    assert queued() == []
+    assert pending() == []
 
 
 def test_launch_starts_a_session_for_every_call_with_its_own_brief_and_branch(env, monkeypatch):
@@ -218,16 +287,20 @@ def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch)
     assert queued() == []
 
 
-def test_launch_removes_call_files_an_earlier_launcher_left_behind(env, monkeypatch):
+def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
-    orphan = write_call(bash_entry('old'))
     long_ago = time.time() - explain.STALE_CALL_SECONDS - 60
-    os.utime(orphan, (long_ago, long_ago))
+    call('never prompted')
+    prompts.record_defer('segment not trusted', 'never prompted')
+    [unclaimed] = [os.path.join(prompts.pending_dir(), f) for f in os.listdir(prompts.pending_dir())]
+    orphan = write_call(bash_entry('old'))
+    for path in (orphan, unclaimed):
+        os.utime(path, (long_ago, long_ago))
     explain.launch(write_call(bash_entry('foo')))
-    assert not os.path.exists(orphan)
+    assert not os.path.exists(orphan) and not os.path.exists(unclaimed)
 
 
-def test_an_investigations_own_prompts_each_start_an_investigation(env, monkeypatch):
+def test_launch_starts_a_session_for_each_call_whatever_session_it_came_from(env, monkeypatch):
     briefs = []
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: briefs.append(brief) or 'sid')
     monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
