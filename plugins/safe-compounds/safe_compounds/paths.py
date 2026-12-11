@@ -549,6 +549,23 @@ def is_in_git_work_tree(path, keep_last=False):
     return git_work_tree_top(path, keep_last) is not None
 
 
+def own_linked_worktree_top():
+    """The top folder of the linked worktree the working directory sits in, or
+    None. A linked worktree is made for one piece of work, so its scratch and
+    untracked files belong to the session working in it, where a main checkout's
+    can be any session's. Its `.git` file names a git dir inside a `worktrees`
+    folder, which a submodule's doesn't."""
+    top = git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not top:
+        return None
+    try:
+        with open(os.path.join(top, '.git'), encoding='utf-8', errors='replace') as f:
+            git_dir = f.readline().removeprefix('gitdir:').strip()
+    except OSError:
+        return None
+    return top if os.path.basename(os.path.dirname(os.path.normpath(git_dir))) == 'worktrees' else None
+
+
 def is_in_trusted_location(path):
     """True if `path` is in a temp folder or a git work tree."""
     return is_in_temp_location(path) or is_in_git_work_tree(path)

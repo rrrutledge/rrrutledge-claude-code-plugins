@@ -413,7 +413,7 @@ class TestGitEngine:
         assert git_decision(cmd) == 'allow', cmd
 
     @pytest.mark.parametrize("cmd", [
-        "git clean -fd", "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
+        "git reset --hard HEAD~2","git reset --hard origin/main -- x", "git -C /etc/other checkout .",
         "git checkout -f main", "git push --mirror origin", "git push --prune origin",
         "git tag -d v1", "git switch -f main",
     ])

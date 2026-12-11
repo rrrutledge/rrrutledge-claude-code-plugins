@@ -2412,7 +2412,8 @@
     "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"}
    },
    "requires_any": ["-n", "--dry-run"],
-   "why": "only a dry run deletes nothing"
+   "unless": "own_worktree_clean",
+   "why": "a dry run deletes nothing. In the session's own linked worktree the untracked files a clean deletes are that session's scratch"
   },
   "reset": {
    "options": {
@@ -2508,7 +2509,7 @@
     "--build-fake-ancestor": {"value": "required", "role": "writes", "why": "git writes an index to this file"}
    },
    "requires_any": ["--check", "--stat", "--numstat", "--summary"],
-   "unless_in_work_tree": true,
+   "unless": "in_work_tree",
    "why": "a report option makes git describe the patch and leave the files and the index as they are. In a git work tree a patch is reversible with -R, and git refuses a patch whose context doesn't match, so a mismatched patch can't clobber uncommitted edits"
   },
   "push": {

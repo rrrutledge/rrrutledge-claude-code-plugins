@@ -25,8 +25,8 @@ last one `"repeat": true` to take the rest), `subcommands`,
 `default_subcommand` (the nested one a call naming none runs, as `git stash
 -m x` runs `stash push`), `any_options` (true for a subcommand safe with
 any option, whose options pass unread), `requires_any` (options of which
-the call must carry one, unless `unless_in_work_tree` is true and the folder
-the call acts in is a git work tree, where a change stays in Git), and the role fields below, which apply to every
+the call must carry one), `unless` (a named condition in checks.py that lifts
+`requires_any` when it holds), and the role fields below, which apply to every
 call of that subcommand.
 
 An option entry gives `value`: "none", "required" (`--x v`, `--x=v`, `-xv`,
@@ -115,8 +115,7 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import (convert_msys_path_to_windows, is_in_git_work_tree, is_in_trusted_location,
-                    is_path_within_cwd)
+from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd
 from .shell import EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -410,7 +409,7 @@ def _judge(spec, call, alone, run_checks):
                 _judge_form(spec, form, None, call, pending, 'subcommand')
         required = entry.get('requires_any')
         if (required and not any(use.name in required for use, _ in call.uses)
-                and not (entry.get('unless_in_work_tree') and is_in_git_work_tree(call.folder()))):
+                and not (entry.get('unless') and checks.CONDITIONS[entry['unless']](call))):
             raise _Stop('fallback', f'the call carries none of {", ".join(required)}')
     words = call.positionals
     for k, (word, slot, _) in enumerate(words):
