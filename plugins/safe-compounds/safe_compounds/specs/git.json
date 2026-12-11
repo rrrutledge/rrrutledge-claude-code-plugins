@@ -38,6 +38,78 @@
   "remote": {
    "-v --verbose --no-verbose": {"value": "none"}
   },
+  "log": {
+   "-q --quiet --no-quiet": {"value": "none"},
+   "--use-mailmap --no-use-mailmap": {"value": "none"},
+   "--mailmap --no-mailmap": {"value": "none"},
+   "-L": {"value": "required"},
+   "--follow": {"value": "none"},
+   "--full-diff": {"value": "none"},
+   "--log-size": {"value": "none"},
+   "-<number>": {"value": "none"},
+   "--author": {"value": "required"},
+   "-i": {"value": "none"},
+   "--first-parent": {"value": "none"},
+   "--not": {"value": "none"},
+   "--exclude": {"value": "required"},
+   "--stdin": {"value": "none"},
+   "--merge": {"value": "none"},
+   "--date-order": {"value": "none"},
+   "--topo-order": {"value": "none"},
+   "--pretty": {"value": "optional"},
+   "--format": {"value": "required"},
+   "--abbrev-commit": {"value": "none"},
+   "--no-abbrev-commit": {"value": "none"},
+   "--oneline": {"value": "none"},
+   "--encoding": {"value": "required"},
+   "--expand-tabs": {"value": "optional"},
+   "--no-expand-tabs": {"value": "none"},
+   "--notes": {"value": "optional"},
+   "--no-notes": {"value": "none"},
+   "--show-notes-by-default": {"value": "none"},
+   "--show-notes": {"value": "optional"},
+   "--standard-notes": {"value": "none"},
+   "--no-standard-notes": {"value": "none"},
+   "--show-signature": {"value": "none"},
+   "--date": {"value": "required"},
+   "-p": {"value": "none"},
+   "-u": {"value": "none"},
+   "--patch": {"value": "none"},
+   "-s": {"value": "none"},
+   "--no-patch": {"value": "none"},
+   "-m": {"value": "none"},
+   "-c": {"value": "none"},
+   "--cc": {"value": "none"},
+   "--dd": {"value": "none"},
+   "--remerge-diff": {"value": "none"},
+   "--no-diff-merges": {"value": "none"},
+   "--diff-merges": {"value": "required"},
+   "--combined-all-paths": {"value": "none"},
+   "-t": {"value": "none"},
+   "--diff-algorithm": {"value": "required"},
+   "-X": {"value": "none"},
+   "--summary": {"value": "none"},
+   "-z": {"value": "none"},
+   "--name-only": {"value": "none"},
+   "--name-status": {"value": "none"},
+   "--color": {"value": "optional"},
+   "--no-color": {"value": "none"},
+   "--no-renames": {"value": "none"},
+   "--binary": {"value": "none"},
+   "--abbrev": {"value": "optional"},
+   "-M": {"value": "optional"},
+   "-C": {"value": "optional"},
+   "-D": {"value": "none"},
+   "-S": {"value": "optional"},
+   "-G": {"value": "optional"},
+   "-b": {"value": "none"},
+   "-w": {"value": "none"},
+   "--inter-hunk-context": {"value": "required"},
+   "--textconv": {"value": "none"},
+   "--ignore-submodules": {"value": "optional"},
+   "--no-prefix": {"value": "none"},
+   "--max-depth": {"value": "required"}
+  },
   "reflog": {
    "--all": {"value": "none"},
    "--single-worktree": {"value": "none"},
@@ -341,79 +413,7 @@
  "subcommands": {
   "status": {"any_options": true},
   "log": {
-   "options": {
-    "-q --quiet --no-quiet": {"value": "none"},
-    "--use-mailmap --no-use-mailmap": {"value": "none"},
-    "--mailmap --no-mailmap": {"value": "none"},
-    "-L": {"value": "required"},
-    "--follow": {"value": "none"},
-    "--full-diff": {"value": "none"},
-    "--log-size": {"value": "none"},
-    "-<number>": {"value": "none"},
-    "--author": {"value": "required"},
-    "-i": {"value": "none"},
-    "--first-parent": {"value": "none"},
-    "--not": {"value": "none"},
-    "--exclude": {"value": "required"},
-    "--stdin": {"value": "none"},
-    "--merge": {"value": "none"},
-    "--date-order": {"value": "none"},
-    "--topo-order": {"value": "none"},
-    "--pretty": {"value": "optional"},
-    "--format": {"value": "required"},
-    "--abbrev-commit": {"value": "none"},
-    "--no-abbrev-commit": {"value": "none"},
-    "--oneline": {"value": "none"},
-    "--encoding": {"value": "required"},
-    "--expand-tabs": {"value": "optional"},
-    "--no-expand-tabs": {"value": "none"},
-    "--notes": {"value": "optional"},
-    "--no-notes": {"value": "none"},
-    "--show-notes-by-default": {"value": "none"},
-    "--show-notes": {"value": "optional"},
-    "--standard-notes": {"value": "none"},
-    "--no-standard-notes": {"value": "none"},
-    "--show-signature": {"value": "none"},
-    "--date": {"value": "required"},
-    "-p": {"value": "none"},
-    "-u": {"value": "none"},
-    "--patch": {"value": "none"},
-    "-s": {"value": "none"},
-    "--no-patch": {"value": "none"},
-    "-m": {"value": "none"},
-    "-c": {"value": "none"},
-    "--cc": {"value": "none"},
-    "--dd": {"value": "none"},
-    "--remerge-diff": {"value": "none"},
-    "--no-diff-merges": {"value": "none"},
-    "--diff-merges": {"value": "required"},
-    "--combined-all-paths": {"value": "none"},
-    "-t": {"value": "none"},
-    "--diff-algorithm": {"value": "required"},
-    "-X": {"value": "none"},
-    "--summary": {"value": "none"},
-    "-z": {"value": "none"},
-    "--name-only": {"value": "none"},
-    "--name-status": {"value": "none"},
-    "--color": {"value": "optional"},
-    "--no-color": {"value": "none"},
-    "--no-renames": {"value": "none"},
-    "--binary": {"value": "none"},
-    "--abbrev": {"value": "optional"},
-    "-M": {"value": "optional"},
-    "-C": {"value": "optional"},
-    "-D": {"value": "none"},
-    "-S": {"value": "optional"},
-    "-G": {"value": "optional"},
-    "-b": {"value": "none"},
-    "-w": {"value": "none"},
-    "--inter-hunk-context": {"value": "required"},
-    "--textconv": {"value": "none"},
-    "--ignore-submodules": {"value": "optional"},
-    "--no-prefix": {"value": "none"},
-    "--max-depth": {"value": "required"}
-   },
-   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
+   "option_sets": ["log", "revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
   },
   "diff": {
    "options": {
@@ -732,10 +732,9 @@
    }
   },
   "reflog": {
-   "option_sets": ["reflog"],
    "subcommands": {
     "show": {
-     "option_sets": ["reflog"]
+     "option_sets": ["log", "revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
     },
     "list": {
      "option_sets": ["reflog"]
@@ -748,23 +747,29 @@
     },
     "delete": {
      "options": {
-      "-n --dry-run --no-dry-run": {"value": "none"},
+      "-n --dry-run": {"value": "none"},
+      "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"},
       "--rewrite --no-rewrite": {"value": "none"},
       "--updateref --no-updateref": {"value": "none"},
       "--verbose --no-verbose": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "requires_any": ["-n", "--dry-run"],
+     "why": "removes reflog entries, the way back to a commit no branch holds; only a dry run keeps them"
     },
     "drop": {
      "options": {
       "--all --no-all": {"value": "none"},
       "--single-worktree --no-single-worktree": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "role": "deletes",
+     "why": "removes whole reflogs, the way back to a commit no branch holds"
     },
     "expire": {
      "options": {
-      "-n --dry-run --no-dry-run": {"value": "none"},
+      "-n --dry-run": {"value": "none"},
+      "--no-dry-run": {"value": "none", "role": "prompts", "why": "turns the dry run back off"},
       "--rewrite --no-rewrite": {"value": "none"},
       "--updateref --no-updateref": {"value": "none"},
       "--verbose --no-verbose": {"value": "none"},
@@ -774,7 +779,9 @@
       "--all --no-all": {"value": "none"},
       "--single-worktree --no-single-worktree": {"value": "none"}
      },
-     "option_sets": ["reflog"]
+     "option_sets": ["reflog"],
+     "requires_any": ["-n", "--dry-run"],
+     "why": "removes reflog entries, the way back to a commit no branch holds; only a dry run keeps them"
     }
    },
    "default_subcommand": "show"
