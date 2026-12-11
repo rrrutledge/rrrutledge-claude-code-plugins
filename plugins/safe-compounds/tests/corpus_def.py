@@ -61,6 +61,8 @@ CASES = [
     # --- git allowlist (deny-by-default) ------------------------------------
     {"id": "git_status", "tool": "Bash", "command": "git status", "expect": "ALLOW"},
     {"id": "git_log", "tool": "Bash", "command": "git log --oneline -5", "expect": "ALLOW"},
+    {"id": "git_blame_reverse", "tool": "Bash", "command": "git blame --reverse HEAD~1.. README.md", "expect": "ALLOW"},
+    {"id": "git_blame_reverse_then_output", "tool": "Bash", "command": "git blame --reverse --output ~/.profile README.md", "expect": "PROMPT"},
     {"id": "git_show_count", "tool": "Bash", "command": "git -C repo show --stat --oneline origin/main -1", "expect": "ALLOW"},
     {"id": "git_show_revision_filters", "tool": "Bash", "command": "git show -n 2 --first-parent --author=someone", "expect": "ALLOW"},
     {"id": "git_show_output_outside_prompts", "tool": "Bash", "command": "git show -1 --output=~/.profile", "expect": "PROMPT"},
