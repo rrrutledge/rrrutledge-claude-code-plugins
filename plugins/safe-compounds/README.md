@@ -174,7 +174,7 @@ For each tool call the hook produces one of:
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c`, `sed -i`, `$VAR`
+  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c` in any spelling, run directly or through a wrapper the hook reads (the `detect_cmd_c` docstring), `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
   3+-stage pipelines, brace groups), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder

@@ -414,17 +414,45 @@ def detect_cloud_batch_spelling(command):
     the same way. A relative path (`.tmp/az.cmd`, `./scripts/az.cmd`)
     is the project's own script, so it is left to the own-batch-file check
     and the normal prompt."""
+    for words in _launched_runs(command):
+        word = words[0]
+        if word.lower().endswith(('.cmd', '.bat')) and not _is_relative_path(word):
+            name = cloud_tool_name(word)
+            if name:
+                return name
+    return None
+
+
+def _launched_runs(command):
+    """The words of each program `command` runs: each segment past its
+    assignments and shell keywords, or what its wrapper launches."""
     for seg in command_segments(command):
-        tokens = strip_command_prefixes(shell_tokenize(strip_redirections(seg).strip()))
-        runs = [tokens] + [run.tokens for run in unwrap(tokens) or []]
-        for run in runs:
-            word = run[0] if run else ''
-            relative = (('/' in word or '\\' in word) and ':' not in word
-                        and not word.startswith(('/', '\\', '~')))
-            if word.lower().endswith(('.cmd', '.bat')) and not relative:
-                name = cloud_tool_name(word)
-                if name:
-                    return name
+        text = split_leading_assignments(seg.strip().lstrip('({'))[1]
+        tokens = strip_command_prefixes(shell_tokenize(text))
+        runs = unwrap(tokens)
+        for words in [run.tokens for run in runs] if runs else [tokens]:
+            if words:
+                yield words
+
+
+def _is_relative_path(word):
+    return ('/' in word or '\\' in word) and ':' not in word and not word.startswith(('/', '\\', '~'))
+
+
+def detect_cmd_c(command):
+    """Return the first word of the command line a segment hands to `cmd /c`
+    or `cmd //c` ('' when none can be read), else None.
+
+    `cmd` counts in any case, with or without `.exe`, by bare name or full
+    path, run directly or by a wrapper. A relative path (`./tools/cmd`) is the
+    project's own program."""
+    for words in _launched_runs(command):
+        if _program(words[0]) != 'cmd' or _is_relative_path(words[0]):
+            continue
+        for i, word in enumerate(words[1:], 1):
+            if word.lower() in ('/c', '//c'):
+                line = words[i + 1].split() if i + 1 < len(words) else []
+                return line[0].lower() if line else ''
     return None
 
 
@@ -1312,7 +1340,7 @@ _CLAUDE_LAUNCH_FLAGS = {
 
 def _runs_of(command, program):
     """The words of each run of `program` in `command`, wrappers removed."""
-    return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == program)
+    return (words for words in _launched_runs(command) if _program(words[0]) == program)
 
 
 def detect_py_spy_module(command):
@@ -1530,6 +1558,18 @@ def enforce_bash(command, written=None):
     if spec_block:
         return spec_block
 
+    # Ahead of the full-path block, which would only ask for the bare name `cmd`.
+    inner = detect_cmd_c(command)
+    if inner is not None:
+        rewrite = CMD_REWRITE_MAP.get(inner, '')
+        hint = (f' Use "{rewrite}" instead.' if rewrite
+                else (' Call the Windows utility (e.g. fsutil, icacls) directly in Git Bash without cmd //c.'
+                      if inner else ''))
+        return ('BLOCKED: cmd /c or cmd //c detected. Windows utilities run directly in Git Bash - '
+                'no cmd wrapper needed.' + hint +
+                ' To see the Windows form of a PATH list, run: cygpath -w -p \'<list>\'.'
+                ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
+
     full_path = detect_full_path_program(command)
     if full_path:
         return (f'BLOCKED: `{full_path[0]}` runs `{full_path[1]}` by its full path, and `{full_path[1]}` on '
@@ -1639,21 +1679,6 @@ def enforce_bash(command, written=None):
                 return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
                         'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
                         'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
-        if word == 'cmd':
-            tokens = shell_tokenize(seg.strip())
-            if any(t.lower() in ('/c', '//c') for t in tokens[1:]):
-                inner = ''
-                for i, t in enumerate(tokens[1:], 1):
-                    if t.lower() in ('/c', '//c') and i + 1 < len(tokens):
-                        inner = tokens[i + 1].strip().split()[0].lower() if tokens[i + 1].strip() else ''
-                        break
-                rewrite = CMD_REWRITE_MAP.get(inner, '')
-                hint = (f' Use "{rewrite}" instead.' if rewrite
-                        else (' Call the Windows utility (e.g. fsutil, icacls) directly in Git Bash without cmd //c.'
-                              if inner else ''))
-                return ('BLOCKED: cmd /c or cmd //c detected. Windows utilities run directly in Git Bash - '
-                        'no cmd wrapper needed.' + hint +
-                        ' For bash equivalents of Windows commands see the PowerShell cmdlet map in the hook.')
         if sed_has_inplace_flag(seg):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '
