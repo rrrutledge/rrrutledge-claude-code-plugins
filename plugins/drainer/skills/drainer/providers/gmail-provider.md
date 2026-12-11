@@ -63,6 +63,17 @@ Gmail has no report-phishing command yet, so a `kind: phishing` Gmail item falls
 The intended action is a new `gmail.js --report-spam=<messageId>` that adds the `SPAM` label (`messages.modify` addLabelIds SPAM): Gmail treats a move into Spam as a spam report and retrains its filter, and it's reversible from the Spam folder - the REST equivalent of Outlook's `--report-phish`.
 Build it in the `gmail` skill, then wire it here the same way the outlook-graph provider wires `--report-phish`.
 
+## REACTION-PROPOSAL
+When `message-rules`' **Acknowledge with the channel's native 👍 reaction** calls for a reaction, propose it with this command, then follow `../engine/reaction-proposal.md`:
+
+```
+python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=👍 --permalink=<url> [--exclude=<addr[,addr]>]
+```
+
+`--emoji` takes the emoji itself, and `--exclude` leaves those people off the reaction.
+It fails with the reason on a message Gmail takes no reaction on (mailing-list mail, for one); write a reply or just clear it.
+For a proposal that printed no `draft_id`, the `approve` that sends it takes the same `--message-id`, `--emoji`, and `--exclude`.
+
 ## DRAFT-MODE CLI commands
 Follow all voice and reply-vs-fresh rules in `email-base.md`, then use these Gmail commands.
 

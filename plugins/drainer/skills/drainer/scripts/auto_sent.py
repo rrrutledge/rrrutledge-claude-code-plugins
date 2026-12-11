@@ -20,6 +20,7 @@ CLI:
 import datetime
 import json
 import os
+import re
 import sys
 
 REPORTED_FILE = "auto-sent-reported.json"
@@ -65,8 +66,11 @@ QUOTE_LIMIT = 300
 
 def emoji_display(sc, name):
     """The Unicode emoji for a Slack shortcode, from send-confidence's table of Slack's emoji names, or a
-    plain-words note for a custom workspace emoji, which has no Unicode form."""
+    plain-words note for a custom workspace emoji, which has no Unicode form. A Gmail reaction's is the
+    emoji already."""
     base = (name or "?").split("::")[0]
+    if not base.isascii():
+        return base
     return sc.emoji_character(base) or f"custom :{base}: emoji"
 
 
@@ -94,6 +98,34 @@ def slack_json(*args):
     if res.returncode != 0:
         raise RuntimeError((res.stderr or res.stdout).strip()[-200:])
     return json.loads(res.stdout)
+
+
+def gmail_show(message_id):
+    """gmail.js --show for one message, as text; raises when the call fails."""
+    from provider_base import find_skill_script, run_node
+    path = find_skill_script(__file__, "gmail", os.path.join("scripts", "gmail.js"))
+    if not path:
+        raise RuntimeError("the gmail skill's gmail.js was not found")
+    res = run_node([path, f"--show={message_id}"])
+    if res.returncode != 0:
+        raise RuntimeError((res.stderr or res.stdout).strip()[-200:])
+    return res.stdout
+
+
+def gmail_facts(reaction, show=gmail_show):
+    """The same facts for a Gmail reaction: the subject, who wrote the message, and its own words, the
+    quoted chain left off. A failed lookup leaves the sender's address alone."""
+    sender = reaction.get("from")
+    facts = {"where": f"Email from {sender or '?'}", "unsendable": True}
+    try:
+        head, _, body = show(reaction.get("message_id")).replace("\r\n", "\n").partition("\n\n")
+        headers = dict(line.split(": ", 1) for line in head.split("\n") if ": " in line)
+        own = re.split(r"\n(?:>|On .+wrote:)", "\n" + body)[0]
+        facts.update(where=f"Email: {headers.get('Subject') or '(no subject)'}",
+                     author=headers.get("From") and headers["From"].split(" <")[0].strip('"'), text=own.strip())
+    except Exception:
+        pass
+    return facts
 
 
 def reaction_facts(reaction, call=slack_json):
@@ -131,6 +163,8 @@ def describe(sc, sent, facts=None):
     scored = sent["scored"]
     r = scored.get("reaction")
     undone = " (undone since)" if sent["undone"] else ""
+    if facts and facts.get("unsendable"):
+        undone = " (he said no since; the email had already gone)" if sent["undone"] else " (an email, can't be unsent)"
     if not r:
         when = sent["ts"].strftime("%b %d").replace(" 0", " ")
         return (f"- **{scored.get('channel') or '?'}** - sent a {scored.get('message_type') or 'message'} "
@@ -175,7 +209,7 @@ def covered_queue_ids(queue):
             and not (entry["item"].get("dispositionReason") or "").strip()]
 
 
-def section(sc, runtime_dir, queue, undo_command, call=slack_json):
+def section(sc, runtime_dir, queue, undo_command, call=slack_json, show=gmail_show):
     """The seed's block for the digest's "Sent without you" section, and the draft ids it lists for
     `reported` to record. With send-confidence missing nothing could have gone out on its own.
     The entries are what Russell sees; the undo commands follow under a line marking them for the digest
@@ -186,7 +220,9 @@ def section(sc, runtime_dir, queue, undo_command, call=slack_json):
     call = breaker(call)
     for n, s in enumerate(sends, 1):
         r = s["scored"].get("reaction")
-        facts = reaction_facts(r, call) if r else None
+        facts = None
+        if r:
+            facts = gmail_facts(r, show) if s["scored"].get("channel") == "gmail" else reaction_facts(r, call)
         lines += ["    " + e for e in describe(sc, s, facts).split("\n")]
         if r and not s["undone"]:
             undos.append(f"    entry {n} above: {undo_command(s['draft_id'])}")

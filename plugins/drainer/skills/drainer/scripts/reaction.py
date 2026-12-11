@@ -9,6 +9,7 @@ draft.
 Russell's answer is the reaction's outcome, recorded by `approve` (which adds it, with a different emoji
 if he chose one) or `discard`.
 `undo` takes an auto-sent reaction off and records it as discarded, so the model learns from the undo.
+A Gmail reaction is an email, so `undo` can only record the discard.
 
 What differs by channel (where the reaction goes, how it is added and taken off) is that channel's class
 below; everything else is shared.
@@ -19,8 +20,10 @@ staged and never auto-sends.
 
 CLI (each prints one JSON object):
     python reaction.py propose --channel <C> --ts <ts> --emoji <name> --permalink <url> [--thread-ts <tts>]
+    python reaction.py propose --message-id <id> --emoji <emoji> --permalink <url> [--exclude <addr[,addr]>]
     python reaction.py approve --draft-id <id> [--emoji <name>]
     python reaction.py approve --channel <C> --ts <ts> --emoji <name>      # a proposal that wasn't staged
+    python reaction.py approve --message-id <id> --emoji <emoji> [--exclude <addr[,addr]>]    # likewise, Gmail
     python reaction.py discard --draft-id <id> [--reason "<text>"] [--moot]
     python reaction.py undo    --draft-id <id>
 """
@@ -46,12 +49,31 @@ def slack(verb, channel, ts, emoji):
         raise SystemExit(f"slack.js {verb} failed: {(res.stderr or res.stdout).strip()[-300:]}")
 
 
+def gmail(*argv):
+    """One gmail.js call, returning its output; raises with gmail.js's error on failure."""
+    path = find_skill_script(__file__, "gmail", os.path.join("scripts", "gmail.js"))
+    if not path:
+        raise SystemExit("the gmail skill's gmail.js was not found")
+    res = run_node([path, *argv])
+    if res.returncode != 0:
+        raise SystemExit(f"gmail.js {argv[0].split('=')[0]} failed: {(res.stderr or res.stdout).strip()[-300:]}")
+    return res.stdout
+
+
 class Slack:
     """A Slack reaction: an emoji name on one message, added and taken off in place."""
     name = "slack"
+    needs = ("channel", "ts")
+    can_remove = True
 
     def target(self, args):
         return {"channel": args.channel, "ts": args.ts, "thread_ts": args.thread_ts, "permalink": args.permalink}
+
+    def prepare(self, target, emoji):
+        return target
+
+    def release(self, r):
+        pass
 
     def on(self, r):
         return f"{r['channel']}/{r['ts']}"
@@ -67,7 +89,52 @@ class Slack:
         slack("--unreact", r["channel"], r["ts"], emoji)
 
 
-CHANNELS = {c.name: c for c in (Slack(),)}
+class Gmail:
+    """A Gmail reaction: an email answering one message. Proposing it stages that email as a Gmail draft,
+    which refuses a message Gmail takes no reaction on before anyone is asked; adding it sends the draft."""
+    name = "gmail"
+    needs = ("message_id",)
+    can_remove = False
+
+    def target(self, args):
+        return {"message_id": args.message_id.strip("<>"), "exclude": args.exclude, "permalink": args.permalink}
+
+    def prepare(self, target, emoji):
+        argv = [f"--react={target['message_id']}", f"--emoji={emoji}", "--json"]
+        if target.get("exclude"):
+            argv.append(f"--exclude={target['exclude']}")
+        staged = json.loads(gmail(*argv))
+        return {**target, "from": staged["from"], "gmail_draft": staged["draftId"]}
+
+    def release(self, r):
+        if r.get("gmail_draft"):
+            gmail(f"--delete-draft={r['gmail_draft']}")
+
+    def on(self, r):
+        return f"gmail/{r['message_id']}"
+
+    def staging(self, r):
+        return {"recipient": r["from"], "thread_ref": None}
+
+    def add(self, r, emoji):
+        if r.get("gmail_draft") and emoji == r.get("emoji"):
+            try:
+                gmail("--send-draft", f"--draft-id={r['gmail_draft']}")
+                return
+            except SystemExit as e:
+                # A later reply drafted on the thread replaces the staged reaction; stage it again.
+                if "No draft with id" not in str(e):
+                    raise
+        else:
+            self.release(r)
+        gmail("--send-draft", f"--draft-id={self.prepare(r, emoji)['gmail_draft']}")
+
+
+CHANNELS = {c.name: c for c in (Slack(), Gmail())}
+
+
+def channel_of(args):
+    return CHANNELS["gmail" if args.message_id else "slack"]
 
 
 def clean(emoji):
@@ -92,17 +159,24 @@ def cmd_propose(args):
     emoji = clean(args.emoji)
     if not sc:
         return {"auto_sent": False, "draft_id": None, "staged": "send-confidence not installed"}
-    channel = CHANNELS["slack"]
-    target = channel.target(args)
+    channel = channel_of(args)
+    target = channel.prepare(channel.target(args), emoji)
     try:
         scored = sc.stage_reaction(emoji, channel.name, target, on=channel.on(target), **channel.staging(target),
                                    session_kind="background" if os.environ.get("CLAUDE_JOB_DIR") else "live")
     except Exception as e:  # fail-open: an unscored reaction is proposed like any other
+        channel.release(target)
         return {"auto_sent": False, "draft_id": None, "staged": f"not staged ({e})"}
+    # An earlier row for this reaction came back: drop what this call prepared.
+    if scored["reaction"].get("gmail_draft") != target.get("gmail_draft"):
+        channel.release(target)
+        target = scored["reaction"]
+    if (sc.fold_drafts()[scored["draft_id"]]["outcome"] or {}).get("disposition"):
+        return {"auto_sent": False, "draft_id": scored["draft_id"], "already_sent": True}
     model = scored.get("model") or {}
     out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": model or None}
     if model.get("auto_send"):
-        channel.add(target, emoji)
+        channel.add(scored["reaction"], emoji)
         sc.record_auto_sent(scored["draft_id"])
         out.update(auto_sent=True, undo=undo_command(scored["draft_id"]))
     return out
@@ -112,7 +186,7 @@ def cmd_approve(args):
     if not args.draft_id:
         # An unstaged proposal has no outcome to record: add the reaction and stop.
         emoji = clean(args.emoji)
-        channel = CHANNELS["slack"]
+        channel = channel_of(args)
         channel.add(channel.target(args), emoji)
         return {"reacted": emoji, "disposition": None}
     sc = send_confidence()
@@ -127,7 +201,8 @@ def cmd_approve(args):
 
 def cmd_discard(args):
     sc = send_confidence()
-    _scored(sc, args.draft_id)
+    scored = _scored(sc, args.draft_id)
+    CHANNELS[scored["channel"]].release(scored["reaction"])
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[], reason=args.reason,
                             moot=args.moot)
     return {"disposition": out["disposition"], "moot": out["moot"]}
@@ -136,10 +211,14 @@ def cmd_discard(args):
 def cmd_undo(args):
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
-    r = scored["reaction"]
-    CHANNELS[scored["channel"]].remove(r, r["emoji"])
+    r, channel = scored["reaction"], CHANNELS[scored["channel"]]
+    if channel.can_remove:
+        channel.remove(r, r["emoji"])
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[],
                             reason="Russell undid a reaction the model sent on its own")
+    if not channel.can_remove:
+        return {"removed": None, "note": "the reaction email already went and can't be unsent; recorded his no",
+                "disposition": out["disposition"]}
     return {"removed": r["emoji"], "disposition": out["disposition"]}
 
 
@@ -149,6 +228,8 @@ def main():
     ap.add_argument("--channel")
     ap.add_argument("--ts")
     ap.add_argument("--thread-ts")
+    ap.add_argument("--message-id")
+    ap.add_argument("--exclude")
     ap.add_argument("--emoji")
     ap.add_argument("--permalink")
     ap.add_argument("--draft-id")
@@ -157,8 +238,8 @@ def main():
     args = ap.parse_args()
     unstaged_approve = args.command == "approve" and not args.draft_id
     if args.command == "propose" or unstaged_approve:
-        needed = ("channel", "ts", "emoji") + (() if unstaged_approve else ("permalink",))
-        missing = [f for f in needed if not getattr(args, f)]
+        needed = channel_of(args).needs + ("emoji",) + (() if unstaged_approve else ("permalink",))
+        missing = [f.replace("_", "-") for f in needed if not getattr(args, f)]
         if missing:
             raise SystemExit(f"{args.command} needs --{', --'.join(missing)}")
     elif not args.draft_id:

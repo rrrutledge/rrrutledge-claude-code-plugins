@@ -111,9 +111,9 @@
 //                 wrap a path with spaces in <>). --reply and --draft-new print one
 //                 `attachment: <absolute path>` line per file after the draft-id, an inline image
 //                 marked `(inline)`.)
-// React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>]
+// React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]
 //                (stages a Gmail emoji reaction as a DRAFT for --send-draft; never sends; default emoji 👍;
-//                 --exclude drops recipients. See react() below.)
+//                 --exclude drops recipients; --json prints {draftId, from}. See react() below.)
 // Send a draft:  node gmail.js --send-draft --draft-id=<draft-id>
 //                (promotes one already-staged draft: sends it, then removes it from Drafts - Gmail files
 //                 the sent copy in Sent. The <draft-id> is what --reply / --draft-new printed when it
@@ -908,6 +908,7 @@ async function react() {
     ],
   }).compile().build();
   const draftId = await createDraft(unfoldThreadHeaders(raw), threadId);
+  if (args.json) { console.log(JSON.stringify({ draftId, from: ((orig.from && orig.from.value[0].address) || '').toLowerCase() })); return; }
   console.log(`Reaction ${emoji} staged in Drafts on "${clean(orig.subject).slice(0, 60)}" from ${origFrom}, to ${[to, cc].filter(Boolean).join(', ')}. Never sent.`);
   console.log(`draft-id: ${draftId}`);
 }

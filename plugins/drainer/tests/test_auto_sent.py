@@ -53,8 +53,8 @@ with open(sc.model_path(), "w", encoding="utf-8") as f:
 
 
 def propose(ts, emoji):
-    return reaction.cmd_propose(argparse.Namespace(channel="C0123ABCD", ts=ts, thread_ts=None,
-                                                         emoji=emoji, permalink=PERMALINK))
+    return reaction.cmd_propose(argparse.Namespace(channel="C0123ABCD", ts=ts, thread_ts=None, message_id=None,
+                                                   emoji=emoji, permalink=PERMALINK))
 
 
 def fake_slack(*args):
@@ -115,6 +115,25 @@ facts = auto_sent.reaction_facts({"channel": "C0123ABCD", "ts": "1"}, broken)
 check("a Slack failure degrades to the id",
       auto_sent.describe(sc, {"scored": {"reaction": {"channel": "C0123ABCD", "emoji": "heart"}}, "undone": False},
                          facts), "- **C0123ABCD** - ❤️:\n  > (message text unavailable)")
+
+print("a Gmail reaction is listed from the message it answers, and says it can't be unsent")
+SHOWN = ('Subject: Lunch\nFrom: "Pat Lee" <pat@example.com>\nTo: me@example.com\n\n'
+         'Sounds good, see you then.\n\nOn Mon, Russ wrote:\n> Noon?\n')
+gfacts = auto_sent.gmail_facts({"message_id": "x@y", "from": "pat@example.com"}, lambda _: SHOWN)
+check("subject, author, and their own words",
+      (gfacts["where"], gfacts["author"], gfacts["text"]), ("Email: Lunch", "Pat Lee", "Sounds good, see you then."))
+line = auto_sent.describe(sc, {"scored": {"reaction": {"emoji": "👍"}}, "undone": False}, gfacts)
+check("shows the emoji and that it went for good",
+      ("👍 on Pat Lee" in line, "can't be unsent" in line), (True, True))
+
+
+def no_mail(_):
+    raise RuntimeError("down")
+
+
+check("a Gmail failure degrades to the sender",
+      auto_sent.gmail_facts({"message_id": "x@y", "from": "pat@example.com"}, no_mail)["where"],
+      "Email from pat@example.com")
 
 print("any other kind of send is listed too, and a malformed event is skipped")
 sc._append_event({"event": "scored", "draft_id": "d-email1", "ts": now(), "message_type": "reply",

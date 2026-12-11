@@ -449,7 +449,7 @@ The specifics that most often separate a message that reads as Russell's from on
   The 👍 shows he saw it, returns any thanks or warmth they showed, and saves his next email for that nudge, so lean toward it.
   It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
   Use the 👍 too when you've nothing to add and any positive line would be over the top.
-  On Gmail, use the emoji-reaction reply: a bare 👍, no body, staged with the `gmail` skill's `--react`.
+  On Gmail, use the emoji-reaction reply: a bare 👍, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
   **Exception - the message asks Russell to act and a reaction alone would leave it unanswered:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
   They mentioned it in passing; answering it in kind, or not at all, matches the weight they gave it.
