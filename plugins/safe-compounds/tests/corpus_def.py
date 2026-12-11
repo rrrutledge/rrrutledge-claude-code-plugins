@@ -172,6 +172,10 @@ CASES = [
     {"id": "git_rebase_exec_prompts", "tool": "Bash", "command": "git rebase -x 'echo hi' main", "expect": "PROMPT"},
     {"id": "git_grep_open_files_in_pager_prompts", "tool": "Bash", "command": "git grep -Oecho foo", "expect": "PROMPT"},
     {"id": "git_bisect_run_prompts", "tool": "Bash", "command": "git bisect run echo hi", "expect": "PROMPT"},
+    # An empty value given to a short option as its own word is judged as a value.
+    {"id": "git_grep_empty_pattern", "tool": "Bash", "command": "git grep -l -e \"\" HEAD -- README.md", "expect": "ALLOW"},
+    {"id": "git_grep_empty_pattern_pager_prompts", "tool": "Bash", "command": "git grep -e \"\" -Oecho", "expect": "PROMPT"},
+    {"id": "git_empty_config_prompts", "tool": "Bash", "command": "git -c \"\" status", "expect": "PROMPT"},
     # A saved setting outside config_keys.settable prompts; one inside it passes.
     {"id": "git_config_pager_program_prompts", "tool": "Bash", "command": "git config core.pager 'echo hi'", "expect": "PROMPT"},
     {"id": "git_config_alias_prompts", "tool": "Bash", "command": "git config alias.zz '!echo hi'", "expect": "PROMPT"},
