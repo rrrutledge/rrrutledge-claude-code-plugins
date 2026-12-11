@@ -75,7 +75,7 @@ SKILL_DIR = os.path.dirname(SCRIPT_DIR)
 PROVIDERS_DIR = os.path.join(SKILL_DIR, "providers")
 PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
-from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ProviderBase,  # noqa: E402
+from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
                            spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
                            duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
                            band_rank, slug, self_directed, received_dt,
@@ -2325,6 +2325,11 @@ def main():
     for provider in providers:
         try:
             new, total, seen = collect_new(provider, cfg)
+        except ListingSkipped as e:
+            # A self-throttled source didn't list: it stays out of `offered`, so its pending entries are kept
+            # as they are (see feed_pending), and nothing failed, so its health is left alone.
+            print(f"{e}.")
+            continue
         except ProviderError as e:
             if args.channel:  # the scheduled cycle owns health records and diagnostics
                 print(f"on-demand: drain failed - {provider.name} enumerate: {e}")
@@ -2685,7 +2690,8 @@ def feed_pending(runtime_dir, offered, enabled, keep, drop):
 
     A source that listed cleanly (a key of `offered`) keeps an entry only while it still offers the item
     as new, so an entry goes once its item is dispatched, archived, or handled by hand. A source missing
-    from `enabled` loses all its entries. A source still enabled that failed to list this cycle keeps its
+    from `enabled` loses all its entries. A source still enabled that failed or skipped (ListingSkipped,
+    a self-throttle) its listing this cycle keeps its
     entries as they were, verdicts and `_pendingSince` included, and they keep dispatching in rank order:
     a failed listing stops only the discovery of new items."""
     added = sum(pending.put(runtime_dir, it) for it in keep)
