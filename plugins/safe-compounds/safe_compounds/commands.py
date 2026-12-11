@@ -608,7 +608,9 @@ def _glab_mr_flags_safe(options, allowed):
 def _glab_mr_update_safe(args):
     """True for a `glab mr update` that can be undone: each change it names can
     be set back, and GitLab keeps a description's history (comparing versions
-    needs Premium or Ultimate). `_glab_mr_flags_safe` reads the flag values."""
+    needs Premium or Ultimate). `_glab_mr_flags_safe` reads the flag values, and
+    `detect_glab_mr_update_dash_description` in `enforce.py` blocks a
+    description taken from `-`."""
     options, positionals = split_options(args, _GLAB_MR_UPDATE_VALUE_FLAGS)
     # A URL in place of the id or branch names its own server.
     if len(positionals) > 1 or any(':' in word for word in positionals):

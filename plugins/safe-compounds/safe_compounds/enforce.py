@@ -27,8 +27,8 @@ import subprocess
 from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
-from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
-                       sed_has_inplace_flag)
+from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _GLAB_MR_UPDATE_VALUE_FLAGS, _dest_allowed,
+                       gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN,is_folder, is_in_trusted_location, is_new_loose_project_file,
@@ -45,7 +45,7 @@ from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
-    split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
+    split_options, split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -1043,6 +1043,22 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+def detect_glab_mr_update_dash_description(command):
+    """True if a `glab mr update` takes its description from `-`. `-d -` and
+    `--description -` open an editor, and `--description-file -` reads stdin,
+    which the hook can't check for a quick action. `--description-file` with a
+    `.tmp` file sends the same text in a form `_glab_mr_update_safe` approves,
+    so the call is blocked with a pointer to it."""
+    for words in _runs_of(command, 'glab'):
+        if words[1:3] != ['mr', 'update']:
+            continue
+        options, _ = split_options(words[3:], _GLAB_MR_UPDATE_VALUE_FLAGS)
+        if any(name in ('-d', '--description', '--description-file') and value == '-'
+               for name, value in options):
+            return True
+    return False
+
+
 def detect_tofu_by_path(command):
     """True if a segment runs `tofu` or `terraform` by a path that is neither a
     trusted location nor an admin-only folder. The hook's rules for the tool
@@ -1257,9 +1273,9 @@ _CLAUDE_LAUNCH_FLAGS = {
 }
 
 
-def _claude_runs(command):
-    """The words of each `claude` run in `command`, wrappers removed."""
-    return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == 'claude')
+def _runs_of(command, program):
+    """The words of each run of `program` in `command`, wrappers removed."""
+    return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == program)
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1301,7 +1317,7 @@ def detect_claude_launch(command):
     `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
     grant), else None. A session-mgr handoff is the one way to start a session,
     a one-off question too."""
-    for words in _claude_runs(command):
+    for words in _runs_of(command, 'claude'):
         for word in words[1:]:
             if word == '--':
                 break
@@ -1317,7 +1333,7 @@ def detect_claude_agents_view(command):
     waits for keys and can dispatch sessions, so no rule can approve it; the
     `--json` listing prints and exits, so the block names that form.
     The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
-    for words in _claude_runs(command):
+    for words in _runs_of(command, 'claude'):
         args = words[1:words.index('--')] if '--' in words else words[1:]
         positionals = [w for w in args if not w.startswith('-')]
         flags = {w.partition('=')[0] for w in args if w.startswith('-')}
@@ -1396,6 +1412,12 @@ def enforce_bash(command, written=None):
                 '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
                 'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
                 'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
+
+    if detect_glab_mr_update_dash_description(command):
+        return ('BLOCKED: `glab mr update` is taking the description from `-`. `-d -` and '
+                '`--description -` open an editor, and text piped to `--description-file -` can\'t be '
+                'checked. Write the description to .tmp/ with the Write tool (or use the .tmp/ file '
+                'you were piping) and pass `--description-file .tmp/<file>.md`.')
 
     if detect_checkout_stage_whole_tree(command):
         return ('BLOCKED: `git checkout --ours/--theirs -- .` overwrites every conflicted file with one '
