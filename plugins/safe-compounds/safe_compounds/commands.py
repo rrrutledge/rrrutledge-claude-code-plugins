@@ -1,6 +1,6 @@
 """Per-command safety checkers for commands that need more than name-trust:
 gh write-protection, curl destination rules, sed -i, package managers,
-start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod/mkdir).
 """
 import json
 import os
@@ -1064,6 +1064,7 @@ CWD_FILE_COMMAND_CONFIG = {
     'cp':    {'flags_with_args': {'-S', '--suffix', '-t', '--target-directory'}, 'min_args': 2, 'skip_args': 0},
     'touch': {'flags_with_args': {'-r', '--reference', '-d', '--date', '-t'},    'min_args': 1, 'skip_args': 0},
     'ln':    {'flags_with_args': {'-t', '--target-directory', '-S', '--suffix'}, 'min_args': 2, 'skip_args': 0},
+    'mkdir': {'flags_with_args': {'-m', '--mode'},                              'min_args': 1, 'skip_args': 0},
     'chmod': {'flags_with_args': {'--reference'},                                'min_args': 2, 'skip_args': 1},
 }
 
@@ -1086,8 +1087,8 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod only when every destination passes
-    _dest_allowed; cp/mv/ln may also write to a trusted destination dir.
+    """Approve cp/mv/touch/ln/chmod/mkdir only when every destination passes
+    _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
     Sources may also come from safe read locations."""
     cfg = CWD_FILE_COMMAND_CONFIG.get(command)
     if not cfg:
@@ -1135,7 +1136,8 @@ def check_cwd_file_command(seg, command):
         return True
 
     for path in paths:
-        if not _dest_allowed(path.strip('"\'')):
+        dest = path.strip('"\'')
+        if not (_dest_allowed(dest) or command == 'mkdir' and is_path_within_trusted_destination(dest)):
             log_debug(f"{command} path outside allowed areas: {path}")
             return False
     return True
