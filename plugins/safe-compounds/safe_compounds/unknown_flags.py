@@ -77,8 +77,9 @@ _GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
 _GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
                           r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
 _GIT_SUBCOMMANDS = {'commit', 'diff', 'log', 'show', 'status'}
-# Real flags git rejects when asked alone: `diff --merge-base` needs a commit.
-_GIT_NEEDS_MORE = {'--merge-base'}
+# Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
+# and `log` and `show` know the others only with `=value` attached.
+_GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
 
 
 def _git_root():
