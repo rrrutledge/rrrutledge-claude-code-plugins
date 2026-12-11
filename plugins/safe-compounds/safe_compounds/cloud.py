@@ -4,7 +4,8 @@ These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
-`init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
+`init` in a working or trusted folder (`_init_is_safe` says which forms), plus
+Terraform/OpenTofu `test` there (`_test_is_safe`). Everything else
 prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
@@ -147,9 +148,9 @@ def _kubectl_guard(words, args):
 # ----------------------------------------------------- terraform / tofu --------
 TERRAFORM_TRUSTED = {
     'version', 'validate', 'plan', 'show', 'graph', 'help', 'fmt', 'providers', 'state list',
-    'workspace list', 'workspace show', 'init',
+    'workspace list', 'workspace show', 'init', 'test',
 }
-_PLAN_FILE_FLAGS = ('-out', '-generate-config-out')
+_OUTPUT_FILE_FLAGS = ('-out', '-generate-config-out', '-json-into', '-junit-xml')
 # Real flags that `-help` leaves out. enforce.py blocks them on `plan`
 # (`detect_tofu_plan_state_flags`).
 TOFU_STATE_WRITE_FLAGS = ('-state-out', '-backup')
@@ -214,8 +215,26 @@ def _writable_target(target, chdir):
     return is_path_within_cwd(path) or is_in_trusted_location(path)
 
 
+def _test_is_safe(args):
+    """`test` runs the configuration's own test files, which is trusted like any
+    other test run in a repo, including a `run` block that applies and so creates
+    real infrastructure until the test cleans it up. The `-chdir` folder and any
+    `-test-directory` must pass `_writable_target`.
+
+    Terraform's `-cloud-run`, which runs the tests on a remote service, is
+    unlisted and prompts."""
+    chdir, directories = '', ['.']
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition('=')
+        if name == '-chdir':
+            chdir = value
+        elif name == '-test-directory':
+            directories.append(value if eq else ''.join(args[i + 1:i + 2]))
+    return all(_writable_target(directory, chdir) for directory in directories)
+
+
 def _terraform_guard(words, args):
-    """Veto `providers mirror` (it writes provider binaries to any folder), a
+    """Veto a `test` that fails `_test_is_safe`, `providers mirror` (it writes provider binaries to any folder), a
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
     prints sensitive values), any flag in `TOFU_STATE_WRITE_FLAGS`, output files outside
     the working directory and .tmp/, and any `init` that neither asks for `-help`
@@ -237,6 +256,8 @@ def _terraform_guard(words, args):
         return False
     if words[0] == 'providers' and 'lock' in words:
         return _providers_lock_is_safe(args)
+    if words[0] == 'test' and not _test_is_safe(args):
+        return False
     chdir = ''
     targets = []
     if words[0] == 'fmt':
@@ -252,7 +273,7 @@ def _terraform_guard(words, args):
         name, eq, value = arg.partition('=')
         if name == '-chdir':
             chdir = value
-        elif name in _PLAN_FILE_FLAGS:
+        elif name in _OUTPUT_FILE_FLAGS:
             targets.append(value if eq else ''.join(args[i + 1:i + 2]))
     return all(_writable_target(target, chdir) for target in targets)
 
@@ -265,8 +286,10 @@ def _spec(trusted, value_flags=frozenset(), bare_flags=frozenset(), **rules):
 TERRAFORM_SPEC = _spec(
     TERRAFORM_TRUSTED,
     _flags('-chdir -out -generate-config-out -var -var-file -target -replace -lock-timeout '
-           '-parallelism -state -id -platform') | frozenset(TOFU_STATE_WRITE_FLAGS),
+           '-parallelism -state -id -platform -filter -test-directory -deprecation -json-into '
+           '-junit-xml') | frozenset(TOFU_STATE_WRITE_FLAGS),
     _flags('-check -recursive -diff -write=false -no-color -json -compact-warnings '
+           '-concise -verbose -consolidate-errors -consolidate-warnings=false '
            '-detailed-exitcode -destroy -refresh-only -refresh=false -lock=false -input=false '
            '-backend=false -get=false -lockfile=readonly -version --version -help --help -h'),
     help_depth=2, info_flags=_flags('-version --version -help --help -h'), guard=_terraform_guard,

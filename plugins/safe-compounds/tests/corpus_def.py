@@ -809,6 +809,20 @@ CASES = [
      "command": "timeout 60 tofu plan -state-out=x", "expect": "PROMPT"},
     {"id": "tofu_init_no_color_piped", "tool": "Bash",
      "command": "tofu -chdir=.tmp/schema init -no-color | tail -3", "expect": "ALLOW"},
+    # `test` runs the repo's own test files.
+    {"id": "tofu_test_chdir_piped", "tool": "Bash",
+     "command": "tofu -chdir=.tmp/check test -no-color 2>&1 | tail -40", "expect": "ALLOW"},
+    {"id": "terraform_test_flags", "tool": "Bash",
+     "command": "terraform test -filter=tests/a.tftest.hcl -test-directory tests -var env=dev -verbose",
+     "expect": "ALLOW"},
+    {"id": "tofu_test_chdir_outside_trusted_prompts", "tool": "Bash",
+     "command": "tofu -chdir=/etc/infra test", "expect": "PROMPT"},
+    {"id": "tofu_test_directory_outside_trusted_prompts", "tool": "Bash",
+     "command": "tofu test -test-directory=/etc/infra", "expect": "PROMPT"},
+    {"id": "tofu_test_json_into_outside_trusted_prompts", "tool": "Bash",
+     "command": "tofu test -json-into=/etc/out.json", "expect": "PROMPT"},
+    {"id": "terraform_test_cloud_run_prompts", "tool": "Bash",
+     "command": "terraform test -cloud-run=app.terraform.io/org/module/provider", "expect": "PROMPT"},
     # `providers lock` writes only the lock file `init` writes; mirrors and
     # unreviewed flags prompt.
     {"id": "tofu_providers_lock_platforms", "tool": "Bash",
