@@ -62,6 +62,8 @@ A trusted location is a folder where a command may run, write, edit, or delete w
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
   A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
 
+A Write/Edit or `mkdir` that would create something new directly in home or a drive root is BLOCKed, even when its path lands in a trusted location; the `stray_root_entry` docstring in `paths.py` gives the reason and the exempt paths.
+
 Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
 
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
@@ -107,7 +109,7 @@ For each tool call the hook produces one of:
 - **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
   it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
   `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
-  `cp`/`mv`/`touch`/`ln` writing in the working directory or a [trusted location](#trusted-locations) (`cp`/`mv`/`ln` also trust `~/Downloads` as a
+  `cp`/`mv`/`touch`/`ln`/`mkdir` writing in the working directory or a [trusted location](#trusted-locations) (`cp`/`mv`/`ln`/`mkdir` also trust `~/Downloads` as a
   destination by default, plus any dirs in `trusted_destination_dirs`),
   `unzip`/`tar`/`zip` (see `archives.py`),
   `start`/`explorer` opening a viewable file, a folder, or a web URL,
@@ -193,7 +195,8 @@ For each tool call the hook produces one of:
 - **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, with the exceptions that section lists.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
-  A trusted destination folder takes new files only, and a new file directly in home or a drive root is BLOCKed (the reasons: the trusted-destination check in `writes.py` and the `is_stray_root_file` docstring in `paths.py`).
+  A trusted destination folder takes new files only (the reason: the trusted-destination check in `writes.py`).
+  A new file or folder directly in home or a drive root is BLOCKed, as [Trusted locations](#trusted-locations) says.
 - **MCP** - approves read-only and reversible-write verbs; prompts on destructive
   verbs (`delete`, `purge`, …).
   Known read-only or surely reversible tools whose names carry no verb from the
@@ -248,10 +251,10 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
-| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln` and `unzip -n` may write to and Write/Edit may create new files in |
+| `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call ([Investigating prompts](#investigating-prompts)) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for every deferred call that prompts ([Investigating prompts](#investigating-prompts)) |
 
 ### Environment variables
 
@@ -263,7 +266,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_LEARNED_JSON=<path>` - override the location of the `curl` judge's store.
 - `SAFE_COMPOUNDS_JOURNAL=<path>` - override the journal location.
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
-- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of deferred-call files and the investigation ledger (`prompts.py`).
+- `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record nothing and start no investigation (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
@@ -302,9 +305,11 @@ Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.json
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, every call the hook defers to a prompt is investigated automatically.
-The hook records the call with why it deferred and starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
+With `auto_explain_repo` set in your config, every call the hook defers that goes on to prompt you is investigated automatically.
+The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
 That session follows [`investigate-prompt.md`](investigate-prompt.md).
+A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
+Neither does a call from one of safe-compounds' own sessions (an investigation, daily lessons, or to-main session), whose probe commands would otherwise start investigations of their own.
 When main, or a rule you chose that is still waiting to reach main, already handles the call, it records that and closes without bringing you anything.
 It closes the same way on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input.
 Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, pushes the rule you pick (allow, block, or approvable on your word) to a branch of its own, and records the verdict you settle on in a ledger on this machine.
@@ -381,7 +386,7 @@ safe_compounds/
   standard.py            the Philosophy as the command and script judges state it
   learned.py             machine-local store of the curl judge's endpoints
   journal.py             machine-local journal of AI verdicts, read by the daily run
-  prompts.py             records each deferred call and starts its investigation
+  prompts.py             records each deferred call and starts its investigation when it prompts
   transcript_approval.py approves an eligible call you asked for in the current turn
   transcript_approvable.json  the shapes it may approve
   session_mgr.py         finds session-mgr's scripts for background work
@@ -416,7 +421,7 @@ commands/sync-learned.md slash command to propose rules on demand
 tools/sync_learned.py    rule proposer (daily run + on demand): journal -> commits on a branch, PR optional
 tools/judge_eval.py      measures the command judge, or the transcript check, against labeled cases, with real AI calls
 tools/spec_skeleton.py   generates a spec's skeleton from a program's help output
-tools/explain.py         gives each deferred call an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
+tools/explain.py         gives each call that prompted an investigation, and starts the daily lessons run and the to-main session; its ledger and trace
 investigate-prompt.md    what an investigation session does
 daily-lessons-prompt.md  what the daily lessons session does
 to-main-prompt.md        what a session taking a waiting rule to main does
