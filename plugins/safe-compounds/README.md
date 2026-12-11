@@ -70,9 +70,11 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
+- **Your own linked worktree takes more**: a session working in a linked worktree (`git worktree add`) is the only one with files there, so it may also delete that worktree's whole `.tmp` folder and run `git clean -f` on it.
+  Both still prompt in a main checkout or another worktree (the `_is_own_worktree_tmp` docstring in `program_forms.py` and `own_worktree_clean` in `checks.py` give the limits).
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
 - **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
-  `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` still prompts.
+  `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` is judged as deleting `.tmp`.
   `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
