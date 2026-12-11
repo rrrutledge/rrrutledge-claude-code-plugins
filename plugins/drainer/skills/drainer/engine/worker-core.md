@@ -9,7 +9,7 @@ Your seed prompt pointed you at `<skill>/engine/worker-core.md` by absolute path
 Every other plugin's skill folder is listed with its resolved path in your seed prompt, pointing at the local checkout wherever one resolves; take a helper script's path from there.
 The Bash hook blocks any command that touches the installed plugin cache (`~/.claude/plugins/cache/...`), and Claude Code prompts Russell on every edit under it.
 When a listed path still sits under the cache, find where that plugin's source repo is checked out on this machine and use the same `plugins/<plugin>/skills/<skill>/...` path inside it, spelled out in full: run plugin scripts, read plugin source, and make any plugin edit there.
-The cache is overwritten on every plugin update, so an edit to a plugin lands in the checkout through a handoff (§3) or a lesson (§7), as a PR.
+The cache is overwritten on every plugin update, so an edit to a plugin lands in the checkout through a handoff (§3), as a PR.
 
 You are working ONE item to completion in your own context, or one batch of items sharing a conversation when your seed lists several (see "Working a batch").
 Read the shared brain → situational-check → DO the action → contact the person in the user's voice → learn from the send → advance the item.
@@ -225,7 +225,6 @@ The decision then reaches Russell per §1's one-brief rule, with the approve/den
 ## 2c. Re-triage to FYI after content examination
 Lightweight triage can't read the body, so a `needs-you` item may turn out to be FYI once you examine the content - a spam digest, an automated status notice, a confirmation of something that already happened.
 When you read the content and determine no action is needed and there's nothing for Russell to see, close per "Close silently" (after §2d), re-tagging `triage` to `"fyi"`.
-Do not present anything to Russell.
 The digest is how he learns about it.
 
 ## 2d. Clear as soon as this item's scope is fully accounted for
@@ -254,7 +253,7 @@ Once you've cleared under this section, step 6 is a no-op for this item - nothin
 
 ## Close silently
 Every item you resolve without surfacing it to Russell closes this way: a pointer re-triaged to fyi or junk (§2b), a content re-triage to fyi (§2c), a situational no-op close (nothing to do right now), standing down for a live peer already on the same work when your source cleared at capture (§2), an item already over at its source when you wake from a wait (§2), a phone-mode park that closes the session, completed work that left nothing for Russell (§6a), and an `auto-handle` item (`engine/auto-handle.md`).
-A silently-resolved session left open is just noise, so close it at once:
+A silently-resolved session left open is just noise, so close it at once, unless it has a §7 suggestion to put to him:
 
 1. **CLEAR the source item** per your provider's CLEAR op, unless §2d or step 6 already cleared it (a §6a close always comes after step 6's CLEAR), the path that sent you here leaves it for the daily digest (a resolved pointer does), a phone-mode park already settled its CLEAR, or the item is a Trello card that already sits on a terminal list or is archived.
 2. **When the path queues a digest entry, re-tag first.**
@@ -303,7 +302,7 @@ Route each piece of work by where it belongs - which is also where Russell can r
   Name the new session by its title in your reply so Russell can find the session in the Claude app, on [claude.ai/code](https://claude.ai/code), or in `claude agents`.
   A dispatched task follows "Sending" above like any other.
 
-**Route every change to a repo-tracked file through a handoff - a skill, script, doc, or config edit, §7's "improve the source" fix included.**
+**Route every change to a repo-tracked file through a handoff - a skill, script, doc, or config edit, §7's source fixes included.**
 The poller launches you with Claude Code's background worktree guard off so your `.tmp/` scratch writes land in place, which leaves the handoff, launched with the guard on, as what keeps a source edit in its own worktree.
 
 **Reset this item's own context at a boundary - the session-lifecycle hook tells you when.**
@@ -431,7 +430,7 @@ So before you CLEAR, confirm every ask you grouped out of the span in §2 is com
 If any remains open, do not clear: handle or track it first, or leave the item un-cleared so it comes back around.
 Clearing is the last act after the whole span is handled, never a per-message step.
 
-If the situational check finds a thread where they replied and the user already answered (an acknowledgement from the ack sweep is not that answer, per §2), resolve it quietly: clear it without surfacing anything to Russell.
+If the situational check finds a thread where they replied and the user already answered (an acknowledgement from the ack sweep is not that answer, per §2), resolve it quietly: clear it and close per "Close silently".
 A Trello card whose Start has arrived follows the trello provider's DUE-CARD section, which alone says when its Start may move later.
 
 **Waiting on someone else → tracker card, or finished when no ping is left.**
@@ -514,46 +513,33 @@ So a staged draft he hasn't confirmed sending, or a piece of work that's genuine
 A delay is only safe to walk away from when something *other than this session* will reliably bring it back to him: a reply you're waiting on from a third party, a step blocked on an external dependency, a session you handed your resume command to (the blocked-session case above - it brings this session itself back), or a send he explicitly told you - in this session - he'll handle later and doesn't need the session open for.
 
 **The close condition is symmetric: your part done, and his part done - not just yours.**
-Once the human step is done (Russell told you he sent/submitted/confirmed it, or explicitly said to close) and any follow-up you owed is finished (§5's learn-from-send, a tracker card, advancing the source item, §7's lesson if the session earned one) - close this session yourself as your very last act, by invoking the **`session-mgr:close`** skill.
+Once the human step is done (Russell told you he sent/submitted/confirmed it, or explicitly said to close) and any follow-up you owed is finished (§5's learn-from-send, a tracker card, advancing the source item, an answer to any §7 suggestion) - close this session yourself as your very last act, by invoking the **`session-mgr:close`** skill.
 **"Advancing the source item" means naming step 6's CLEAR command for this item's source and pointing to its actual output from this session - not that sending the reply already did it, and not that step 6 said so.**
 Two independent Slack workers sent their reply, heard Russell confirm it, and closed without ever calling `slack.js --mark`; the conversation sat flagged unread indefinitely even though the work was fully done.
 If you can't point to the CLEAR command's output, run it now, before invoking `session-mgr:close`.
 Don't ask "anything else?" and don't wait for him to type `/close` - those two extra round-trips are exactly what this rule removes.
 But stay open whenever a draft you staged hasn't been sent yet, whenever work that's his to do is still undone, or whenever you're waiting on an answer from him - unless that work is happening in a session that will resume you, in which case you close paused per the blocked-session rule above.
 
-## 7. Improve the source, or leave a lesson
+## 7. Improve the source: suggest the fix as it happens
 This is the one place a session turns friction into improvement.
-Check it before you close (§6), while you still hold the full context of what went wrong.
 
-**A trigger starts it - any of these happened in this session:**
-- a **correction**: Russell told you that you were wrong, or told you something you could have known (the last paragraph covers a missing fact);
+**A trigger starts it - any of these happens in this session:**
+- a **correction**: Russell tells you that you were wrong, or tells you something you could have known;
 - a **dead end**: an approach you committed to and then abandoned;
 - **repeated failed attempts**: the same operation failing three or more times before it worked or you gave it up.
 
-**No trigger, no lesson.**
-Most workers write nothing here, and that is correct; don't invent a lesson to fill the step.
 The bar is: a skill, doc, or script could have prevented this, which leaves out struggles that came from the outside world.
+Most sessions have nothing that meets it.
 
-**When a trigger fires and the bar is met, record one lesson - at most one per session.**
-Record only: write the ledger line and stop.
-Never open a skill PR for a lesson; the weekly State of the Pod review groups lessons across workers and recommends the PRs.
-Run, with the item's captured json named so the line carries its id and source:
+**Suggest the fix in your next message to Russell, while you both remember what happened.**
+Add it to the end of the message you were already going to send: what went wrong, what you would change and where, and one yes-or-no question.
+Write it for a reader who has only that message.
+An unanswered suggestion is a decision waiting on him, so the session stays open for it.
 
-```
-python <skill>/scripts/record-lesson.py \
-  --trigger correction|dead-end|retries \
-  --what "<what went wrong, one or two sentences>" \
-  --target "<repo-relative path of the skill, doc, or script that should change>" \
-  --change "<the proposed change, concrete enough to write the PR from>" \
-  --item "<path to the item's items/<id>.json>" \
-  [--pr <url of a fix you already opened>]
-```
+**On a yes, launch the fix right then as a handoff (§3).**
+The brief carries what went wrong and the change, described as a pattern without the item's content, since the fix may land in a public repo.
+On a no, drop it.
 
-Then name the lesson in one line in your final message, so Russell sees it while it's fresh.
-Describe the pattern, never the item's content: lessons feed a public plugins repo.
-
-**When the correction was a fact Russell had to supply, fixing its source stays the move.**
-Work out *where it should have come from* and improve THAT source (a system, a skill, or the internal knowledge source) when the fix is obvious, so it's findable next time.
+**A fact Russell had to supply gets its source fixed without the question, when the fix is obvious.**
+Work out *where it should have come from* and improve THAT source (a system, a skill, or the internal knowledge source), so it's findable next time, and tell him in one line.
 Only when the shared brain is genuinely the right long-term home does it go in the local `context.md`; voice feedback goes to the document-authoring skill.
-Record the lesson with `--pr <url>` pointing at that fix, so the weekly review sees it was already handled.
-The goal is fewer questions over time because sources got better, not a growing notes pile.
