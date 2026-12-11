@@ -442,6 +442,48 @@ def _fsutil_ok(args):
     return words[1].startswith('query') or words[1] in _FSUTIL_READ_VERBS
 
 
+# ------------------------------------------------------------- powercfg -------
+# Every command `powercfg /?` lists, judged once. These only print:
+_POWERCFG_READ_COMMANDS = {
+    'list', 'l', 'query', 'q', 'queryaltitudes', 'qa', 'getactivescheme', 'aliases', 'availablesleepstates',
+    'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
+}
+_POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
+# Prompt for everything else, each for what it does:
+#   setacvalueindex, setdcvalueindex outside the current plan's processor settings   can turn off the
+#                                    password on wake, or change what sleep, the lid and the buttons do
+#   setactive, s to another plan     switches every setting at once, those included
+#   change, x, hibernate, h          change sleep and hibernate behavior
+#   delete, d, deletesetting         delete a plan or a setting
+#   changename, duplicatescheme, import                  edit the set of plans
+#   setsecuritydescriptor            changes who may change power settings
+#   deviceenablewake, devicedisablewake, requestsoverride, powerthrottling   change how devices and
+#                                    programs affect sleep and power
+#   export, energy, batteryreport, sleepstudy, srumutil, systemsleepdiagnostics, systempowerreport,
+#   provisioningxml, pxml            write a file
+
+
+def _powercfg_ok(args):
+    """Approve powercfg's lookups, and tuning the processor settings of the
+    current plan: `/setacvalueindex` or `/setdcvalueindex` with `SCHEME_CURRENT
+    SUB_PROCESSOR <setting> <number>`, and `/setactive SCHEME_CURRENT` to apply
+    it. Those change only speed, heat and battery use on this machine, and
+    setting the old number back undoes them. A command may be spelled `/x`, `-x`,
+    or `//x` (Git Bash's way to pass `/x`)."""
+    if not args:
+        return False
+    match = re.match(r'(?://?|-)([a-z]+|\?)$', args[0].lower())
+    if not match:
+        return False
+    command, rest = match[1], [a.lower() for a in args[1:]]
+    if command in _POWERCFG_READ_COMMANDS:
+        return True
+    if command in ('setactive', 's'):
+        return rest == ['scheme_current']
+    return (command in _POWERCFG_VALUE_COMMANDS and len(rest) == 4
+            and rest[:2] == ['scheme_current', 'sub_processor'] and rest[3].isdigit())
+
+
 # --------------------------------------------------------------- snyk ---------
 _SNYK_COMMANDS = {('test',), ('sbom',), ('version',), ('help',), ('code', 'test'),
                   ('container', 'test'), ('iac', 'test')}
@@ -643,6 +685,7 @@ CHECKERS = {
     'find': _find_ok,
     'kill': _kill_ok,
     'fsutil': _fsutil_ok,
+    'powercfg': _powercfg_ok,
     'snyk': _snyk_ok,
     'trivy': _trivy_ok,
     'grype': _grype_ok,
