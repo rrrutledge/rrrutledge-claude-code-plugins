@@ -287,6 +287,82 @@ def test_a_failed_launch_is_recorded_and_the_call_file_removed(env, monkeypatch)
     assert queued() == []
 
 
+def stays(covers='', question='', shape='taskkill', time_=0):
+    explain.append(prompts.ledger_path(), {'time': time_, 'shape': shape, 'status': 'stays-prompt',
+                                           'reason': 'r', 'covers': covers, 'question': question})
+
+
+def test_a_repeat_its_settled_pattern_matches_starts_nothing_and_is_recorded(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    stays(covers=r'taskkill //PID \d+ //T //F', time_=5)
+    explain.append(prompts.ledger_path(), {'time': 6, 'shape': 'taskkill', 'status': 'launched', 'session_id': 'a'})
+    stays()
+    explain.launch(write_call(bash_entry('taskkill //PID 22952 //T //F; python x.py', 'taskkill //PID 22952 //T //F')))
+    explain.launch(write_call(bash_entry('taskkill //PID 3 //T //F')))
+    assert launched == [] and queued() == []
+    entries = prompts.read_lines(prompts.ledger_path())[-2:]
+    assert [(e['status'], e['covers'], e['verdict_time'], 'segment' in e) for e in entries] == [
+        ('settled-repeat', r'taskkill //PID \d+ //T //F', 5, False)] * 2
+
+
+PATTERN = r'taskkill //PID \d+ //T //F'
+
+
+@pytest.mark.parametrize('ledger, segment', [
+    ([], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, '')], 'taskkill //PID 1 //T //F //IM x'),
+    ([('stays-prompt', PATTERN, 'any PID?')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, ''), ('stays-prompt', '', 'any PID?')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, ''), ('covered', '', '')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, ''), ('allow-rule', '', '')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, ''), ('launched', '', '')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', PATTERN, ''), ('handed-over', '', '')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', '', '')], 'taskkill //PID 1 //T //F'),
+    ([('stays-prompt', '[', '')], 'taskkill //PID 1 //T //F'),
+])
+def test_a_repeat_launches_unless_a_settled_pattern_matches_it(env, monkeypatch, ledger, segment):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(shape) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    for status, covers, question in ledger:
+        explain.append(prompts.ledger_path(), {'time': 0, 'shape': 'taskkill', 'status': status,
+                                               'reason': 'r', 'covers': covers, 'question': question})
+    explain.launch(write_call(bash_entry(segment)))
+    assert launched == ['taskkill']
+
+
+def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
+    ledger = [{'shape': 'mcp__cal__delete_event', 'status': 'stays-prompt', 'covers': r'\{"event_id": "\w+"\}'}]
+    call_ = {'tool': 'mcp__cal__delete_event', 'input': {'event_id': 'abc'}}
+    assert explain.settled_cover(ledger, 'mcp__cal__delete_event', call_) is ledger[0]
+    call_['input']['truncated'] = True
+    assert explain.settled_cover(ledger, 'mcp__cal__delete_event', call_) is None
+
+
+def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch, capsys):
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 'taskkill', '--verdict', 'stays-prompt',
+                                      '--reason', 'r', '--covers', r'taskkill //PID \d+'])
+    explain.main()
+    assert prompts.read_lines(prompts.ledger_path())[-1]['covers'] == r'taskkill //PID \d+'
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 'taskkill', '--verdict', 'stays-prompt',
+                                      '--reason', 'r', '--covers', '['])
+    with pytest.raises(SystemExit):
+        explain.main()
+
+
+def test_the_brief_shows_a_verdicts_covers_pattern(env, monkeypatch):
+    launched = []
+    monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: launched.append(brief) or 'sid')
+    monkeypatch.setattr(explain, 'branches_on_origin', lambda repo, shape: set())
+    stays(covers=PATTERN)
+    explain.launch(write_call(bash_entry('cd x && taskkill //IM x', 'taskkill //IM x')))
+    with open(launched[0], encoding='utf-8') as f:
+        text = f.read()
+    assert f'; covers pattern: `{PATTERN}`' in text
+    assert '### Covers match text (a covers pattern must match all of it)\n```\ntaskkill //IM x\n```' in text
+
+
 def test_launch_removes_stale_call_and_pending_files(env, monkeypatch):
     monkeypatch.setattr(explain, 'spawn', lambda repo, shape, brief: 'sid')
     long_ago = time.time() - explain.STALE_CALL_SECONDS - 60

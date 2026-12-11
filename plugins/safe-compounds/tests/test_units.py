@@ -2311,6 +2311,35 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
         assert 'subprocess' in (enforce_bash('python .tmp/sub.py 2>&1') or '')
 
+    @pytest.mark.parametrize('command', [
+        'python .tmp/sub.py',
+        'py -u .tmp/sub.py',
+        '.tmp/sub.py',
+        'timeout 200 python -u .tmp/sub.py',
+        'timeout 200 .tmp/sub.py',
+        'nohup nice python3 .tmp/sub.py',
+        'then timeout 5 python .tmp/sub.py',
+        'time python .tmp/sub.py',
+        'env -C .tmp python sub.py',
+        'timeout 200 env -C .tmp python sub.py',
+        'python "$PWD/.tmp/sub.py"',
+        'timeout 200 python $PWD/.tmp/sub.py',
+        'env -C "$PWD/.tmp" python sub.py',
+        '"$PWD/.tmp/sub.py"',
+        "python .tmp/sub.py '$5'",
+        'timeout 200 python .tmp/sub.py "$(date)"',
+        "env -C .tmp python sub.py '$5'",
+    ])
+    def test_subprocess_in_tmp_script_blocks_however_launched(self, cwd, command):
+        (cwd / ".tmp").mkdir()
+        (cwd / ".tmp" / "sub.py").write_text("import subprocess\nsubprocess.run(['x'])\n", encoding="utf-8")
+        assert 'uses subprocess' in (enforce_bash(command) or '')
+
+    def test_wrapped_tmp_script_without_subprocess_is_not_blocked(self, cwd):
+        (cwd / ".tmp").mkdir()
+        (cwd / ".tmp" / "ok.py").write_text("print(1)\n", encoding="utf-8")
+        assert enforce_bash('timeout 200 python -u .tmp/ok.py') is None
+
     def test_workflow_script_path_expands_home(self, cwd, monkeypatch):
         from safe_compounds import workflow
         seen = []
