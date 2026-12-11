@@ -159,7 +159,7 @@ Under `scripts/` (run with `node`):
     Matching is case-insensitive and uses the bare address, ignoring any display name.
   - **`--bcc=<addr[,addr]>` (with `--reply` / `--draft-new`)** - put those addresses on BCC.
     On a reply they also come off the computed To and CC.
-    For the email hand-off in `document-authoring:message-rules`' **When someone hands you off to a third party**, pass `--to=<new contact> --bcc=<introducer>`.
+    For the email hand-off in `document-authoring:message-rules`' **When someone hands you off to a third party** (`situations/outreach-and-introductions.md`), pass `--to=<new contact> --bcc=<introducer>`.
   - Draft new (never sends): `node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--bcc=d@w]`
     (`--reply` and `--draft-new` each print a `draft-id:` line - the staged draft's id. That id
     is what `--send-draft` and `--delete-draft` take. `--reply` also replaces any prior draft on the same

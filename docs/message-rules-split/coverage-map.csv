@@ -1,0 +1,362 @@
+"rule (bold lead-in, normalized)",destination
+required background,SKILL.md
+"how you compose toward these rules - the drafting loop, staging, and learning from the send - lives in document-authoring",SKILL.md
+everything here applies to every medium by default,SKILL.md
+start a message on something warm and end it on something warm,SKILL.md
+"where register calls for warmth, a short reply to someone who offered help still closes on a thanks for the help",SKILL.md
+open with warmth,SKILL.md
+"where register calls for warmth, a no-pressure release ends the ask, so write the warm close after it",SKILL.md
+confluence,SKILL.md
+teams,SKILL.md
+slack,SKILL.md
+word / email / markdown / prs,SKILL.md
+composers with no rich-text anchoring,SKILL.md
+"when previewing a draft for approval, show where each link lands",SKILL.md
+"represent every person, channel, event, document, or call a message references - never leave it as bare text",SKILL.md
+"a person on a platform with @-mentions (slack, teams)",SKILL.md
+a person not reachable by an @-mention,SKILL.md
+"a channel on a platform with channel mentions (slack, teams)",SKILL.md
+an event,SKILL.md
+a document,SKILL.md
+a meeting or call you're offering to set up,SKILL.md;situations/scheduling.md
+"a recipient with an ongoing working relationship with russell already knows how to reach him, so the offer carries no booking link or invite path",situations/scheduling.md
+a recipient who has already scheduled with russell (their name or address appears on a past booking or invite in his sent folder) gets a one-line reminder with the link and no invite path; the working-relationship exemption above still wins when both apply,situations/scheduling.md
+"until the recipient has agreed to meet, the message asks whether they would like to connect and carries no booking link or invite path",situations/scheduling.md
+"when russell asks for the link up front, still ask whether they would like to meet",situations/scheduling.md
+a meeting that others besides russell must attend asks the recipient to propose times,situations/scheduling.md
+"exception - a colleague with full, established context on the specific person, document, or event referenced",SKILL.md
+exception - the recipient likely has no context on the specific individuals named,SKILL.md
+"a threaded reply drops a link, file, date, or detail already visible to its reader",SKILL.md
+one concrete question or request per message,SKILL.md
+one decision's two points stay one ask,SKILL.md
+a long-gap check-in joins the ask,SKILL.md
+"name the concrete need, not the options",SKILL.md
+"if you have options to resolve, pick the one you'd recommend and ask about that",SKILL.md
+a bulleted checklist of decisions is the same stack,SKILL.md
+name tension with their earlier advice,situations/groups-and-org.md
+"exception - when you're genuinely unsure what to do next, ask for their read instead of proposing an action",situations/groups-and-org.md
+state a reluctant option as your lean,situations/groups-and-org.md
+"exception - when the choice is theirs because it turns on their own convenience, relationships, or division of work",SKILL.md
+"exception - when someone else already raised or owns the idea, keep it an open two-way question rather than resolving to one recommended ask",SKILL.md
+exception - a lighter fallback tucked onto the harder ask costs the reader nothing to skip,SKILL.md
+"exception - when someone else's message offers you a menu of ways to help, accept every offer that genuinely helps rather than picking just one",SKILL.md
+"when they offer a call only as the easier route to answers and your reply answers them in writing, leave the call out",SKILL.md
+"when asking to change how something works, name who benefits and what friction goes away",situations/groups-and-org.md
+"when handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable",situations/groups-and-org.md
+"when the task's own wording already shows what it's for, leave out the case for doing it",situations/groups-and-org.md
+"when asking an external party you're courting for something, lead with the want, not your own org's shortfall",situations/outreach-and-introductions.md
+"asking an institution or company for your own records: state what you need, not why",SKILL.md
+"relaying a third party's request for someone's personal/sensitive info (a phone number, an address): attribute it to that third party and ask about their comfort sharing it, rather than requesting the detail directly as your own ask",SKILL.md
+flag an ask buried after dense content with a light lead-in,SKILL.md
+an ask for help because you are blocked carries what you observed that blocks you,SKILL.md
+frame the ask to match the recipient's role,SKILL.md
+"when a contact declines or gives a discouraging read, accept it humbly and stop",situations/declines-setbacks-feedback.md
+"when declining an offer or invitation made to you because of a constraint you can't lift, say you'd like to accept before the no, state the constraint plainly, and close with a clear decline and when it could reopen",situations/declines-setbacks-feedback.md
+"when russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest",situations/declines-setbacks-feedback.md
+"when the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask",situations/declines-setbacks-feedback.md
+when asking someone to do something - or for their genuine read on an open question - just ask; don't pre-fill the answer,SKILL.md
+"phrase a requested edit to someone else's draft as a question, not a flat correction",situations/groups-and-org.md
+"when the edits are discrete errors in a finished piece, list them as a plain observation instead",situations/groups-and-org.md
+"with a peer or a superior, don't tell them what to do, even softened into a request",situations/groups-and-org.md
+"when the change is to the framing of the whole piece and russell has a view on it, state the view as his own (""i think that we should..."")",situations/groups-and-org.md
+"tell them what's happening, or check they knew it was coming",SKILL.md
+"when a decision-relevant fact is still outstanding, get it before committing - and don't let the wait look like stalling",situations/money-sponsors-partners.md
+"confirming a root cause or closing out an inquiry with an outside party, on any topic: don't assert the specific finding until it's verified on russell's own side",situations/declines-setbacks-feedback.md
+"the same goes for reporting a fix: until the affected person has seen it work, a test on russell's side leaves ""fixed"" open, so hedge it (""i think it's fixed"") and ask them to retry",situations/declines-setbacks-feedback.md
+no emoji,situations/reports-and-deliverables.md
+"""we"" for coordinating follow-up",SKILL.md
+exception - steps in a plan still awaiting colleagues' ok,SKILL.md
+"a topic you may take up with the recipient later is ""we can""",SKILL.md
+"summarize - give the gist, hold the detail",situations/reports-and-deliverables.md
+"when a document is attached or linked, the body summarizes - it doesn't restate what's attached",situations/reports-and-deliverables.md
+"holds in conversational/1on1 register too, not formal writing only",situations/reports-and-deliverables.md
+"when the attachment itself is the answer, drop the summary too",situations/reports-and-deliverables.md
+a handoff or acknowledgement completes the current item and says nothing about what happens next,situations/reports-and-deliverables.md
+point at attachments generically,situations/reports-and-deliverables.md
+evidence-led,situations/reports-and-deliverables.md
+"honest, defensible numbers",situations/reports-and-deliverables.md
+balance strengths with genuine growth areas,situations/reports-and-deliverables.md
+continuity,situations/reports-and-deliverables.md
+right altitude,situations/reports-and-deliverables.md
+once a personal-friend email is moving as fast as a chat thread,situations/family-friends-church.md
+"how warm a close is comes down to one axis: what kind of relationship this is or is becoming - not how long you've known the person, and not their role, rank, or org relative to yours; neither rank nor tenure overrides warmth in either direction, and what matters instead is whether this is a relationship worth investing energy in. decide it here - this is the single source of truth, and the closing rules elsewhere describe only how to execute, not when",SKILL.md
+warm by default,SKILL.md
+"this is a close, not every turn in an active exchange - a question that's still mid-conversation or one of a running series of questions, expecting a reply, skips the forward-looking note and ends on the question or a ""let me know"", unless another rule names a release, a closing thanks, or a closing line for that message (as",SKILL.md
+"a question to a recruiter about preparing for an upcoming round, once rapport is warm, gets a warm open and close",situations/job-search.md
+"a reply to a recruiter's rejection that asks for feedback, once rapport is warm, gets a warm open and the single closing ""thank you!""",situations/job-search.md
+"when someone else delivered it, open on one warm line acknowledging where the recipient is right now",situations/job-search.md
+"telling the referrer who vouched for him about the rejection and asking them to pass along whatever they hear, once rapport with them is warm, is its own opener",situations/job-search.md
+the exceptions to warm by default,SKILL.md
+keep a superior at a single-word thanks,SKILL.md
+a superior or decision-holder moves to warm on a genuine warmth signal,SKILL.md
+real voluntary work of their own earns the warm treatment anyway,SKILL.md
+"a clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement",SKILL.md
+"open a reply on the reaction itself, not a clause re-describing what arrived or what happened",SKILL.md
+keep a reply on the subject of the exchange,SKILL.md
+never repeat back what they just told you,SKILL.md
+accepting an opportunity or proposal about an idea earns one short sentence of your own view of the idea or its goal after the yes,SKILL.md
+"a yes to a not-yet-planned event or session the proposer runs takes a request to hear when planning starts in place of the view sentence, unless they already said they'll be in touch",SKILL.md
+a thank-you for a small favor is a name and an exclamation - nothing else,SKILL.md
+"a favor that puts the person's own name behind russell - an introduction, a referral, a word on his behalf - is bigger than small, and once it's delivered its thanks names what they did",SKILL.md
+"when specific people own the answer, don't explain the architecture - route to them, or when the recipient is that owner, let them supply the mechanism",situations/groups-and-org.md
+"their expertise governs what to do with the finding, not just whether it's accurate - close on their judgment (""what do you think we should do?""), never on your own announced next step",situations/groups-and-org.md
+"exception - when the message already invites their better way (""if you have a better way, we'd welcome it""), end on that invitation and leave off the closing question",situations/groups-and-org.md
+the expertise this defers to isn't only technical - it includes knowing a person better than russell does,situations/money-sponsors-partners.md
+exception - a step you favor against their earlier advice,situations/groups-and-org.md
+"when someone else owns a topic, loop them into the thread rather than answering on russell's own authority - even when he's confident of the answer",situations/groups-and-org.md
+the same holds for the steps they already plan to take and for russell's own follow-through,situations/groups-and-org.md
+"handing an outside contact off to new main contacts keeps russell's own door open: name the new owners and, in the same sentence, offer his help to everyone on the thread",situations/groups-and-org.md
+keep asks open and tentative - don't pre-commit,SKILL.md
+"a significant or touchy ask - money is one example, a real chunk of someone's time is another - calls for going soft and gentle rather than barreling through the specifics",situations/money-sponsors-partners.md
+"in a reply answering questions from someone still deciding whether to take part, leave out the confirm-by date and project milestones they didn't ask about",SKILL.md
+ask someone to create a deliverable on whether they're able to,situations/reports-and-deliverables.md
+put a plan of your own up for colleagues' ok as an idea still open,situations/groups-and-org.md
+"as with a call he has already made, declining an idea others floated in a group channel opens by acknowledging the suggestion, states the reason as his current lean (""my feeling now is...""), and leaves out the apology because the idea stays open",situations/groups-and-org.md
+word a forwarded joint opportunity as a shared choice,situations/groups-and-org.md
+"when a near-term ask gates a bigger future decision, lead with the near-term ask itself as a plain open question, and frame the wider ask only as a soft, hedged aside near the close (""and if it feels right, we'd move forward with x""), contingent on how the near-term step goes",situations/money-sponsors-partners.md
+a same-day or short-notice invitation drops the direct availability question for a low-pressure conditional statement,situations/scheduling.md
+"a same-day or short-notice request for a deliverable is one short chat line: the open question (""will you be able to share x today?""), the one-clause reason, and a light ""hope that works!"" release",situations/follow-ups.md
+"first-touch outreach: keep the ask to one low-commitment thing, and warm the reference to their past work",situations/outreach-and-introductions.md
+"when reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next",situations/outreach-and-introductions.md
+"an opener that recalls shared history with them (a role of theirs, an event you both run) is one sentence",situations/outreach-and-introductions.md
+reference their current work at the gist level,situations/outreach-and-introductions.md
+"when there's no specific memory but a genuine reason you thought of them, a search that turned up their name included, say that reason plainly ahead of the ask",situations/outreach-and-introductions.md
+"a message that exists to ask a favor of someone you're not close to names the favor up front as a plain, brief acknowledgment before the ask",situations/outreach-and-introductions.md
+"when the favor serves a project russell is running, the naming sentence presents the project as something the reader may be able to help with",situations/outreach-and-introductions.md
+"write a target's role as a hedged impression (""looks to lead"", ""i think she leads"") when it comes from a profile or listing russell hasn't confirmed",situations/outreach-and-introductions.md
+name an introduction target by first name when the source gives only a surname initial,situations/outreach-and-introductions.md
+"a warm-intro request to a name the contact may not already know earns its ask with real reasoning: what the target leads and why it's relevant, what's in it for the contact too (an expanded network, staying current on the space), and a real credibility link (an org site, an event)",situations/outreach-and-introductions.md
+"reporting a completed task, stating what you'll do, sharing a recommendation, or answering a question you researched: lead with the outcome; cut the diagnostic play-by-play and the editorial wrap-up",SKILL.md
+leave the reader's next step to them,SKILL.md
+"exception - the completed task changed how the recipient themselves is represented (their bio, quote, or wording)",situations/reports-and-deliverables.md
+exception - a plan slipped and the recipient is actively coordinating on it,situations/reports-and-deliverables.md
+exception - a promised action finished later than expected,situations/declines-setbacks-feedback.md
+when a live discussion is already scheduled to follow,situations/reports-and-deliverables.md
+"proposing call times across timezones: filter to the recipient's normal work day, not just your own open calendar",situations/scheduling.md
+"naming a recurring us-anchored meeting time to a recipient who may be based elsewhere: spell out ""us central"" rather than bare ""central.""",situations/scheduling.md
+"proposing a concrete date to someone who's already agreed to the underlying ask: ask about their availability for it, not their desire again",situations/scheduling.md
+"inviting someone to a call that already exists, or confirming you added someone to it: name that call and ask whether they can join, or state the add and stop",situations/scheduling.md
+"accepting someone else's offer to schedule, when the exact time genuinely doesn't matter to you: hand the invite back to them instead of naming a slot",situations/scheduling.md
+keep a short message plain,SKILL.md
+exception - a short list of quick requests on the same document or task,SKILL.md
+stay warm but understated,SKILL.md
+"speak as the org when you represent it, and add a brief warm aside",situations/groups-and-org.md
+"when someone else owns the work or the plan, name them rather than saying ""we""",situations/groups-and-org.md
+"disclosing a gap in the org's own records that predates russell's tenure: attribute it to the time before he led it, not a flat statement of the gap",situations/groups-and-org.md
+confirming a factual yes/no is where the helper tail bites hardest,SKILL.md
+"when russell owns the next step, say ""i'll"" - not ""we'll"" - and drop the trailing offer",SKILL.md
+"a step he has decided on takes the plain ""i'll"" even while it is still ahead of him",SKILL.md
+word a step he already committed to and the reader still awaits as one he knows he owes,SKILL.md
+"exception - the step hangs on something the same message leaves open, or hands over a document still being made",SKILL.md
+"never open an offer with ""happy to"" - state it plainly instead",SKILL.md
+"an offer whose delivery rests on a third party's willingness is hedged (""i may be able to introduce you"")",SKILL.md
+"adding a new item mid-thread: lead into it, don't tack it on cold - but don't reuse one fixed opener every time",SKILL.md
+"lead into a further favor, asked while the reader is still helping with an earlier one, as one more way they can help",SKILL.md
+"when russell adds a new recipient to an existing thread, open with the action and write the body to the original recipient",situations/outreach-and-introductions.md
+name the purpose of a copy-in,situations/outreach-and-introductions.md
+"connecting two people in a brand-new group chat: address the one who owns the ask, not the group",situations/outreach-and-introductions.md
+introducing two people together,situations/outreach-and-introductions.md
+float a candidate tentatively,SKILL.md
+"when confirming an ask, give the ""why"" - not how-to steps",SKILL.md
+"offer visibility, not a future action",SKILL.md
+"answer an own-side pending decision with ""we'll let you know.""",SKILL.md
+when the person is checking in after already waiting,SKILL.md
+"reporting a gap in what someone else provided: state it as a fact, not their delay",SKILL.md
+a commitment already carries its own strength - don't undercut it with an added qualifier,SKILL.md
+"when someone mentions something negative, match your response to its role in the message",SKILL.md
+personal or career bad news (the main point),situations/declines-setbacks-feedback.md
+passing bad news no other case covers,situations/declines-setbacks-feedback.md
+a stated constraint or caveat,situations/declines-setbacks-feedback.md
+a frustration or discouraging update,situations/declines-setbacks-feedback.md
+a self-critical admission of falling behind,situations/declines-setbacks-feedback.md
+"a light, joking apology for a small delay",situations/declines-setbacks-feedback.md
+a hard backstory bundled with good news,situations/declines-setbacks-feedback.md
+let the reply itself acknowledge their stated next step or a reported completed action,SKILL.md
+"the same overreach rules out a closing ""let me know""/""no rush"" tail too",SKILL.md
+exception - a news follow-up sent while they're waiting on someone else's answer for you,SKILL.md
+exception - a question asking the person who stated a plan or fact to confirm it,SKILL.md
+"exception - their stated next step is shared scheduling or coordination (a call, reaching out, connecting)",SKILL.md
+"reopening an old thread days or weeks later with a new, unrelated ask still opens on that acknowledgment",SKILL.md
+acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all russell would write,SKILL.md
+exception - the message asks russell to act and a reaction alone would leave it unanswered,SKILL.md
+reassurance about a side detail the recipient only flagged in passing comes out,SKILL.md
+"handing off a finished deliverable: make it a direct invitation to look, not a passing mention",situations/reports-and-deliverables.md
+"phrase that closing invitation as a short question about the look itself, worded for what the reader is judging",situations/reports-and-deliverables.md
+"when the reader wants to learn more and already has your material on the subject, name the material and ask in a ""let me know"" statement for their thoughts once they've looked at it",situations/reports-and-deliverables.md
+exception - a quick status flag that has supporting detail behind it,situations/reports-and-deliverables.md
+"an inline image gets the same sentence-of-its-own treatment, adapted for something already visible rather than clicked open",situations/reports-and-deliverables.md
+"sharing ai-generated meeting notes with someone else: say so plainly, and label by name",situations/groups-and-org.md
+follow-up nudges,situations/follow-ups.md
+let the thread carry the context,situations/follow-ups.md
+"a nudge on a touchy ask (see ""keep asks open and tentative"" under asks) names the overall topic the ask belongs to instead of the particular document or process, trusting the recipient to know which one is meant",situations/follow-ups.md
+"when the original message is auto-quoted in full below the reply (a threaded email) and it holds more than one ask, point at it generically",situations/follow-ups.md
+"a status-check nudge into a stalled thread, where it's unclear whose job the task was, skips core voice's warmth opener",situations/follow-ups.md
+don't re-paste something you already shared upthread,situations/follow-ups.md
+a repeat nudge on an already-unanswered ask shrinks further than the first,situations/follow-ups.md
+"when the ask is whether a deliverable exists rather than a decision to make, recast per the ""keep asks open and tentative"" rule above instead of the binary-release formula",situations/follow-ups.md
+when the repeat also carries genuine new content,situations/follow-ups.md
+lead with a genuine fresh reason when you have one,situations/follow-ups.md
+"when the fresh reason is news of your own on the initiative the open ask belongs to, send that news as the follow-up in place of any question, on a favor, a task, or their own work alike",situations/follow-ups.md
+"when they are waiting on someone else's answer for you, follow the news with a short request to let you know whatever they hear",situations/follow-ups.md
+"on a sent deliverable, confirm receipt, not review, and release the timeline",situations/follow-ups.md
+"once repeated nudges on any ask, attachment or not, have drawn no reply of any kind, this receipt check also replaces the repeat-nudge formula and the all-open-asks pattern below",situations/follow-ups.md
+"on unanswered outreach with no attachment, use a plain open prod with a ""let me know"" close",situations/follow-ups.md
+"when a specific factual question went unanswered, restate that exact question",situations/follow-ups.md
+"when more than one ask is still open, nudge on all of them",situations/follow-ups.md
+"once the thread has gone quiet a long time and those open asks carry unequal weight, narrow to the single question actually blocking progress instead",situations/follow-ups.md
+"broaden a narrow, named ask into an open one and add an explicit release",situations/follow-ups.md
+"on a first nudge that just re-asks the same favor rather than broadening it, keep the same tacked-on release and soften the ask itself instead",situations/follow-ups.md
+"once their silence makes the favor's fit doubtful, stop re-asking them to do it and ask whether it still works for them at all",situations/follow-ups.md
+save status questions on their own work,situations/follow-ups.md
+"when nudging on a favor or task you asked someone to do outside their own work, phrase the question to assume they already did their part",situations/follow-ups.md
+"when the favor was itself flagged low-probability by the other person, front-load that acknowledgment as the question's lead-in instead of skipping the release",situations/follow-ups.md
+a nudge sent on a different channel than the original ask drops the presumptive thanks and asks a plain status question instead,situations/follow-ups.md
+"a status check on a task that takes real, multi-step effort to complete also drops the presumptive framing - recast it per the ""keep asks open and tentative"" rule above",situations/follow-ups.md
+"sign off as ""russ"" in email - no sign-off in any chat-style composer",SKILL.md
+"exception - immediate family (parents, siblings)",situations/family-friends-church.md
+exception - a spouse,situations/family-friends-church.md
+"writing to a departing ward member as membership clerk: personal, not institutional, even though the correspondence is official",situations/family-friends-church.md
+"warm, direct, humble",SKILL.md
+"a caveat that qualifies the very fact just stated stays joined to it with ""but,"" not split into its own sentence",SKILL.md
+banned words in a drafted message,SKILL.md
+treat the reader as a partner,SKILL.md
+aim the warm line at the person or their intent,SKILL.md
+thank event participants separately,SKILL.md
+"after a long gap, acknowledge it first",SKILL.md
+open on the latest personal tie,SKILL.md
+"when the recipient is heading away (travel, leave), the closing warm line is a short well-wish for the trip or leave",SKILL.md
+a closing compliment lands as real appreciation of what they're already doing,SKILL.md
+react to being asked before diving into the answer,SKILL.md
+your own genuine good news is the warm opener,SKILL.md
+exception - you finished your part of a shared effort and are asking others for theirs,SKILL.md
+"a fast-moving thread of repeat status updates carries the warmth opener only on its first message or two, not on every later one",situations/follow-ups.md
+"when the contact shows you warmth, return at least that level, in your own words, ahead of the business, even in a short reply",SKILL.md
+exception - a reply the 👍 rule settles as a 👍,SKILL.md
+a written follow-up to a live discussion opens by naming that it prompted this,situations/outreach-and-introductions.md
+"""great to talk with/meet you today"" is the standing exception to the ""great"" amplifier caution in authoring-rules",SKILL.md
+"before critiquing something the recipient built or owns, the warmth needs to be genuine credit for the work itself",SKILL.md
+exception - you already fixed the flaws yourself rather than leaving them for the recipient to act on,SKILL.md
+"in an email's paragraphs, write emphasis with word choice and placement",SKILL.md
+check,SKILL.md
+answer the question first,SKILL.md
+respond to everything they bring up,SKILL.md
+engage the substance of a worry they ask about,SKILL.md
+exception - a tangential personal aside with no question and nothing to act on,SKILL.md
+this covers a standing offer of future help that needs no reply now too,SKILL.md
+exception - critique delivered as the reason for a decline,situations/declines-setbacks-feedback.md
+leave out the internal mechanics behind the answer,SKILL.md
+"when the recipient did ask for that record itself, retell it in flowing prose rather than a literal quoted transcript of the old messages",situations/reports-and-deliverables.md
+quoted fragments stand alone,SKILL.md
+"document a sequence as short bullets, and open with the current status",situations/reports-and-deliverables.md
+"open groups with ""hey guys / folks / everyone""",situations/groups-and-org.md
+deliver difficult words as your own experience or a suggestion,situations/declines-setbacks-feedback.md
+"when someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis",situations/declines-setbacks-feedback.md
+"1:1s often open with no greeting at all, or the person's name",SKILL.md
+"replying to someone who just messaged in an active slack or teams 1:1 thread, open with a terse contextual acknowledgment of what they said",SKILL.md
+"exception - a short email granting a request, taking up an offer, or answering yes to a question from an established collaborator or referrer",SKILL.md
+"exception - a follow-up on an email thread whose latest message is your own, sent within a week of it, opens straight on its content with no greeting",SKILL.md
+address people by name mid-message,SKILL.md
+"use the name russell actually uses for that person, in the greeting too",SKILL.md
+"address someone who outranks you by their title, not their first name",SKILL.md
+address a japanese contact by closeness,SKILL.md
+this governs direct address only,SKILL.md
+ellipses for softening,SKILL.md
+apologize genuinely and briefly,SKILL.md
+"when someone points out your mistake in chat, the reply is the apology, the corrected fact, and the consequence others bore",situations/declines-setbacks-feedback.md
+deferring work you had said you'd do,situations/declines-setbacks-feedback.md
+give your own bad news an upside,situations/declines-setbacks-feedback.md
+confirm understanding with a short question,SKILL.md
+turn a generic observation back into a question aimed at the specific person,SKILL.md
+"close with ""let me know""",SKILL.md
+drop it when the message's own content already implies the ask,SKILL.md
+swap to a channel-neutral close when feedback could land through more than one place,SKILL.md
+"close nearly any ask, offer, or unsolicited handoff with an explicit no-pressure release",SKILL.md
+"skip it when the ask's own phrasing already makes ""no"" cheap",SKILL.md
+exception - a repeat nudge on a matter genuinely stalled with real external stakes,situations/follow-ups.md
+exception - a first ask to a family member or other personal recipient,situations/family-friends-church.md
+"light, genuine appreciation",SKILL.md
+"exception - the ask that wraps up a run of asks to a peer (a fresh ask, not a nudge on an unanswered one)",SKILL.md
+a requested offer of help that serves as the warm close takes the place of any closing thanks,SKILL.md
+"a close that thanks a different thing - the action the recipient is about to take - stands after an open thanks for their effort so far, whatever their role or relationship, except to a superior (see the superior-address rule) or in the terse close below",SKILL.md
+end on a second thanks,SKILL.md
+"a single closing ""thank you!"" when nothing was thanked at the open",SKILL.md
+"in chat, thanking someone who's taking on work for you is likewise fine, not a tail",SKILL.md
+"reserve the terse, no-thanks close for adversarial or hard-counterparty notes",SKILL.md
+exception - immediate family,situations/family-friends-church.md
+"exception - a light-touch, personal congregation-membership-clerk nudge",situations/family-friends-church.md
+"thanking a volunteer, community contributor, sponsor or partner, or someone russell leads for real completed work or committed support is the exception - warm and effusive is in-voice",SKILL.md
+"when telling a person at a sponsor or partner that russell has handled the billing for their support, appreciate that support in one short sentence of its own, in place of the fuller sponsor gratitude above",situations/money-sponsors-partners.md
+"when the work is still in progress on a shared effort, lead with appreciation for their working on it (""really appreciate your working on x""), which replaces the plan-agreement opener under",SKILL.md
+"this warmth is register, not length",SKILL.md
+"a reply that gives an answer or status where the relationship earns warmth (see register) also praises any good result someone's action produced, right after the answer; a bare or routine acknowledgement stays as those rules set it",SKILL.md
+short acknowledgements stand alone,SKILL.md
+"a reply to an update that announces a plan, confirms something will happen, or asks for a change you'll make, where nothing was done for you yet, opens by agreeing to it (""sounds good"", ""sounds perfect!""), then states your own part in the same sentence - a thanks for effort the update never showed has no place in it",SKILL.md
+"when the reply answers a collaborator's open question or concern by stating what you are doing, end on one line saying your action covers their point, with the palette's ✅ - it settles their point and asks nothing further of them",SKILL.md
+"when someone directly answers a question you asked - confirming a temporary or interim fix, handing back the specific information or multi-part answer you requested, or delivering on the favor you asked for - or when they resolve an open item on their own initiative and it lands favorably (they checked something on their own, unprompted, and it came back good) - the bare acknowledgment is the whole reply",SKILL.md
+"the reply asks nothing further of them, even when a further point is accurate",SKILL.md
+exception - when their reply also volunteers something beyond what you asked,SKILL.md
+hedge politely,SKILL.md
+"warm exclamations used genuinely, not as hype",SKILL.md
+two spaces after a period,SKILL.md
+answer critical feedback instead of closing warmly,situations/declines-setbacks-feedback.md
+write each emoji as the character itself (🙏),SKILL.md
+warm relationship gratitude,SKILL.md
+a playful or festive beat,situations/family-friends-church.md
+the terse thread-continuation opener in slack or teams,SKILL.md
+"a light-touch nudge asking people to follow through on a still-open, voluntary ask stacks the pointing emoji with 🙏 past both the one-emoji cap and the documented palette",situations/follow-ups.md
+the isc workspace's custom :isc: emoji,SKILL.md
+a warm message to family,situations/family-friends-church.md
+1on1 - private direct chat or email reply,SKILL.md
+email greeting,SKILL.md
+"""hello"" takes the place of ""hi"" when ""hi"" would alliterate or rhyme with the name",SKILL.md
+exception - the short-email terse opener and a follow-up on your own latest message,SKILL.md
+exception - replying to more than one person you're actually engaging with,situations/groups-and-org.md
+two recipients where only one is who you're actually writing to,situations/groups-and-org.md
+"multiple recipients who are all active participants, but only one needs a personal spotlight",situations/groups-and-org.md
+"when one person on a multi-recipient thread asked the question, answer them by name and skip the greeting line entirely",situations/groups-and-org.md
+the same holds when two people on the thread each asked something,situations/groups-and-org.md
+"the person to answer is the one who raised the problem, even when others on the thread have since asked for action on it",situations/groups-and-org.md
+"when someone hands you off to a third party within the same thread - introducing them and stepping back (""feel free to coordinate directly with him"")",situations/outreach-and-introductions.md
+"in email, move the person handing off to bcc and open the message on an italic line of its own saying so (""*priya to bcc*"")",situations/outreach-and-introductions.md
+"when the sender copies in a new person as the only other recipient and stays in the conversation, greet the sender alone on a standalone line and open on thanks for looping that person in",situations/outreach-and-introductions.md
+email reply flow,SKILL.md
+email sign-off,SKILL.md
+email subject,SKILL.md
+"an introduction ask's subject names the introduction: each person to be introduced, joined by ""or"" when the reader picks among them, and their company",SKILL.md
+energizing close,SKILL.md
+"in a reply to content they volunteered, your reaction to that content can be the warm close in place of the forward-looking note",SKILL.md
+difficult words keep a warm close through every skip above,SKILL.md
+"exception - when russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close",SKILL.md
+"exception - a sponsor or partner relationship may carry an offer of further help in its warm close, except in a reply to critical feedback (see",situations/money-sponsors-partners.md
+"exception to that latitude - when the sponsor or partner is uncertain about renewing, the close is a direct question about how to make the engagement more valuable to their organization, after the no-pressure release per",situations/money-sponsors-partners.md
+"react to the specific thing they shared, and warm a rote close into genuine interest",SKILL.md
+"when someone helping with an application asks how an interview went or what comes next, give russell's read along with the timeline",situations/job-search.md
+"once a job-search introduction has been made, the thanks to the person who made it also promises in one short line to keep them posted on how it goes",situations/job-search.md
+"when a contact firmly offers to connect you with a specific named person on their side, open on warm thanks to them by name, then accept plainly and leave any call or scheduling link until after the introduction",situations/outreach-and-introductions.md
+"when a contact hedges an offer to help on whether it will work, mirror the hedge so the call stays theirs",situations/outreach-and-introductions.md
+"where register calls for warmth, a message to someone russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close",SKILL.md
+"when the reply wraps up a rare exchange with such a person, where register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again",SKILL.md
+"frame a proactive, unsolicited update - something new you're sending because you thought of the person - as a no-obligation share",situations/outreach-and-introductions.md
+"delivering something you promised in a live conversation: open per core voice's written-follow-up-to-a-live-discussion rule, and let the one-line gist tie the piece back to that conversation",situations/outreach-and-introductions.md
+first introduction via an intermediary,situations/outreach-and-introductions.md
+open straight into the reason for writing,situations/outreach-and-introductions.md
+word working together as a hope until both sides have agreed to the work,situations/outreach-and-introductions.md
+"when the outreach also touches a personal situation the recipient could help with, name it plainly",situations/outreach-and-introductions.md
+"when your own research turns up a mismatch with what the intermediary described, say so honestly",situations/outreach-and-introductions.md
+"when the shared connection is a real community tie, close on the concrete chance to meet in person it implies",situations/outreach-and-introductions.md
+outreach - offering a resource or asking someone to adopt something,situations/outreach-and-introductions.md
+share event news through the reader,situations/outreach-and-introductions.md
+a reader who has heard the news from russell live gets it recalled as something the two of you talked about,situations/outreach-and-introductions.md
+"inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it",situations/outreach-and-introductions.md
+exception - something you built for them to try,situations/outreach-and-introductions.md
+don't pitch why someone or their org is a good fit when asking them to participate,situations/outreach-and-introductions.md
+"cold outreach for a commitment: open with the soft ask, not the hard one",situations/outreach-and-introductions.md
+"when that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have",situations/outreach-and-introductions.md
+"linkedin connection-request note: ≤200 characters, no name, one soft yes/no question",situations/outreach-and-introductions.md
+meeting-invite - calendar invite body,situations/scheduling.md
+not an email,situations/scheduling.md
+announcement - broad post to a group or channel,situations/groups-and-org.md
+"when sharing news or status, open with the candid first-person account",situations/groups-and-org.md
+"tag @here or @channel when the ask needs the whole channel's eyes, not just whoever happens to be scrolling",situations/groups-and-org.md
+"preliminary, not-yet-final news is shared tentatively and lean",situations/groups-and-org.md
+close on the ask,situations/groups-and-org.md

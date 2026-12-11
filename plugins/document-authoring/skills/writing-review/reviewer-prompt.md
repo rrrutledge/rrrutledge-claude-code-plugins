@@ -24,8 +24,11 @@ Subagent (general-purpose):
     and a violation using none of them is still a finding.
 
     If the text under review is an outward message (email, Teams, Slack,
-    Confluence), also read [MESSAGE_RULES_PATH] and review against its
-    message-specific rules. Those are conditioned on register, so identify the
+    Confluence), also read [MESSAGE_RULES_PATH], the core message rules, then
+    each file in [SITUATION_PATHS], and review against all of them. Check the
+    core's Situation index yourself too: when a row matches the message and
+    its file isn't in the list, read that file as well and say so in your
+    report. The message rules are conditioned on register, so identify the
     register first, from its Register section. When the register is genuinely
     ambiguous, say so and report the finding as conditional rather than
     picking one silently.
@@ -103,7 +106,8 @@ Subagent (general-purpose):
 
 **Placeholders:**
 - `[RUBRIC_PATH]` - REQUIRED: absolute path to `authoring-rules/SKILL.md`
-- `[MESSAGE_RULES_PATH]` - only when reviewing an outward message: absolute path to `message-rules/SKILL.md`
+- `[MESSAGE_RULES_PATH]` - only when reviewing an outward message: absolute path to `message-rules/SKILL.md`, the core
+- `[SITUATION_PATHS]` - only when reviewing an outward message: absolute paths to the `message-rules/situations/` files the writer read for this message, or "none"
 - `[ASPECTS_PATH]` - only when reviewing an outward message: absolute path to `send-confidence/uncertainty-aspects.md`
 - `[TEXT_OR_DIFF_PATH]` - REQUIRED: the file or diff under review
 - `[SKILL_FILES]` - only when reviewing skill prose: absolute paths to every markdown file in the skill's folder and every file the skill names outside it

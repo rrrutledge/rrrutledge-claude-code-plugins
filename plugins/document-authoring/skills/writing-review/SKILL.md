@@ -45,6 +45,7 @@ Which mode each case collects - diff or whole-document - is "How to run it" step
    Plans, specs, handoffs, and staged commit messages live there, and they are change-explanations rather than shipped artifacts.
    Different rules apply to them, so reviewing them against this rubric produces false findings.
 3. Dispatch a subagent using `reviewer-prompt.md`, giving it the text, the rubric path, and any skill file and script paths from step 1.
+   For an outward message, also give it the `message-rules` core path and the path of each situation file the writer read, from the situations the writer named.
 4. Revise against the findings you accept, then dispatch a **fresh** reviewer on the revised text.
    A reviewer that has already seen an earlier draft reads its own prior findings rather than the words in front of it.
    A first review that leaves the text unchanged ends the loop.

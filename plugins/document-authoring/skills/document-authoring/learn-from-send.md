@@ -73,8 +73,10 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    Distill the underlying **rule**, not the transcript.
    It almost always belongs in `message-rules` (the message artifact rubric); a rule about *how you compose* rather than what lands belongs in `document-authoring`'s drafting loop instead.
    **Run the overlap search from `writing-flow`'s Draft step before writing a word of new text - this is the step most often skipped, and skipping it is what produces a duplicate bullet.**
-   Here it covers the entire `message-rules` `SKILL.md`, **every** section and **every** persona block, with register keywords among the search terms.
-   The closest existing bullet is very often sitting in a sibling persona.
+   Here it covers the whole `message-rules` folder, the core `SKILL.md` and every file in `situations/`, with register keywords among the search terms; grep the folder, then read only the files the search lands in.
+   The closest existing bullet is very often sitting in a sibling persona or another situation file.
+   **A new rule goes in the situation file for the kind of message it applies to, and into the core only when it binds every kind of message.**
+   A rule for a kind of message no situation file covers goes in the closest one, with its row in the core's **Situation index** widened to name it.
    Search `authoring-rules` too when the instinct is medium-independent.
    Folding into a bullet here means expanding its scope, sharpening its language, adding a sub-case, or generalizing it to a cross-persona Core-voice bullet when the instinct is universal.
    A generic existing bullet that technically covers the edit still leaves the specific pattern unnamed enough to go unapplied, so fold in or sharpen a bullet even when a broader rule already brushes against the same case.
