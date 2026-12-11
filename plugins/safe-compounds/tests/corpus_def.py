@@ -899,6 +899,13 @@ CASES = [
     # line (not the here-string open/close pair) must not be misdetected.
     {"id": "at_sign_not_herestring", "tool": "Bash",
      "command": "echo 'contact: foo@bar.com'", "expect": "ALLOW"},
+    # A quote left open is a syntax error, so the call is sent back to be fixed.
+    {"id": "apostrophe_in_single_quotes_leaves_quote_open", "tool": "Bash",
+     "command": "jq -r '.d | split(\"WHAT YOU'LL BRING\")[1]' data.json", "expect": "BLOCK"},
+    {"id": "unclosed_double_quote", "tool": "Bash", "command": "echo \"hi", "expect": "BLOCK"},
+    {"id": "escaped_apostrophe_in_single_quotes", "tool": "Bash",
+     "command": "jq -r '.d | split(\"YOU'\\''LL\")[1]' data.json", "expect": "ALLOW"},
+    {"id": "open_quote_beside_hash_blocked", "tool": "Bash", "command": "echo 'hi # there", "expect": "BLOCK"},
     {"id": "output_redirect", "tool": "Bash", "command": "echo hi > out.txt", "expect": "BLOCK"},
     {"id": "append_redirect", "tool": "Bash", "command": "echo hi >> out.txt", "expect": "BLOCK"},
     # Regression: a quoted redirect target used to be stripped to nothing
