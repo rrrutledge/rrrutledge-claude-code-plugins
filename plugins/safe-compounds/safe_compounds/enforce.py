@@ -1210,16 +1210,16 @@ def detect_env_chdir_rewrite(command):
             if found:
                 folder, run = found
                 target = run[0] if run else ''
-                if target and _program(target) == 'git':
+                if target in ('git', 'git.exe'):
                     return (f'BLOCKED: `env -C {folder} git ...` runs git in another folder, which git does '
                             'itself. Re-send it as `git -C <folder> ...`, with the folder quoted as you had it.')
                 if target in ('node', 'python', 'python3', 'py'):
                     script = extract_script_filename(shlex.join(run), target)
                     if script and (has_parent_part(folder) or has_parent_part(script)):
                         return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
-                                'link could make land elsewhere than the text says. Re-send it starting with '
-                                '`env`, with no wrapper before it, and give the full path of the script and of '
-                                'the folder after `-C`, with no `..` in either.')
+                                'link could make land elsewhere than the text says. Re-send it with `env` as '
+                                'the first word, and give the full path of the script and of the folder after '
+                                '`-C`, with no `..` in either.')
                 break
             options = wrapper_options(program, words)
             if options is None:
