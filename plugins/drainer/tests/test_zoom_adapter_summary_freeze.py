@@ -328,7 +328,34 @@ def test_walk_reaches_back_from_the_last_walk():
           len(again) == 7 and fake.summary_calls == 1, (kinds(again), fake.summary_calls))
 
 
+def test_throttled_cycle_skips_its_listing():
+    print("test: a cycle inside poll_interval_minutes raises ListingSkipped, never an empty listing")
+    from provider_base import ListingSkipped
+    now = datetime.now(timezone.utc)
+    rt = tempfile.mkdtemp()
+    fake = FakeZoom(iso(now - timedelta(hours=3)), [(200, generated("recap", OWNER_STEPS))])
+    p = make_provider(rt, fake)
+    p.poll_interval_minutes = 20
+
+    first = p.enumerate(100)
+    check("the first cycle lists the meeting", len(first) == 7, kinds(first))
+    try:
+        second = p.enumerate(100)
+        check("the throttled cycle raises ListingSkipped", False, f"returned {kinds(second)}")
+    except ListingSkipped as e:
+        check("the throttled cycle raises ListingSkipped, kind 'skipped'", e.kind == "skipped", e.kind)
+    check("a skipped cycle makes no Zoom call", fake.summary_calls == 1, fake.summary_calls)
+
+    import pending
+    for it in first[:3]:
+        pending.put(rt, {**it, "_id": p.stable_id(it), "_source": "zoom"})
+    s = p.pending_summary(exclude_ids={p.stable_id(first[0])})
+    check("the digest's backlog count reads a skipped source off the pending list, less what's recorded",
+          s["count"] == 2, s)
+
+
 if __name__ == "__main__":
+    test_throttled_cycle_skips_its_listing()
     test_aged_out_meeting_keeps_offering_unrecorded_items()
     test_failed_owner_lookup_fails_the_listing()
     test_rate_limited_walk_is_walked_again()

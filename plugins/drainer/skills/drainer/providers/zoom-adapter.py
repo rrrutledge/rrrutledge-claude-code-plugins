@@ -210,31 +210,6 @@ class Provider(ProviderBase):
         which is present and so counts as done (recap only)."""
         return summary.get("next_steps") is not None
 
-    # --------------------------------------------------------------- self-throttle
-    def _throttle_path(self):
-        return os.path.join(self.runtime_dir, "zoom-poll-state.json") if self.runtime_dir else None
-
-    def _throttled(self):
-        p = self._throttle_path()
-        if not p:
-            return False
-        try:
-            with open(p, encoding="utf-8") as f:
-                last = datetime.fromisoformat(json.load(f)["last_run"])
-        except (OSError, ValueError, KeyError):
-            return False
-        return (datetime.now(timezone.utc) - last).total_seconds() / 60 < self.poll_interval_minutes
-
-    def _mark_run(self):
-        p = self._throttle_path()
-        if not p:
-            return
-        os.makedirs(self.runtime_dir, exist_ok=True)
-        tmp = f"{p}.tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"last_run": datetime.now(timezone.utc).isoformat()}, f)
-        os.replace(tmp, p)
-
     # --------------------------------------------------------------- walk anchor
     # `<runtime_dir>/zoom-walk-state.json` holds `walked_to`: when the last walk that finished without a rate
     # limit or server error started. Each walk reaches lookback_hours behind it, so a stretch with no finished
@@ -316,8 +291,7 @@ class Provider(ProviderBase):
 
     # --------------------------------------------------------------- the ProviderBase contract
     def enumerate(self, limit):
-        if self._throttled():
-            return []
+        self.skip_if_polled_within(self.poll_interval_minutes)  # the meeting walk is heavy
         owner_tokens = self._owner_tokens()
         if not owner_tokens:
             # Without owner names no action item is anyone's, so a listing would offer recaps only and the
@@ -397,7 +371,7 @@ class Provider(ProviderBase):
             self._save_walked_to(min(now, retry + timedelta(hours=self.lookback_hours)))
         elif not self._hold_anchor:
             self._save_walked_to(now)
-        self._mark_run()
+        self.mark_polled()
         return items[:limit]
 
     @staticmethod
