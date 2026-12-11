@@ -18,6 +18,8 @@ import sys
 import zipfile
 from datetime import datetime, timezone
 
+import pending as pending_list  # noqa: E402  (the poller's pending list, a sibling module)
+
 # Suppress the brief console window each child process would otherwise flash when the poller runs
 # under pythonw (no parent console). 0 on non-Windows.
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -86,6 +88,19 @@ class ProviderError(Exception):
     def __init__(self, message, kind="auth"):
         super().__init__(message)
         self.kind = kind
+
+
+class ListingSkipped(ProviderError):
+    """A provider's enumerate deliberately did not list this cycle (a self-throttle), so it has nothing to
+    say about which of its items are still waiting.
+
+    An empty list would read as "nothing of mine is new any more", and the poller would prune every pending
+    entry of that source - so a self-throttled source raises this instead. The poller treats it like a
+    failed listing for the pending list (the source's entries stay as they were) but records no failure.
+    A ProviderError, so every other caller that isolates a source's listing isolates this one too."""
+
+    def __init__(self, message):
+        super().__init__(message, kind="skipped")
 
 
 # Bounded subprocess calls - the shared fix for a whole class of hangs discovered live on 2026-09-24.
@@ -881,8 +896,37 @@ class ProviderBase:
         return None
 
     def enumerate(self, limit):
-        """Return a list of candidate item dicts (newest-first, up to `limit`)."""
+        """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
+        listing this cycle raises ListingSkipped rather than returning an empty list."""
         raise NotImplementedError
+
+    # A self-throttle for a provider whose listing is too heavy to run every cycle: enumerate calls
+    # skip_if_polled_within first, and mark_polled once a listing completes, so a failed listing is retried
+    # next cycle. The last run is kept in `<runtime_dir>/<name>-poll-state.json`; with no runtime_dir (a
+    # test, a dry tool) nothing is throttled.
+    def _poll_state_path(self):
+        runtime_dir = getattr(self, "runtime_dir", None)
+        return os.path.join(runtime_dir, f"{self.name}-poll-state.json") if runtime_dir else None
+
+    def skip_if_polled_within(self, minutes):
+        """Raise ListingSkipped when the last completed listing ran less than `minutes` ago."""
+        p = self._poll_state_path()
+        try:
+            with open(p, encoding="utf-8") as f:
+                last = datetime.fromisoformat(json.load(f)["last_run"])
+        except (TypeError, OSError, ValueError, KeyError):
+            return
+        if (datetime.now(timezone.utc) - last).total_seconds() < minutes * 60:
+            raise ListingSkipped(f"{self.name}: listed within the last {minutes} minutes; skipped this cycle")
+
+    def mark_polled(self):
+        p = self._poll_state_path()
+        if not p:
+            return
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(f"{p}.tmp", "w", encoding="utf-8") as f:
+            json.dump({"last_run": datetime.now(timezone.utc).isoformat()}, f)
+        os.replace(f"{p}.tmp", p)
 
     def pending_summary(self, exclude_ids=frozenset(), limit=500):
         """A cheap read-only measure of what this provider currently has waiting, for the daily digest's
@@ -901,8 +945,15 @@ class ProviderBase:
         renders it as "N+").
 
         A provider that can't enumerate this run raises `ProviderError`, which the caller isolates per
-        source, so one dark source degrades to "unavailable" rather than aborting the whole report."""
-        listing = self.enumerate(limit)
+        source, so one dark source degrades to "unavailable" rather than aborting the whole report. A
+        provider that skips its listing this run (ListingSkipped, a self-throttle) is measured from its
+        entries on the poller's pending list instead, which hold every item it last listed that still
+        waits for a worker."""
+        try:
+            listing = self.enumerate(limit)
+        except ListingSkipped:
+            listing = [e for e in pending_list.load_all(getattr(self, "runtime_dir", None) or "")
+                       if e.get("_source") == self.name]
         pending = [it for it in listing if not self.recorded(it, exclude_ids)]
         received = sorted(dt for dt in (received_dt(it) for it in pending) if dt)
         oldest = received[0].astimezone(timezone.utc).isoformat() if received else None
