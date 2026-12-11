@@ -82,6 +82,23 @@ Each row is a cluster of today's rules, with today's section and line range, so 
 
 A rule that two clusters both claim goes to the core.
 
+### Bullets that need separating before they move
+
+Most situation tails are their own sentence with their own bold lead-in, so they lift out whole.
+These bullets each hold a core rule with tails for several situation files woven through them, so the move separates them sentence by sentence, sending each tail where the tables above place it:
+
+- **Keep asks open and tentative** (lines 294-312): core, plus tails for money, scheduling, groups, and follow-ups.
+- **Register's warm-by-default bullet** (229-241): core, plus tails for job search.
+- **When specific people own the answer** (274-286): groups, plus a tail for money.
+- **Energizing close** (737-751): core, plus tails for outreach, groups, reports, and money.
+- **The no-pressure release** (641-644): core, plus tails for follow-ups and family.
+- **Light, genuine appreciation** (645-655): core, plus tails for family and money.
+- **Apologize genuinely and briefly** (621-629): core, plus tails for declines and scheduling.
+- **1:1s often open with no greeting** (608-612): core, plus a tail for family and friends.
+
+About 108 lines point at another rule by name.
+Each pointer to a rule that leaves the core gets its new file named, verified by the coverage check below.
+
 ## Shrinking the text during the move
 
 Splitting alone leaves the same 164k characters across ten files.
@@ -123,15 +140,11 @@ Two guards ship with the split:
 
 1. **Coverage check, by script.**
    A one-off script extracts every bold-led rule from today's file (`git show main:...`) into a map with a destination column, filled in during the move and committed with the PR.
-   It then checks that each rule's bold name, or its mapped new name, appears in its destination, and prints any rule with no home.
+   It then checks that each rule's bold name, or its mapped new name, appears in its destination, and prints any rule with no home and any pointer whose named rule isn't in the file it names.
    The PR ships only with that list empty.
 2. **Cold rule-by-rule review.**
    One fresh subagent per new file gets the old text of every rule mapped there plus the new file, and reports any rule that is missing, narrowed, widened, or reworded into a different meaning.
-3. **Review replay on real sends.**
-   Take the 40 most recent messages Russell sent from staged drafts in the send-confidence log, spread across email, Slack, and Teams and across the situations above.
-   Run `writing-review` on each sent version twice, once against today's file and once against the split files.
-   What Russell actually sent is the ground truth, so the two runs should agree; every finding only one side raises is read by hand and either fixed in the split or noted as a fair difference in the PR.
-4. **Watch after merge.**
+3. **Watch after merge.**
    For two weeks, compare the send-confidence log's edit distance between draft and sent text, and the share of drafts sent unedited, against the two weeks before.
 
 ## Expected savings
@@ -143,6 +156,12 @@ That cuts the rubric's direct cache-write cost by roughly two-thirds, about $45-
 ## Delivery
 
 One PR in this repo carries the split, the consumer updates, the budget test, and the coverage map, with `document-authoring` bumped to `1.29.0` since every consumer's loading changes.
+
+## Later: a rewrite around principles
+
+Many tails apply one of a dozen underlying ideas to a single case, so a rewrite around those ideas could shrink the text much further.
+It comes after the split, one situation file at a time, each in its own PR.
+Each rewrite needs a check this split doesn't: every rule in the file turned into a short scenario with its right answer, which the rewritten text has to settle the same way, so a case recast as a principle still steers the draft.
 
 ## Open decision
 
