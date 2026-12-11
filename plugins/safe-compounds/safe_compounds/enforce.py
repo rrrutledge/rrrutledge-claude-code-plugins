@@ -1200,7 +1200,7 @@ def detect_env_chdir_rewrite(command):
     """Return a block message for the first `env -C DIR` call, behind other
     wrappers too, that does the same job in a form the hook approves, else None:
     `git` takes the folder as its own `-C`, and a `python` or `node` script
-    runs under `env -C` only when neither DIR nor its path has a `..`
+    runs under `env -C` only when neither DIR nor the script path has a `..`
     (`is_env_chdir_script_safe` in `scripts.py`). Any other command under
     `env -C` has no such form, so it prompts."""
     for seg in command_segments(command):
@@ -1208,31 +1208,23 @@ def detect_env_chdir_rewrite(command):
         while words and (program := _program(words[0])) in WRAPPERS:
             found = split_chdir_option(words[1:]) if program == 'env' else None
             if found:
-                message = _env_chdir_message(*found)
-                if message:
-                    return message
+                folder, run = found
+                target = run[0] if run else ''
+                if target and _program(target) == 'git':
+                    return (f'BLOCKED: `env -C {folder} git ...` runs git in another folder, which git does '
+                            'itself. Re-send it as `git -C <folder> ...`, with the folder quoted as you had it.')
+                if target in ('node', 'python', 'python3', 'py'):
+                    script = extract_script_filename(shlex.join(run), target)
+                    if script and (has_parent_part(folder) or has_parent_part(script)):
+                        return (f'BLOCKED: `env -C {folder} {target} {script}` has `..` in a path, which a '
+                                'link could make land elsewhere than the text says. Re-send it starting with '
+                                '`env`, with no wrapper before it, and give the full path of the script and of '
+                                'the folder after `-C`, with no `..` in either.')
                 break
             options = wrapper_options(program, words)
             if options is None:
                 break
-            # timeout's duration stands between its options and its command.
-            words = words[options[0] + (program == 'timeout'):]
-    return None
-
-
-def _env_chdir_message(folder, words):
-    """The block message for `env -C folder words`, or None."""
-    program = words[0] if words else ''
-    if program == 'git':
-        return (f'BLOCKED: `env -C {folder} git ...` runs git in another folder, which git does itself. '
-                f'Re-send it as `git -C {join([folder])} ...`.')
-    if program not in ('node', 'python', 'python3', 'py'):
-        return None
-    script = extract_script_filename(shlex.join(words), program)
-    if script and (has_parent_part(folder) or has_parent_part(script)):
-        return (f'BLOCKED: `env -C {folder} {program} {script}` has `..` in a path, which a link could make '
-                'land elsewhere than the text says. Re-send it with the full path of the script, and of the '
-                'folder after `-C`, with no `..` in either.')
+            words = words[options[0]:]
     return None
 
 

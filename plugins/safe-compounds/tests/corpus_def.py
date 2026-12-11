@@ -1451,6 +1451,8 @@ CASES = [
      "command": "env -C .tmp git diff --output=changes.diff", "expect": "BLOCK"},
     {"id": "env_chdir_equals_git_blocked", "tool": "Bash",
      "command": "env --chdir=.tmp git status", "expect": "BLOCK"},
+    {"id": "env_chdir_git_exe_blocked", "tool": "Bash",
+     "command": "env -C .tmp git.exe status", "expect": "BLOCK"},
     {"id": "wrapped_env_chdir_git_blocked", "tool": "Bash",
      "command": "timeout 5 env -C .tmp git status", "expect": "BLOCK"},
     {"id": "export_then_env_chdir_git_blocked", "tool": "Bash",
