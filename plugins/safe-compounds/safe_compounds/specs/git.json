@@ -2,6 +2,7 @@
  "program": "git",
  "fallback": "prompt",
  "bare": "allow",
+ "usage_flag": "-h",
  "global_options": {
   "-v": {"value": "none"},
   "--version": {"value": "none"},
@@ -327,6 +328,120 @@
    "--decorate": {"value": "optional"},
    "--no-decorate": {"value": "none"}
   },
+  "log-command": {
+   "-q --quiet --no-quiet": {"value": "none"},
+   "--use-mailmap --no-use-mailmap": {"value": "none"},
+   "--mailmap --no-mailmap": {"value": "none"},
+   "-L": {"value": "required"},
+   "--follow": {"value": "none"},
+   "--full-diff": {"value": "none"},
+   "--log-size": {"value": "none"},
+   "-<number>": {"value": "none"},
+   "--author": {"value": "required"},
+   "-i": {"value": "none"},
+   "--first-parent": {"value": "none"},
+   "--not": {"value": "none"},
+   "--exclude": {"value": "required"},
+   "--stdin": {"value": "none"},
+   "--merge": {"value": "none"},
+   "--date-order": {"value": "none"},
+   "--topo-order": {"value": "none"},
+   "--pretty": {"value": "optional"},
+   "--format": {"value": "required"},
+   "--abbrev-commit": {"value": "none"},
+   "--no-abbrev-commit": {"value": "none"},
+   "--oneline": {"value": "none"},
+   "--encoding": {"value": "required"},
+   "--expand-tabs": {"value": "optional"},
+   "--no-expand-tabs": {"value": "none"},
+   "--notes": {"value": "optional"},
+   "--no-notes": {"value": "none"},
+   "--show-notes-by-default": {"value": "none"},
+   "--show-notes": {"value": "optional"},
+   "--standard-notes": {"value": "none"},
+   "--no-standard-notes": {"value": "none"},
+   "--show-signature": {"value": "none"},
+   "--date": {"value": "required"},
+   "-p": {"value": "none"},
+   "-u": {"value": "none"},
+   "--patch": {"value": "none"},
+   "-s": {"value": "none"},
+   "--no-patch": {"value": "none"},
+   "-m": {"value": "none"},
+   "-c": {"value": "none"},
+   "--cc": {"value": "none"},
+   "--dd": {"value": "none"},
+   "--remerge-diff": {"value": "none"},
+   "--no-diff-merges": {"value": "none"},
+   "--diff-merges": {"value": "required"},
+   "--combined-all-paths": {"value": "none"},
+   "-t": {"value": "none"},
+   "--diff-algorithm": {"value": "required"},
+   "-X": {"value": "none"},
+   "--summary": {"value": "none"},
+   "-z": {"value": "none"},
+   "--name-only": {"value": "none"},
+   "--name-status": {"value": "none"},
+   "--color": {"value": "optional"},
+   "--no-color": {"value": "none"},
+   "--no-renames": {"value": "none"},
+   "--binary": {"value": "none"},
+   "--abbrev": {"value": "optional"},
+   "-M": {"value": "optional"},
+   "-C": {"value": "optional"},
+   "-D": {"value": "none"},
+   "-S": {"value": "optional"},
+   "-G": {"value": "optional"},
+   "-b": {"value": "none"},
+   "-w": {"value": "none"},
+   "--inter-hunk-context": {"value": "required"},
+   "--textconv": {"value": "none"},
+   "--ignore-submodules": {"value": "optional"},
+   "--no-prefix": {"value": "none"},
+   "--max-depth": {"value": "required"}
+  },
+  "diff-command": {
+   "-z": {"value": "none"},
+   "-p": {"value": "none"},
+   "-u": {"value": "none"},
+   "--name-only": {"value": "none"},
+   "--name-status": {"value": "none"},
+   "--abbrev": {"value": "required"},
+   "-M": {"value": "optional"},
+   "-C": {"value": "optional"},
+   "-S": {"value": "optional"},
+   "--patch": {"value": "none"},
+   "-s": {"value": "none"},
+   "--no-patch": {"value": "none"},
+   "--diff-algorithm": {"value": "required"},
+   "-X": {"value": "none"},
+   "--summary": {"value": "none"},
+   "--color": {"value": "optional"},
+   "--no-color": {"value": "none"},
+   "--no-renames": {"value": "none"},
+   "--binary": {"value": "none"},
+   "-D": {"value": "none"},
+   "-G": {"value": "optional"},
+   "-b": {"value": "none"},
+   "-w": {"value": "none"},
+   "--inter-hunk-context": {"value": "required"},
+   "--exit-code": {"value": "none"},
+   "--quiet": {"value": "none"},
+   "--textconv": {"value": "none"},
+   "--ignore-submodules": {"value": "optional"},
+   "--no-prefix": {"value": "none"},
+   "--max-depth": {"value": "required"},
+   "-1": {"value": "none"},
+   "--base": {"value": "none"},
+   "-2": {"value": "none"},
+   "--ours": {"value": "none"},
+   "-3": {"value": "none"},
+   "--theirs": {"value": "none"},
+   "-0": {"value": "none"},
+   "--cached --staged": {"value": "none"},
+   "--merge-base": {"value": "none"},
+   "--no-index": {"value": "none"}
+  },
   "config-types": {
    "-t --type": {"value": "required"},
    "--no-type": {"value": "none"},
@@ -341,124 +456,10 @@
  "subcommands": {
   "status": {"any_options": true},
   "log": {
-   "options": {
-    "-q --quiet --no-quiet": {"value": "none"},
-    "--use-mailmap --no-use-mailmap": {"value": "none"},
-    "--mailmap --no-mailmap": {"value": "none"},
-    "-L": {"value": "required"},
-    "--follow": {"value": "none"},
-    "--full-diff": {"value": "none"},
-    "--log-size": {"value": "none"},
-    "-<number>": {"value": "none"},
-    "--author": {"value": "required"},
-    "-i": {"value": "none"},
-    "--first-parent": {"value": "none"},
-    "--not": {"value": "none"},
-    "--exclude": {"value": "required"},
-    "--stdin": {"value": "none"},
-    "--merge": {"value": "none"},
-    "--date-order": {"value": "none"},
-    "--topo-order": {"value": "none"},
-    "--pretty": {"value": "optional"},
-    "--format": {"value": "required"},
-    "--abbrev-commit": {"value": "none"},
-    "--no-abbrev-commit": {"value": "none"},
-    "--oneline": {"value": "none"},
-    "--encoding": {"value": "required"},
-    "--expand-tabs": {"value": "optional"},
-    "--no-expand-tabs": {"value": "none"},
-    "--notes": {"value": "optional"},
-    "--no-notes": {"value": "none"},
-    "--show-notes-by-default": {"value": "none"},
-    "--show-notes": {"value": "optional"},
-    "--standard-notes": {"value": "none"},
-    "--no-standard-notes": {"value": "none"},
-    "--show-signature": {"value": "none"},
-    "--date": {"value": "required"},
-    "-p": {"value": "none"},
-    "-u": {"value": "none"},
-    "--patch": {"value": "none"},
-    "-s": {"value": "none"},
-    "--no-patch": {"value": "none"},
-    "-m": {"value": "none"},
-    "-c": {"value": "none"},
-    "--cc": {"value": "none"},
-    "--dd": {"value": "none"},
-    "--remerge-diff": {"value": "none"},
-    "--no-diff-merges": {"value": "none"},
-    "--diff-merges": {"value": "required"},
-    "--combined-all-paths": {"value": "none"},
-    "-t": {"value": "none"},
-    "--diff-algorithm": {"value": "required"},
-    "-X": {"value": "none"},
-    "--summary": {"value": "none"},
-    "-z": {"value": "none"},
-    "--name-only": {"value": "none"},
-    "--name-status": {"value": "none"},
-    "--color": {"value": "optional"},
-    "--no-color": {"value": "none"},
-    "--no-renames": {"value": "none"},
-    "--binary": {"value": "none"},
-    "--abbrev": {"value": "optional"},
-    "-M": {"value": "optional"},
-    "-C": {"value": "optional"},
-    "-D": {"value": "none"},
-    "-S": {"value": "optional"},
-    "-G": {"value": "optional"},
-    "-b": {"value": "none"},
-    "-w": {"value": "none"},
-    "--inter-hunk-context": {"value": "required"},
-    "--textconv": {"value": "none"},
-    "--ignore-submodules": {"value": "optional"},
-    "--no-prefix": {"value": "none"},
-    "--max-depth": {"value": "required"}
-   },
-   "option_sets": ["revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
+   "option_sets": ["log-command", "revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
   },
   "diff": {
-   "options": {
-    "-z": {"value": "none"},
-    "-p": {"value": "none"},
-    "-u": {"value": "none"},
-    "--name-only": {"value": "none"},
-    "--name-status": {"value": "none"},
-    "--abbrev": {"value": "required"},
-    "-M": {"value": "optional"},
-    "-C": {"value": "optional"},
-    "-S": {"value": "optional"},
-    "--patch": {"value": "none"},
-    "-s": {"value": "none"},
-    "--no-patch": {"value": "none"},
-    "--diff-algorithm": {"value": "required"},
-    "-X": {"value": "none"},
-    "--summary": {"value": "none"},
-    "--color": {"value": "optional"},
-    "--no-color": {"value": "none"},
-    "--no-renames": {"value": "none"},
-    "--binary": {"value": "none"},
-    "-D": {"value": "none"},
-    "-G": {"value": "optional"},
-    "-b": {"value": "none"},
-    "-w": {"value": "none"},
-    "--inter-hunk-context": {"value": "required"},
-    "--exit-code": {"value": "none"},
-    "--quiet": {"value": "none"},
-    "--textconv": {"value": "none"},
-    "--ignore-submodules": {"value": "optional"},
-    "--no-prefix": {"value": "none"},
-    "--max-depth": {"value": "required"},
-    "-1": {"value": "none"},
-    "--base": {"value": "none"},
-    "-2": {"value": "none"},
-    "--ours": {"value": "none"},
-    "-3": {"value": "none"},
-    "--theirs": {"value": "none"},
-    "-0": {"value": "none"},
-    "--cached --staged": {"value": "none"},
-    "--merge-base": {"value": "none"},
-    "--no-index": {"value": "none"}
-   },
-   "option_sets": ["diff", "diff-output", "diff-filter"]
+   "option_sets": ["diff-command", "diff", "diff-output", "diff-filter"]
   },
   "show": {
    "options": {
@@ -1546,22 +1547,27 @@
    "option_sets": ["stash"],
    "subcommands": {
     "list": {
-     "option_sets": ["stash"]
+     "usage_flag": true,
+     "option_sets": ["log-command", "revisions", "diff", "diff-output", "diff-filter", "rev-list", "revision-range", "decorate"]
     },
     "show": {
+     "usage_flag": true,
      "options": {
       "-u --include-untracked --no-include-untracked": {"value": "none"},
-      "--only-untracked": {"value": "none"}
+      "--only-untracked": {"value": "none"},
+      "-q": {"value": "none"}
      },
-     "option_sets": ["stash"]
+     "option_sets": ["diff-command", "diff", "diff-output", "diff-filter"]
     },
     "drop": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"}
      },
      "option_sets": ["stash"]
     },
     "pop": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "--index --no-index": {"value": "none"}
@@ -1569,6 +1575,7 @@
      "option_sets": ["stash"]
     },
     "apply": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "--index --no-index": {"value": "none"}
@@ -1576,9 +1583,11 @@
      "option_sets": ["stash"]
     },
     "branch": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     },
     "push": {
+     "usage_flag": true,
      "options": {
       "-k --keep-index --no-keep-index": {"value": "none"},
       "-S --staged --no-staged": {"value": "none"},
@@ -1597,6 +1606,7 @@
      "option_sets": ["stash"]
     },
     "save": {
+     "usage_flag": true,
      "options": {
       "-k --keep-index --no-keep-index": {"value": "none"},
       "-S --staged --no-staged": {"value": "none"},
@@ -1612,12 +1622,14 @@
      "option_sets": ["stash"]
     },
     "clear": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     },
     "create": {
      "option_sets": ["stash"]
     },
     "store": {
+     "usage_flag": true,
      "options": {
       "-q --quiet --no-quiet": {"value": "none"},
       "-m --message": {"value": "required"},
@@ -1626,6 +1638,7 @@
      "option_sets": ["stash"]
     },
     "export": {
+     "usage_flag": true,
      "options": {
       "--print": {"value": "none"},
       "--to-ref": {"value": "required"},
@@ -1634,6 +1647,7 @@
      "option_sets": ["stash"]
     },
     "import": {
+     "usage_flag": true,
      "option_sets": ["stash"]
     }
    },
@@ -2604,7 +2618,6 @@
   },
   "mktree": {
    "options": {
-    "-h": {"value": "none"},
     "-z": {"value": "none"},
     "--batch": {"value": "none"},
     "--missing": {"value": "none", "role": "prompts", "why": "lets in a tree that names objects missing from the object store"}
