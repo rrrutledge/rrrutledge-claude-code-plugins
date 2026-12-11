@@ -58,6 +58,7 @@ on - a separate idea.)
 A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
 
 - **A temp folder anywhere on disk**: a `.tmp` folder anywhere, `jobs` inside a `.claude` or `.claude-*` config folder (`~/.claude/jobs`, `~/.claude-backup/jobs`), and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
+  On Windows, `/tmp/...` is read as the user temp folder, where Git Bash mounts it.
   What lands there is throwaway.
 - **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
   A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.

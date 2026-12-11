@@ -15,22 +15,31 @@ from .log import log_debug
 
 
 def convert_msys_path_to_windows(path):
-    """Convert an MSYS /c/... path to Windows C:/... form (no-op otherwise)."""
+    """Convert an MSYS /c/... path to Windows C:/... form, and on Windows a
+    /tmp path to the user temp folder (no-op otherwise)."""
     match = re.match(r'^/([a-zA-Z])(/.*)?$', path)
     if match:
         drive = match.group(1).upper()
         rest = match.group(2) or ''
         return f'{drive}:{rest}'
-    return path
+    return _convert_msys_tmp(path)
+
+
+def _convert_msys_tmp(path):
+    """On Windows, Git Bash mounts /tmp on the user temp folder, %TMP% or else
+    %TEMP%. A path with `..` is left alone, since bash resolves /tmp/.. to its
+    own root, not to the folder above user temp."""
+    match = re.match(r'^/tmp(/.*)?$', path)
+    temp = os.environ.get('TMP') or os.environ.get('TEMP')
+    if os.name != 'nt' or not match or not temp or '..' in path.split('/'):
+        return path
+    # realpath spells out an 8.3 short name (RUSSEL~1) the variable may hold.
+    return os.path.realpath(temp).replace('\\', '/').rstrip('/') + (match[1] or '')
 
 
 def normalize_path_cross_platform(path):
     """Return a canonical lowercase forward-slash path for comparison."""
-    path = os.path.expanduser(path)
-    msys = re.match(r'^/([a-zA-Z])/(.*)$', path.replace('\\', '/'))
-    if msys:
-        path = msys.group(1).upper() + ':/' + msys.group(2)
-    path = path.replace('\\', '/')
+    path = convert_msys_path_to_windows(os.path.expanduser(path).replace('\\', '/'))
     path = re.sub(r'(?<!:)/+', '/', path)
     return path.lower().rstrip('/')
 
@@ -42,7 +51,7 @@ def _canonical(path):
 
 def _abs_against_cwd(path):
     """Expand ~, then make relative paths absolute against CLAUDE_CWD."""
-    path = os.path.expanduser(path)
+    path = _convert_msys_tmp(os.path.expanduser(path))
     if not os.path.isabs(path) and not re.match(r'^/[a-zA-Z]/', path):
         cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
         path = os.path.join(cwd, path)
@@ -413,7 +422,7 @@ def local_script_path(filename):
 
     The caller expands variables and `~` with bash's rules first, so nothing is
     expanded here: a `$`, `%` or `~` left in the path is literal, as in bash.
-    Returns None for a POSIX root such as /tmp on Windows, a Git Bash mount this
+    Returns None for a POSIX root such as /usr on Windows, a Git Bash mount this
     process can't map to the folder bash would use."""
     path = filename
     if os.name == 'nt':
@@ -465,8 +474,8 @@ def scratch_text(path):
 def system_temp_roots():
     """System temp: the OS temp dir, /tmp, and CLAUDE_CODE_TMPDIR when set.
     Each entry pairs the dir with whether to resolve it against the cwd: /tmp
-    is compared unresolved, because Windows Python would otherwise read it as
-    a folder on the current drive."""
+    is already absolute (on Windows, comparisons read it as the user temp
+    folder, _convert_msys_tmp)."""
     roots = [(tempfile.gettempdir(), True), ('/tmp', False)]
     if os.environ.get('CLAUDE_CODE_TMPDIR'):
         roots.append((os.environ['CLAUDE_CODE_TMPDIR'], True))

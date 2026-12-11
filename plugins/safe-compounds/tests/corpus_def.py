@@ -1198,7 +1198,8 @@ CASES = [
     {"id": "node_test_global_setup", "tool": "Bash", "command": "node --test --test-global-setup=~/setup.js .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     {"id": "node_test_rerun_failures", "tool": "Bash", "command": "node --test --test-rerun-failures=~/state.json .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
-    {"id": "rm_tmp_ok","tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
+    {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
+    {"id": "rm_system_tmp_files_ok", "tool": "Bash", "command": "rm -f /tmp/sc-no-such-probe-a /tmp/sc-no-such-probe-b", "expect": "ALLOW"},
     {"id": "rm_wildcard_strays_ok", "tool": "Bash", "command": "rm -f tests/test_x.py.tmp.*; git status --short",
      "expect": "ALLOW"},
     {"id": "rm_wildcard_whole_folder_prompts", "tool": "Bash", "command": "rm -f build/*", "expect": "PROMPT"},
