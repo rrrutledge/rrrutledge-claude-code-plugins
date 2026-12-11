@@ -25,16 +25,25 @@ Provider records: every provider enabled in `--repo`'s drainer.local.md whose ad
 its own (a tracking sheet; see `ProviderBase.search_records`) is searched for the same terms, and each
 matching record prints in full, so an item that arrives on one source finds its record on another.
 
+Time limit: sessions, Trello, and each provider are searched at once, and each one's results print as
+soon as it finishes.
+A source still running after `SOURCE_LIMIT` seconds prints what it has found so far under a "timed
+out" line, so the whole run ends inside the Bash tool's 120-second default.
+Transcripts are scanned newest first, so a timed-out session search has covered the most recent ones.
+
 CLI:
     python search_around.py --repo <config repo> --term <name> [--term <name> ...] [--item <item.json>]
 """
 import argparse
 import json
+import multiprocessing
 import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeout, as_completed
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from drainer_config import provider_search_dirs, read_config
@@ -45,6 +54,10 @@ DAYS = 14
 CARDS_WITH_COMMENTS = 5
 MAX_SHOWN = 10
 SNIPPET_RADIUS = 160
+SOURCE_LIMIT = 90
+SCAN_PROCESSES = 8
+# Below this many transcripts, starting worker processes costs more than it saves.
+PARALLEL_FROM = 64
 # Stripped before matching: a seed's duplicate-check list ("- <title> (background, blocked)",
 # "- <title> (paused, resume id ...)", "You were handed off from `<title>`") and a ListAgents listing
 # ("<title> [9147b8] · bg · idle · ...") name every live session's title, so the item's own subject
@@ -108,12 +121,14 @@ def scan_transcript(path, compiled, forms, exclude_id):
     """One transcript's hits, or None when it has none or is the item's own triage/worker run."""
     raw = path.read_bytes()
     low = raw.lower()
+    # Each line is tested only for the forms this file holds at all.
+    present = None if forms is None else [f for f in forms if f in low]
+    if present == []:
+        return None
 
     def has_form(chunk):
-        return forms is None or any(f in chunk for f in forms)
+        return present is None or any(f in chunk for f in present)
 
-    if not has_form(low):
-        return None
     titles, first_prompt, snippets = {}, None, {}
     for line, low_line in zip(raw.split(b"\n"), low.split(b"\n")):
         is_title = b'"custom-title"' in line or b'"ai-title"' in line
@@ -154,7 +169,25 @@ def _local(iso):
     return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %I:%M %p %Z")
 
 
-def search_sessions(compiled, exclude_id):
+def _scan_recent(entry, compiled, forms, exclude_id):
+    """`scan_transcript` for one (mtime, path), runnable in a worker process."""
+    mtime, path = entry
+    try:
+        hit = scan_transcript(path, compiled, forms, exclude_id)
+    except OSError:
+        return None
+    if hit:
+        hit.update(id=path.stem, mtime=mtime)
+    return hit
+
+
+def _rank_sessions(hits):
+    return sorted(hits, key=lambda h: (len(h["matched"]), h["mtime"]), reverse=True)
+
+
+def search_sessions(compiled, exclude_id, found):
+    """Fill `found` as the scan goes: `hits`, and `done` of `total` transcripts, newest first."""
+    hits = found.setdefault("hits", [])
     # The prefilter, run on the lowercased file and then on each line after the first prompt (title
     # lines excepted) before it is parsed: a plain
     # substring test for each term's words joined by nothing, a space, a hyphen, or an underscore. A
@@ -165,31 +198,49 @@ def search_sessions(compiled, exclude_id):
         forms = None
     own = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     cutoff = time.time() - DAYS * 86400
-    hits = []
+    recent = []
     for path in transcripts():
         try:
             mtime = path.stat().st_mtime
-            if mtime < cutoff or path.stem == own:
-                continue
-            hit = scan_transcript(path, compiled, forms, exclude_id)
         except OSError:
             continue
-        if hit:
-            hit.update(id=path.stem, mtime=mtime)
-            hits.append(hit)
-    hits.sort(key=lambda h: (len(h["matched"]), h["mtime"]), reverse=True)
-    return hits
+        if mtime >= cutoff and path.stem != own:
+            recent.append((mtime, path))
+    recent.sort(reverse=True)
+    found.update(done=0, total=len(recent))
+    scan = partial(_scan_recent, compiled=compiled, forms=forms, exclude_id=exclude_id)
+
+    def collect(results):
+        for hit in results:
+            found["done"] += 1
+            if hit:
+                hits.append(hit)
+
+    # Gigabytes of transcripts take minutes on one core.
+    if len(recent) < PARALLEL_FROM:
+        collect(map(scan, recent))
+    else:
+        processes = min(SCAN_PROCESSES, os.cpu_count() or 1)
+        with multiprocessing.get_context("spawn").Pool(processes) as pool:
+            # In order, so the `done` count is always the newest `done` transcripts.
+            collect(pool.imap(scan, recent))
 
 
-def search_trello(compiled):
-    """(cards ranked like sessions, errors): one failed request is reported and the rest still run."""
+def _rank_cards(cards):
+    return sorted(cards.values(), key=lambda h: (len(h["matched"]), h["card"]["dateLastActivity"]),
+                  reverse=True)
+
+
+def search_trello(compiled, found):
+    """Fill `found["cards"]` (by card id) and `found["errors"]` as results arrive: one failed request is
+    reported and the rest still run."""
+    cards, errors = found.setdefault("cards", {}), found.setdefault("errors", [])
     path = find_skill_script(__file__, "trello", os.path.join("scripts", "trello_utils.py"))
     if not path:
         raise RuntimeError("the trello skill's trello_utils.py was not found")
     sys.path.insert(0, os.path.dirname(path))
     import trello_utils
     session = trello_utils.get_trello_session()
-    cards, errors = {}, []
     for term, _ in compiled:
         # Trello reads a leading #, @, or - as a search operator, and a colon as a field filter.
         words = [w for w in (re.sub(r"^[#@\-]+|:", "", w) for w in term_words(term)) if w]
@@ -205,11 +256,9 @@ def search_trello(compiled):
                 continue
             for c in res.get("cards", []):
                 cards.setdefault(c["id"], {"card": c, "matched": set(), "comments": []})["matched"].add(term)
-    hits = sorted(cards.values(), key=lambda h: (len(h["matched"]), h["card"]["dateLastActivity"]),
-                  reverse=True)
     # Trello's card search matches comment text but returns no comments, so the top cards'
     # comments are fetched and the matching ones kept.
-    for h in hits[:CARDS_WITH_COMMENTS]:
+    for h in _rank_cards(cards)[:CARDS_WITH_COMMENTS]:
         try:
             actions = trello_utils.trello_request("GET", f"/cards/{h['card']['id']}/actions", session,
                                                   params={"filter": "commentCard", "limit": 1000})
@@ -221,31 +270,113 @@ def search_trello(compiled):
             m = next((m for _, rx in compiled for m in [rx.search(text)] if m), None)
             if m:
                 h["comments"].append((a["date"], _window(text, m)))
-    return hits, errors
 
 
-def search_records(repo, terms, item=None):
-    """(records, unloaded): `records` is [(provider name, hits, error)] for each provider enabled in
-    `repo`'s drainer.local.md that keeps records (overrides `ProviderBase.search_records`), a failed
-    search carrying its error; `unloaded` is [(provider name, error)] for each enabled provider whose
-    adapter failed to load, so whether it keeps records is unknown.
-    The adapters' runtime dir (token caches, health) is the one holding `item`, captured at
-    `<runtime_dir>/items/<id>.json`; without an item it resolves against the cwd."""
+def provider_config(repo, item=None):
+    """`repo`'s drainer config, with the adapters' runtime dir (token caches, health) set to the one
+    holding `item`, captured at `<runtime_dir>/items/<id>.json`; without an item it resolves against the
+    cwd."""
     cfg = read_config(repo, runtime_root=os.getcwd())
     if item:
         cfg["runtime_dir"] = os.path.dirname(os.path.dirname(os.path.abspath(item)))
-    records, unloaded = [], []
-    providers = load_providers(
-        cfg["providers"], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]), cfg=cfg,
-        on_error=lambda name, message, kind: kind != "missing" and unloaded.append((name, message)))
-    for prov in providers:
-        if type(prov).search_records is ProviderBase.search_records:
-            continue
-        try:
-            records.append((prov.name, prov.search_records(terms), None))
-        except Exception as e:
-            records.append((prov.name, [], str(e)))
-    return records, unloaded
+    return cfg
+
+
+def search_provider(name, cfg, terms, found):
+    """Search enabled provider `name`'s records into `found["hits"]`.
+    `found` stays empty for a provider that keeps none (it leaves `ProviderBase.search_records` as is)
+    or has no adapter; an adapter that fails to load sets `found["unloaded"]`, since whether it keeps
+    records is unknown."""
+    def on_error(_, message, kind):
+        if kind != "missing":
+            found["unloaded"] = message
+
+    for prov in load_providers([name], provider_search_dirs(PROVIDERS_DIR, cfg["local_dir"]),
+                               cfg=cfg, on_error=on_error):
+        if type(prov).search_records is not ProviderBase.search_records:
+            found["hits"] = prov.search_records(terms)
+
+
+def _shown(count):
+    return f", top {MAX_SHOWN} shown" if count > MAX_SHOWN else ""
+
+
+def report_sessions(found, problem):
+    hits = _rank_sessions(list(found.get("hits", [])))
+    lines = [f"== Claude sessions, last {DAYS} days: {len(hits)} with a match{_shown(len(hits))}"]
+    if problem:
+        searched = (f"; searched the newest {found['done']} of {found['total']} transcripts"
+                    if "total" in found else "")
+        lines.append(f"   ({problem}{searched})")
+    for h in hits[:MAX_SHOWN]:
+        when = datetime.fromtimestamp(h["mtime"]).astimezone().strftime("%Y-%m-%d %I:%M %p %Z")
+        lines.append(f"- {h['title'] or '(untitled)'} [{h['id'][:8]}], last active {when}, "
+                     f"matched: {', '.join(sorted(h['matched']))}")
+        lines.extend(f"    ...{s}..." for s in h["snippets"])
+    return lines
+
+
+def report_trello(found, problem):
+    cards = _rank_cards(dict(found.get("cards", {})))
+    lines = [f"== Trello cards: {len(cards)} with a match{_shown(len(cards))}"]
+    lines.extend(f"   (failed: {err})" for err in list(found.get("errors", [])))
+    if problem:
+        lines.append(f"   ({problem})")
+    for h in cards[:MAX_SHOWN]:
+        c = h["card"]
+        state = " (archived)" if c.get("closed") else ""
+        lines.append(f"- {c['name']}{state} {c['shortUrl']}, last activity {_local(c['dateLastActivity'])}, "
+                     f"matched: {', '.join(sorted(h['matched']))}")
+        lines.extend(f"    {_local(date)}: ...{snippet}..." for date, snippet in h["comments"][:3])
+    return lines
+
+
+def report_provider(name, found, problem):
+    """No lines for a provider with no records to report."""
+    if "unloaded" in found:
+        return [f"== {name} records: provider failed to load, so its records, if any, were not searched: "
+                f"{found['unloaded']}"]
+    if problem:
+        return [f"== {name} records: not searched, {problem}"]
+    if "hits" not in found:
+        return []
+    hits = found["hits"]
+    lines = [f"== {name} records: {len(hits)} with a match{_shown(len(hits))}"]
+    for h in hits[:MAX_SHOWN]:
+        lines.append(f"- {h.get('title') or '(untitled)'} {h.get('url') or ''}")
+        lines.extend(f"    {line}" for line in h.get("lines") or [])
+    return lines
+
+
+def run_sources(sources):
+    """Run every (search, report) source at once, each in its own thread, printing a source's report
+    when its search finishes, or after `SOURCE_LIMIT` seconds if it is still running.
+    `search(found)` fills the dict `found` as it goes; `report(found, problem)` returns the lines to
+    print, `problem` naming a failure or timeout (None on success).
+    Returns, per source, whether its report printed anything.
+    A timed-out search is left running in its thread."""
+    pool = ThreadPoolExecutor(max_workers=len(sources))
+    pending, printed = {}, [False] * len(sources)
+    for index, (search, report) in enumerate(sources):
+        found = {}
+        pending[pool.submit(search, found)] = (index, found, report)
+
+    def emit(future, problem):
+        index, found, report = pending.pop(future)
+        lines = report(found, problem)
+        if lines:
+            print("\n".join(lines) + "\n", flush=True)
+            printed[index] = True
+
+    try:
+        for future in as_completed(list(pending), timeout=SOURCE_LIMIT):
+            error = future.exception()
+            emit(future, f"failed: {error}" if error else None)
+    except FuturesTimeout:
+        for future in list(pending):
+            emit(future, f"timed out after {SOURCE_LIMIT}s, so the rest is unchecked")
+    pool.shutdown(wait=False)
+    return printed
 
 
 def main(argv=None):
@@ -264,62 +395,35 @@ def main(argv=None):
     compiled = compile_terms(args.term)
     if not compiled:
         p.error("every --term is empty")
-    hits = search_sessions(compiled, exclude_id)
-    shown = f", top {MAX_SHOWN} shown" if len(hits) > MAX_SHOWN else ""
-    print(f"== Claude sessions, last {DAYS} days: {len(hits)} with a match{shown}")
-    for h in hits[:MAX_SHOWN]:
-        when = datetime.fromtimestamp(h["mtime"]).astimezone().strftime("%Y-%m-%d %I:%M %p %Z")
-        print(f"- {h['title'] or '(untitled)'} [{h['id'][:8]}], last active {when}, "
-              f"matched: {', '.join(sorted(h['matched']))}")
-        for s in h["snippets"]:
-            print(f"    ...{s}...")
+    sources = [
+        (partial(search_sessions, compiled, exclude_id), report_sessions),
+        (partial(search_trello, compiled), report_trello),
+    ]
+    others = len(sources)
 
-    print()
-    try:
-        cards, errors = search_trello(compiled)
-    except Exception as e:
-        cards, errors = [], [str(e)]
-    shown = f", top {MAX_SHOWN} shown" if len(cards) > MAX_SHOWN else ""
-    print(f"== Trello cards: {len(cards)} with a match{shown}")
-    for err in errors:
-        print(f"   (failed: {err})")
-    for h in cards[:MAX_SHOWN]:
-        c = h["card"]
-        state = " (archived)" if c.get("closed") else ""
-        print(f"- {c['name']}{state} {c['shortUrl']}, last activity {_local(c['dateLastActivity'])}, "
-              f"matched: {', '.join(sorted(h['matched']))}")
-        for date, snippet in h["comments"][:3]:
-            print(f"    {_local(date)}: ...{snippet}...")
-
-    print()
     config = os.path.join(args.repo, ".claude", "drainer.local.md")
+    cfg, no_records = None, None
     try:
-        records, unloaded = search_records(args.repo, [t for t, _ in compiled], args.item)
+        if os.path.isfile(config):
+            cfg = provider_config(args.repo, args.item)
+        else:
+            no_records = f"not searched, no drainer config at {config}"
     except Exception as e:
-        records, unloaded = [], []
-        print(f"== Provider records: (failed: {e})")
-    else:
-        if not os.path.isfile(config):
-            print(f"== Provider records: not searched, no drainer config at {config}")
-        elif not records and unloaded:
-            print("== Provider records: not fully searched, providers below failed to load")
-        elif not records:
-            print(f"== Provider records: no provider enabled in {config} keeps records")
-    for name, hits, error in records:
-        if error:
-            print(f"== {name} records: search failed, so not searched: {error}")
-            continue
-        shown = f", top {MAX_SHOWN} shown" if len(hits) > MAX_SHOWN else ""
-        print(f"== {name} records: {len(hits)} with a match{shown}")
-        for h in hits[:MAX_SHOWN]:
-            print(f"- {h.get('title') or '(untitled)'} {h.get('url') or ''}")
-            for line in h.get("lines") or []:
-                print(f"    {line}")
-    if unloaded:
-        print("== Providers that failed to load, so their records, if any, were not searched:")
-        for name, error in unloaded:
-            print(f"- {name}: {error}")
+        no_records = f"(failed: {e})"
+    for name in cfg["providers"] if cfg else []:
+        sources.append((partial(search_provider, name, cfg, [t for t, _ in compiled]),
+                        partial(report_provider, name)))
+
+    printed = run_sources(sources)
+    if not no_records and not any(printed[others:]):
+        no_records = f"no provider enabled in {config} keeps records"
+    if no_records:
+        print(f"== Provider records: {no_records}", flush=True)
 
 
 if __name__ == "__main__":
     main()
+    # A timed-out search is still running: end its scan processes and leave without waiting for it.
+    for child in multiprocessing.active_children():
+        child.terminate()
+    os._exit(0)
