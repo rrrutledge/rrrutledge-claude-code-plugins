@@ -308,7 +308,8 @@ def _is_written_segment_trusted(seg, trusted):
     if not commands.is_output_redirection_safe(seg):
         return False
     # Input fed on stdin, as the README's "What it does" Bash bullet says.
-    if any(r.feeds_input() for r in find_redirections(seg)) and not takes_unseen_args(seg):
+    if (any(r.feeds_input() for r in find_redirections(seg)) and not takes_unseen_args(seg)
+            and not engine.takes_stdin(engine.segment_words(strip_redirections(seg).strip()))):
         return False
 
     # With its write targets judged, every redirection comes out before any
