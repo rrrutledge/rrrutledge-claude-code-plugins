@@ -212,6 +212,18 @@ CASES = [
     {"id": "git_stash_show_output_outside", "tool": "Bash", "command": "git stash show --output=/etc/hosts", "expect": "PROMPT"},
     {"id": "git_reflog_ref_runs_show", "tool": "Bash", "command": "git reflog HEAD", "expect": "ALLOW"},
     {"id": "git_reflog_count_runs_show", "tool": "Bash", "command": "git reflog -n 10", "expect": "ALLOW"},
+    # reflog show takes git log's options.
+    {"id": "git_reflog_dash_number", "tool": "Bash", "command": "git -C .tmp/clone reflog -5", "expect": "ALLOW"},
+    {"id": "git_reflog_show_dash_number", "tool": "Bash", "command": "git reflog show -5", "expect": "ALLOW"},
+    {"id": "git_reflog_log_options", "tool": "Bash", "command": "git reflog --date=iso --oneline main", "expect": "ALLOW"},
+    {"id": "git_reflog_output_outside_prompts", "tool": "Bash", "command": "git reflog --output=../../out.txt", "expect": "PROMPT"},
+    # Removing reflog entries loses the way back to a commit, so only a dry run passes.
+    {"id": "git_reflog_expire_prompts", "tool": "Bash", "command": "git reflog expire --expire=now --all", "expect": "PROMPT"},
+    {"id": "git_reflog_delete_prompts", "tool": "Bash", "command": "git reflog delete 'HEAD@{0}'", "expect": "PROMPT"},
+    {"id": "git_reflog_drop_prompts", "tool": "Bash", "command": "git reflog drop --all", "expect": "PROMPT"},
+    {"id": "git_reflog_expire_dry_run", "tool": "Bash", "command": "git reflog expire --dry-run --all", "expect": "ALLOW"},
+    {"id": "git_reflog_delete_dry_run", "tool": "Bash", "command": "git reflog delete -n 'HEAD@{0}'", "expect": "ALLOW"},
+    {"id": "git_reflog_expire_dry_run_turned_off_prompts", "tool": "Bash", "command": "git reflog expire -n --no-dry-run --all", "expect": "PROMPT"},
     {"id": "git_remote_unknown_nested_prompts", "tool": "Bash", "command": "git remote frob", "expect": "PROMPT"},
     # A lone -h passes only where it just prints usage (engine.py, "Where a call lands").
     {"id": "git_usage_stash_list", "tool": "Bash", "command": "git stash list -h 2>&1", "expect": "ALLOW"},
