@@ -1,6 +1,6 @@
-"""Slack reaction proposals - every deterministic step of one, from staging to its outcome.
+"""Reaction proposals - every deterministic step of one, from staging to its outcome.
 
-A worker that judges an emoji reaction fits a Slack message proposes it here rather than adding it.
+A worker that judges an emoji reaction fits a message proposes it here rather than adding it.
 `propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it
 under the live model. When the model's auto-send test passes, it adds the reaction at once, logs it as
 auto-sent, which is the record the digest lists it from (`auto_sent.py`), and prints the undo command;
@@ -10,17 +10,19 @@ Russell's answer is the reaction's outcome, recorded by `approve` (which adds it
 if he chose one) or `discard`.
 `undo` takes an auto-sent reaction off and records it as discarded, so the model learns from the undo.
 
-Whether a reaction fits the message, and which emoji, stays with the worker (providers/slack-provider.md,
-REACT).
+What differs by channel (where the reaction goes, how it is added and taken off) is that channel's class
+below; everything else is shared.
+Whether a reaction fits the message, and which emoji, stays with the worker
+(engine/reaction-proposal.md).
 Every send-confidence step is fail-open: with document-authoring missing, `propose` reports nothing
 staged and never auto-sends.
 
 CLI (each prints one JSON object):
-    python slack_reaction.py propose --channel <C> --ts <ts> --emoji <name> --permalink <url> [--thread-ts <tts>]
-    python slack_reaction.py approve --draft-id <id> [--emoji <name>]
-    python slack_reaction.py approve --channel <C> --ts <ts> --emoji <name>      # a proposal that wasn't staged
-    python slack_reaction.py discard --draft-id <id> [--reason "<text>"] [--moot]
-    python slack_reaction.py undo    --draft-id <id>
+    python reaction.py propose --channel <C> --ts <ts> --emoji <name> --permalink <url> [--thread-ts <tts>]
+    python reaction.py approve --draft-id <id> [--emoji <name>]
+    python reaction.py approve --channel <C> --ts <ts> --emoji <name>      # a proposal that wasn't staged
+    python reaction.py discard --draft-id <id> [--reason "<text>"] [--moot]
+    python reaction.py undo    --draft-id <id>
 """
 import argparse
 import json
@@ -44,6 +46,34 @@ def slack(verb, channel, ts, emoji):
         raise SystemExit(f"slack.js {verb} failed: {(res.stderr or res.stdout).strip()[-300:]}")
 
 
+class Slack:
+    """A Slack reaction: an emoji name on one message, added and taken off in place."""
+    name = "slack"
+
+    def target(self, args):
+        return {"channel": args.channel, "ts": args.ts, "thread_ts": args.thread_ts, "permalink": args.permalink}
+
+    def on(self, r):
+        return f"{r['channel']}/{r['ts']}"
+
+    def staging(self, r):
+        """Who and which thread send-confidence files the reaction under."""
+        return {"recipient": r["channel"], "thread_ref": r["thread_ts"]}
+
+    def add(self, r, emoji):
+        slack("--react", r["channel"], r["ts"], emoji)
+
+    def remove(self, r, emoji):
+        slack("--unreact", r["channel"], r["ts"], emoji)
+
+
+CHANNELS = {c.name: c for c in (Slack(),)}
+
+
+def clean(emoji):
+    return emoji.strip().strip(":")
+
+
 def _scored(sc, draft_id):
     if not sc:
         raise SystemExit("send-confidence is not installed, so no reaction was proposed through it")
@@ -59,19 +89,20 @@ def undo_command(draft_id):
 
 def cmd_propose(args):
     sc = send_confidence()
-    emoji = args.emoji.strip().strip(":")
+    emoji = clean(args.emoji)
     if not sc:
         return {"auto_sent": False, "draft_id": None, "staged": "send-confidence not installed"}
+    channel = CHANNELS["slack"]
+    target = channel.target(args)
     try:
-        scored = sc.stage_reaction(emoji, args.channel, args.ts, permalink=args.permalink,
-                                   thread_ts=args.thread_ts,
+        scored = sc.stage_reaction(emoji, channel.name, target, on=channel.on(target), **channel.staging(target),
                                    session_kind="background" if os.environ.get("CLAUDE_JOB_DIR") else "live")
     except Exception as e:  # fail-open: an unscored reaction is proposed like any other
         return {"auto_sent": False, "draft_id": None, "staged": f"not staged ({e})"}
     model = scored.get("model") or {}
     out = {"auto_sent": False, "draft_id": scored["draft_id"], "model": model or None}
     if model.get("auto_send"):
-        slack("--react", args.channel, args.ts, emoji)
+        channel.add(target, emoji)
         sc.record_auto_sent(scored["draft_id"])
         out.update(auto_sent=True, undo=undo_command(scored["draft_id"]))
     return out
@@ -80,15 +111,16 @@ def cmd_propose(args):
 def cmd_approve(args):
     if not args.draft_id:
         # An unstaged proposal has no outcome to record: add the reaction and stop.
-        emoji = args.emoji.strip().strip(":")
-        slack("--react", args.channel, args.ts, emoji)
+        emoji = clean(args.emoji)
+        channel = CHANNELS["slack"]
+        channel.add(channel.target(args), emoji)
         return {"reacted": emoji, "disposition": None}
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
-    r = scored["reaction"]
-    emoji = (args.emoji or r["emoji"]).strip().strip(":")
-    slack("--react", r["channel"], r["ts"], emoji)
-    out = sc.record_outcome(args.draft_id, sc.reaction_text(emoji, r["channel"], r["ts"]),
+    channel, r = CHANNELS[scored["channel"]], scored["reaction"]
+    emoji = clean(args.emoji or r["emoji"])
+    channel.add(r, emoji)
+    out = sc.record_outcome(args.draft_id, sc.reaction_text(emoji, channel.on(r)),
                             discarded=False, edit_nature=[], reason=None)
     return {"reacted": emoji, "disposition": out["disposition"], "emoji": out.get("reaction_emoji")}
 
@@ -103,8 +135,9 @@ def cmd_discard(args):
 
 def cmd_undo(args):
     sc = send_confidence()
-    r = _scored(sc, args.draft_id)["reaction"]
-    slack("--unreact", r["channel"], r["ts"], r["emoji"])
+    scored = _scored(sc, args.draft_id)
+    r = scored["reaction"]
+    CHANNELS[scored["channel"]].remove(r, r["emoji"])
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[],
                             reason="Russell undid a reaction the model sent on its own")
     return {"removed": r["emoji"], "disposition": out["disposition"]}
