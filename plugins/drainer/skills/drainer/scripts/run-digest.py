@@ -29,7 +29,7 @@ from provider_base import (run_node, ensure_session, load_providers,  # noqa: E4
                            ProviderError, load_seen)  # shared subprocess + background-session launch + adapter loader + seen-state reader
 import ack_sweep  # noqa: E402  (the once-a-day acknowledgement sweep)
 import auto_sent  # noqa: E402  (the digest's fixed "Sent without you" section)
-import slack_reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
+import reaction  # noqa: E402  (the send-confidence loader and the reaction undo command)
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 # Page-size ceiling for each provider's own list call when the backlog barometer counts pending items -
@@ -41,8 +41,8 @@ def measure_auto_sent(runtime_dir, queue):
     """The rendered "Sent without you" block and the draft ids it lists. A failure renders as an
     unavailable line listing nothing, so the next digest lists these sends."""
     try:
-        return auto_sent.section(slack_reaction.send_confidence(), runtime_dir, queue,
-                                 slack_reaction.undo_command)
+        return auto_sent.section(reaction.send_confidence(), runtime_dir, queue,
+                                 reaction.undo_command)
     except Exception as e:
         return f"Sent without you since the last digest: unavailable this run ({e}).", []
 

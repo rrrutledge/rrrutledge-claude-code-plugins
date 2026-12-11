@@ -22,6 +22,10 @@ test('lists each file the draft carries, an inline image with its cid', () => {
   assert.match(out, /^attachment: agenda\.pdf \(application\/pdf\)$/m);
 });
 
+test('opens by saying the draft is unsent', () => {
+  assert.ok(renderDraft(draft).startsWith('*** DRAFT - NOT SENT ***\nSubject: '));
+});
+
 test('prints the HTML body, links and image references included', () => {
   assert.ok(renderDraft(draft).endsWith('\n\n' + draft.html));
 });

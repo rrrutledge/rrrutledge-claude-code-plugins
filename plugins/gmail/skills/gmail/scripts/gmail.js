@@ -39,7 +39,7 @@
 // Search:        node gmail.js --search=<query> [--folder=all|inbox|sent] [--top=50] [--json]
 //                (search for messages matching query; --folder defaults to "all" (All Mail - everything
 //                 except Spam/Trash); --query is Gmail's own search syntax, matching headers + body;
-//                 newest-first)
+//                 newest-first; a hit that is an unsent draft is tagged [DRAFT - NOT SENT], isDraft in --json)
 // Show one:      node gmail.js --show=<message-id>
 //                (<message-id> is the RFC822 Message-ID header, e.g. <abc@mail.gmail.com>; looked up
 //                 across All Mail, so it shows whether the message is still in the inbox or archived,
@@ -111,9 +111,9 @@
 //                 wrap a path with spaces in <>). --reply and --draft-new print one
 //                 `attachment: <absolute path>` line per file after the draft-id, an inline image
 //                 marked `(inline)`.)
-// React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>]
+// React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]
 //                (stages a Gmail emoji reaction as a DRAFT for --send-draft; never sends; default emoji 👍;
-//                 --exclude drops recipients. See react() below.)
+//                 --exclude drops recipients; --json prints {draftId, from}. See react() below.)
 // Send a draft:  node gmail.js --send-draft --draft-id=<draft-id>
 //                (promotes one already-staged draft: sends it, then removes it from Drafts - Gmail files
 //                 the sent copy in Sent. The <draft-id> is what --reply / --draft-new printed when it
@@ -141,14 +141,14 @@ const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
 const { renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
-const { renderDraft } = require('./draft-view');
+const { DRAFT_BANNER, renderDraft } = require('./draft-view');
 const { contentFiles, savedNames, headerLines } = require('./content-files');
 const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
 const { getAuthedClient, assertAccountEmail, signInCommand, ACCOUNT_NAME } = require('./gmail-oauth');
 const { excludeAddresses } = require('./recipients');
-const { isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji } = require('./threading');
+const { isDraft, isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji } = require('./threading');
 const { pickTextPart, partAsMime } = require('./body-part');
 
 const USER_ID = 'me';
@@ -338,13 +338,16 @@ async function metaItem(gmailId, acct) {
     toMe: toAddrs.some(a => (a.address || '').toLowerCase() === acct),
     received,
     isRead: !labelIds.includes('UNREAD'),
+    isDraft: isDraft(r.data),
   };
 }
+
+const draftTag = (m) => m.isDraft ? '[DRAFT - NOT SENT] ' : '';
 
 function printListing(items, header) {
   console.log(header);
   for (const m of items) {
-    console.log(`\n--- ${m.received.slice(0, 16)}  |  ${m.isRead ? 'read ' : 'UNREAD'} | ${m.subject}`);
+    console.log(`\n--- ${m.received.slice(0, 16)}  |  ${m.isRead ? 'read ' : 'UNREAD'} | ${draftTag(m)}${m.subject}`);
     console.log(`    from: ${m.from}`);
     console.log(`    id:   ${m.id}`);
   }
@@ -376,7 +379,7 @@ function withGmailImap(fn) {
 }
 
 // IMAP counterpart to listFolder() above - same output shape (id/uid/subject/from/fromAddress/fromMe/
-// toMe/received/isRead), fetched via imapflow with a Google App Password instead of the REST API, so
+// toMe/received/isRead/isDraft), fetched via imapflow with a Google App Password instead of the REST API, so
 // the drainer poller's recurring enumeration doesn't touch the Gmail API quota (see this file's header
 // comment for why). Envelope + flags only, no body fetch, to keep it cheap. GMAIL_ADDRESS stands in for
 // the account() lookup above since there's no OAuth profile to read the address from over IMAP.
@@ -405,6 +408,7 @@ async function listInboxImap() {
             toMe: (e.to || []).some(a => (a.address || '').toLowerCase() === acct),
             received: d.toISOString ? d.toISOString() : String(d),
             isRead: m.flags ? m.flags.has('\\Seen') : false,
+            isDraft: m.flags ? m.flags.has('\\Draft') : false,
           });
         }
         out.reverse(); // fetch() walks the sequence range oldest-first; REST's --list-inbox is newest-first.
@@ -454,9 +458,10 @@ async function search() {
 // The --show text dump (Subject/From/To/[Cc]/Date header lines, a blank line, then the body with its
 // quoted chain intact) from a parsed message. Factored out so the REST --show and the IMAP --show-imap
 // emit the same output from the same parsed object, apart from `saveFlag`, which names the transport's
-// own save command in the inline-images line.
-function renderShow(parsed, saveFlag) {
+// own save command in the inline-images line. An unsent draft opens with DRAFT_BANNER.
+function renderShow(parsed, saveFlag, draft = false) {
   const lines = [
+    ...(draft ? [DRAFT_BANNER] : []),
     `Subject: ${parsed.subject || ''}`,
     `From: ${parsed.from ? parsed.from.text : ''}`,
     `To: ${parsed.to ? parsed.to.text : ''}`,
@@ -509,11 +514,11 @@ async function thread() {
       from: fromList(fromAddrs),
       fromMe: !!(fromAddrs[0] && (fromAddrs[0].address || '').toLowerCase() === acct),
       sent: m.internalDate ? new Date(Number(m.internalDate)).toISOString() : '',
-      isDraft: (m.labelIds || []).includes('DRAFT'),
+      isDraft: isDraft(m),
     };
   });
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
-  for (const m of out) console.log(`${m.sent.slice(0, 16)}  ${m.isDraft ? '[DRAFT] ' : ''}${m.from}`);
+  for (const m of out) console.log(`${m.sent.slice(0, 16)}  ${draftTag(m)}${m.from}`);
 }
 
 // Every message sent on or after a day, oldest first, with what a matcher needs to pair it with the draft
@@ -600,8 +605,8 @@ async function show() {
   // so a live copy wins over a discarded duplicate.
   const gid = await findMessageId(args.show) || await findMessageId(args.show, 'in:anywhere');
   if (!gid) { console.log('Message not found.'); return; }
-  const { parsed } = await getParsed(gid);
-  console.log(renderShow(parsed, "--save-attachments=<this message's id> --content-only"));
+  const { parsed, labelIds } = await getParsed(gid);
+  console.log(renderShow(parsed, "--save-attachments=<this message's id> --content-only", isDraft({ labelIds })));
 }
 
 async function showImap() {
@@ -908,6 +913,7 @@ async function react() {
     ],
   }).compile().build();
   const draftId = await createDraft(unfoldThreadHeaders(raw), threadId);
+  if (args.json) { console.log(JSON.stringify({ draftId, from: ((orig.from && orig.from.value[0].address) || '').toLowerCase() })); return; }
   console.log(`Reaction ${emoji} staged in Drafts on "${clean(orig.subject).slice(0, 60)}" from ${origFrom}, to ${[to, cc].filter(Boolean).join(', ')}. Never sent.`);
   console.log(`draft-id: ${draftId}`);
 }

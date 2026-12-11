@@ -272,14 +272,15 @@ def command_words(segment):
     return words
 
 
-def _pytest_stays_in_repo(args):
-    """True when `pytest args` uses only the options above and names
-    only test paths in a trusted script folder (paths.is_in_trusted_script_dir:
-    any git work tree or temp folder among them), whose code runs without a
-    read of its contents. Any other test path doesn't pass, and neither does a
-    working directory outside such a folder: pytest runs the `conftest.py` and
-    plugin modules it finds from there, and --doctest-modules and --doctest-glob
-    run code from every module or matching file under it.
+def _pytest_stays_in_repo(args, folder=None):
+    """True when `pytest args`, run in `folder` (the working directory when
+    None), uses only the options above and names only test paths in a trusted
+    script folder (paths.is_in_trusted_script_dir: any git work tree or temp
+    folder among them), whose code runs without a read of its contents. Any
+    other test path doesn't pass, and neither does a run folder outside such a
+    folder: pytest runs the `conftest.py` and plugin modules it finds from
+    there, and --doctest-modules and --doctest-glob run code from every module
+    or matching file under it.
 
     Two words pytest reads its own way don't pass either: an `@file` word, which
     it replaces with the arguments listed in that file, and a separate value
@@ -304,30 +305,44 @@ def _pytest_stays_in_repo(args):
                     value = 'pytestdebug.log'
                 elif name not in _PYTEST_OPTIONAL_VALUE:
                     return False
-            if not _pytest_value_passes(name, value):
+            if not _pytest_value_passes(name, value, folder):
                 return False
             continue
-        if not _is_pytest_code_path(arg.split('::', 1)[0]):
+        if not _is_pytest_code_path(arg.split('::', 1)[0], folder):
             return False
-    return _runs_unread(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    return _runs_unread(folder or os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
-def _is_pytest_code_path(path):
+def _from_folder(path, folder):
+    """`path` as a program running in `folder` reads it, for the path checks,
+    which read from the working directory (`folder` None). A rooted path, and
+    one starting with `~`, stay as written, so those checks judge or refuse
+    them as they would there."""
+    if folder is None or path.startswith(('~', '/', '\\')):
+        return path
+    return os.path.join(folder, path)
+
+
+def _is_pytest_code_path(path, folder):
+    path = _from_folder(path, folder)
     return local_script_path(path) is not None and _runs_unread(path)
 
 
-def _pytest_value_passes(name, value):
-    """True when pytest option `name` is safe with `value`."""
+def _pytest_value_passes(name, value, folder):
+    """True when pytest option `name` is safe with `value`, in a run in `folder`."""
     if name in _PYTEST_CODE_PATHS:
-        return bool(value) and _is_pytest_code_path(value)
+        return bool(value) and _is_pytest_code_path(value, folder)
     if name in _PYTEST_WRITE_PATHS:
         from . import commands
         # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
         # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
-        return value == '/dev/null' or (
-            bool(value) and not re.search(r'[$%]|^~', value)
-            and local_script_path(value) is not None and commands._dest_allowed(value))
+        if value == '/dev/null':
+            return True
+        if not value or re.search(r'[$%]|^~', value):
+            return False
+        path = _from_folder(value, folder)
+        return local_script_path(path) is not None and commands._dest_allowed(path)
     if name not in _PYTEST_VALUED:
         return False
     check = _PYTEST_VALUED[name]
@@ -342,20 +357,47 @@ def _runs_unread(target):
     return not re.search(r'[$%]|^~', target) and is_in_trusted_script_dir(target)
 
 
-def is_env_chdir_script_safe(seg):
-    """True for `env -C DIR <python or node> script args` (or `--chdir`) when
-    the script, looked up from DIR (env_chdir_script), sits in a trusted script
-    folder.
+def is_env_chdir_safe(seg):
+    """True for `env -C DIR` (or `--chdir`) running one of two commands:
 
-    Such a script runs without a read of its contents from any folder, so DIR
-    only decides which file runs. Any other command under `env -C` doesn't
-    pass, since every other check reads relative paths from the working
-    directory. So do a second env option, and a `..` in DIR or the script,
-    which a link could make land elsewhere than the text says. A command that
-    assigns NODE_PATH doesn't pass either, since node reads a relative one
-    from DIR."""
+    - `<python or node> script args`, when the script, looked up from DIR
+      (env_chdir_script), sits in a trusted script folder. Such a script runs
+      without a read of its contents from any folder, so DIR only decides which
+      file runs. A `..` in the script doesn't pass, and neither does a command
+      that assigns NODE_PATH, since node reads a relative one from DIR.
+    - `pytest args` or `python -m pytest args`, when DIR is a trusted location
+      and the args pass the pytest check with relative paths read from DIR
+      (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
+
+    Any other command under `env -C` doesn't pass, since its check would read
+    relative paths from the working directory. A second env option doesn't pass
+    either, and neither does a `..` in DIR, which a link could make land
+    elsewhere than the text says."""
     found = env_chdir_script(seg)
-    return bool(found) and 'NODE_PATH' not in assigned_vars() and _runs_unread(found[1])
+    if found:
+        return 'NODE_PATH' not in assigned_vars() and _runs_unread(found[1])
+    return _is_env_chdir_pytest_safe(seg)
+
+
+def _is_env_chdir_pytest_safe(seg):
+    found = _env_chdir_run(seg)
+    if not found:
+        return False
+    folder, words = found
+    if words[0] == 'pytest':
+        args = words[1:]
+    elif words[0] in ('python', 'python3', 'py'):
+        kind, value = classify_interpreter_call(shlex.join(words), words[0])
+        if kind != 'module' or value[0] != 'pytest':
+            return False
+        args = value[1]
+    else:
+        return False
+    # The path checks collapse `..` as text, while the OS follows it from where
+    # a linked DIR really points.
+    if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
+        return False
+    return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)
 
 
 def is_unread_script_call(seg):
@@ -372,9 +414,9 @@ def is_unread_script_call(seg):
     return bool(script) and _runs_unread(script)
 
 
-def env_chdir_script(seg):
-    """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
-    the form is_env_chdir_script_safe describes, else None."""
+def _env_chdir_run(seg):
+    """(DIR as a local path, the words env runs there) for an `env -C DIR` (or
+    `--chdir`) segment that runs something, with no `..` in DIR, else None."""
     words = command_words(seg)
     if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
         return None
@@ -386,13 +428,21 @@ def env_chdir_script(seg):
         folder, rest = rest[0], rest[1:]
     else:
         return None
-    if not rest or rest[0] not in ('node', 'python', 'python3', 'py'):
-        return None
-    script = extract_script_filename(shlex.join(rest), rest[0])
-    if not folder or not script or any('..' in re.split(r'[/\\]', part) for part in (folder, script)):
+    if not folder or not rest or '..' in re.split(r'[/\\]', folder):
         return None
     base = local_script_path(folder)
-    if base is None:
+    return None if base is None else (base, rest)
+
+
+def env_chdir_script(seg):
+    """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
+    the script form is_env_chdir_safe describes, else None."""
+    found = _env_chdir_run(seg)
+    if not found or found[1][0] not in ('node', 'python', 'python3', 'py'):
+        return None
+    base, rest = found
+    script = extract_script_filename(shlex.join(rest), rest[0])
+    if not script or '..' in re.split(r'[/\\]', script):
         return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
