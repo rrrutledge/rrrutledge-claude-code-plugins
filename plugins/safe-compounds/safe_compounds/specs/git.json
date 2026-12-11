@@ -724,7 +724,7 @@
     "-L": {"value": "required"},
     "--abbrev": {"value": "optional"},
     "--no-abbrev": {"value": "none"},
-    "--reverse": {"value": "required"},
+    "--reverse": {"value": "none"},
     "--first-parent": {"value": "none"},
     "--encoding": {"value": "required"},
     "--date": {"value": "required"},
