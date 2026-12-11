@@ -1,8 +1,12 @@
-// The --show-draft text of one staged draft, from its parsed MIME: the header lines, one
+// The first line of any full print of an unsent draft.
+const DRAFT_BANNER = '*** DRAFT - NOT SENT ***';
+
+// The --show-draft text of one staged draft, from its parsed MIME: the banner and header lines, one
 // `attachment:` / `inline image:` line per file it carries now, then the body as HTML. HTML keeps the
 // links and the `cid:` image references, so an edit made in Gmail is visible as it stands.
 function renderDraft(parsed) {
   const lines = [
+    DRAFT_BANNER,
     `Subject: ${parsed.subject || ''}`,
     `From: ${parsed.from ? parsed.from.text : ''}`,
     `To: ${parsed.to ? parsed.to.text : ''}`,
@@ -32,4 +36,4 @@ function uniqueNames(names) {
   });
 }
 
-module.exports = { renderDraft, uniqueNames };
+module.exports = { DRAFT_BANNER, renderDraft, uniqueNames };

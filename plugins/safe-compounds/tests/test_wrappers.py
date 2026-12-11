@@ -80,6 +80,47 @@ def test_env_chdir_running_a_trusted_script_is_approved(command, cwd):
 
 
 @pytest.mark.parametrize('command', [
+    'env -C .tmp pytest',
+    'env -C .tmp python -m pytest -q',
+    'env -C .tmp python -m pytest -q -n 8',
+    'env --chdir=.tmp python3 -B -m pytest suite/test_a.py::test_b -k name',
+    'env --chdir .tmp py -m pytest suite --junitxml=report.xml',
+    'env -C {cwd}/.tmp pytest --rootdir . -c pytest.ini',
+])
+def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'env -C /etc pytest',
+    'env -C /etc python -m pytest {cwd}/.tmp',
+    'env -C ~ pytest',
+    'env -C .tmp/.. pytest',
+    'env -C .tmp pytest /etc/suite',
+    'env -C .tmp pytest ../../../../../../../../etc/suite',
+    'env -C .tmp pytest "~/suite"',
+    'env -C .tmp pytest --rootdir=/etc',
+    'env -C .tmp pytest --junitxml=/etc/report.xml',
+    'env -C .tmp pytest --junitxml ../../../../../../../../etc/report.xml',
+    'env -C .tmp pytest --basetemp=x',
+    'env -C .tmp pytest -p someplugin',
+    'env -C .tmp pytest ../.tmp/suite',
+    'env -C .tmp pytest --junitxml=../notes.xml',
+    'env -C .tmp pytest -c../pytest.ini',
+    'env -C .tmp pytest ..::test_a',
+    'env -C .tmp pytest suite/..::test_a',
+    'env -C .tmp pytest "..[x]"',
+    'env -C .tmp pytest @args.txt',
+    'env -C .tmp python -m pytest_other',
+    'env -C .tmp python -c "import pytest"',
+    'env -C .tmp PYTEST_ADDOPTS=--pdb pytest',
+    'env -C .tmp /etc/pytest',
+])
+def test_env_chdir_any_other_pytest_run_prompts(command, cwd):
+    assert is_segment_trusted(command.format(cwd=cwd.as_posix()), TRUSTED) is False
+
+
+@pytest.mark.parametrize('command', [
     'env -C /etc node step.js',
     'env -C .tmp node /etc/step.js',
     'env -C .tmp node ../../step.js',

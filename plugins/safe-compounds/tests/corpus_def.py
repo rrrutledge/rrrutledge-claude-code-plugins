@@ -1245,6 +1245,8 @@ CASES = [
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
     {"id": "pyfile_tmp_subprocess", "tool": "Bash", "command": "python .tmp/bad.py",
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
+    {"id": "pyfile_tmp_subprocess_wrapped", "tool": "Bash", "command": "timeout 200 python -u .tmp/bad.py",
+     "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_outside", "tool": "Bash", "command": "python src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "cwd": "plain", "expect": "PROMPT"},
     {"id": "py_compile_in_repo", "tool": "Bash", "command": "python -m py_compile src/run.py",
@@ -1463,6 +1465,10 @@ CASES = [
      "command": "env -C .tmp/.. node step.js", "expect": "BLOCK"},
     {"id": "env_chdir_script_argument_parent_path", "tool": "Bash",
      "command": "env -C .tmp node step.js ../input.json", "expect": "ALLOW"},
+    {"id": "env_chdir_tmp_module_pytest", "tool": "Bash",
+     "command": "env -C .tmp/checkout python -m pytest tests -q", "expect": "ALLOW"},
+    {"id": "env_chdir_tmp_pytest_report_outside_prompts", "tool": "Bash",
+     "command": "env -C .tmp/checkout pytest --junitxml=/opt/report.xml", "expect": "PROMPT"},
 
     # --- env NAME=value before a script run unread -----------------------------
     {"id": "env_inert_variable_node_script", "tool": "Bash",
