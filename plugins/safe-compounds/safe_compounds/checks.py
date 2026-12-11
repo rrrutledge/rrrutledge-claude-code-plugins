@@ -124,12 +124,13 @@ def remote_branch_held(call):
 
 def throwaway_clone(call):
     """A command that discards work or deletes refs passes when git, run where
-    the call acts, uses a repository that lives wholly in a temp folder, since
-    everything the command can lose is there: the work tree is in a temp folder,
-    and the git folder is that work tree's own `.git`. Git reports both, so a
-    plain subfolder of a temp folder (which acts on the repository around it), a
-    linked worktree (which shares branches with its main repository) and a
-    `core.worktree` pointing elsewhere all fail."""
+    the call acts, uses a repository that lives wholly in a temp folder: the
+    work tree is in a temp folder, and the git folder is that work tree's own
+    `.git`. Everything the command can lose is then in a temp folder. Git
+    reports both paths, so a plain folder in a `.tmp` inside a real repository
+    (where git acts on that repository), a linked worktree (which shares
+    branches with its main repository) and a `core.worktree` pointing elsewhere
+    all fail."""
     folder = call.folder()
     refused = False, f'{folder} is not in a clone that lives wholly in a temp folder'
     if not (os.path.isdir(folder) and is_in_temp_location(folder)):
