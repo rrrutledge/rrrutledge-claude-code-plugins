@@ -39,6 +39,7 @@ from safe_compounds.scripts import check_node_segment, check_python_segment, get
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import engine  # noqa: E402
+from safe_compounds import checks  # noqa: E402
 from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
@@ -1741,6 +1742,60 @@ def _link(target, link):
             pytest.skip('this machine cannot create symlinks')
         import _winapi
         _winapi.CreateJunction(str(target), str(link))
+
+
+class TestThrowawayClone:
+    """Commands that discard work or delete refs pass in a clone that lives
+    wholly in a temp folder (checks.throwaway_clone). Here only a `.tmp` folder
+    counts as temp, since pytest's own folders all sit in system temp."""
+
+    COMMANDS = ['reset -q --hard HEAD~1', 'checkout -f main', 'switch -f main',
+                'switch --discard-changes main', 'tag -d v1', 'clean -fdx']
+
+    @pytest.fixture(autouse=True)
+    def _only_dot_tmp_is_temp(self, tmp_path, monkeypatch):
+        set_config()
+        monkeypatch.setattr(checks, 'is_in_temp_location', lambda p: '.tmp' in re.split(r'[\\/]+', str(p)))
+        os.environ['CLAUDE_CWD'] = str(tmp_path)
+
+    def _repo(self, folder):
+        _git('init', '-q', folder)
+        _git('-C', folder, 'commit', '-q', '--allow-empty', '-m', 'init')
+        return folder
+
+    @pytest.mark.parametrize('command', COMMANDS)
+    def test_allowed_in_a_clone_in_temp(self, tmp_path, command):
+        self._repo(tmp_path / '.tmp' / 'clone')
+        assert git_decision(f'git -C .tmp/clone {command}') == 'allow'
+
+    @pytest.mark.parametrize('command', COMMANDS)
+    def test_prompts_in_a_repo_outside_temp(self, tmp_path, command):
+        self._repo(tmp_path / 'real')
+        assert git_decision(f'git -C real {command}') == 'prompt'
+
+    @pytest.mark.parametrize('command', COMMANDS)
+    def test_prompts_in_a_temp_folder_of_a_real_repo(self, tmp_path, command):
+        real = self._repo(tmp_path / 'real')
+        (real / '.tmp' / 'plain').mkdir(parents=True)
+        assert git_decision(f'git -C real/.tmp/plain {command}') == 'prompt'
+
+    @pytest.mark.parametrize('command', COMMANDS)
+    def test_prompts_in_a_linked_worktree_in_temp(self, tmp_path, command):
+        real = self._repo(tmp_path / 'real')
+        _git('-C', real, 'worktree', 'add', '-q', '--detach', tmp_path / '.tmp' / 'wt')
+        assert git_decision(f'git -C .tmp/wt {command}') == 'prompt'
+
+    def test_prompts_when_the_clone_works_on_files_outside_temp(self, tmp_path):
+        clone = self._repo(tmp_path / '.tmp' / 'clone')
+        (tmp_path / 'elsewhere').mkdir()
+        _git('-C', clone, 'config', 'core.worktree', tmp_path / 'elsewhere')
+        assert git_decision('git -C .tmp/clone reset --hard HEAD~1') == 'prompt'
+
+    @pytest.mark.parametrize('command', ['--git-dir=../../real/.git reset --hard HEAD~1',
+                                         'clean -i', 'checkout -f --recurse-submodules main'])
+    def test_options_the_check_does_not_read_prompt(self, tmp_path, command):
+        self._repo(tmp_path / '.tmp' / 'clone')
+        assert git_decision(f'git -C .tmp/clone {command}') == 'prompt'
 
 
 class TestGitWorkTreeIsTrusted:
