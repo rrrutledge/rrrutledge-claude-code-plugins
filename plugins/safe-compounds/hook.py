@@ -39,6 +39,10 @@ The README's "Three decisions" says which calls deny, ask, and defer. A defer
 that carries a reason for Claude puts it in additionalContext, which adds no
 decision.
 
+The same entrypoint also takes the PermissionRequest event, which Claude Code
+sends only when it is about to show a prompt. For that event the hook starts
+the call's investigation (prompts.on_prompt) and decides nothing.
+
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
 """
@@ -213,6 +217,10 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         defer()
+
+    if isinstance(data, dict) and data.get('hook_event_name') == 'PermissionRequest':
+        prompts.on_prompt(data)  # starts the call's investigation; prints no decision
+        sys.exit(0)
 
     try:
         dispatch(data)
