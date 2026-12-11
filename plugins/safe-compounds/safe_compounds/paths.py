@@ -179,6 +179,14 @@ def is_path_within_claude_plugins(path):
 # strings, not just isolated paths.
 PLUGIN_CACHE_PATTERN = re.compile(r'\.claude[/\\]plugins[/\\]cache[/\\]', re.IGNORECASE)
 
+# A file the harness saved: an oversized tool result
+# (~/.claude/projects/<project>/<session>/tool-results/) or a chat attachment
+# (~/.claude/uploads/). Shared by enforce.detect_tool_results_reference() and
+# writes.py's Write/Edit block.
+SAVED_FILE_PATTERN = re.compile(
+    r'\.claude[/\\]projects[/\\][^/\\\s"\']+[/\\][^/\\\s"\']+[/\\]tool-results(?![\w-])'
+    r'|(?<![\w.-])\.claude[/\\]uploads(?![\w.~-])', re.IGNORECASE)
+
 
 def is_within_claude_jobs_dir(path):
     """True if a folder named `.claude` or `.claude-<anything>` (`.claude-backup`

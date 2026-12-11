@@ -29,7 +29,7 @@ from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, pa
                        sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN,is_folder, is_in_trusted_location, is_new_loose_project_file,
     is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
@@ -657,11 +657,6 @@ def detect_plugin_cache_reference(command):
     return False
 
 
-_TOOL_RESULTS_PATTERN = re.compile(
-    r'\.claude[/\\]projects[/\\][^/\\\s"\']+[/\\][^/\\\s"\']+[/\\]tool-results(?![\w-])'
-    r'|(?<![\w.-])\.claude[/\\]uploads(?![\w.~-])', re.IGNORECASE)
-
-
 def detect_tool_results_reference(command):
     """True if a command segment names a saved tool-result file (the harness
     saves an oversized tool result under
@@ -671,7 +666,7 @@ def detect_tool_results_reference(command):
     (cp, jq, cat, or a python run given it as an argument) prompts however the
     hook decides. A python script in `.tmp/` that opens the path itself never
     names it on the command line, so it runs without a prompt."""
-    return any(_TOOL_RESULTS_PATTERN.search(seg) for seg in split_segments(command))
+    return any(SAVED_FILE_PATTERN.search(seg) for seg in split_segments(command))
 
 
 def _expand_home_spelling(token):
