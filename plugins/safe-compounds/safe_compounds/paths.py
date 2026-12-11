@@ -654,23 +654,30 @@ ADMIN_ONLY_PROGRAM_FOLDERS = {
 }
 
 
-# A program written unquoted at the start of a segment: a forward-slash path of
-# plain characters, with at least one folder, ending in a name with no
-# extension or .exe.
-TMP_PROGRAM = re.compile(r'((?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?)(?=[ \t]|$)')
+# A program at the start of a segment: a forward-slash path of plain
+# characters, with at least one folder, ending in a name with no extension or
+# .exe. It is written bare, or whole inside one pair of quotes, where a folder
+# name may also hold spaces.
+TMP_PROGRAM = re.compile(
+    r'''(?:(?P<quote>["'])(?P<quoted>(?:[\w.+@: -]*/)+[\w+@-]+(?:\.exe)?)(?P=quote)'''
+    r'''|(?P<bare>(?:[\w.+@:-]*/)+[\w+@-]+(?:\.exe)?))(?=[ \t]|$)''')
 
 
 def is_trusted_location_program(seg):
     """True if a segment starts with a TMP_PROGRAM path into a trusted location
-    (is_in_trusted_location). The match reads the segment's own text, so the
-    path the hook judges is the one the shell runs. A program there is
+    (is_in_trusted_location). The match reads the segment's own text and takes
+    only characters bash leaves as they are, so the path the hook judges is the
+    one the shell runs. A program there is
     trusted, a downloaded one included; is_segment_trusted still judges a name
     with a checker or rule of its own by that. A `..` never qualifies, for the
     reason the is_admin_only_program docstring gives."""
     match = TMP_PROGRAM.match(seg)
-    if not match or '..' in match[1].split('/'):
+    if not match:
         return False
-    local = local_script_path(match[1])
+    program = match['quoted'] or match['bare']
+    if '..' in program.split('/'):
+        return False
+    local = local_script_path(program)
     return local is not None and is_in_trusted_location(local)
 
 
