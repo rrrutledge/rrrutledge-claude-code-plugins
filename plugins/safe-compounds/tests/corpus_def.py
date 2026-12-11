@@ -64,6 +64,7 @@ CASES = [
     {"id": "git_rev_list_format_then_output", "tool": "Bash", "command": "git rev-list --format --output ~/.profile HEAD", "expect": "PROMPT"},
     {"id": "git_stash_show_unified_then_output", "tool": "Bash", "command": "git stash show --unified --output ~/.profile", "expect": "PROMPT"},
     {"id": "git_show_output_value_is_option", "tool": "Bash", "command": "git show --output -q ~/.profile", "expect": "PROMPT"},
+    {"id": "git_show_output_taken_as_value", "tool": "Bash", "command": "git show -S -q --grep --output ~/.profile", "expect": "PROMPT"},
     {"id": "git_commit", "tool": "Bash", "command": "git commit -m hello", "expect": "ALLOW"},
     {"id": "git_push_plain", "tool": "Bash", "command": "git push", "expect": "ALLOW"},
     {"id": "git_reset_soft", "tool": "Bash", "command": "git reset --soft HEAD~1", "expect": "ALLOW"},
