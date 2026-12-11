@@ -71,13 +71,14 @@ When every call in the brief is handled by main or a waiting branch:
 
 ### Close when an earlier stays-prompt verdict still applies
 
-A repeat of a shape Russell already settled as `stays-prompt` closes without bringing him anything when all of these hold:
+A repeat of a shape Russell already settled as `stays-prompt` closes without a full investigation when all of these hold:
 
 - The brief's earlier investigations list a `stays-prompt` verdict for this shape.
 - Step 2's trace gave "Main refuses it", and no rule on main or waiting has changed that.
 - That verdict's reason still describes this call, since its input has no form the reason leaves out (a call whose input has a form the reason leaves out goes on to step 4).
 
-Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "repeat: <the earlier reason>"`, then close on your own with the `session-mgr:close` skill.
+First propose a covers pattern that matches this call to Russell in one line, the way step 5's "Stays a prompt" does, and wait for his answer: a repeat reaches you only when no pattern in force matched it, so widen a pattern the brief lists or write a new one.
+Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "repeat: <the earlier reason>"`, adding `--covers "<the pattern>"` when he agreed to one, then close on your own with the `session-mgr:close` skill.
 Any doubt that the reason covers this call sends it on to step 4, where Russell decides.
 
 ## 4. Judge the call yourself
@@ -96,6 +97,8 @@ The outcome is one of:
 - **Approvable on Russell's word**: the shape is irreversible but routine, and Russell asks for it in the conversation before it runs, so an entry in `transcript_approvable.json` lets the hook approve it when his current-turn words ask for it ([Calls you ask for](README.md#calls-you-ask-for)).
   The `transcript_approval.py` docstring lists the shapes that join only by Russell's explicit decision.
 - **Stays a prompt**: the shape needs Russell's judgment on every call, so no allow rule, block that redirects to an approved form, or entry approvable on his word can work; give the reason each of those three fails.
+  Also propose a covers pattern: a Python regex that matches all of the brief's "Covers match text", with a regex part in place of each value the reason treats as interchangeable and literal text everywhere else.
+  A later call it matches starts no investigation, so keep it as narrow as the reason (the `settled_cover` docstring in `explain.py` gives the match).
 - **Timing**: step 2's first result.
 
 Talk it through with him in this session and stay open until he decides or says to leave a question open.
@@ -114,5 +117,6 @@ When he picks an allow rule, a block rule, or approvable on his word:
 Run `explain.py record --shape "<shape from the brief>" --verdict <verdict> --reason "<one line>"`, adding `--branch <branch>` when you pushed one.
 The verdict is `allow-rule`, `block-rule`, `transcript-rule` (approvable on his word), `stays-prompt`, or `timing`; step 3 records `covered`.
 When he leaves a question open, add `--question "<the question>"` so the ledger holds it for the daily lessons session, which puts it to Russell.
+For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers pattern from step 5.
 
 Then close with the `session-mgr:close` skill.
