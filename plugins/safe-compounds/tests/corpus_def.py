@@ -1236,6 +1236,8 @@ CASES = [
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
     {"id": "pyfile_tmp_subprocess", "tool": "Bash", "command": "python .tmp/bad.py",
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
+    {"id": "pyfile_tmp_subprocess_wrapped", "tool": "Bash", "command": "timeout 200 python -u .tmp/bad.py",
+     "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_outside", "tool": "Bash", "command": "python src/run.py",
      "files": {"src/run.py": "print(1)\n"}, "cwd": "plain", "expect": "PROMPT"},
     {"id": "py_compile_in_repo", "tool": "Bash", "command": "python -m py_compile src/run.py",

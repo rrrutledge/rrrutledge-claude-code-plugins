@@ -37,7 +37,7 @@ from .paths import (
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .wrappers import SCRIPT_SHELLS, join, unwrap
+from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
@@ -337,19 +337,26 @@ def detect_stdin_script(command):
     """Return the interpreter a segment runs on code read from stdin (`python -`,
     `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
     xargs or find -exec adds arguments to isn't one: those can name the script."""
+    for run in _program_runs(command):
+        program = _program(run.tokens[0])
+        if not run.appended and program in ('python', 'python3', 'py', 'node'):
+            if classify_interpreter_call(join(run.tokens), program)[0] == 'stdin':
+                return program
+    return None
+
+
+def _program_runs(command):
+    """Each program `command` runs, as a wrappers.Run: what a segment's wrapper
+    launches, else the segment itself, past any shell keywords."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         runs = unwrap(tokens)
         if runs is None:
-            candidates = [strip_command_prefixes(tokens)]
-        else:
-            candidates = [run.tokens for run in runs or [] if not run.appended]
-        for words in candidates:
-            program = _program(words[0]) if words else ''
-            if program in ('python', 'python3', 'py', 'node'):
-                if classify_interpreter_call(join(words), program)[0] == 'stdin':
-                    return program
-    return None
+            tokens = strip_command_prefixes(tokens)
+            runs = unwrap(tokens)
+        if runs is None:
+            runs = [Run(tokens, False, ())] if tokens else []
+        yield from runs or []
 
 
 def detect_shell_script(command):
@@ -655,20 +662,33 @@ def detect_complex_bash(command):
     return False, None
 
 
-def _subprocess_in_tmp_python(seg, word):
-    """Block .tmp/ python scripts that shell out via subprocess, run directly
-    or through `env -C`."""
-    if word == 'env':
-        program, filename = env_chdir_script(seg) or (None, None)
-        if program not in ('python', 'python3', 'py'):
-            return None
-        filename = filename.replace('\\', '/')
-    else:
-        filename = extract_script_filename(seg, word)
-    if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
-        content = read_script_file(filename)
-        if content and re.search(r'(?<!\w)subprocess[.\s]', content):
-            return filename
+def _subprocess_in_tmp_python(command):
+    """Return the .tmp/ Python script using subprocess that `command` runs,
+    however it is launched: by an interpreter or as the program itself,
+    directly, through a wrapper, or through `env -C`. Else None."""
+    interpreters = ('python', 'python3', 'py')
+    filenames = []
+    for run in _program_runs(command):
+        program = _program(run.tokens[0])
+        if run.tokens[0].lower().endswith('.py'):
+            filenames.append(run.tokens[0])
+        elif program in interpreters:
+            filenames.append(extract_script_filename(join(run.tokens), program))
+    # unwrap doesn't read `env -C`, so that form is found from its `env` word,
+    # first in the segment or behind another wrapper.
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if not words or _program(words[0]) not in WRAPPERS:
+            continue
+        start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
+        found = None if start is None else env_chdir_script(join(words[start:]))
+        if found and found[0] in interpreters:
+            filenames.append(found[1].replace('\\', '/'))
+    for filename in filenames:
+        if filename and ('.tmp/' in filename or '\\.tmp\\' in filename):
+            content = read_script_file(filename)
+            if content and re.search(r'(?<!\w)subprocess[.\s]', content):
+                return filename
     return None
 
 
@@ -1195,12 +1215,7 @@ _CLAUDE_LAUNCH_FLAGS = {
 
 def _claude_runs(command):
     """The words of each `claude` run in `command`, wrappers removed."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        runs = unwrap(tokens)
-        for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
-            if words and _program(words[0]) == 'claude':
-                yield words
+    return (run.tokens for run in _program_runs(command) if _program(run.tokens[0]) == 'claude')
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1502,16 +1517,12 @@ def enforce_bash(command, written=None):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '
                     'single-file change, or write a Python script in .tmp/ for a bulk edit.')
-        bare = seg.strip()
-        while len(parts := bare.split(None, 1)) == 2 and parts[0] in SHELL_BODY_KEYWORDS:
-            bare = parts[1]
-        program = first_word(bare)
-        if program in ('python', 'python3', 'env'):
-            filename = _subprocess_in_tmp_python(bare, program)
-            if filename:
-                return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
-                        'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
-                        'script to make API calls directly with urllib.request or requests, then re-run it.')
+
+    filename = _subprocess_in_tmp_python(command)
+    if filename:
+        return (f'BLOCKED: Script "{filename}" uses subprocess. Per CLAUDE.md, .tmp/ scripts must use '
+                'client libraries (urllib.request, requests, etc.) instead of subprocess. Rewrite the '
+                'script to make API calls directly with urllib.request or requests, then re-run it.')
 
     report = detect_node_report_outside(command)
     if report:
