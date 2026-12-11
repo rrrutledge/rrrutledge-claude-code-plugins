@@ -30,15 +30,18 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    A failure from a fix is a new finding for this round: fix it the same way before committing.
    **A finding whose fix adds code to mechanism this branch itself adds reopens the design.**
    Run `design-review` again with the finding added to the note; when it settles on a smaller design, cut a fresh branch from main and run `design-review` there on the smaller design before building it.
+   The fresh branch gets its own two rounds, starting at step 1.
 5. Review the fixes: run steps 2 and 3 again, each with a fresh reviewer.
+   A first round that leaves the code unchanged goes straight to step 7.
    The lean reviewer gets the fix commits alone, as the range from the last reviewed commit to the head; the correctness pass reviews the whole branch again, since `code-review` takes a branch target.
-6. Repeat from step 4 until both passes return clean, a finding stands that you genuinely disagree with, or you have run three rounds.
+6. The review is two rounds at most: steps 2 and 3, then step 5.
+   Apply the second round's findings you accept as in step 4, and go straight to step 7.
    Rejecting a finding follows `writing-review`'s **Standing to disagree**.
    A finding that is a **missed requirement** (`design-reviewer-prompt.md`'s Step 2) is settled per `design-review`'s step 4.
 7. Mint the code receipt on every file the gate still lists, those the fixes touched included: `python <gate> mint --kind code --pending`.
    Then open the PR.
 
-The PR body carries one line per finding you rejected and why, and what is still contested after three rounds.
+The PR body carries one line per finding you rejected and why.
 
 ## When Russell finds what the review passed
 
