@@ -10,7 +10,7 @@ from .paths import is_admin_only_program, is_trusted_location_program
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
-    is_env_chdir_script_safe,
+    is_env_chdir_safe,
     is_unread_script_call,
 )
 from .shell import (
@@ -350,7 +350,7 @@ def _is_written_segment_trusted(seg, trusted):
     if program in wrappers.SHELLS:
         return False
     # Ahead of unwrap, whose env options leave out the ones that change folder.
-    if program == 'env' and is_env_chdir_script_safe(seg):
+    if program == 'env' and is_env_chdir_safe(seg):
         return True
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:

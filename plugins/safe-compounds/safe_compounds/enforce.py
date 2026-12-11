@@ -38,7 +38,7 @@ from .paths import (
 )
 from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import SCRIPT_SHELLS, join, unwrap
-from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
+from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename, split_env_chdir
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -1163,12 +1163,7 @@ def detect_node_report_outside(command):
     from DIR."""
     for seg in command_segments(command):
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
-        folder = ''
-        if len(tokens) > 2 and _program(tokens[0]) == 'env':
-            if tokens[1] in ('-C', '--chdir'):
-                folder, tokens = tokens[2], tokens[3:]
-            elif tokens[1].startswith('--chdir='):
-                folder, tokens = tokens[1].partition('=')[2], tokens[2:]
+        folder, tokens = split_env_chdir(tokens) or ('', tokens)
         runs = unwrap(tokens)
         for words in [run.tokens for run in runs] if runs else [tokens]:
             if not words or _program(words[0]) != 'node':
