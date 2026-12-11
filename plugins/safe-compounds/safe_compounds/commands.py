@@ -590,8 +590,9 @@ def _glab_mr_update_safe(args):
     """True for a `glab mr update` that can be undone: each change it names can
     be set back, and GitLab keeps a description's history (comparing versions
     needs Premium or Ultimate). A new description is read for a quick action, so
-    it has to be written in the command or in a `.tmp` file; one from stdin
-    prompts, and so does `-d -`, which opens an editor."""
+    it has to be written in the command or in a `.tmp` file. A description taken
+    from `-` (stdin, or the editor `-d -` opens) isn't safe here, and
+    `detect_glab_mr_update_dash_description` in `enforce.py` blocks it."""
     options, positionals = split_options(args, _GLAB_MR_UPDATE_VALUE_FLAGS)
     # A URL in place of the id or branch names its own server.
     if len(positionals) > 1 or any(':' in word for word in positionals):
