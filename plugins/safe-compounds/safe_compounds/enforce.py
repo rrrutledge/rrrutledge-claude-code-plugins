@@ -663,6 +663,13 @@ def detect_complex_bash(command):
     return False, None
 
 
+def _expand_variables(word):
+    """`word` with its variables expanded as bash does inside double quotes,
+    or as it is when bash_words can't tell what it becomes."""
+    expanded = bash_words(f'"{word}"') if '$' in word else None
+    return expanded[0] if expanded and len(expanded) == 1 else word
+
+
 def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
@@ -670,11 +677,12 @@ def _subprocess_in_tmp_python(command):
     interpreters = ('python', 'python3', 'py')
     filenames = []
     for run in _program_runs(command):
-        program = _program(run.tokens[0])
-        if run.tokens[0].lower().endswith('.py'):
-            filenames.append(run.tokens[0])
+        words = [_expand_variables(word) for word in run.tokens]
+        program = _program(words[0])
+        if words[0].lower().endswith('.py'):
+            filenames.append(words[0])
         elif program in interpreters:
-            filenames.append(extract_script_filename(join(run.tokens), program))
+            filenames.append(extract_script_filename(join(words), program))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
     for seg in command_segments(command):
@@ -682,7 +690,7 @@ def _subprocess_in_tmp_python(command):
         if not words or _program(words[0]) not in WRAPPERS:
             continue
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
-        found = None if start is None else env_chdir_script(join(words[start:]))
+        found = None if start is None else env_chdir_script(join(map(_expand_variables, words[start:])))
         if found and found[0] in interpreters:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:

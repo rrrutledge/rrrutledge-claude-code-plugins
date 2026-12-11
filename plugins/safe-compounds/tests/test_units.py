@@ -2322,6 +2322,13 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'time python .tmp/sub.py',
         'env -C .tmp python sub.py',
         'timeout 200 env -C .tmp python sub.py',
+        'python "$PWD/.tmp/sub.py"',
+        'timeout 200 python $PWD/.tmp/sub.py',
+        'env -C "$PWD/.tmp" python sub.py',
+        '"$PWD/.tmp/sub.py"',
+        "python .tmp/sub.py '$5'",
+        'timeout 200 python .tmp/sub.py "$(date)"',
+        "env -C .tmp python sub.py '$5'",
     ])
     def test_subprocess_in_tmp_script_blocks_however_launched(self, cwd, command):
         (cwd / ".tmp").mkdir()
