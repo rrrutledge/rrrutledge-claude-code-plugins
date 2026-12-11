@@ -85,7 +85,7 @@ Under `scripts/` (run with `node`):
   - List inbox: `node gmail.js --list-inbox [--top=50] [--json]` (newest-first; `--json` emits a
     structured array for scripts - each item has the RFC822 Message-ID as `id`, plus `uid` (Gmail's
     internal message id), `threadId` (the hex id `--thread` takes), `subject`, `from`, `fromAddress`,
-    `fromMe`, `toMe`, `received`, `isRead`)
+    `fromMe`, `toMe`, `received`, `isRead`, `isDraft`)
   - List inbox via IMAP: `node gmail.js --list-inbox-imap [--top=50] [--json]` (identical output shape to
     `--list-inbox` above, fetched over IMAP instead of REST - see the credential-pair note above for why.
     Reach for it yourself only if you're deliberately avoiding the REST quota for a bulk listing.)
@@ -99,6 +99,8 @@ Under `scripts/` (run with `node`):
     Gmail's own search syntax - matches headers + body; `--folder` defaults to `all` (All Mail, covering
     both inbox and sent); results newest-first. Use this to check whether a reply was sent to a contact
     before concluding a thread is unresponded.)
+    A result can be an unsent draft (`isDraft: true` in `--json`), which carries `fromMe: true` and a date, as sent mail does.
+    Confirm a reply was sent by finding it in a message that has `isDraft: false`.
     Both sign-in-code lookups (browser-chauffeur **Email-delivered MFA codes**) start from `in:anywhere -in:sent -in:drafts newer_than:1h`, which reaches Spam as well as All Mail: alone for the arrivals list, or with the site's name as words appended for the name search.
   - Show one: `node gmail.js --show=<message-id>` (`<message-id>` is the Message-ID header, with the
     angle brackets, e.g. `<abc@mail.gmail.com>`)
