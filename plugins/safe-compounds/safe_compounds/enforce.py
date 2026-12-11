@@ -27,7 +27,7 @@ import subprocess
 from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
-from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
+from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, parse_gh_api, parse_glab_api,
                        sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
@@ -35,6 +35,7 @@ from .paths import (
     is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
+    stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap
@@ -781,6 +782,9 @@ def _written_paths(command):
         i = 1
         while i < len(tokens):
             t = tokens[i]
+            if word == 'mkdir' and t in CWD_FILE_COMMAND_CONFIG['mkdir']['flags_with_args']:
+                i += 2
+                continue
             if t in ('-t', '--target-directory') and i + 1 < len(tokens):
                 dest_flag_value = tokens[i + 1]
                 i += 2
@@ -809,6 +813,13 @@ def detect_claude_jobs_write(command):
     belongs in `.tmp/` instead. is_within_alt_job_tmp_dir paths are exempt."""
     return any(is_within_claude_jobs_dir(dest) and not is_within_alt_job_tmp_dir(dest)
                for _, dest, _ in _written_paths(command))
+
+
+def detect_stray_root_write(command):
+    """The first new folder a `mkdir` would put directly in home or a drive
+    root (paths.stray_root_entry), or None."""
+    entries = (stray_root_entry(dest) for word, dest, _ in _written_paths(command) if word == 'mkdir')
+    return next(filter(None, entries), None)
 
 
 def detect_loose_project_file_write(command):
@@ -1452,6 +1463,10 @@ def enforce_bash(command, written=None):
                 '-- it can\'t be suppressed here. Put scratch files in .tmp/ in the current '
                 'directory (or the session scratchpad dir) instead. The one exception is a background '
                 'job\'s jobs/<id>/tmp under a .claude-* config folder.')
+
+    stray = detect_stray_root_write(command)
+    if stray:
+        return stray_root_reason(stray)
 
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '

@@ -1027,7 +1027,8 @@ CASES = [
     # .tmp/ is scratch space in every repo, not just the current one -- a
     # destination under a `.tmp` dir in an unrelated directory is still safe.
     {"id": "cp_to_unrelated_repo_tmp_dir", "tool": "Bash",
-     "command": 'cp a.txt "{HOME}/Dev/some-other-repo/.tmp/b.txt"', "files": {"a.txt": "x"}, "expect": "ALLOW"},
+     "command": 'cp a.txt "{HOME}/Dev/some-other-repo/.tmp/b.txt"', "files": {"a.txt": "x"},
+     "home_files": {"Dev/keep": "x"}, "expect": "ALLOW"},
     # Writes under ~/.claude/jobs hit Claude Code's own ~/.claude confirmation,
     # which no hook decision can suppress -- blocked with a redirect to .tmp/.
     {"id": "cp_to_claude_jobs_tmp", "tool": "Bash",
@@ -1049,6 +1050,14 @@ CASES = [
      "command": 'cat ~/.claude/CLAUDE.md | head -5; mkdir -p /c/Users/russe/.claude/jobs/cd7048a0/tmp',
      "expect": "BLOCK"},
     {"id": "mkdir_tmp_ok", "tool": "Bash", "command": "mkdir -p .tmp/x", "expect": "ALLOW"},
+    {"id": "mkdir_new_home_folder", "tool": "Bash", "command": "mkdir -p ~/new-scratch", "expect": "BLOCK"},
+    {"id": "mkdir_new_home_folder_tmp_inside", "tool": "Bash", "command": "mkdir -p ~/new-scratch/.tmp",
+     "expect": "BLOCK"},
+    {"id": "mkdir_mode_value_is_no_folder", "tool": "Bash", "command": "mkdir -m 755 .tmp/x", "expect": "ALLOW"},
+    {"id": "write_new_home_folder_tmp", "tool": "Write", "file_path": "{HOME}/new-scratch/.tmp/x.py",
+     "expect": "BLOCK"},
+    {"id": "mkdir_outside_approved_places", "tool": "Bash", "command": "mkdir -p /opt/example/sub",
+     "expect": "PROMPT"},
     {"id": "tee_claude_jobs", "tool": "Bash", "command": "echo x | tee ~/.claude/jobs/x/note.txt",
      "expect": "BLOCK"},
     {"id": "xxd_read_claude_jobs", "tool": "Bash", "command": "xxd -l 16 ~/.claude/jobs/x/f.bin",
@@ -1295,6 +1304,20 @@ CASES = [
     {"id": "pytest_pdb_prompts", "tool": "Bash", "command": "python -m pytest tests --pdb",
      "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
     {"id": "pytest_override_ini_prompts", "tool": "Bash", "command": "python -m pytest tests -o pythonpath=/opt/x",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
+    {"id": "pytest_override_ini_hang_diagnostics", "tool": "Bash",
+     "command": "timeout 580 python -m pytest tests -q -n 8 -p no:cacheprovider -o faulthandler_timeout=90 --durations=8",
+     "files": {"tests/test_a.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_override_ini_output_settings", "tool": "Bash",
+     "command": "pytest tests --override-ini=console_output_style=classic -o log_cli=true -o xfail_strict=true",
+     "files": {"tests/test_a.py": ""}, "expect": "ALLOW"},
+    {"id": "pytest_override_ini_addopts_prompts", "tool": "Bash", "command": "python -m pytest tests -o addopts=--pdb",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
+    {"id": "pytest_override_ini_log_file_prompts", "tool": "Bash",
+     "command": "python -m pytest tests --override-ini log_file=/opt/x.log",
+     "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
+    {"id": "pytest_override_ini_second_unsafe_prompts", "tool": "Bash",
+     "command": "python -m pytest tests -o faulthandler_timeout=90 -o cache_dir=/opt/x",
      "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
     {"id": "pytest_plugin_as_value_prompts", "tool": "Bash", "command": "python -m pytest tests --log-format -pthis",
      "files": {"tests/test_a.py": ""}, "expect": "PROMPT"},
@@ -1580,7 +1603,7 @@ CASES = [
      "home_files": {"todo.md": "x"}, "cwd": "plain", "expect": "PROMPT"},
     {"id": "write_home_dotfile", "tool": "Write", "file_path": "{HOME}/.gitconfig", "cwd": "plain", "expect": "PROMPT"},
     {"id": "write_home_subdir", "tool": "Write", "file_path": "{HOME}/projects/data.json",
-     "cwd": "plain", "expect": "PROMPT"},
+     "home_files": {"projects/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
 
     # System temp is a trusted location: new and existing files there, Claude Code's scratchpad
     # included, are approved.
@@ -1605,7 +1628,7 @@ CASES = [
     {"id": "write_other_repo_temp_name_redirects", "tool": "Write", "file_path": "{CWD}/../other/notes_tmp",
      "files": {"../other/.git/HEAD": "x"}, "cwd": "plain", "expect": "BLOCK"},
     {"id": "write_home_repo_prompts", "tool": "Write", "file_path": "{HOME}/projects/data.json",
-     "home_files": {".git/HEAD": "x"}, "cwd": "plain", "expect": "PROMPT"},
+     "home_files": {".git/HEAD": "x", "projects/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
 
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},

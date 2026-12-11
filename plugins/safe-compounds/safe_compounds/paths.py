@@ -92,24 +92,41 @@ def is_path_within_cwd(path):
     return path_under(path, cwd)
 
 
-def is_stray_root_file(path):
-    """True if `path` is a non-dotfile sitting directly in the user's home
-    folder or in a drive root (~/b5-postings.json, C:/out.json).
+def stray_root_entry(path):
+    """The new file or folder that writing `path` would put directly in the
+    user's home folder or a drive root, whether that is `path` itself or a
+    parent folder of it, or None.
 
-    A file there is almost never deliberate - it is what a scratch write
-    looks like when its intended directory was dropped or mangled. Dotfiles
-    (~/.gitconfig, ~/.bashrc) are exempt because they are the normal way to
-    configure a tool."""
+    A new entry there is almost never deliberate - it is what scratch work
+    looks like when it picks no approved folder, or its intended directory was
+    dropped or mangled. Dot names are exempt because they are the normal way
+    to configure a tool. Trusted destination dirs and settings.json
+    allowed-edit paths are exempt too."""
     try:
-        canonical = _canonical(_abs_against_cwd(path))
-        name = os.path.basename(canonical)
-        if not name or name.startswith('.'):
-            return False
-        parent = os.path.dirname(canonical).rstrip('/')
+        entry = local_script_path(os.path.expanduser(path))
+        if not entry or is_path_within_trusted_destination(path) or is_path_within_allowed_edits(path):
+            return None
         home = _canonical(os.path.expanduser('~')).rstrip('/')
-        return parent == home or re.fullmatch(r'([a-z]:)?', parent) is not None
+        while os.path.dirname(entry) != entry:
+            canonical = _canonical(entry)
+            parent = os.path.dirname(canonical).rstrip('/')
+            if parent == home or re.fullmatch(r'([a-z]:)?', parent):
+                new = not os.path.basename(canonical).startswith('.') and not file_exists(entry)
+                return entry if new else None
+            entry = os.path.dirname(entry)
+        return None
     except Exception:
-        return False
+        return None
+
+
+def stray_root_reason(entry):
+    temp = tempfile.gettempdir().replace('\\', '/')
+    return (
+        f'BLOCKED: This would create "{os.path.basename(entry)}" directly in your home folder or a drive root. '
+        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full); '
+        'otherwise put it inside a git repo. '
+        'If the user named this exact path, tell them it needs to go somewhere else or that they should create it themselves.'
+    )
 
 
 # Credential/token stores under home that must never be treated as a safe
@@ -247,7 +264,7 @@ def is_within_any_tmp_dir(path):
     return '.tmp' in _canonical(_abs_against_cwd(path)).split('/')
 
 
-# Built into the plugin: dirs cp/mv/ln may write to even though they're
+# Built into the plugin: dirs cp/mv/ln/mkdir may write to even though they're
 # outside the repo. Downloads is a personal-computer staging area (build
 # outputs, exported PDFs, attachments) rather than org-specific data, so it's
 # trusted by default -- unlike curl_domains/trusted_script_dirs, which really
@@ -258,7 +275,7 @@ TRUSTED_DESTINATION_DIRS = ['~/Downloads']
 def is_path_within_trusted_destination(path):
     """True if `path` is within TRUSTED_DESTINATION_DIRS (built in, e.g.
     ~/Downloads) or a `trusted_destination_dirs` entry from
-    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln
+    safe-compounds-config.json (machine-local extras) - dirs that cp/mv/ln/mkdir
     may write to even though they're outside the repo."""
     from .config import get_config
     bases = list(TRUSTED_DESTINATION_DIRS) + get_config().get('trusted_destination_dirs', [])
