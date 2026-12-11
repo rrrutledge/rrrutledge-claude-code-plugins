@@ -5,7 +5,7 @@ description: "Cold review of prose against Russell's rules. Use after writing or
 
 # Writing review
 
-Runs prose through review-and-revise rounds against the shared rubric in `authoring-rules`, until the writing satisfies both the writer and the reviewer.
+Runs prose through at most two review-and-revise rounds against the shared rubric in `authoring-rules`.
 This is the counterpart to code review: same posture, different rubric.
 
 ## Why this exists as a separate agent
@@ -46,21 +46,22 @@ Which mode each case collects - diff or whole-document - is "How to run it" step
    Different rules apply to them, so reviewing them against this rubric produces false findings.
 3. Dispatch a subagent using `reviewer-prompt.md`, giving it the text, the rubric path, and any skill file and script paths from step 1.
 4. Revise against the findings you accept, then dispatch a **fresh** reviewer on the revised text.
+   A first review that leaves the text unchanged ends the loop.
    A reviewer that has already seen an earlier draft reads its own prior findings rather than the words in front of it.
-5. Repeat from step 3 until the reviewer returns clean, a finding stands that you genuinely disagree with, or you have run three rounds.
+5. That second review is the last.
+   Revise against the findings you accept from it, and go straight to step 6.
 6. Mint the review receipt on the exact file the gate will check, so it lets the work through:
    `python "${CLAUDE_PLUGIN_ROOT}/hooks/verify_gate.py" mint <file>`.
    For an outward message, mint the body file the stage command passes as `--body-file` / `--json`, adding the final round's rule coverage rating and uncertain spots per `document-authoring`'s `send-confidence.md`; the gate scores the draft from that receipt when it's staged.
    For shipped prose, mint each changed markdown file the PR will carry, so `gh pr create` passes.
-   Mint after the loop above has converged on the text you're keeping; any later edit to that file needs a fresh review and a fresh mint, since the receipt binds to the file's content.
+   Mint after the loop above has ended, on the text you're keeping; any edit after the mint needs a fresh review and a fresh mint, since the receipt binds to the file's content.
 
 **The loop finishes before Russell sees anything.**
 He gets the work, not the findings, and not the rounds it took.
 
 What reaches him depends on how the loop ended:
-- **Clean** - the work alone.
+- **Clean, or every finding fixed** - the work alone.
 - **Ended on a disagreement** - the work, plus one line naming the finding and why you rejected it.
-- **Three rounds without converging** - the work, plus what is still contested. Text that will not converge usually means the rule and the writing are both defensible, and that is worth his attention.
 
 ## The stage gate
 
