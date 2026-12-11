@@ -17,7 +17,7 @@ Rules that constrain *how you get there* rather than what lands (draft then revi
 A reviewer holding only the output cannot evaluate them.
 
 Medium-specific rules - register, warmth, asks, links, personas, emoji, sign-offs, nudges - live in `message-rules`, the companion rubric.
-They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message and this file alone for anything else that ships.
+They are reviewable, but only for outward messages, so a reviewer loads `message-rules` alongside this file for a message (per its **Situation index**) and this file alone for anything else that ships.
 
 ---
 

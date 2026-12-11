@@ -1,0 +1,97 @@
+# Outreach and introductions
+
+Read this file after the core `message-rules/SKILL.md`, when its row in the core's **Situation index** matches the message.
+Each heading names the core section its rules extend, and a pointer to a section or rule by name means the core's unless it names a situation file.
+
+## Asks
+
+- **When asking an external party you're courting for something, lead with the want, not your own org's shortfall.**
+  Naming an internal gap (a thin lineup, an unfilled slot) as the reason reads as recruiting a fallback rather than someone wanted.
+
+## Brevity (overrides everything but a bad-news response)
+
+- **First-touch outreach: keep the ask to one low-commitment thing, and warm the reference to their past work.**
+  After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words.
+  Cut any salesy bridge before the ask.
+  **When reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next.**
+  **An opener that recalls shared history with them (a role of theirs, an event you both run) is one sentence:** the next sentence goes to the ask, and a line restating what that history gives you is the **Brevity** restatement to cut.
+  **Reference their current work at the gist level:** one measured line about the work itself, and name colleagues you share with them per the shared-role exception under **Links**.
+  Warm the reference with a specific personal experience Russell has had with a known piece of their work, or a specific favor they already did him — not a question, necessarily, just a genuine detail that shows he engaged with it — rather than praise stated abstractly. When the specific experience isn't known, don't invent one or default to a generic question: leave a `[CONFIRM: …]` placeholder (see **When unsure** in the core) for Russell to fill in.
+  **When there's no specific memory but a genuine reason you thought of them, a search that turned up their name included, say that reason plainly ahead of the ask,** hedging whatever you're unsure of.
+  **A message that exists to ask a favor of someone you're not close to names the favor up front as a plain, brief acknowledgment before the ask** - "Sorry to just write when I need a favor, but I wanted to ask something" after a long gap, or "I was hoping to ask for a favor." as its own sentence after the well-wish and any line about a meeting in person, with the news following as its context.
+  The naming sits in the opening paragraph, ahead of the background.
+  A reminder of how you know the recipient states the fact outright ("We met in X"), so the opener asks nothing of their memory.
+  With someone close who is glad to help, the favor needs no naming, since it isn't a big deal to them.
+  When the closeness is unclear, name it, since an unneeded plain sentence costs less than an unannounced ask.
+  **When the favor serves a project Russell is running, the naming sentence presents the project as something the reader may be able to help with** ("I have a side project that you may be able to help with"), which keeps an introduction request to a friendly contact light.
+  **Write a target's role as a hedged impression ("looks to lead", "I think she leads") when it comes from a profile or listing Russell hasn't confirmed.**
+  **Name an introduction target by first name when the source gives only a surname initial.**
+  **A warm-intro request to a name the contact may not already know earns its ask with real reasoning: what the target leads and why it's relevant, what's in it for the contact too (an expanded network, staying current on the space), and a real credibility link (an org site, an event).** Pair it with the standard no-pressure release (see **Core voice**'s explicit-release rule). When the contact already knows the target, the fixed phrasing alone carries the ask: "Do you know [person] well enough to make an introduction?" plus that same release.
+
+## Holding the voice
+
+- **When Russell adds a new recipient to an existing thread, open with the action and write the body to the original recipient.**
+  "*Adding Mei*" in italics on its own first line is the whole opener - it speaks to the thread, so the greeting and the reason come out.
+  The one thing the opener doesn't cover is a question only the new person can answer: it stays in the body, addressed to them by name.
+  **Name the purpose of a copy-in.** When the body names the person Russell copies in instead of an "Adding" opener, it says what they're copied for, beside who they are, so the reader sees why they're on the thread.
+  When the sender copies a newcomer in, the rule below on a sender copying in a new person governs instead.
+- **Connecting two people in a brand-new group chat: address the one who owns the ask, not the group.**
+  Open with a real @-mention to the person the ask is actually for rather than a shared "Hey both" greeting, and drop any aside to the other party that doesn't serve them. When the other party's own stated constraint or detail is the reason for the ask, let them supply it themselves in the same conversation rather than relaying it on their behalf.
+- **Introducing two people together.**
+  When neither party owns an ask, write one shared email from Russell's own experience: greet everyone together per the core's **Email greeting** and the multi-recipient greetings in `groups-and-org.md`, follow it with one short sentence of gladness about connecting them, then say how he met each person and what he took away, and close on why he's connecting them.
+
+## Core voice
+
+- Under **Open with warmth**: **A written follow-up to a live discussion opens by naming that it prompted this** - when the message follows up in writing on something discussed live (a call, a meeting) rather than in an existing thread, or delivers something promised in that discussion, even days later and inside an existing thread on another topic, the warm opener is naming that the discussion prompted this — "I took a look at X we talked about" — before the recommendation, the same shape as **outreach**'s meeting-follow-up rule below, applied here regardless of persona.
+
+## Persona mode: `1on1`
+
+- Under **Email greeting**: **When someone hands you off to a third party within the same thread — introducing them and stepping back ("feel free to coordinate directly with him")** — treat the reply as two parts, not one shared greeting: a brief close with the person handing off (thank them for connecting you, and react to any news or next step of their own with a line of Russell's own), then a fresh open with the new contact as a first introduction.
+  **In email, move the person handing off to BCC and open the message on an italic line of its own saying so ("*Priya to BCC*")**, so the thread carries on with the new contact.
+  That first introduction says it's great to meet them, then asks tentatively whether they would like to have a chat to get to know each other, with the booking link held back per the booking-link rules in `scheduling.md`.
+  It closes as **First introduction via an intermediary** sets.
+  Skip the plural "Hi both" here too - the message is closing one relationship-thread and opening another, not addressing two people at once.
+  **When the sender copies in a new person as the only other recipient and stays in the conversation, greet the sender alone on a standalone line and open on thanks for looping that person in**, as warm as **Register** allows and adding any history Russell has with the newcomer that a source shows; this takes precedence over every multi-recipient case in the core's **Email greeting** and in `groups-and-org.md`, the skip-the-greeting-line ones included, even when the newcomer shares in this message's news.
+- Under **React to the specific thing they shared, and warm a rote close into genuine interest.**: When a contact offers to connect you with their contacts, respond with self-initiated follow-through ("I'll check through them and let you know"), not a direct ask for the intro now.
+- Under **React to the specific thing they shared, and warm a rote close into genuine interest.**: **When a contact firmly offers to connect you with a specific named person on their side, open on warm thanks to them by name, then accept plainly and leave any call or scheduling link until after the introduction.** The introduction itself hasn't happened, so the next move (making it, or not) is theirs; naming a preferred format or floating your calendar before that gets ahead of them.
+  Anyone Register places in its exceptions gets its brief, neutral close instead.
+  For anyone else, "Thanks so much for reaching out about this, Dana! That would be great!" is the whole reply; a contact Russell has met in person after a long gap also gets the news reaction set in **Where Register calls for warmth** in the core.
+  An introduction is bigger than a small favor (see **Brevity**), so the thanks carries that clause, and it names their message generically (see **Never repeat back what they just told you**).
+  **When a contact hedges an offer to help on whether it will work, mirror the hedge so the call stays theirs:** make your yes conditional on their read, and when the doubt is trouble on their side, extend the no-pressure release to name that trouble as theirs to weigh.
+  For an introduction hedged on whether the named person would engage, open "no problem", then "if you feel [they] would respond, yes please do connect us".
+  When Russell's instructions don't show whether the contact's offer is firm or hedged, leave a `[CONFIRM: …]` (see **When unsure**).
+- **Frame a proactive, unsolicited update - something new you're sending because you thought of the person - as a no-obligation share:** open on genuine personal warmth ("I was thinking of you today"), and close by naming it as just an update with a plain well-wish ("Anyway, thought I'd send the update. Hope you're doing well.") that asks nothing back, rather than pitching the update's usefulness up front or ending on a question that expects a reply.
+- **Delivering something you promised in a live conversation: open per Core voice's written-follow-up-to-a-live-discussion rule, and let the one-line gist tie the piece back to that conversation** (see the attached-document rule in `reports-and-deliverables.md`).
+- **First introduction via an intermediary**: use "Hello" (not "Hi"); refer to the mutual contact by their formal surname (add "-san" in Japanese business contexts); close on a short, warm, forward-looking line that commits neither side to anything further ("Looking forward to it!"), even after a question and while the recipient is still deciding. **Name the topic you want to discuss, not the specific angle it might fit** (a prospective event slot, a program tie-in) - save that detail for once the conversation's underway; a hand-off within a thread asks for a get-to-know-you chat instead, per **When someone hands you off to a third party**. Across a language gap, lead with the wish and a practical note ("hopefully you can translate this message"), not an apology.
+  **Open straight into the reason for writing** - the recipient will already see your name in the From line; a hand-off within a thread opens as **When someone hands you off to a third party** sets.
+  **Word working together as a hope until both sides have agreed to the work,** even when Russell's instructions word it as settled.
+  **When the outreach also touches a personal situation the recipient could help with, name it plainly** - directness reads as genuine in a warm, personal-network register.
+  **When your own research turns up a mismatch with what the intermediary described, say so honestly** - "I looked and can't quite see the overlap, but wanted to reach out anyway" reads as genuine.
+  **When the shared connection is a real community tie, close on the concrete chance to meet in person it implies** - "we'll have to say hello sometime at church."
+
+## Persona mode: `outreach`
+
+**`outreach` — offering a resource or asking someone to adopt something:**
+- After a recent meeting or interaction, acknowledge it first ("Thanks for the great call.") then transition to the action — skip only for transactional one-liners with close collaborators.
+- Lead with the person's name, then hand them the thing plainly with the link anchored to its title.
+- Frame as helpful and low-pressure; invite a look.
+- **Share event news through the reader** (a favor ask also follows **First-touch outreach**): for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
+  **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
+  When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
+- **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
+  **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
+- Land on a single concrete question or request (see **Asks**).
+- Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
+- Plain framing over clever phrasing — drop quoted catchphrases, and state what a commitment costs plainly rather than selling how small or easy it is.
+- **Don't pitch why someone or their org is a good fit when asking them to participate.**
+  Trust the context; the ask stands on its own — cut the "your experience in A, B, C is exactly what we need" list.
+- **Cold outreach for a commitment: open with the soft ask, not the hard one.**
+  Gauge interest and invite a conversation ("is this of interest?", "can we talk?"); name the commitment lightly and later, after they've engaged.
+  Ask one thing, not a menu of next steps.
+  The same softening governs pivoting an already-warm thread toward a commitment: keep it to one open "is that something we could explore together?" and cut both the concrete call-to-action and the list of benefits — then close with a no-pressure release per **Core voice**, same as any other ask.
+  **When that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have.** Offering to handle the setup yourself and inviting them to contribute only if they already have something ready reads as an open door; asking them to take on a piece of it, even softened and released, still reads as an assignment.
+- **LinkedIn connection-request note: ≤200 characters, no name, one soft yes/no question.**
+  State who the org is, give one line of "why them" (community evidence), and land on a single soft participation question — drop any secondary "who should I talk to?" ask, and don't sign it.
+- *Samples:*
+  - "Jane Doe — here is the information on the internal API. You can use it for your use case: [API documentation](URL)."
+  - "I made these feature specs based on our conversation yesterday. Take a look and see if they capture your scenarios?"

@@ -13,7 +13,7 @@ The middle step is the one that gets dropped under pressure, so carry all three 
 
 1. **Draft.**
    Compose against the rules for what you're writing.
-   The shared rubric for anything that ships is `authoring-rules`; an outward message also takes the register, warmth, persona, link, and ask rules in `message-rules`.
+   The shared rubric for anything that ships is `authoring-rules`; an outward message also takes the register, warmth, persona, link, and ask rules in `message-rules`, loaded per its **Situation index**.
    Load the rubric before writing the first line, a one-line edit to an existing doc included, so the rules are in context at the moment each sentence forms.
    Before adding or changing a rule or step in a skill, run the overlap search: search the skill's folder and every file it names for the concept, under its keywords and near-synonyms.
    Fold the change into the home that search finds.
