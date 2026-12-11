@@ -18,7 +18,7 @@ AI is invoked for exactly three judgments, plus the judgment-free sessions in it
    It is kept separate precisely so a classification call carrying four other dimensions can't crowd out the guardrail - the same attention-dilution that drove triage to one-call-per-item.
    Same cache pattern (first alone, rest concurrent) on the background account.
    What it judges, why junk skips it, and what a flag does are in `engine/screen.md`; the fail-closed hold is step 4b below.
-3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule and self-clears without surfacing to the user).
+3. **The worker session** - each needs-you (or auto-handle) item, or a batch of needs-you items sharing a conversation key ("One conversation, one worker"), opens a headless worker running `engine/worker-core.md` (auto-handle runs the standing rule per `engine/auto-handle.md`).
 4. **The delivery call for a routed item** - when a new item belongs to a conversation a live worker already holds, one `claude -p` call carries a code-built note to that worker.
    It makes no judgment: the routing decision is code, and code verifies the send (see "One conversation, one worker" below).
    A delivery call of the same kind carries the wake note to every orphan session the drainer wakes.
@@ -97,7 +97,7 @@ The poller holds a single-instance lock (`<runtime_dir>/keeper.lock`), so a seco
      With no room: the item stays **unrecorded** on the pending list, and a later pass picks it up (throttle + fail-safe).
      If the `claude agents --json` scan itself fails, the pass fail-CLOSES (opens no new needs-you workers) rather than dispatching unbounded.
    - **auto-handle** → capture + spawn a headless worker too (it needs a browser to act), but the worker runs the standing rule autonomously and clears the source right away, so it resolves fast and is dispatched unconditionally, never throttled by the worker buffer (though it still counts toward `max_concurrent`).
-     It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch (act → CLEAR → queue a digest entry → close up) and never interrupts the user.
+     It's recorded with its own `auto-handle` triage, which makes the worker's seed name `engine/auto-handle.md`; the worker runs that branch.
      The digest reports it under "Auto-handled."
    - **Running every launch the pass chose** → the pass decides every item first, then runs the launches it chose in parallel, each its own session; `dispatch_pass` and `run_launches` in `run-poller.py` hold the order, what each launch claims, and what a failed launch leaves pending.
    - **fyi / junk** → capture, add to the digest queue (`seen-state.js queue-add`), record seen, **then archive the source** (the provider's `clear`) so mail that Russell has effectively already dispositioned leaves his inbox at triage instead of sitting there as noise through to the digest.
