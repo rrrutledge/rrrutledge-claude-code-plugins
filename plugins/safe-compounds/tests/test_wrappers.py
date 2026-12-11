@@ -84,7 +84,7 @@ def test_env_chdir_running_a_trusted_script_is_approved(command, cwd):
     'env -C .tmp python -m pytest -q',
     'env -C .tmp python -m pytest -q -n 8',
     'env --chdir=.tmp python3 -B -m pytest suite/test_a.py::test_b -k name',
-    'env --chdir .tmp py -m pytest ../.tmp/suite --junitxml=report.xml',
+    'env --chdir .tmp py -m pytest suite --junitxml=report.xml',
     'env -C {cwd}/.tmp pytest --rootdir . -c pytest.ini',
 ])
 def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd):
@@ -104,6 +104,12 @@ def test_env_chdir_running_pytest_in_a_trusted_location_is_approved(command, cwd
     'env -C .tmp pytest --junitxml ../../../../../../../../etc/report.xml',
     'env -C .tmp pytest --basetemp=x',
     'env -C .tmp pytest -p someplugin',
+    'env -C .tmp pytest ../.tmp/suite',
+    'env -C .tmp pytest --junitxml=../notes.xml',
+    'env -C .tmp pytest -c../pytest.ini',
+    'env -C .tmp pytest ..::test_a',
+    'env -C .tmp pytest suite/..::test_a',
+    'env -C .tmp pytest "..[x]"',
     'env -C .tmp pytest @args.txt',
     'env -C .tmp python -m pytest_other',
     'env -C .tmp python -c "import pytest"',

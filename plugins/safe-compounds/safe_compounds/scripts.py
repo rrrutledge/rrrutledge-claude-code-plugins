@@ -288,10 +288,9 @@ def _from_folder(path, folder):
     which read from the working directory (`folder` None). A rooted path, and
     one starting with `~`, stay as written, so those checks judge or refuse
     them as they would there."""
-    if folder is None or path.startswith('~'):
+    if folder is None or path.startswith(('~', '/', '\\')):
         return path
-    local = convert_msys_path_to_windows(path) if os.name == 'nt' else path
-    return path if local.startswith(('/', '\\')) else os.path.join(folder, local)
+    return os.path.join(folder, path)
 
 
 def _is_pytest_code_path(path, folder):
@@ -338,11 +337,12 @@ def is_env_chdir_safe(seg):
       that assigns NODE_PATH, since node reads a relative one from DIR.
     - `pytest args` or `python -m pytest args`, when DIR is a trusted location
       and the args pass the pytest check with relative paths read from DIR
-      (_pytest_stays_in_repo).
+      (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
 
     Any other command under `env -C` doesn't pass, since its check would read
-    relative paths from the working directory. So do a second env option, and a
-    `..` in DIR, which a link could make land elsewhere than the text says."""
+    relative paths from the working directory. A second env option doesn't pass
+    either, and neither does a `..` in DIR, which a link could make land
+    elsewhere than the text says."""
     found = env_chdir_script(seg)
     if found:
         return 'NODE_PATH' not in assigned_vars() and _runs_unread(found[1])
@@ -363,6 +363,10 @@ def _is_env_chdir_pytest_safe(seg):
         args = value[1]
     else:
         return False
+    # The path checks collapse `..` as text, while the OS follows it from where
+    # a linked DIR really points.
+    if any(re.search(r'\.\.([/\\\[]|::|$)', arg) for arg in args):
+        return False
     return is_in_trusted_location(folder) and _pytest_stays_in_repo(args, folder)
 
 
@@ -380,27 +384,20 @@ def is_unread_script_call(seg):
     return bool(script) and _runs_unread(script)
 
 
-def split_env_chdir(words):
-    """(DIR, the words env runs there) when `words` start `env -C DIR` or
-    `env --chdir DIR`, either spelling of the option, else None."""
-    if len(words) < 2 or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
-        return None
-    option, has_value, folder = words[1].partition('=')
-    if option == '--chdir' and has_value:
-        return folder, words[2:]
-    if words[1] in ('-C', '--chdir') and len(words) > 2:
-        return words[2], words[3:]
-    return None
-
-
 def _env_chdir_run(seg):
-    """(DIR as a local path, the words env runs there) for an `env -C DIR`
-    segment that runs something, with no `..` in DIR, else None."""
+    """(DIR as a local path, the words env runs there) for an `env -C DIR` (or
+    `--chdir`) segment that runs something, with no `..` in DIR, else None."""
     words = command_words(seg)
-    split = split_env_chdir(words) if words else None
-    if not split:
+    if not words or os.path.basename(words[0].replace('\\', '/')).removesuffix('.exe') != 'env':
         return None
-    folder, rest = split
+    option, has_value, folder = words[1].partition('=') if len(words) > 1 else ('', '', '')
+    rest = words[2:]
+    if option == '--chdir' and has_value:
+        pass
+    elif option in ('-C', '--chdir') and not has_value and rest:
+        folder, rest = rest[0], rest[1:]
+    else:
+        return None
     if not folder or not rest or '..' in re.split(r'[/\\]', folder):
         return None
     base = local_script_path(folder)
