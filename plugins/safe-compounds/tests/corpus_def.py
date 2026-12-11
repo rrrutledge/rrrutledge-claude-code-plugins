@@ -1564,6 +1564,18 @@ CASES = [
     {"id": "write_home_subdir", "tool": "Write", "file_path": "{HOME}/projects/data.json",
      "cwd": "plain", "expect": "PROMPT"},
 
+    # cp/mv into a temp-named folder directly under home is redirected to .tmp/.
+    {"id": "cp_home_temp_folder", "tool": "Bash", "command": "mkdir -p ~/sc-tmp && cp notes.py ~/sc-tmp/ ; ls ~/sc-tmp",
+     "cwd": "plain", "expect": "BLOCK"},
+    {"id": "mv_home_bare_tmp", "tool": "Bash", "command": "mv notes.py ~/tmp/notes.py", "cwd": "plain",
+     "expect": "BLOCK"},
+    {"id": "cp_home_temp_suffix_target_flag", "tool": "Bash", "command": "cp -t ~/work_temp notes.py",
+     "cwd": "plain", "expect": "BLOCK"},
+    {"id": "cp_home_dot_tmp", "tool": "Bash", "command": "cp notes.py ~/.tmp/notes.py", "cwd": "plain",
+     "expect": "ALLOW"},
+    {"id": "cp_home_other_folder", "tool": "Bash", "command": "cp notes.py ~/projects/notes.py", "cwd": "plain",
+     "expect": "PROMPT"},
+
     # System temp is a trusted location: new and existing files there, Claude Code's scratchpad
     # included, are approved.
     {"id": "write_system_temp_new", "tool": "Write", "file_path": "{SYSTMP}/site-graphics/render.py",

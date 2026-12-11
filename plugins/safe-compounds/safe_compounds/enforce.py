@@ -31,12 +31,13 @@ from .commands import (GH_ISSUE_COMMENTS_PATTERN, _dest_allowed, gh_api_path, pa
                        sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, is_folder, is_in_trusted_location, is_new_loose_project_file,
-    is_within_claude_jobs_dir,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, first_name_under_home, is_folder, is_in_trusted_location,
+    is_new_loose_project_file, is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
     local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
+from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, join, unwrap
 from .scripts import classify_interpreter_call, env_chdir_script, extract_script_filename
 from .shell import (
@@ -818,6 +819,20 @@ def detect_loose_project_file_write(command):
     return False
 
 
+def detect_home_temp_folder_copy(command):
+    """The destination of a cp/mv that lands in a temp-named folder directly
+    under home (~/sc-tmp, ~/tmp), else None. Scratch belongs in `.tmp/`, which
+    needs no approval. A trusted location (~/.tmp, a git work tree) is left
+    alone."""
+    for word, dest, _ in _written_paths(command):
+        if word not in ('cp', 'mv'):
+            continue
+        name = first_name_under_home(dest)
+        if name and looks_like_temp_file_by_name(name) and not is_in_trusted_location(dest):
+            return dest
+    return None
+
+
 _GLOBAL_CLAUDE_MD_READERS = {
     'cat', 'head', 'tail', 'less', 'more', 'grep', 'egrep', 'fgrep', 'rg', 'wc',
     'sed', 'awk', 'nl', 'tac', 'bat', 'sort', 'uniq', 'cut', 'tee', 'strings', 'xxd', 'od',
@@ -1441,6 +1456,11 @@ def enforce_bash(command, written=None):
     if detect_loose_project_file_write(command):
         return ('BLOCKED: Command creates a new file directly in a Claude project folder '
                 '(~/.claude/projects/<project>/), ' + LOOSE_PROJECT_FILE_REMEDY)
+
+    home_temp = detect_home_temp_folder_copy(command)
+    if home_temp:
+        return (f'BLOCKED: "{home_temp}" is a temp folder in the home folder. Put scratch files in .tmp/ in '
+                'the current directory (or the session scratchpad dir) instead.')
 
     if detect_global_claude_md_read(command):
         return ('BLOCKED: Command reads the global ~/.claude/CLAUDE.md through Bash. Those '

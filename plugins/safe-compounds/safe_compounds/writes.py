@@ -29,8 +29,8 @@ from .paths import (
 TEMP_FILE_NAME_PATTERNS = [
     re.compile(r'[_.-][Tt][Mm][Pp]$'),
     re.compile(r'[_.-][Tt][Ee][Mm][Pp]$'),
-    re.compile(r'^\s*[Tt][Mm][Pp][_.-]'),
-    re.compile(r'^\s*[Tt][Ee][Mm][Pp][_.-]'),
+    re.compile(r'^\s*[Tt][Mm][Pp]([_.-]|$)'),
+    re.compile(r'^\s*[Tt][Ee][Mm][Pp]([_.-]|$)'),
     re.compile(r'[_.-][Ss][Cc][Rr][Aa][Tt][Cc][Hh]$'),
     re.compile(r'[_.-][Ss][Tt][Aa][Gg][Ii][Nn][Gg]$'),
 ]
