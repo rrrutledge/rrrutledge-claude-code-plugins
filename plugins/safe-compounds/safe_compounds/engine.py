@@ -378,6 +378,10 @@ def _judge_form(spec, form, value, call, pending, kind):
             return
         raise _Stop('prompt', why or f'{kind} has the {role} role')
     if role == 'writes':
+        # git strips some options before others read their values, so a
+        # destination spelled like an option may not be the one written.
+        if value is not None and re.match(r'--?[A-Za-z0-9]', value):
+            raise _Stop('prompt', f'{value} looks like an option, so the destination is unclear. {why}'.strip())
         if value is not None and not _dest_allowed(call.located(value)):
             raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
     elif role == 'new_repo':
