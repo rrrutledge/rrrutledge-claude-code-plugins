@@ -21,7 +21,9 @@ APPROVED = [path for path in _paths(SPEC, []) if engine.asks_usage(SPEC, ['git',
 
 
 def _git(repo, *args):
-    env = dict(os.environ, GIT_PAGER='cat', GIT_EDITOR='true', GIT_TERMINAL_PROMPT='0')
+    # An inherited GIT_DIR or GIT_WORK_TREE would point these calls at a real repo.
+    env = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+    env.update(GIT_PAGER='cat', GIT_EDITOR='true', GIT_TERMINAL_PROMPT='0')
     return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=repo, env=env,
                           capture_output=True, text=True, errors='replace', timeout=60, stdin=subprocess.DEVNULL)
 

@@ -13,10 +13,8 @@ The spec format
     fallback           where an unlisted subcommand or option goes: "prompt"
                        (an `any_options` subcommand passes its options)
     bare               "allow" when the program with no subcommand is safe
-    usage_flag         the flag that only prints usage when it is the one word
-                       after a top-level subcommand (`git push -h`); after a
-                       nested subcommand, it only prints usage when that entry
-                       holds `"usage_flag": true`
+    usage_flag         the flag that makes the program only print usage
+                       ("Where a call lands" says on which calls)
     global_options     the options read before the subcommand
     option_sets        named groups of options that several subcommands take
     subcommands        name -> entry, nested to any depth
@@ -94,9 +92,7 @@ Where a call lands, in this order:
   roles those subcommands carry, since the program only prints usage. An
   `on_use: block` subcommand is left to the steps below. A nested subcommand
   needs its own `"usage_flag": true` because some read the flag as an argument
-  and act:
-  `git bisect run -h` runs `-h` as a command, and `git stash create -h` writes
-  a stash commit with `-h` as its message.
+  and act.
 - A spelling the shapes don't read blocks with the standard spelling: an
   abbreviated long option, a brace group or unquoted wildcard bash would
   expand, and any `on_use: block` form. A block form

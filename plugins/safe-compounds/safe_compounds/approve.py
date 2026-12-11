@@ -14,7 +14,7 @@ from .scripts import (
     is_unread_script_call,
 )
 from .shell import (
-    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS,SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
@@ -110,9 +110,10 @@ def is_admin_only_path_assignment(word):
     """True for `PATH=<folder>[:<folder>...]` where a program in every folder
     is admin-only (is_admin_only_program), so each name looked up on it finds
     only what an administrator installed. An empty entry, which means the
-    working directory, fails, as does a variable or a relative folder."""
+    working directory, fails, as does a variable or a relative folder. So does
+    a `;`, which a Windows program reads as one more separator."""
     name, _, value = word.partition('=')
-    return name == 'PATH' and all(
+    return name == 'PATH' and ';' not in value and all(
         is_admin_only_program(folder.rstrip('/') + '/x') for folder in value.split(':'))
 
 
@@ -225,27 +226,30 @@ def is_run_trusted(run, trusted, words):
     LD_PRELOAD can each run another program), except a python or node script
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
-    (sets_only_inert_variables) or a PATH of admin-only folders
-    (is_admin_only_path_assignment): that script is trusted code, a variable
-    no interpreter reads reaches only it, and such a PATH finds no program an
-    administrator didn't install. Given arguments the hook can't
-    see, so does any command that doesn't start with an entry of
-    READ_ONLY_FOR_UNSEEN_ARGS, and any program run by its path in a trusted
-    location, whatever its name says it reads (`find -execdir` also resolves
-    its path in another folder).
+    (sets_only_inert_variables): that script is trusted code, and a variable
+    no interpreter reads reaches only it. It may also be given a PATH of
+    admin-only folders (is_admin_only_path_assignment).
+
+    A command given arguments the hook can't see prompts when it doesn't start
+    with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
+    its path in a trusted location, whatever its name says it reads
+    (`find -execdir` also resolves its path in another folder).
 
     A program with a spec is judged by the shape engine on `words`, the same
-    run read from the words bash hands over, so its quoting holds. A python or
-    node call is judged on text quoted from those words, so a quoted `?` or `*`
-    stays literal, when they are known and bash would expand none of them. Any
-    other run is judged on its rebuilt text (`wrappers.join`)."""
+    run read from the words bash hands over, so its quoting holds. When
+    `words` is known and bash would expand nothing in it, a python or node call
+    is judged on text quoted from `words`, so a quoted `?` or `*` stays
+    literal. A run holding a `$` or `~` doesn't qualify: `words` carries the
+    expanded value, which would reach the debug log and the AI script check.
+    Any other run is judged on its rebuilt text (`wrappers.join`)."""
     if run.tokens and _program(run.tokens[0]) in engine.PROGRAMS:
         if run.env_set:
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
     if (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
-            and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())):
+            and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
+            and not any(re.search(r'[$~]', token) for token in run.tokens)):
         text = shlex.join(words.tokens)
     else:
         text = wrappers.join(run.tokens)

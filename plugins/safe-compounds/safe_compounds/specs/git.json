@@ -1554,7 +1554,8 @@
      "usage_flag": true,
      "options": {
       "-u --include-untracked --no-include-untracked": {"value": "none"},
-      "--only-untracked": {"value": "none"}
+      "--only-untracked": {"value": "none"},
+      "-q": {"value": "none"}
      },
      "option_sets": ["diff-command", "diff", "diff-output", "diff-filter"]
     },

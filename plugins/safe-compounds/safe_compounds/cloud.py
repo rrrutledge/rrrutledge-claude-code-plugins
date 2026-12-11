@@ -217,8 +217,7 @@ def _writable_target(target, chdir):
 def _terraform_guard(words, args):
     """Veto `providers mirror` (it writes provider binaries to any folder), a
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
-    prints sensitive values), a `plan` with a flag in `TOFU_STATE_WRITE_FLAGS`
-    (see `detect_tofu_plan_state_flags` in `enforce.py`), output files outside
+    prints sensitive values), any flag in `TOFU_STATE_WRITE_FLAGS`, output files outside
     the working directory and .tmp/, and any `init` that neither asks for `-help`
     nor passes `_init_is_safe`. A `-help` beside a variable, brace group or glob
     doesn't count, for the reason `help_depth` in the module docstring gives.
@@ -232,7 +231,7 @@ def _terraform_guard(words, args):
         return asks_help or _init_is_safe(args)
     if words[0] == 'show' and '-json' in args:
         return False
-    if words[0] == 'plan' and any(a.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for a in args):
+    if any(a.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for a in args):
         return False
     if words[0] == 'providers' and 'mirror' in words:
         return False
