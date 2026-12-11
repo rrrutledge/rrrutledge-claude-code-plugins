@@ -126,6 +126,7 @@ Every one of these systems is searched:
   Give a name in its shortest distinctive form too (a first name, a brand's leading word), since notes written in a session use the short form.
   Read each hit's snippets and comments, and open the card or the session's transcript for the full record; a matching card is the item's record, per "A tracked card is the item's record".
   A matching provider record is the item's record too, per "A tracked card is the item's record".
+  A source the output marks failed or timed out is unchecked beyond the results it shows: search it directly, or report it as unchecked.
 
 Ask the user only when no readable system holds the answer, and work out which system would hold the record before a turn ends on that question.
 A worker that finds nothing reports where it looked and the searches it ran ("not found in Gmail, Outlook, Slack, meeting transcripts, the boards, the provider records, or recent sessions").

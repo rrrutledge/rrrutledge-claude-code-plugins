@@ -1449,6 +1449,10 @@ CASES = [
      "command": "env --chdir=.tmp node step.js --port=9222", "expect": "ALLOW"},
     {"id": "env_chdir_other_command_prompts", "tool": "Bash",
      "command": "env -C .tmp git push", "expect": "PROMPT"},
+    {"id": "env_chdir_tmp_module_pytest", "tool": "Bash",
+     "command": "env -C .tmp/checkout python -m pytest tests -q", "expect": "ALLOW"},
+    {"id": "env_chdir_tmp_pytest_report_outside_prompts", "tool": "Bash",
+     "command": "env -C .tmp/checkout pytest --junitxml=/opt/report.xml", "expect": "PROMPT"},
 
     # --- env NAME=value before a script run unread -----------------------------
     {"id": "env_inert_variable_node_script", "tool": "Bash",

@@ -1,4 +1,4 @@
-// Thread helpers for --reply and --react. Run the tests: node --test threading.test.js
+// Thread and message-state helpers for gmail.js. Run the tests: node --test threading.test.js
 
 const REACTION_MIME = 'text/vnd.google.email-reaction+json';
 
@@ -9,9 +9,12 @@ function isReaction(payload) {
   return (payload.parts || []).some(isReaction);
 }
 
+// True for a Gmail API message that is still an unsent draft.
+const isDraft = (m) => (m.labelIds || []).includes('DRAFT');
+
 // The newest message in a thread (threads.get order is oldest first) that is neither a draft nor a reaction, or null.
 function pickLatest(messages) {
-  const candidates = (messages || []).filter(m => !(m.labelIds || []).includes('DRAFT') && !isReaction(m.payload));
+  const candidates = (messages || []).filter(m => !isDraft(m) && !isReaction(m.payload));
   return candidates.reduce(
     (best, m) => (!best || Number(m.internalDate || 0) >= Number(best.internalDate || 0) ? m : best),
     null,
@@ -32,4 +35,4 @@ function unfoldThreadHeaders(raw) {
 // True for exactly one emoji as Unicode's recommended emoji set defines it, the only reaction Gmail accepts.
 const isSingleEmoji = (s) => /^\p{RGI_Emoji}$/v.test(String(s));
 
-module.exports = { isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji };
+module.exports = { isDraft, isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji };
