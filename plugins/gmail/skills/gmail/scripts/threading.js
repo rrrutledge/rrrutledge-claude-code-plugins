@@ -1,4 +1,4 @@
-// Thread helpers for --reply and --react. Run the tests: node --test threading.test.js
+// Thread and message-state helpers for gmail.js. Run the tests: node --test threading.test.js
 
 const REACTION_MIME = 'text/vnd.google.email-reaction+json';
 
