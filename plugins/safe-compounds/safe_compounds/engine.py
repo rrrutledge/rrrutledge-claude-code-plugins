@@ -69,7 +69,10 @@ The roles:
     loads_code         prompts: the value names code or config the program loads
     prompts            prompts, for a reason `why` gives
     writes             the value must be a place a command may write
-                       (commands._dest_allowed)
+                       (commands._dest_allowed). Prompts when the value is
+                       spelled like an option, or when another option takes
+                       this one as its value, since the program may pair
+                       them differently
     new_repo           the value, a folder the call makes a repo in, must sit
                        in the working directory or a trusted location
     deletes, forces    prompt, unless `check` passes
@@ -329,9 +332,11 @@ def _parse(spec, marked, lenient=False):
     for use, owner in list(call.uses):
         if use.separate and re.match(r'--?[A-Za-z0-9]', use.value):
             shadow = Call()
-            _read_options(spec, _Table(spec, owner if owner is not spec else
-                                       {'options': spec.get('global_options', {})}),
-                          [use.value], 0, False, shadow, owner, lenient=True)
+            table = _Table(spec, owner if owner is not spec else {'options': spec.get('global_options', {})})
+            if not lenient and table.options.get(use.value, {}).get('role') == 'writes':
+                raise _Stop('prompt', f'{use.name} takes {use.value} as its value here, but the program may '
+                            'read it as the option that writes a file')
+            _read_options(spec, table, [use.value], 0, False, shadow, owner, lenient=True)
             call.shadow_uses += shadow.uses
     return call
 
@@ -388,6 +393,10 @@ def _judge_form(spec, form, value, call, pending, kind):
             return
         raise _Stop('prompt', why or f'{kind} has the {role} role')
     if role == 'writes':
+        # git strips some options before others read their values, so a
+        # destination spelled like an option may not be the one written.
+        if value is not None and re.match(r'--?[A-Za-z0-9]', value):
+            raise _Stop('prompt', f'{value} looks like an option, so the destination is unclear. {why}'.strip())
         if value is not None and not _dest_allowed(call.located(value)):
             raise _Stop('prompt', f'{value} is outside where a command may write. {why}'.strip())
     elif role == 'new_repo':
