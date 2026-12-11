@@ -337,18 +337,10 @@ def detect_stdin_script(command):
     """Return the interpreter a segment runs on code read from stdin (`python -`,
     `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
     xargs or find -exec adds arguments to isn't one: those can name the script."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        runs = unwrap(tokens)
-        if runs is None:
-            candidates = [strip_command_prefixes(tokens)]
-        else:
-            candidates = [run.tokens for run in runs or [] if not run.appended]
-        for words in candidates:
-            program = _program(words[0]) if words else ''
-            if program in ('python', 'python3', 'py', 'node'):
-                if classify_interpreter_call(join(words), program)[0] == 'stdin':
-                    return program
+    for words, appended in _program_runs(command, 'python', 'python3', 'py', 'node'):
+        program = _program(words[0])
+        if not appended and classify_interpreter_call(join(words), program)[0] == 'stdin':
+            return program
     return None
 
 
@@ -1193,14 +1185,33 @@ _CLAUDE_LAUNCH_FLAGS = {
 }
 
 
-def _claude_runs(command):
-    """The words of each `claude` run in `command`, wrappers removed."""
+def _program_runs(command, *programs):
+    """`(words, appended)` for each run of one of `programs` in `command`,
+    wrappers removed. `appended` marks a run that xargs or find -exec adds
+    arguments to."""
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
         runs = unwrap(tokens)
-        for words in [run.tokens for run in runs] if runs else [strip_command_prefixes(tokens)]:
-            if words and _program(words[0]) == 'claude':
-                yield words
+        found = [(run.tokens, run.appended) for run in runs] if runs else [(strip_command_prefixes(tokens), False)]
+        for words, appended in found:
+            if words and _program(words[0]) in programs:
+                yield list(words), appended
+
+
+def detect_py_spy_module(command):
+    """True if python or py runs `-m py_spy`. The py-spy package installs a
+    program and no Python module, so the call fails as written, with any
+    arguments, ones xargs adds included. The `py` launcher's version word
+    (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
+    it."""
+    for words, _ in _program_runs(command, 'python', 'python3', 'py'):
+        program = _program(words[0])
+        if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
+            words = [words[0], *words[2:]]
+        kind, value = classify_interpreter_call(join(words), program)
+        if kind == 'module' and value[0] == 'py_spy':
+            return True
+    return False
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1242,7 +1253,7 @@ def detect_claude_launch(command):
     `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
     grant), else None. A session-mgr handoff is the one way to start a session,
     a one-off question too."""
-    for words in _claude_runs(command):
+    for words, _ in _program_runs(command, 'claude'):
         for word in words[1:]:
             if word == '--':
                 break
@@ -1258,7 +1269,7 @@ def detect_claude_agents_view(command):
     waits for keys and can dispatch sessions, so no rule can approve it; the
     `--json` listing prints and exits, so the block names that form.
     The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
-    for words in _claude_runs(command):
+    for words, _ in _program_runs(command, 'claude'):
         args = words[1:words.index('--')] if '--' in words else words[1:]
         positionals = [w for w in args if not w.startswith('-')]
         flags = {w.partition('=')[0] for w in args if w.startswith('-')}
@@ -1378,6 +1389,11 @@ def enforce_bash(command, written=None):
     if detect_tofu_plan_state_flags(command):
         return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
                 'it create and lock a state file at that path. Re-run the same `plan` without them.')
+
+    if detect_py_spy_module(command):
+        return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
+                'module. Run the program with the same arguments: `py-spy <args>`. If it is not on PATH, '
+                '`pip show -f py-spy` lists where it was installed.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
