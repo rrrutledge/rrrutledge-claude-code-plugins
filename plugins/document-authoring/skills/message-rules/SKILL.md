@@ -281,7 +281,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
-    Write it into the draft, even beside a slot left for Russell's own greeting.
+    Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
@@ -440,7 +440,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
   **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
-  The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
+  The check-in is warmth, so it sits beside the message's one ask, and it is added to a template reused word for word too; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
 - Short, conversational, considerate of their time and life.
