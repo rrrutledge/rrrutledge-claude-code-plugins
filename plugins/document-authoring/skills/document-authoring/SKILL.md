@@ -61,6 +61,9 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
    **An email address on file beats LinkedIn.**
    Before drafting a message to a person as LinkedIn text, search for their email address in Russell's personal Outlook (`ms-graph`'s `mail.js --search` and `contacts.js --search`) and in the ISC Gmail (the `gmail` skill's `gmail.js --search`).
+   An address often carries fewer names than the person's profile, so when the full name finds none, search the first name with each later name part (a middle, maiden, or last name), then the first name alone.
+   Confirm a hit from a shorter name form against what you already know about the person.
+   The person has no email address on file once no name form turns up one that is theirs.
    When an address turns up, the message goes by email, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it.
    **Draft text in chat sits between two horizontal rules as plain paragraphs**, whether Russell will paste it or it previews a draft staged elsewhere.
    Put a `---` line above the draft and another below it, each with a blank line on both sides, and write the draft between them as plain paragraphs separated by blank lines.
