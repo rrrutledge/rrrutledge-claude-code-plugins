@@ -646,10 +646,11 @@ def _glab_mr_create_safe(args):
 
 
 # `glab issue create` flags. The rest stay unlisted, so they prompt:
-# --attach uploads a file; --template takes the text from a file, and
-# --linked-mr ties the issue to a merge request's open threads, neither of which
-# is read here for a quick action; --epic changes another item; --recover writes
-# a file and reloads options from it; --web hands the request to a browser.
+# --attach uploads a file; --template takes the text from a file, which is not
+# read here for a quick action; --linked-mr resolves a merge request's open
+# threads and can fill the description from them; --epic adds the issue to an
+# epic; --recover writes a file and reloads options from it; --web hands the
+# request to a browser.
 _GLAB_ISSUE_CREATE_VALUE_FLAGS = {
     '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
     '-m', '--milestone', '--due-date', '-w', '--weight', '-e', '--time-estimate', '-s', '--time-spent',
