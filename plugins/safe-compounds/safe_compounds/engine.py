@@ -75,7 +75,9 @@ The roles:
                        this one as its value, since the program may pair
                        them differently
     new_repo           the value, a folder the call makes a repo in, must sit
-                       in the working directory or a trusted location
+                       in the working directory or a trusted location; with
+                       `new_worktree`, it is noted as a worktree the session
+                       made (paths.note_new_worktree)
     deletes, forces    prompt, unless `check` passes
     sets_config        on an option, its `key=value` (a bare `key` sets it to
                        true) goes to the config rule; on a positional, the
@@ -129,7 +131,7 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd
+from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd, note_new_worktree
 from .shell import EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -414,6 +416,8 @@ def _judge_form(spec, form, value, call, pending, kind):
             if not (is_path_within_cwd(path) or is_in_trusted_location(path)):
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
+            if form.get('new_worktree'):
+                note_new_worktree(path)
     elif role == 'sets_config' and kind == 'option':
         key, eq, setting = (value or '').partition('=')
         refusal = _setting_ok(spec, key, setting if eq else 'true', call)
