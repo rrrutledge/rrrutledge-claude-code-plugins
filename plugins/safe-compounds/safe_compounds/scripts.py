@@ -850,20 +850,22 @@ def _expand_script_args(seg, command):
     way bash does, when the interpreter, its options, and the script path hold
     no brace; else `seg` unchanged. The script reads its arguments, so the call
     is judged on the words it receives: the script file is still read, with the
-    expanded command line as its context. A segment with a quote, backslash,
-    `$`, or backtick is left alone, since bash may read its braces otherwise."""
+    expanded command line as its context. Left alone, so the call prompts
+    when it holds a brace in any other form (a range, a nested list, a `$`,
+    a glob, an unclosed brace, a redirect), a brace before the script path, or more than
+    _MAX_BRACE_WORDS words once expanded. A segment with a quote, backslash,
+    `$`, or backtick is left alone too, since bash may read its braces
+    otherwise; a quoted brace is then a literal word, as in any other call."""
     if '{' not in seg or re.search(r'[\'"\\$`]', seg):
         return seg
     words = seg.split()
-    start = next((i for i, w in enumerate(words) if '{' in w or '}' in w), None)
-    if start is None:
-        return seg
+    start = next(i for i, w in enumerate(words) if '{' in w or '}' in w)
     kind, script = classify_interpreter_call(' '.join(w if i < start else 'x' for i, w in enumerate(words)), command)
-    if kind != 'file' or '{' in script or '}' in script or script not in words[:start]:
+    if kind != 'file' or script not in words[:start]:
         return seg
     expanded = []
     for word in words[start:]:
-        parts = _expand_brace_words(word)
+        parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
         if parts is None:
             return seg
         expanded.extend(parts)

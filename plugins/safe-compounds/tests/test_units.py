@@ -1753,6 +1753,11 @@ class TestScriptBraceArguments:
     def test_plain_lists_in_arguments_pass(self, args):
         assert check_python_segment(f'python -I .tmp/det.py {args}', 'python') is True
 
+    def test_node_scripts_expand_the_same_way(self, tmp_path):
+        (tmp_path / 'repo' / '.tmp' / 'det.js').write_text('1', encoding='utf-8')
+        assert check_node_segment('node .tmp/det.js a{1,2}.json') is True
+        assert check_node_segment('node .tmp/{det,evil}.js a.json') is False
+
     @pytest.mark.parametrize('segment', [
         'python -I .tmp/det.py .tmp/a{1..3}.json',
         'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
@@ -1762,6 +1767,8 @@ class TestScriptBraceArguments:
         'python -I .tmp/{det,evil}.py a.json',
         'python -{I,c} .tmp/det.py a.json',
         'python .tmp/{det,evil}.py',
+        'python -I .tmp/det.py >{a,b}',
+        'python -I .tmp/det.py 2>x{1,2}',
         'python -I .tmp/det.py ' + ' '.join('{a,b,c,d,e}{a,b,c,d,e}' for _ in range(9)),
     ])
     def test_other_braces_still_prompt(self, segment):
