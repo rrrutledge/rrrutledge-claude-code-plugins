@@ -66,6 +66,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 - **Exception - the recipient likely has no context on the specific individuals named** (they wouldn't recognize the names, and the ask doesn't turn on which specific people they are): name their shared role or function instead; when the person must still be named, lead with the role and put the name in parentheses.
 
 **A threaded reply drops a link, file, date, or detail already visible to its reader** — the auto-quoted original sitting below an email reply, or, in the same Slack/Teams thread, to a named third party who has already said, earlier in the thread, that they're watching for this. A bare acknowledgment to the original poster is the whole reply even when it also lets that third party know the content is there, since they see the thread themselves - but this covers restatement only, not a genuine ask actually directed at the third party. The same drop-the-restatement logic also covers a first reply on a new sub-topic that isn't itself a nudge (e.g. answering a delay explanation elsewhere in the thread), and a brand-new question whose answer is a person or thing already introduced earlier in the thread — give just the identifying fact the reader is missing (a name) and let that reference carry whatever role, org, or backstory is already established, rather than re-explaining it. See "Don't re-paste" in `follow-ups.md` for the repeat-ask case this generalizes.
+Something long past takes its reminder, per **Remind them of long-past context first** in **Core voice**.
 
 ---
 
@@ -139,7 +140,7 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
 ### Brevity (overrides everything but a bad-news response)
 
 Messages are **short**. Default to the fewest sentences that carry the point.
-Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further.
+Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further (a first favor ask keeps the extra out set under **Close nearly any ask**).
 A single clear sentence ending in a question is usually the whole message — resist padding it.
 
 - **A clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement.**
@@ -236,6 +237,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **Exception - a question asking the person who stated a plan or fact to confirm it:** the question carries the plan or fact itself and omits any clause crediting them as its source ("per what you said"), since it asks them to verify rather than acknowledging a promise, and the rule above to name the owner of a plan speaks to messages addressed to someone else.
   **Exception - their stated next step is shared scheduling or coordination (a call, reaching out, connecting):** when a typed reply is going out anyway, a brief "we'll"-phrased close, per **"We" for coordinating follow-up**, still works here, since it doesn't hand the task back to them the way restating their specific promise would - it leaves who initiates open rather than pinning the obligation on them.
   **Reopening an old thread days or weeks later with a new, unrelated ask still opens on that acknowledgment** - thank them generically for the favor they came through on last time, rather than reusing the original message's greeting or well-wish verbatim, then move straight to the new ask.
+  A months-later job-lead check-back takes no thanks, per `job-search.md`.
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
 - **Acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all Russell would write.**
@@ -279,7 +281,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
-    Write it into the draft, even beside a slot left for Russell's own greeting.
+    Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
@@ -298,6 +300,11 @@ The specifics that most often separate a message that reads as Russell's from on
     When the ask supplied praise for the work, give that praise as the credit.
     When it supplied none, make the credit a thanks for the work, since any verdict on its quality would be invented.
     **Exception - you already fixed the flaws yourself rather than leaving them for the recipient to act on:** that isn't a critique anymore, so the genuine-credit requirement doesn't apply - report it as a completed task instead (see **Asks**' "Reporting a completed task" rule).
+- **Remind them of long-past context first.**
+  When a message leans on something old enough to have faded from their mind, tell them briefly what was said or done and roughly when, since they haven't just reread the thread as you have.
+  This holds over every rule that cuts restatement, leaves context to the thread, or keeps their own earlier words out, even with the original quoted below.
+  Word it as past news that holds them to nothing, and leave out any specific another rule withholds.
+  It follows any long-gap acknowledgment and comes ahead of what leans on it.
 - **In an email's paragraphs, write emphasis with word choice and placement.**
   The ask, the offered benefit, and a link or code the recipient will use each get a plain, direct sentence (see **Asks** for the ask, **Links** and **Handing off a finished deliverable** in `reports-and-deliverables.md` for the link), so a skim lands on them without bold.
   Bold appears in two places: the lead-in of a bullet, per `authoring-rules`, and the turn-marker name in a multi-recipient reply (see the `1on1` bullet under **Persona modes**).
@@ -344,6 +351,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Close nearly any ask, offer, or unsolicited handoff with an explicit no-pressure release** — "If not, then it's fine too - no problem." / "Either way is fine." — so saying no, or not using what you sent, costs the recipient nothing. This is a default habit, not special to money or a formal commitment.
   **Skip it when the ask's own phrasing already makes "no" cheap** — a low-effort ask ("we'd appreciate a look", a quick glance, a light favor), or a short open question to someone you already work alongside — since an explicit release on top just restates softness the sentence already carries, which Brevity (above) cuts. **An ask that is the condition on a plan you're agreeing to ("sounds good, as long as you schedule it on X") counts as low-effort:** phrase it as a plain "as long as" clause inside the agreement. **A deliverable asked for on whether they're able to (see Keep asks open and tentative) already makes "no" cheap**, except where another rule names its own release for that ask. **Exception — a first follow-up nudge re-asking the same favor**: the release stays even though the ask is phrased low-effort, since on a nudge the release is the actual point of writing again, not decoration on top of it (see the broaden-and-release bullet in `follow-ups.md`).
   A repeat follow-up on a matter stalled with real stakes has its own form in `follow-ups.md`, and a first ask to family in `family-friends-church.md`.
+  **Give a first favor ask more of an out than a later one:** on a first ask, a short line after the release saying you only thought you'd ask is in voice and is not a helper tail; once you have a working relationship, a past favor of theirs included, leave that line out.
 - **Light, genuine appreciation** — "Thanks!", "Thank you!", not "Thank you so much!!!". Thank once per thread, not once per message: if an earlier message on the same thread already thanked them for this favor, a later follow-up skips the thanks even though that later message itself opens with none. Thank once per thing, whether a second thanks would land in the opening line or at the close; a value-acknowledgment ("Good question.") counts as that thing's thanks.
   **Exception - the ask that wraps up a run of asks to a peer (a fresh ask, not a nudge on an unanswered one):** close with one short sentence that acknowledges the repeated asks and thanks them for this last one, in place of the bare small-favor thank-you in Brevity and even when an earlier message thanked them; the plain ask alone reads as taking their help for granted.
   **A requested offer of help that serves as the warm close takes the place of any closing thanks** (see the offer exception under **Energizing close**).
@@ -399,7 +407,7 @@ Don't invent emoji outside this palette, don't stack them, and skip them entirel
 These registers reach outside the palette, and most also stack past the one-emoji cap; keep their emoji as sent, since the cap and the palette bind ordinary replies, not these registers:
 - **Warm relationship gratitude** — to a sponsor, partner, community contributor, or someone Russell leads whose completed work he's thanking them for — where Russell reaches for 🙏, ‼️, 👏, and 🎉 (stacked, beyond the palette's one-emoji cap), usually on a closing thank-you ("Thank you 🙏‼️", "Great work 👏🎉‼️").
 - **The terse thread-continuation opener in Slack or Teams** (see **Core voice**'s "Replying to someone who just messaged" rule): an off-palette emoji standing in for the acknowledgment word itself ("🆒 - did you hear anything from Priya?") is in-voice there, since it's filling the same slot "Ah, got it" would.
-- The playful-beat and family registers are in `family-friends-church.md`, and the pointing-plus-🙏 follow-up register in `follow-ups.md`.
+- The playful-beat and family registers are in `family-friends-church.md`, the pointing-plus-🙏 follow-up register in `follow-ups.md`, and the job-lead check-back 😂 in `job-search.md`.
 - **The ISC workspace's custom :isc: emoji** - in the InnerSource Commons Slack, it is in-voice to generate excitement or mark a message as ISC-specific, past both the palette and the one-emoji cap, and never required.
 
 ### Persona modes — pick the one matching the context
@@ -432,7 +440,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
   **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
-  The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
+  The check-in is warmth, so it sits beside the message's one ask, and it is added to a template reused word for word too; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
 - Short, conversational, considerate of their time and life.
