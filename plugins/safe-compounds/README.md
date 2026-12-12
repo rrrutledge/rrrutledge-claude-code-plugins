@@ -71,7 +71,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
 - **Your own linked worktrees take more**: a session may delete the whole `.tmp` folder of a linked worktree (`git worktree add`) it is working in, or one it or its subagents made.
-  It still prompts in a main checkout or another session's worktree (the `is_own_linked_worktree` docstring in `paths.py` says which count).
+  That delete still prompts in a main checkout or another session's worktree.
   The hook records each worktree a session makes with `git worktree add` or a named `EnterWorktree`; one made another way, by a script or a subagent's own isolation, counts only while the session works in it.
   `git clean -f` still prompts in your own linked worktrees, since it also deletes ignored files such as `.env`.
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).

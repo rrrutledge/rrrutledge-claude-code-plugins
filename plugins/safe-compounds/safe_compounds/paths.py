@@ -324,7 +324,7 @@ def _session_id():
     return current_call().get('session_id') or ''
 
 
-def _worktrees_file():
+def worktrees_file():
     return os.environ.get('SAFE_COMPOUNDS_WORKTREES', WORKTREES_FILE)
 
 
@@ -343,7 +343,7 @@ def note_new_worktree(path):
         return
     entry = {'session_id': session, 'path': os.path.normcase(real)}
     try:
-        with open(_worktrees_file(), 'a', encoding='utf-8') as f:
+        with open(worktrees_file(), 'a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')
     except OSError as e:
         log_debug(f"Failed to record a new worktree: {e}")
@@ -353,7 +353,7 @@ def _session_made_worktree(folder):
     """True if the latest record for `folder` names this session."""
     from .prompts import read_lines
     target, maker = os.path.normcase(folder), None
-    for entry in read_lines(_worktrees_file()):
+    for entry in read_lines(worktrees_file()):
         if entry.get('path') == target:
             maker = entry.get('session_id')
     return bool(maker) and maker == _session_id()
