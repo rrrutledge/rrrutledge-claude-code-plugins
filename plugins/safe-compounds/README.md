@@ -156,14 +156,15 @@ For each tool call the hook produces one of:
 - **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
-- **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (`GH_COMMENT_API_PATTERNS` in `commands.py`); reading them, and an emoji reaction, stay approved.
-  A DELETE of one review (`pulls/<n>/reviews/<id>`, no fields) is approved, since GitHub deletes only a pending review, a draft visible to its author alone (`GH_DRAFT_DELETE_API_PATTERNS` in `commands.py`).
-  The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)); every other such write prompts.
+- **`gh api` and `glab api` writes** - a write is approved when the first rule that matches it in its host's table allows it: `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py`, where each rule says why in its `why` and the `ApiRule` docstring defines the keys.
+  Any other write prompts, apart from the BLOCK redirects and the calls you ask for that the bullets below name.
+- **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
+  A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
+  The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
   A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
-  A merge through `glab api` prompts.
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
@@ -175,12 +176,7 @@ For each tool call the hook produces one of:
 - **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
-- **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
-  Only `name`, `path`, `parent_id`, `visibility` and `description` pass, each written out in the command; `name`, `path` and `visibility` are required, and `visibility` must not be `public`.
-  Any other field, a `groups/...` path such as members or sharing, and a `$` word prompt.
-- **`glab` merge request dependencies** - `glab api -X POST projects/<id>/merge_requests/<iid>/blocks` is approved, since it only holds a merge back and deleting the dependency undoes it (`_glab_new_block_ok` in `commands.py`).
-  Only `blocking_merge_request_id`, `blocking_merge_request_iid` and `blocking_project_id` pass, in the query string or a field, each written out in the command.
-  Any other parameter and removing a dependency prompt.
+- **`glab api` write parameters** - a parameter is read as the `_glab_params` docstring in `commands.py` states, from the query string and `-f`/`-F` fields alike, and a `GLAB_API_WRITES` rule that takes any field passes each one as `_glab_any_param_ok` allows.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
@@ -351,6 +347,7 @@ One that passes goes where its form belongs:
 | A program safe only in some forms that [Rule or code](#rule-or-code) puts in code | A rule in `CHECKERS` in `program_forms.py` |
 | A subcommand, option, or config key of a program with a spec | Its entry, with a role where one applies, in `safe_compounds/specs/<program>.json` |
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
+| A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -358,6 +355,10 @@ One that passes goes where its form belongs:
 | Private or company command, kept out of the public repo | `trusted_commands` in your config |
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
+
+Look for a shared shape first.
+A command of a shape that already has a table, a set, or a spec gets an entry there, and a reviewer reads one line of data.
+A shape nothing holds yet gets a new home, data or code as [Rule or code](#rule-or-code) decides, built so the next command like it is an entry.
 
 Judge the whole program in the same change.
 List every subcommand and flag from its `--help` pages and its documentation, nested subcommands included, and judge each against [Philosophy](#philosophy).
