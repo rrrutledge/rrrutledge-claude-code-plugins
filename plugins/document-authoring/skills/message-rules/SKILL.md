@@ -236,6 +236,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **Exception - a question asking the person who stated a plan or fact to confirm it:** the question carries the plan or fact itself and omits any clause crediting them as its source ("per what you said"), since it asks them to verify rather than acknowledging a promise, and the rule above to name the owner of a plan speaks to messages addressed to someone else.
   **Exception - their stated next step is shared scheduling or coordination (a call, reaching out, connecting):** when a typed reply is going out anyway, a brief "we'll"-phrased close, per **"We" for coordinating follow-up**, still works here, since it doesn't hand the task back to them the way restating their specific promise would - it leaves who initiates open rather than pinning the obligation on them.
   **Reopening an old thread days or weeks later with a new, unrelated ask still opens on that acknowledgment** - thank them generically for the favor they came through on last time, rather than reusing the original message's greeting or well-wish verbatim, then move straight to the new ask.
+  A months-later job-lead check-back takes no thanks, per `job-search.md`.
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
 - **Acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all Russell would write.**
@@ -399,7 +400,7 @@ Don't invent emoji outside this palette, don't stack them, and skip them entirel
 These registers reach outside the palette, and most also stack past the one-emoji cap; keep their emoji as sent, since the cap and the palette bind ordinary replies, not these registers:
 - **Warm relationship gratitude** — to a sponsor, partner, community contributor, or someone Russell leads whose completed work he's thanking them for — where Russell reaches for 🙏, ‼️, 👏, and 🎉 (stacked, beyond the palette's one-emoji cap), usually on a closing thank-you ("Thank you 🙏‼️", "Great work 👏🎉‼️").
 - **The terse thread-continuation opener in Slack or Teams** (see **Core voice**'s "Replying to someone who just messaged" rule): an off-palette emoji standing in for the acknowledgment word itself ("🆒 - did you hear anything from Priya?") is in-voice there, since it's filling the same slot "Ah, got it" would.
-- The playful-beat and family registers are in `family-friends-church.md`, and the pointing-plus-🙏 follow-up register in `follow-ups.md`.
+- The playful-beat and family registers are in `family-friends-church.md`, the pointing-plus-🙏 follow-up register in `follow-ups.md`, and the job-lead check-back 😂 in `job-search.md`.
 - **The ISC workspace's custom :isc: emoji** - in the InnerSource Commons Slack, it is in-voice to generate excitement or mark a message as ISC-specific, past both the palette and the one-emoji cap, and never required.
 
 ### Persona modes — pick the one matching the context
