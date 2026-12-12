@@ -32,6 +32,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Two checks are worth holding from the start, since they're the ones most often missed: cold/first-touch outreach opens with the *soft* ask (gauge interest, invite a conversation) and names any hard commitment only lightly and later — **a scheduling link is a hard ask**, so the first cold-touch message links to the event/program itself, lets a reply be the next step, and holds the calendar link as `message-rules`' `situations/scheduling.md` sets; never restate a link, date, or detail already shared upthread; land on one ask; close with "let me/us know", except where `message-rules`' **First introduction via an intermediary** (`situations/outreach-and-introductions.md`) sets the close. And **every named event, program, or document gets its link on first mention, every single time** — including a card or ticket on an internal tracking board when the reader can open it themselves.
 2. **Write** — draft the message.
    When the message is a follow-up on an open ask, look for news of your own on the initiative before drafting a question, per `message-rules`' **Follow-up nudges** (`situations/follow-ups.md`).
+   Choose its channel first, per **After two unanswered emails** in the Stage step.
    When the Read step finds the message is part of a conversation already under way, anchor it there so the history stays together: in Teams, use Reply on a message in that topic; in email, reply into the existing thread on that subject.
    **When one template is filled for many recipients, or a reply Russell already sent to someone else is reused as one, run the Read step's conversation check for each person before filling the template, to resolve their form of address and latest personal tie, and word each reply to what that person's own message says.**
    Beyond that check, look at his calendar for a meeting in person and the transcript of any recent meeting with them.
@@ -65,6 +66,9 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Confirm a hit from a shorter name form against what you already know about the person.
    The person has no email address on file once no name form turns up one that is theirs.
    When an address turns up, the message goes by email, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it.
+   **After two unanswered emails on an ask, follow up another way or give up**, as the exception to the email-first rule above.
+   When the person has been answering on another channel, the follow-up goes back to that channel.
+   Otherwise, ask Russell whether to try another way of reaching them or give up.
    **Draft text in chat sits between two horizontal rules as plain paragraphs**, whether Russell will paste it or it previews a draft staged elsewhere.
    Put a `---` line above the draft and another below it, each with a blank line on both sides, and write the draft between them as plain paragraphs separated by blank lines.
    Russell reads these on his phone, where rule-framed plain paragraphs wrap to the screen's width, scroll only up and down, and copy as clean text with no prefix to strip before pasting.
