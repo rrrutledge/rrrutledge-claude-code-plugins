@@ -821,10 +821,62 @@ def _pin_plugin_cache_glob(seg):
     return seg
 
 
+# A word that is a plain comma list in braces (`a{1,2,3}.json`): every item is
+# literal text with no `/`, `~`, quote, `$`, glob, or nested brace, so bash
+# expands it into the same word once per item.
+_BRACE_LIST = re.compile(r'\{[\w.-]*(?:,[\w.-]*)+\}')
+_MAX_BRACE_WORDS = 200
+
+
+def _expand_brace_words(word):
+    """The words bash makes from `word` by expanding each plain comma list in
+    it, or None when `word` holds any other brace, or more than
+    _MAX_BRACE_WORDS words would result."""
+    match = _BRACE_LIST.search(word)
+    if not match:
+        return None if re.search(r'[{}]', word) else [word]
+    head, tail = word[:match.start()], word[match.end():]
+    rest = _expand_brace_words(tail)
+    if rest is None:
+        return None
+    items = match[0][1:-1].split(',')
+    if len(items) * len(rest) > _MAX_BRACE_WORDS:
+        return None
+    return [head + item + end for item in items for end in rest]
+
+
+def _expand_script_args(seg, command):
+    """`seg` with each plain brace list in the script's arguments expanded the
+    way bash does, when the interpreter, its options, and the script path hold
+    no brace; else `seg` unchanged. The script reads its arguments, so the call
+    is judged on the words it receives: the script file is still read, with the
+    expanded command line as its context. A segment with a quote, backslash,
+    `$`, or backtick is left alone, since bash may read its braces otherwise."""
+    if '{' not in seg or re.search(r'[\'"\\$`]', seg):
+        return seg
+    words = seg.split()
+    start = next((i for i, w in enumerate(words) if '{' in w or '}' in w), None)
+    if start is None:
+        return seg
+    kind, script = classify_interpreter_call(' '.join(w if i < start else 'x' for i, w in enumerate(words)), command)
+    if kind != 'file' or '{' in script or '}' in script or script not in words[:start]:
+        return seg
+    expanded = []
+    for word in words[start:]:
+        parts = _expand_brace_words(word)
+        if parts is None:
+            return seg
+        expanded.extend(parts)
+    if len(expanded) > _MAX_BRACE_WORDS:
+        return seg
+    return ' '.join([*words[:start], *expanded])
+
+
 def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
+    seg = _expand_script_args(seg, command)
     seg = _pin_plugin_cache_glob(seg)
     kind, value = classify_interpreter_call(seg, command)
     if kind in ('no-code', 'test-runner'):

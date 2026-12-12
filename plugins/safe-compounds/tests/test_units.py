@@ -1730,6 +1730,44 @@ class TestTrustedScriptDirsAreAnchored:
         assert get_block_reason() is None
 
 
+class TestScriptBraceArguments:
+    """A plain brace list in a script's arguments expands as bash does, and the
+    script is judged on the words it receives (scripts._expand_script_args)."""
+
+    @pytest.fixture(autouse=True)
+    def _repo(self, tmp_path):
+        set_config()
+        repo = tmp_path / 'repo'
+        (repo / '.git').mkdir(parents=True)
+        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
+        (repo / '.tmp').mkdir()
+        (repo / '.tmp' / 'det.py').write_text('print(1)', encoding='utf-8')
+        os.environ['CLAUDE_CWD'] = str(repo)
+
+    @pytest.mark.parametrize('args', [
+        '.tmp/a{1,2,3}.json',
+        '.tmp/a{1,2,3}.json .tmp/b.json .tmp/c{x,y}.json',
+        '.tmp/{a,b}{1,2}.json',
+        '/x/{a,b}.json',
+    ])
+    def test_plain_lists_in_arguments_pass(self, args):
+        assert check_python_segment(f'python -I .tmp/det.py {args}', 'python') is True
+
+    @pytest.mark.parametrize('segment', [
+        'python -I .tmp/det.py .tmp/a{1..3}.json',
+        'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
+        'python -I .tmp/det.py $HOME{a,b}',
+        'python -I .tmp/det.py .tmp/{a,b',
+        'python -I .tmp/det.py .tmp/*{a,b}',
+        'python -I .tmp/{det,evil}.py a.json',
+        'python -{I,c} .tmp/det.py a.json',
+        'python .tmp/{det,evil}.py',
+        'python -I .tmp/det.py ' + ' '.join('{a,b,c,d,e}{a,b,c,d,e}' for _ in range(9)),
+    ])
+    def test_other_braces_still_prompt(self, segment):
+        assert check_python_segment(segment, 'python') is False
+
+
 def _git(*args):
     subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *map(str, args)],
                    check=True, capture_output=True)
