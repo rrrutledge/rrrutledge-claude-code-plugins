@@ -697,13 +697,36 @@ def _glab_new_group_ok(flags):
     return {'name', 'path', 'visibility'} <= seen
 
 
+# A POST to a merge request's `blocks` adds a dependency on a blocking merge
+# request: the dependency holds this merge request until the blocking one
+# merges, and deleting the dependency undoes the POST.
+_GLAB_MR_BLOCKS_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/blocks')
+# The parameters that name the blocking merge request.
+_GLAB_MR_BLOCK_PARAMS = {'blocking_merge_request_id', 'blocking_merge_request_iid', 'blocking_project_id'}
+# An ID or a project path. A server may read `;` as a parameter separator, and
+# `-F` sends a file's content for `@file`, so neither passes.
+_GLAB_MR_BLOCK_VALUE = re.compile(r'[\w.%/-]+')
+
+
+def _glab_new_block_ok(query, flags):
+    """True when every parameter, in the query string or a field, is one of
+    `_GLAB_MR_BLOCK_PARAMS` with a `_GLAB_MR_BLOCK_VALUE` value."""
+    params = query.split('&') if query else []
+    params += [value for name, value in flags if name in _API_FIELD_FLAGS]
+    for param in params:
+        name, _, value = param.partition('=')
+        if name not in _GLAB_MR_BLOCK_PARAMS or not _GLAB_MR_BLOCK_VALUE.fullmatch(value):
+            return False
+    return True
+
+
 def _glab_endpoint_question_mark(words):
     """(`words` with a `?` in place of its wildcard mark, that word), or
     (None, None) when the words hold any other unquoted wildcard or a `?` outside
     one word. An unquoted `?` is how a query string is usually written
     (`members/all?user_ids=0`). Bash can swap it for a local file's name, but that
-    names another endpoint, and the method check still allows only a read, the new-group POST, or the
-    new-merge-request POST. The caller checks that the word is the endpoint."""
+    names another endpoint, and the method check still allows only a read or one of the
+    POSTs `is_glab_command_safe` names. The caller checks that the word is the endpoint."""
     star, question = WILDCARDS['*'], WILDCARDS['?']
     if any(star in word for word in words):
         return None, None
@@ -719,7 +742,8 @@ def is_glab_command_safe(seg):
     closed (through the API, or with `mr create` or its alias `mr new` as
     `_glab_mr_create_safe` allows), and so is opening an issue (`issue create` or
     `issue new`, `_glab_issue_create_safe`), and creating a group (`_glab_new_group_ok`), which can be
-    deleted. Its other writes prompt, and the AI judges every other glab command,
+    deleted, and so is adding a merge request dependency (`_glab_new_block_ok`),
+    which can be removed. Other `glab api` writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
@@ -770,6 +794,9 @@ def is_glab_command_safe(seg):
         allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
     if method == 'POST' and endpoint.strip('/') == 'groups':
         return _glab_new_group_ok(flags)
+    path, _, query = endpoint.partition('?')
+    if method == 'POST' and _GLAB_MR_BLOCKS_ENDPOINT.fullmatch(path):
+        return _glab_new_block_ok(query, flags)
     return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
 
 
