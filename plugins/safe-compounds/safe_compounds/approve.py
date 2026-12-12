@@ -193,13 +193,34 @@ def sets_only_inert_variables(names):
         name.upper() in CODE_LOADING_VARIABLES or name.upper().startswith(CODE_LOADING_PREFIXES) for name in names)
 
 
+INERT_PYTHON_SETTINGS = {
+    'PYTHONIOENCODING': r'[A-Za-z0-9_-]+(:[a-z]+)?',
+    'PYTHONUTF8': r'[01]',
+    'PYTHONUNBUFFERED': r'[01]',
+    'PYTHONDONTWRITEBYTECODE': r'[01]',
+}
+
+
+def is_inert_python_setting(name, value):
+    """True for an `export` of a PYTHON* variable that only sets how the
+    interpreter prints or caches (stream encoding, UTF-8 mode, unbuffered
+    output, no .pyc files) and cannot make it load code. PYTHONIOENCODING
+    passes only as a plain `encoding[:errorhandler]`, so no path or dotted
+    name reaches the codec lookup. Every other PYTHON* name, PYTHONWARNINGS
+    (a category can import a module) among them, stays in the code-loading set."""
+    pattern = INERT_PYTHON_SETTINGS.get(name.upper())
+    return bool(pattern and re.fullmatch(pattern, value))
+
+
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
     no code, so a later python or node segment can still be read
     (shell.exports_are_harmless).
 
-    A name passes when sets_only_inert_variables does. A value with a `$`,
+    A name passes when sets_only_inert_variables does, or when it is one of
+    the INERT_PYTHON_SETTINGS with a value its pattern allows
+    (is_inert_python_setting). A value with a `$`,
     backtick, `%`, `~`, wildcard, brace or parenthesis fails, since its words
     aren't what the text says. Any other setter (`cd`, `unset`, `source`, a
     bare assignment) fails. NODE_PATH is left to sets_variables, which doesn't
@@ -211,8 +232,10 @@ def only_harmless_exports(segments):
         if len(tokens) < 2 or tokens[0] != 'export' or re.search(r'[$`%~*?\[{(]', seg):
             return False
         for token in tokens[1:]:
-            name, equals, _ = token.partition('=')
-            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name) or not sets_only_inert_variables([name]):
+            name, equals, value = token.partition('=')
+            if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
+                return False
+            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value):
                 return False
         return True
 
