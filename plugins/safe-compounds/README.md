@@ -168,6 +168,7 @@ For each tool call the hook produces one of:
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
 - **`glab` new merge requests** - `glab mr create` and its alias `glab mr new` are approved like `gh pr create`, assignees and reviewers included, in the forms the `_glab_mr_create_safe` docstring and the flag comment above it in `commands.py` allow.
+- **`glab` new issues** - `glab issue create` and its alias `glab issue new` are approved like `gh issue create`, in the forms the `_glab_issue_create_safe` docstring and the flag comment above it in `commands.py` allow.
 - **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
   A description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
@@ -177,6 +178,9 @@ For each tool call the hook produces one of:
 - **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
   Only `name`, `path`, `parent_id`, `visibility` and `description` pass, each written out in the command; `name`, `path` and `visibility` are required, and `visibility` must not be `public`.
   Any other field, a `groups/...` path such as members or sharing, and a `$` word prompt.
+- **`glab` merge request dependencies** - `glab api -X POST projects/<id>/merge_requests/<iid>/blocks` is approved, since it only holds a merge back and deleting the dependency undoes it (`_glab_new_block_ok` in `commands.py`).
+  Only `blocking_merge_request_id`, `blocking_merge_request_iid` and `blocking_project_id` pass, in the query string or a field, each written out in the command.
+  Any other parameter and removing a dependency prompt.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
