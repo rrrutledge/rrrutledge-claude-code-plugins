@@ -72,6 +72,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Open groups with "Hey guys / folks / everyone"** - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it, along with any opening @-mentions of people already in that conversation (answering someone by name per **Persona modes** stays).
   When replying or continuing a thread, only that opening address drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
   A post that continues his own run opens per **Adding a new item mid-thread**.
+- **Welcome a newcomer with one request:** when answering their introduction in a community channel, make the whole reply the welcome plus one "Let us know ..." request about the plan or goal they named.
 
 ## Persona mode: `1on1`
 
