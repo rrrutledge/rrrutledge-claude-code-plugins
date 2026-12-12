@@ -35,6 +35,8 @@ MCP_SAFE_TOOLS = (
     'mcp__claude_ai_Google_Calendar__suggest_time',
     # Lists Claude's own tab group; createIfEmpty can open a window to close.
     'mcp__claude-in-chrome__tabs_context_mcp',
+    # Searches Zoom's tool catalog and returns names and descriptions.
+    'mcp__zoom-mcp__capabilities_discover',
 )
 
 

@@ -470,6 +470,16 @@ CASES = [
     {"id": "bash_rcfile_no_c","tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
+    # --- glab issue create --------------------------------------------------
+    {"id": "glab_issue_create_description_file", "tool": "Bash", "command": "glab issue create -R group/repo -t \"Add a thing\" --description-file .tmp/issue.md --yes 2>&1 | tail -2", "files": {".tmp/issue.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
+    {"id": "glab_issue_create_flags", "tool": "Bash", "command": "glab issue new -t x -d y -a user1 -l bug -m v1 -c -w 2 --due-date 2030-01-01 --linked-issues 4 --link-type relates_to --no-editor -y", "expect": "ALLOW"},
+    {"id": "glab_issue_create_quick_action_file", "tool": "Bash", "command": "glab issue create -t x --description-file .tmp/issue.md -y", "files": {".tmp/issue.md": "Body\n/close\n"}, "expect": "PROMPT"},
+    {"id": "glab_issue_create_quick_action_inline", "tool": "Bash", "command": "glab issue create -t x -d 'Body\n/close' -y", "expect": "PROMPT"},
+    {"id": "glab_issue_create_file_outside_tmp", "tool": "Bash", "command": "glab issue create -t x --description-file body.md -y", "files": {"body.md": "Body\n"}, "expect": "PROMPT"},
+    {"id": "glab_issue_create_attach", "tool": "Bash", "command": "glab issue create -t x -d y --attach secret.txt -y", "expect": "PROMPT"},
+    {"id": "glab_issue_create_template", "tool": "Bash", "command": "glab issue create -t x --template notes.md -y", "expect": "PROMPT"},
+    {"id": "glab_issue_create_linked_mr", "tool": "Bash", "command": "glab issue create -t x -d y --linked-mr 3 -y", "expect": "PROMPT"},
+    {"id": "glab_issue_create_repo_url", "tool": "Bash", "command": "glab issue create -t x -d y -R https://evil.example/o/r -y", "expect": "PROMPT"},
     # --- glab mr create -----------------------------------------------------
     {"id": "glab_create_description_file", "tool": "Bash", "command": "glab mr create -R group/repo --source-branch feature --target-branch main --assignee user1 --title \"Add a thing\" --description-file .tmp/mr-body.md --yes", "files": {".tmp/mr-body.md": "Body with a path src/x\n"}, "expect": "ALLOW"},
     {"id": "glab_create_flags", "tool": "Bash", "command": "glab mr create -t x -d 'One line' --draft -a user1 --reviewer=user2 -l bug -m v1 -s feature -b main --remove-source-branch --squash-before-merge --auto-merge --signoff --no-editor -y", "expect": "ALLOW"},
@@ -1502,6 +1512,7 @@ CASES = [
     {"id": "mcp_blanket_configured", "tool": "mcp__myserver__whatever", "expect": "ALLOW"},
     {"id": "mcp_unknown_verb", "tool": "mcp__server__frobnicate_thing", "expect": "PROMPT"},
     {"id": "mcp_known_safe_tool", "tool": "mcp__claude-in-chrome__tabs_context_mcp", "expect": "ALLOW"},
+    {"id": "mcp_catalog_search", "tool": "mcp__zoom-mcp__capabilities_discover", "expect": "ALLOW"},
     {"id": "mcp_invite_accept", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
      "tool_input": {"eventId": "abc", "responseStatus": "accepted", "notificationLevel": "ALL"},
      "expect": "ALLOW"},
