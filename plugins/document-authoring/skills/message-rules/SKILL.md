@@ -213,7 +213,7 @@ The specifics that most often separate a message that reads as Russell's from on
   The same holds when what's missing is coming from someone else entirely - "I'll build theirs as soon as those come in" ties a deliverable to photos still missing, so name only what's missing now and leave the follow-through unstated.
   A concrete deliverable tied to something not yet in hand is the trigger, with five named exceptions: the steps of a plan still awaiting colleagues' OK (**Put a plan of your own up for colleagues' OK** in `groups-and-org.md`), a step already committed to and worded as owed under **Holding the voice**'s next-step rule, a self-initiated "I'll" for work already decided or already underway, apart from handing over a document still being made (see **Holding the voice**'s next-step rule and **A commitment already carries its own strength** below), an "I can" under that same next-step rule's exception, and the one reciprocal future-ask case in the job-search-resource bullet of `job-search.md`.
 - **Answer an own-side pending decision with "We'll let you know."**
-  When the decision or list they're waiting on is still yours, say "We'll let you know" - it tells them what happens next.
+  When the decision or list they're waiting on is still yours and can't be settled before you reply, say "We'll let you know" - it tells them what happens next.
   It promises an update rather than a concrete deliverable, so it sits outside the trigger in the **Offer visibility** bullet above.
   A first reply says only that an update will come and leaves the outcome to that update.
   **When the person is checking in after already waiting,** thank them for checking in, give the plain reason it is taking time, and say when they can expect to hear, as a plain span per the decline-an-offer bullet in `declines-setbacks-feedback.md`.
@@ -243,7 +243,7 @@ The specifics that most often separate a message that reads as Russell's from on
   It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
   Use the 👍 too when you've nothing to add and any positive line would be over the top.
   On Gmail, use the emoji-reaction reply: a bare 👍, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
-  **Exception - the message asks Russell to act and a reaction alone would leave it unanswered:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
+  **Exception - the message asks Russell to act a reaction alone would leave it unanswered, and the act can't be finished before replying:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
   They mentioned it in passing; answering it in kind, or not at all, matches the weight they gave it.
   Bad news still gets its response under **When someone mentions something negative**.

@@ -362,6 +362,7 @@ You write it.
 **The user guides if needed, but you drive the keyboard.**
 
 Complete the work BEFORE moving to step 4 (drafting a reply).
+Thinking something over is part of that work: weigh it now and bring Russell the call that is his, per `document-authoring`'s drafting loop ("Finish whatever can be finished now").
 The item stays in the queue as your task list until the underlying deliverable is done - don't advance to step 6 until the work itself is complete.
 
 Safe, reversible work proceeds immediately; anything irreversible waits for Russell, per the global `CLAUDE.md` staging rule.
