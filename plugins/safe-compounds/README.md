@@ -178,6 +178,9 @@ For each tool call the hook produces one of:
 - **`glab` group creation** - `glab api -X POST groups` is approved, since a new group starts empty and deleting it undoes the call (`_glab_new_group_ok` in `commands.py`).
   Only `name`, `path`, `parent_id`, `visibility` and `description` pass, each written out in the command; `name`, `path` and `visibility` are required, and `visibility` must not be `public`.
   Any other field, a `groups/...` path such as members or sharing, and a `$` word prompt.
+- **`glab` merge request dependencies** - `glab api -X POST projects/<id>/merge_requests/<iid>/blocks` is approved, since it only holds a merge back and deleting the dependency undoes it (`_glab_new_block_ok` in `commands.py`).
+  Only `blocking_merge_request_id`, `blocking_merge_request_iid` and `blocking_project_id` pass, in the query string or a field, each written out in the command.
+  Any other parameter and removing a dependency prompt.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
