@@ -314,15 +314,14 @@ def is_path_within_trusted_destination(path):
 # Paths declared by "git worktree add <path>" in the current compound command.
 _pending_worktree_paths = set()
 
-# Every worktree a session makes, so it may clear them later (is_own_linked_worktree).
+# The worktrees note_new_worktree records per session, for is_own_linked_worktree.
 WORKTREES_FILE = os.path.expanduser('~/.claude/safe-compounds-worktrees.jsonl')
-_session_id = ''
 
 
-def set_session(session_id):
+def _session_id():
     """The session making this call; its subagents' calls carry the same id."""
-    global _session_id
-    _session_id = session_id or ''
+    from .prompts import current_call
+    return current_call().get('session_id') or ''
 
 
 def _worktrees_file():
@@ -336,13 +335,13 @@ def reset_pending_worktree_paths():
 def note_new_worktree(path):
     """Note a worktree the current call makes at `path`: the rest of the command
     may write into it, and the session is recorded as its maker. A path that
-    already exists records nothing, since adding it would fail and it may be
-    another session's."""
+    already exists gets no maker record, since it may be another session's."""
     _pending_worktree_paths.add(_canonical(path))
     real = real_path_keep_last(path)
-    if not _session_id or not real or os.path.lexists(real):
+    session = _session_id()
+    if not session or not real or os.path.lexists(real):
         return
-    entry = {'session_id': _session_id, 'path': os.path.normcase(real)}
+    entry = {'session_id': session, 'path': os.path.normcase(real)}
     try:
         with open(_worktrees_file(), 'a', encoding='utf-8') as f:
             f.write(json.dumps(entry) + '\n')
@@ -352,19 +351,12 @@ def note_new_worktree(path):
 
 def _session_made_worktree(folder):
     """True if the latest record for `folder` names this session."""
+    from .prompts import read_lines
     target, maker = os.path.normcase(folder), None
-    try:
-        with open(_worktrees_file(), encoding='utf-8') as f:
-            for line in f:
-                try:
-                    entry = json.loads(line)
-                    if entry['path'] == target:
-                        maker = entry['session_id']
-                except (ValueError, KeyError, TypeError):
-                    continue
-    except OSError:
-        return False
-    return bool(_session_id) and maker == _session_id
+    for entry in read_lines(_worktrees_file()):
+        if entry.get('path') == target:
+            maker = entry.get('session_id')
+    return bool(maker) and maker == _session_id()
 
 
 def is_path_within_git_worktree(path):

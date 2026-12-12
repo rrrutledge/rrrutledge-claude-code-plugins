@@ -54,6 +54,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -63,7 +64,7 @@ import time
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
-from safe_compounds import config, session_mgr  # noqa: E402
+from safe_compounds import config, paths, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
     BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
@@ -562,7 +563,13 @@ def trace(args):
         call = json.load(f)
     scratch = tempfile.mkdtemp()
     log = os.path.join(scratch, 'hook.log')
+    # A copy, so the replay reads what each session made and records nothing.
+    worktrees = os.path.join(scratch, 'worktrees.jsonl')
+    recorded = os.environ.get('SAFE_COMPOUNDS_WORKTREES', paths.WORKTREES_FILE)
+    if os.path.isfile(recorded):
+        shutil.copy(recorded, worktrees)
     env = dict(os.environ, SAFE_COMPOUNDS_LOG=log, SAFE_COMPOUNDS_NO_LAUNCH='1',
+               SAFE_COMPOUNDS_WORKTREES=worktrees,
                SAFE_COMPOUNDS_JOURNAL=os.path.join(scratch, 'journal.jsonl'),
                SAFE_COMPOUNDS_LEARNED_JSON=os.path.join(scratch, 'learned.json'),
                CLAUDE_CWD=call.get('cwd') or os.getcwd())

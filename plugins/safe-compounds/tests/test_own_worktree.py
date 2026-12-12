@@ -1,7 +1,7 @@
 """Which `.tmp` folders may be deleted whole: the session's own worktrees'."""
 import pytest
 
-from safe_compounds import engine, paths, trust
+from safe_compounds import engine, prompts, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -65,11 +65,11 @@ def test_tmp_below_a_linked_worktree_top_prompts(trees):
 def made(trees):
     """A session in the main checkout adds a worktree, which git then creates."""
     trees['work_in'](trees['main'])
-    paths.set_session('maker')
+    prompts.set_call({'session_id': 'maker'})
     assert _git('git worktree add --detach .worktrees/scratch') == 'allow'
     scratch = _linked_worktree(trees['main'] / '.worktrees' / 'scratch', trees['main'] / '.git')
     yield f'rm -r "{scratch.as_posix()}/.tmp"'
-    paths.set_session('')
+    prompts.set_call({})
 
 
 def test_maker_may_clear_its_worktree(made):
@@ -77,12 +77,12 @@ def test_maker_may_clear_its_worktree(made):
 
 
 def test_another_session_may_not(made):
-    paths.set_session('someone-else')
+    prompts.set_call({'session_id': 'someone-else'})
     assert _rm_approved(made) is False
 
 
 def test_adding_an_existing_path_records_nothing(trees, made):
-    paths.set_session('someone-else')
+    prompts.set_call({'session_id': 'someone-else'})
     _git('git worktree add --detach .worktrees/scratch')
     assert _rm_approved(made) is False
 
@@ -92,19 +92,19 @@ def test_the_latest_maker_of_a_path_wins(trees, made):
     (scratch / '.git').unlink()
     (scratch / '.tmp').rmdir()
     scratch.rmdir()
-    paths.set_session('someone-else')
+    prompts.set_call({'session_id': 'someone-else'})
     _git('git worktree add .worktrees/scratch')
     _linked_worktree(scratch, trees['main'] / '.git')
-    paths.set_session('maker')
+    prompts.set_call({'session_id': 'maker'})
     assert _rm_approved(made) is False
 
 
 def test_worktree_added_with_dash_c_is_recorded(trees):
-    paths.set_session('maker')
+    prompts.set_call({'session_id': 'maker'})
     assert _git(f'git -C "{trees["main"].as_posix()}" worktree add .worktrees/far') == 'allow'
     far = _linked_worktree(trees['main'] / '.worktrees' / 'far', trees['main'] / '.git')
     assert _rm_approved(f'rm -r "{far.as_posix()}/.tmp"') is True
-    paths.set_session('')
+    prompts.set_call({})
 
 
 def test_submodule_tmp_prompts(trees):

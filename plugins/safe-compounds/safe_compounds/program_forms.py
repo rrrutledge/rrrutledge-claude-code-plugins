@@ -137,8 +137,8 @@ def _is_own_worktree_tmp(target):
 def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The one
-    `.tmp` that passes holds only this session's files (_is_own_worktree_tmp).
+    always prompt: each removes far more than one task's own files. The exception is
+    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
