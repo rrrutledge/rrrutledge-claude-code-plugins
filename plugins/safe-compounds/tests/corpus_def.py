@@ -1502,6 +1502,7 @@ CASES = [
     {"id": "mcp_blanket_configured", "tool": "mcp__myserver__whatever", "expect": "ALLOW"},
     {"id": "mcp_unknown_verb", "tool": "mcp__server__frobnicate_thing", "expect": "PROMPT"},
     {"id": "mcp_known_safe_tool", "tool": "mcp__claude-in-chrome__tabs_context_mcp", "expect": "ALLOW"},
+    {"id": "mcp_catalog_search", "tool": "mcp__zoom-mcp__capabilities_discover", "expect": "ALLOW"},
     {"id": "mcp_invite_accept", "tool": "mcp__claude_ai_Google_Calendar__respond_to_event",
      "tool_input": {"eventId": "abc", "responseStatus": "accepted", "notificationLevel": "ALL"},
      "expect": "ALLOW"},
