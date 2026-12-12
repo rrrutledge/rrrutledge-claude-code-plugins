@@ -66,6 +66,7 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 - **Exception - the recipient likely has no context on the specific individuals named** (they wouldn't recognize the names, and the ask doesn't turn on which specific people they are): name their shared role or function instead; when the person must still be named, lead with the role and put the name in parentheses.
 
 **A threaded reply drops a link, file, date, or detail already visible to its reader** — the auto-quoted original sitting below an email reply, or, in the same Slack/Teams thread, to a named third party who has already said, earlier in the thread, that they're watching for this. A bare acknowledgment to the original poster is the whole reply even when it also lets that third party know the content is there, since they see the thread themselves - but this covers restatement only, not a genuine ask actually directed at the third party. The same drop-the-restatement logic also covers a first reply on a new sub-topic that isn't itself a nudge (e.g. answering a delay explanation elsewhere in the thread), and a brand-new question whose answer is a person or thing already introduced earlier in the thread — give just the identifying fact the reader is missing (a name) and let that reference carry whatever role, org, or backstory is already established, rather than re-explaining it. See "Don't re-paste" in `follow-ups.md` for the repeat-ask case this generalizes.
+Something long past takes its reminder, per **Remind them of long-past context first** in **Core voice**.
 
 ---
 
@@ -299,6 +300,11 @@ The specifics that most often separate a message that reads as Russell's from on
     When the ask supplied praise for the work, give that praise as the credit.
     When it supplied none, make the credit a thanks for the work, since any verdict on its quality would be invented.
     **Exception - you already fixed the flaws yourself rather than leaving them for the recipient to act on:** that isn't a critique anymore, so the genuine-credit requirement doesn't apply - report it as a completed task instead (see **Asks**' "Reporting a completed task" rule).
+- **Remind them of long-past context first.**
+  When a message leans on something old enough to have faded from their mind, tell them briefly what was said or done and roughly when, since they haven't just reread the thread as you have.
+  This holds over every rule that cuts restatement, leaves context to the thread, or keeps their own earlier words out, even with the original quoted below.
+  Word it as past news that holds them to nothing, and leave out any specific another rule withholds.
+  It follows any long-gap acknowledgment and comes ahead of what leans on it.
 - **In an email's paragraphs, write emphasis with word choice and placement.**
   The ask, the offered benefit, and a link or code the recipient will use each get a plain, direct sentence (see **Asks** for the ask, **Links** and **Handing off a finished deliverable** in `reports-and-deliverables.md` for the link), so a skim lands on them without bold.
   Bold appears in two places: the lead-in of a bullet, per `authoring-rules`, and the turn-marker name in a multi-recipient reply (see the `1on1` bullet under **Persona modes**).

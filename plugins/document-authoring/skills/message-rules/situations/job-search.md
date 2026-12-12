@@ -20,8 +20,8 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 ## Core voice
 
-- Under **Light, genuine appreciation**: **A months-later job-lead check-back** recalls what the contact told Russell about the lead as past news in place of a thanks, says he is still looking, and asks whether they can tell if the lead's teams have roles open now.
-  This holds over the reopened-thread thanks under **Let the reply itself acknowledge their stated next step** and the thanks in the favor bullet in `follow-ups.md`.
+- Under **Light, genuine appreciation**: **A months-later job-lead check-back** puts its reminder (see **Remind them of long-past context first**) in place of a thanks, says he is still looking, and asks whether they can tell if the lead's teams have roles open now.
+  This holds over the reopened-thread thanks under **Let the reply itself acknowledge their stated next step** and, in `follow-ups.md`, over the thanks in the favor bullet and the news-in-place-of-a-question form under **Lead with a genuine fresh reason**.
   The still-looking line may take a 😂, outside the core's emoji palette, to keep it light.
 
 ## Persona mode: `1on1`

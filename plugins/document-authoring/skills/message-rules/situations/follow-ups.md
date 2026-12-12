@@ -11,6 +11,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 **Follow-up nudges** — the thread already holds the history, so nudge lean:
 - **Let the thread carry the context.**
+  Something long past takes its reminder first, per **Remind them of long-past context first** in the core, which holds over this bullet, **Don't re-paste**, and the recap cut under **Lead with a genuine fresh reason**.
   Ask the shortest open question that covers what you need, referring to a deliverable or prior exchange the recipient already knows by its plain name alone - each added detail is one more thing you could get wrong (see "Don't re-paste" for what a nudge omits and its exceptions).
   **A nudge on a touchy ask (see "Keep asks open and tentative" under Asks) names the overall topic the ask belongs to instead of the particular document or process, trusting the recipient to know which one is meant.**
   **When the original message is auto-quoted in full below the reply (a threaded email) and it holds more than one ask, point at it generically** ("what did you think about the below?") **rather than restating each ask as its own question.** The quote already carries every specific, so this overrides the "nudge on all of them" pattern below once the quote itself makes every ask visible.
