@@ -586,7 +586,7 @@ _GLAB_MR_UPDATE_SWITCHES = {
 _GLAB_REPO_PATH = re.compile(r'[\w-]+(/[\w.-]+)+')
 
 
-def _glab_mr_flags_safe(options, allowed):
+def _glab_flags_safe(options, allowed):
     """True when every option is in `allowed`, a repository is named by its path,
     and a new description holds no quick action. To be read for one, it has to
     be written in the command or in a `.tmp` file; one from stdin fails, and so
@@ -608,14 +608,14 @@ def _glab_mr_flags_safe(options, allowed):
 def _glab_mr_update_safe(args):
     """True for a `glab mr update` that can be undone: each change it names can
     be set back, and GitLab keeps a description's history (comparing versions
-    needs Premium or Ultimate). `_glab_mr_flags_safe` reads the flag values, and
+    needs Premium or Ultimate). `_glab_flags_safe` reads the flag values, and
     `detect_glab_mr_update_dash_description` in `enforce.py` blocks a
     description taken from `-`."""
     options, positionals = split_options(args, _GLAB_MR_UPDATE_VALUE_FLAGS)
     # A URL in place of the id or branch names its own server.
     if len(positionals) > 1 or any(':' in word for word in positionals):
         return False
-    return _glab_mr_flags_safe(options, _GLAB_MR_UPDATE_VALUE_FLAGS | _GLAB_MR_UPDATE_SWITCHES)
+    return _glab_flags_safe(options, _GLAB_MR_UPDATE_VALUE_FLAGS | _GLAB_MR_UPDATE_SWITCHES)
 
 
 # `glab mr create` flags. The rest stay unlisted, so they prompt:
@@ -639,10 +639,33 @@ _GLAB_MR_CREATE_SWITCHES = {
 def _glab_mr_create_safe(args):
     """True for a `glab mr create` that can be undone by closing the merge
     request, assignees and reviewers included. `--auto-merge` passes because
-    merging does. `_glab_mr_flags_safe` reads the flag values."""
+    merging does. `_glab_flags_safe` reads the flag values."""
     options, positionals = split_options(args, _GLAB_MR_CREATE_VALUE_FLAGS)
     allowed = _GLAB_MR_CREATE_VALUE_FLAGS | _GLAB_MR_CREATE_SWITCHES
-    return not positionals and _glab_mr_flags_safe(options, allowed)
+    return not positionals and _glab_flags_safe(options, allowed)
+
+
+# `glab issue create` flags. The rest stay unlisted, so they prompt:
+# --attach uploads a file; --template takes the text from a file, which is not
+# read here for a quick action; --linked-mr resolves a merge request's open
+# threads and can fill the description from them; --epic adds the issue to an
+# epic; --recover writes a file and reloads options from it; --web hands the
+# request to a browser.
+_GLAB_ISSUE_CREATE_VALUE_FLAGS = {
+    '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
+    '-m', '--milestone', '--due-date', '-w', '--weight', '-e', '--time-estimate', '-s', '--time-spent',
+    '--linked-issues', '--link-type', '-R', '--repo',
+}
+_GLAB_ISSUE_CREATE_SWITCHES = {'-c', '--confidential', '--no-editor', '-y', '--yes', '-h', '--help'}
+
+
+def _glab_issue_create_safe(args):
+    """True for a `glab issue create` that can be undone by closing the issue,
+    assignees included, as `gh issue create` is. `_glab_flags_safe` reads the
+    flag values."""
+    options, positionals = split_options(args, _GLAB_ISSUE_CREATE_VALUE_FLAGS)
+    allowed = _GLAB_ISSUE_CREATE_VALUE_FLAGS | _GLAB_ISSUE_CREATE_SWITCHES
+    return not positionals and _glab_flags_safe(options, allowed)
 
 
 # `glab api -X POST groups` creates a group or subgroup. It is additive: a new
@@ -694,7 +717,8 @@ def _glab_endpoint_question_mark(words):
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so is opening a merge request, which can be
     closed (through the API, or with `mr create` or its alias `mr new` as
-    `_glab_mr_create_safe` allows), and so is creating a group (`_glab_new_group_ok`), which can be
+    `_glab_mr_create_safe` allows), and so is opening an issue (`issue create` or
+    `issue new`, `_glab_issue_create_safe`), and creating a group (`_glab_new_group_ok`), which can be
     deleted. Its other writes prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -718,10 +742,13 @@ def is_glab_command_safe(seg):
         return True
     if tokens[1:3] == ['mr', 'note'] and tokens[3:4] != ['list']:
         return False    # posts, edits, or deletes a comment: the transcript check or a prompt
-    checks = {'update': _glab_mr_update_safe, 'create': _glab_mr_create_safe, 'new': _glab_mr_create_safe}
-    if tokens[1:2] == ['mr'] and len(tokens) > 2 and tokens[2] in checks:
+    checks = {('mr', 'update'): _glab_mr_update_safe,
+              ('mr', 'create'): _glab_mr_create_safe, ('mr', 'new'): _glab_mr_create_safe,
+              ('issue', 'create'): _glab_issue_create_safe, ('issue', 'new'): _glab_issue_create_safe}
+    check = checks.get(tuple(tokens[1:3]))
+    if check:
         words = bash_words(seg)
-        return bool(words) and not any('$' in word for word in words) and checks[tokens[2]](words[3:])
+        return bool(words) and not any('$' in word for word in words) and check(words[3:])
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False
