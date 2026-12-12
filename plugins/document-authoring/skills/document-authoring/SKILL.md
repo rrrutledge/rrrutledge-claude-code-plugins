@@ -38,7 +38,11 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Apply `message-rules`' **Open with warmth** to the tie you find, and ask him about a person whose form of address no prior message settles.
    **State only what the thread, the ask, or a source you actually read establishes, a reaction or verdict about the recipient or a third party, what either of them said or did, and the terms of what's on offer included, even as the natural line to fill a gap.** When the draft would point to what an email or document says, open the source first.
    A routing choice or other logistic the ask left open follows `message-rules`' **When unsure**.
-   **When the message reports on work you're doing yourself, finish that work first.** Draft the status update only once every action it describes is actually done, including a step only moments from finishing, since a draft written in parallel ends up describing something as upcoming that should already be done by the time the message goes out.
+   **Finish whatever can be finished now before drafting, so the reply carries the result.**
+   A task to do, a thing to check, and a choice to think over all count, down to a step only moments from finishing.
+   A choice only Russell can make goes to him before you draft.
+   A draft that offers to do one of these later shows the work is still open.
+   The exception is an ack from the `drainer` plugin's `engine/ack-review.md`, which goes out while the work waits in the queue.
    **Check that every time-bound statement will still hold when Russell sends.**
    A staged draft can wait hours for him, so test the plan, offer, or deadline it names against the earliest plausible send time, and when the moment it was about may already have passed, say so in the hand-over.
 3. **Verify** — dispatch the `writing-review` skill on your actual draft text, marked as an outward message so the reviewer checks it against both `authoring-rules` and `message-rules`.

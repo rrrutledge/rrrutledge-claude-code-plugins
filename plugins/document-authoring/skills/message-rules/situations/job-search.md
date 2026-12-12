@@ -18,6 +18,12 @@ Each heading names the core section its rules extend, and a pointer to a section
   Phrase the ask as "how they evaluated me", which asks for their read without claiming what they saw in his skills and fit.
 - Under **The exceptions to warm by default**: An active interview process relayed through an ATS under a rotating cast of named coordinators (a recruiter, then a scheduling coordinator, then another) is one correspondence for this purpose, not a fresh contact each time a different name signs the automated message - once warmth is on record anywhere in that process, the next coordinator relaying it gets the same close.
 
+## Core voice
+
+- Under **Light, genuine appreciation**: **A months-later job-lead check-back** puts its reminder (see **Remind them of long-past context first**) in place of a thanks, says he is still looking, and asks whether they can tell if the lead's teams have roles open now.
+  This holds over the reopened-thread thanks under **Let the reply itself acknowledge their stated next step** and, in `follow-ups.md`, over the thanks in the favor bullet and the news-in-place-of-a-question form under **Lead with a genuine fresh reason**.
+  The still-looking line may take a 😂, outside the core's emoji palette, to keep it light.
+
 ## Persona mode: `1on1`
 
 - Under **React to the specific thing they shared, and warm a rote close into genuine interest.**: When someone offers sympathy or help on the job search, give a real reason or a concrete ask, not a vague status: how firm the opening is, when Russell will hear a decision if the ask gives a date, and what he will do if it falls through.

@@ -23,7 +23,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   Say you got mixed up, tell them not to bother, and stop.
 - **Confirming a root cause or closing out an inquiry with an outside party, on any topic: don't assert the specific finding until it's verified on Russell's own side.**
   This holds even when the other party's own account or theory already points to one clean answer.
-  Acknowledge what they found and say it'll be looked into.
+  Acknowledge what they found and, when the check can't be finished before you reply, say it'll be looked into.
   **The same goes for reporting a fix: until the affected person has seen it work, a test on Russell's side leaves "fixed" open, so hedge it ("I think it's fixed") and ask them to retry.**
 
 ## Brevity (overrides everything but a bad-news response)
