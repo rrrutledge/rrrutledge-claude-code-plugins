@@ -180,7 +180,6 @@ def handle_bash(command):
         allow()  # only comments and separators: nothing runs
 
     trusted = get_trusted()
-    paths.extract_pending_worktree_paths(non_empty)
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
     paths.record_assigned_vars(non_empty)
@@ -234,9 +233,18 @@ def main():
         journal.start_proposer()  # every decision leaves by sys.exit, so this runs after it
 
 
+def note_entered_worktree(tool_input):
+    """Record the worktree an EnterWorktree call with a plain `name` makes."""
+    name = tool_input.get('name') or ''
+    top = paths.git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if top and name and not tool_input.get('path') and '/' not in name and chr(92) not in name:
+        paths.note_new_worktree(os.path.join(top, '.claude', 'worktrees', name))
+
+
 def dispatch(data):
     config.reset()
     prompts.set_call(data)
+    paths.set_session(data.get('session_id'))
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
@@ -289,6 +297,7 @@ def dispatch(data):
     if tool == 'EnterWorktree':
         approved, reason = classify_enter_worktree(tool_input)
         if approved:
+            note_entered_worktree(tool_input)
             log_debug(f"DECISION: Allow EnterWorktree {tool_input.get('path') or tool_input.get('name')}")
             allow()
         log_debug(f"DECISION: Deny EnterWorktree (path given, redirecting to direct access): {tool_input.get('path')}")

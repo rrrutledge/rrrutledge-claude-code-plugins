@@ -70,9 +70,10 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
-- **A linked worktree's `.tmp` may go whole**: a linked worktree (`git worktree add`) is made for one piece of work and removed with its scratch files, so any session may delete the `.tmp` folder at its top.
-  A main checkout's `.tmp` still prompts, since every session there shares it (the `_is_linked_worktree_tmp` docstring in `program_forms.py` gives the limits).
-  `git clean -f` still prompts in a linked worktree, since it also deletes ignored files such as `.env`.
+- **Your own linked worktrees take more**: a session may delete the whole `.tmp` folder of a linked worktree (`git worktree add`) it is working in, or one it or its subagents made.
+  It still prompts in a main checkout or another session's worktree (the `is_own_linked_worktree` docstring in `paths.py` says which count).
+  The hook records each worktree a session makes with `git worktree add` or a named `EnterWorktree`; one made another way, by a script or a subagent's own isolation, counts only while the session works in it.
+  `git clean -f` still prompts there, since it also deletes ignored files such as `.env`.
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
 - **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
   `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` is judged as deleting `.tmp`.
@@ -281,6 +282,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 - `SAFE_COMPOUNDS_LOG=<path>` - override the debug log location (`log.py`).
 - `SAFE_COMPOUNDS_PROMPTS=<path>` and `SAFE_COMPOUNDS_LEDGER=<path>` - override the folder of calls that prompted (deferred calls wait beside it in `<path>-pending`) and the investigation ledger (`prompts.py`).
 - `SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS=<path>` - override the record of calls approved on your word (`transcript_approval.py`).
+- `SAFE_COMPOUNDS_WORKTREES=<path>` - override the record of the worktrees each session made (`paths.py`).
 - `SAFE_COMPOUNDS_NO_LAUNCH=1` - record no prompted call, and start no investigation or rule proposer (used by the test suite and `explain.py trace`).
 - `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` - ask no program whether a flag exists (used by the test suite).
 

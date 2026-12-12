@@ -18,7 +18,7 @@ from . import procs
 from .commands import _dest_allowed
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
-    is_linked_worktree_top, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
+    is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
@@ -122,15 +122,15 @@ def _one_match(target):
     return folder + 'wildcard-match'
 
 
-def _is_linked_worktree_tmp(target):
-    """True if `target` is the `.tmp` folder at the top of a linked worktree
-    (paths.is_linked_worktree_top) and holds no repo. Links are followed, so a
-    `.tmp` linking elsewhere is judged where it lands."""
+def _is_own_worktree_tmp(target):
+    """True if `target` is the `.tmp` folder at the top of a linked worktree of
+    this session's (paths.is_own_linked_worktree) and holds no repo. Links are
+    followed, so a `.tmp` linking elsewhere is judged where it lands."""
     local = local_script_path(os.path.expanduser(target))
     if not local:
         return False
     real = os.path.realpath(local)
-    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_linked_worktree_top(os.path.dirname(real))
+    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
             and _takes_no_repo(target, _TEMP_SCAN_LIMIT))
 
 
@@ -138,8 +138,7 @@ def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The one
-    `.tmp` that passes is a linked worktree's, which holds one piece of work's
-    scratch (_is_linked_worktree_tmp).
+    `.tmp` that passes holds only this session's files (_is_own_worktree_tmp).
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
@@ -160,7 +159,7 @@ def _rm_ok(args):
         if _holds_protected_root(target) or not _deletable(target):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        if '.git' in parts or (parts[-1] == '.tmp' and not _is_linked_worktree_tmp(target)):
+        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target)):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.

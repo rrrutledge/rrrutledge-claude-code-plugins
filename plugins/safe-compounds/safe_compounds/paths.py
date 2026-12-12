@@ -314,42 +314,57 @@ def is_path_within_trusted_destination(path):
 # Paths declared by "git worktree add <path>" in the current compound command.
 _pending_worktree_paths = set()
 
+# Every worktree a session makes, so it may clear them later (is_own_linked_worktree).
+WORKTREES_FILE = os.path.expanduser('~/.claude/safe-compounds-worktrees.jsonl')
+_session_id = ''
+
+
+def set_session(session_id):
+    """The session making this call; its subagents' calls carry the same id."""
+    global _session_id
+    _session_id = session_id or ''
+
+
+def _worktrees_file():
+    return os.environ.get('SAFE_COMPOUNDS_WORKTREES', WORKTREES_FILE)
+
 
 def reset_pending_worktree_paths():
     _pending_worktree_paths.clear()
 
 
-def extract_pending_worktree_paths(segments):
-    """Record new worktree paths so cp/mv/mkdir into them can be approved."""
-    from .shell import shell_tokenize
-    skip_opts = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--super-prefix'}
-    for seg in segments:
-        tokens = shell_tokenize(seg.strip()) if seg.strip() else []
-        i = 0
-        while i < len(tokens) and tokens[i].startswith('-'):
-            i += 2 if tokens[i] in skip_opts else 1
-        if i >= len(tokens) or tokens[i] != 'git':
-            continue
-        i += 1
-        while i < len(tokens) and tokens[i].startswith('-'):
-            i += 2 if tokens[i] in skip_opts else 1
-        if i >= len(tokens) or tokens[i] != 'worktree':
-            continue
-        i += 1
-        if i >= len(tokens) or tokens[i] != 'add':
-            continue
-        i += 1
-        while i < len(tokens):
-            if tokens[i] in {'-b', '-B', '--reason', '--track'} and i + 1 < len(tokens):
-                i += 2
-            elif tokens[i].startswith('-'):
-                i += 1
-            else:
-                break
-        if i < len(tokens):
-            norm = _canonical(tokens[i].strip('\'"'))
-            _pending_worktree_paths.add(norm)
-            log_debug(f"Recorded pending worktree path: {norm}")
+def note_new_worktree(path):
+    """Note a worktree the current call makes at `path`: the rest of the command
+    may write into it, and the session is recorded as its maker. A path that
+    already exists records nothing, since adding it would fail and it may be
+    another session's."""
+    _pending_worktree_paths.add(_canonical(path))
+    real = real_path_keep_last(path)
+    if not _session_id or not real or os.path.lexists(real):
+        return
+    entry = {'session_id': _session_id, 'path': os.path.normcase(real)}
+    try:
+        with open(_worktrees_file(), 'a', encoding='utf-8') as f:
+            f.write(json.dumps(entry) + '\n')
+    except OSError as e:
+        log_debug(f"Failed to record a new worktree: {e}")
+
+
+def _session_made_worktree(folder):
+    """True if the latest record for `folder` names this session."""
+    target, maker = os.path.normcase(folder), None
+    try:
+        with open(_worktrees_file(), encoding='utf-8') as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                    if entry['path'] == target:
+                        maker = entry['session_id']
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        return False
+    return bool(_session_id) and maker == _session_id
 
 
 def is_path_within_git_worktree(path):
@@ -591,11 +606,11 @@ def is_in_git_work_tree(path, keep_last=False):
     return git_work_tree_top(path, keep_last) is not None
 
 
-def is_linked_worktree_top(folder):
-    """True if `folder` is the top of a linked worktree. A linked worktree is
-    made for one piece of work and removed with its scratch files, where a main
-    checkout stays and every session shares it. Its `.git` file names a git dir
-    inside a `worktrees` folder, which a submodule's doesn't."""
+def is_own_linked_worktree(folder):
+    """True if `folder` is the top of a linked worktree that is this session's:
+    the one the working directory sits in, or one the session made
+    (note_new_worktree). Its `.git` file names a git dir inside a `worktrees`
+    folder, which a submodule's doesn't."""
     top = git_work_tree_top(folder)
     if not top or os.path.normcase(top) != os.path.normcase(folder):
         return False
@@ -604,7 +619,10 @@ def is_linked_worktree_top(folder):
             git_dir = f.readline().removeprefix('gitdir:').strip()
     except OSError:
         return False
-    return os.path.basename(os.path.dirname(os.path.normpath(git_dir))) == 'worktrees'
+    if os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees':
+        return False
+    current = git_work_tree_top(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    return os.path.normcase(current or '') == os.path.normcase(top) or _session_made_worktree(top)
 
 
 def is_in_trusted_location(path):
