@@ -1,4 +1,4 @@
-"""What a session may delete only in its own linked worktree."""
+"""Which `.tmp` folders may be deleted whole: a linked worktree's."""
 import pytest
 
 from safe_compounds import engine, trust
@@ -40,20 +40,27 @@ def _git(command):
     return engine.judge(engine.segment_words(command)).decision
 
 
-@pytest.mark.parametrize('command', ['rm -rf .tmp', 'rm -rf .tmp/', 'rm -rf .tmp/*', 'rm -rf "{own}/.tmp"'])
-def test_own_worktree_tmp_may_go(trees, command):
+@pytest.mark.parametrize('command', ['rm -rf .tmp', 'rm -rf .tmp/', 'rm -rf .tmp/*', 'rm -rf "{own}/.tmp"',
+                                     'rm -r "{other}/.tmp"'])
+def test_linked_worktree_tmp_may_go(trees, command):
     (trees['own'] / '.tmp' / 'note.md').write_text('x')
-    assert _rm_approved(command.format(own=trees['own'].as_posix())) is True
+    assert _rm_approved(command.format(own=trees['own'].as_posix(), other=trees['other'].as_posix())) is True
 
 
-@pytest.mark.parametrize('folder', ['main', 'other'])
-def test_another_trees_tmp_prompts(trees, folder):
-    assert _rm_approved(f'rm -rf "{trees[folder].as_posix()}/.tmp"') is False
-
-
-def test_main_checkout_tmp_prompts_from_the_main_checkout(trees):
+def test_linked_worktree_tmp_may_go_from_the_main_checkout(trees):
     trees['work_in'](trees['main'])
-    assert _rm_approved('rm -rf .tmp') is False
+    assert _rm_approved(f'rm -r "{trees["other"].as_posix()}/.tmp"') is True
+
+
+@pytest.mark.parametrize('folder', ['own', 'main'])
+def test_main_checkout_tmp_prompts(trees, folder):
+    trees['work_in'](trees[folder])
+    assert _rm_approved(f'rm -rf "{trees["main"].as_posix()}/.tmp"') is False
+
+
+def test_tmp_below_a_linked_worktree_top_prompts(trees):
+    (trees['own'] / 'sub' / '.tmp').mkdir(parents=True)
+    assert _rm_approved('rm -rf sub/.tmp') is False
 
 
 def test_submodule_tmp_prompts(trees):
