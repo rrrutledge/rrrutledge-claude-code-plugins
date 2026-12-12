@@ -18,7 +18,7 @@ from . import procs
 from .commands import _dest_allowed
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
-    local_script_path, own_linked_worktree_top, path_under, real_path_keep_last, resolve_against_cwd,
+    is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
@@ -123,22 +123,22 @@ def _one_match(target):
 
 
 def _is_own_worktree_tmp(target):
-    """True if `target` is the `.tmp` folder at the top of the session's own
-    linked worktree (paths.own_linked_worktree_top) and holds no repo. Links
-    are followed, so a `.tmp` linking elsewhere doesn't count."""
-    top = own_linked_worktree_top()
+    """True if `target` is the `.tmp` folder at the top of a linked worktree of
+    this session's (paths.is_own_linked_worktree) and holds no repo. Links are
+    followed, so a `.tmp` linking elsewhere is judged where it lands."""
     local = local_script_path(os.path.expanduser(target))
-    if not top or not local:
+    if not local:
         return False
-    own = os.path.normcase(os.path.join(top, '.tmp'))
-    return os.path.normcase(os.path.realpath(local)) == own and _takes_no_repo(target, _TEMP_SCAN_LIMIT)
+    real = os.path.realpath(local)
+    return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
+            and _takes_no_repo(target, _TEMP_SCAN_LIMIT))
 
 
 def _rm_ok(args):
     """Delete only inside _deletable. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
-    always prompt: each removes far more than one task's own files. The one
-    `.tmp` that passes holds only this session's files (_is_own_worktree_tmp).
+    always prompt: each removes far more than one task's own files. The exception is
+    the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),

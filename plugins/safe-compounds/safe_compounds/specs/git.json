@@ -1884,7 +1884,7 @@
      },
      "option_sets": ["worktree"],
      "positionals": [
-      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location"},
+      {"name": "path", "role": "new_repo", "why": "a new worktree becomes a trusted location", "new_worktree": true},
       {"name": "commit-ish"}
      ]
     },

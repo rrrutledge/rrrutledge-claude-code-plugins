@@ -25,7 +25,7 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     settles (`settled_cover`).
 
 trace CALL_FILE
-    Runs one call (a JSON file holding tool_name, tool_input, and cwd) through
+    Runs one call (a JSON file holding tool_name, tool_input, cwd, and session_id) through
     this checkout's hook.py and prints its decision with the hook's debug log
     for that call, so a session sees which check refused it, and whether the
     code it is on already allows it. The replay's AI verdicts go to a throwaway
@@ -54,6 +54,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -63,7 +64,7 @@ import time
 PLUGIN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PLUGIN_DIR)
 
-from safe_compounds import config, session_mgr  # noqa: E402
+from safe_compounds import config, paths, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
     BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
@@ -324,7 +325,8 @@ def write_brief(repo, shape, call, launch_id, history):
     call_file = os.path.join(folder, f'{name}.call.json')
     tool_input = call.get('input') or {}
     with open(call_file, 'w', encoding='utf-8') as f:
-        json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'), 'tool_input': tool_input}, f, indent=2)
+        json.dump({'tool_name': call.get('tool'), 'cwd': call.get('cwd'), 'session_id': call.get('session_id'),
+                   'tool_input': tool_input}, f, indent=2)
     judge = call.get('judge')
     verdict = f"{judge['verdict']} - {judge.get('reason') or 'no reason recorded'}" if judge else 'not asked'
     lines = [
@@ -562,7 +564,13 @@ def trace(args):
         call = json.load(f)
     scratch = tempfile.mkdtemp()
     log = os.path.join(scratch, 'hook.log')
+    # A copy, so the replay reads what each session made and records nothing.
+    worktrees = os.path.join(scratch, 'worktrees.jsonl')
+    recorded = paths.worktrees_file()
+    if os.path.isfile(recorded):
+        shutil.copy(recorded, worktrees)
     env = dict(os.environ, SAFE_COMPOUNDS_LOG=log, SAFE_COMPOUNDS_NO_LAUNCH='1',
+               SAFE_COMPOUNDS_WORKTREES=worktrees,
                SAFE_COMPOUNDS_JOURNAL=os.path.join(scratch, 'journal.jsonl'),
                SAFE_COMPOUNDS_LEARNED_JSON=os.path.join(scratch, 'learned.json'),
                CLAUDE_CWD=call.get('cwd') or os.getcwd())
