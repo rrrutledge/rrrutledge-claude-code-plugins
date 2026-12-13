@@ -160,6 +160,8 @@ For each tool call the hook produces one of:
 - **`gh api` and `glab api` writes** - a write is approved when the first rule that matches it in its host's table allows it: `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py`, where each rule says why in its `why` and the `ApiRule` docstring defines the keys.
   Any other write prompts, apart from the BLOCK redirects and the calls you ask for that the bullets below name.
   Every `glab api` DELETE prompts (the comment above `GLAB_API_WRITES` gives the reason).
+  A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts, and runs when you asked for it ([Calls you ask for](#calls-you-ask-for)); the comment above `GH_API_WRITES` gives the reason.
+  A DELETE that adding back undoes, such as a label off one issue or an emoji reaction, stays approved.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
   A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
   The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
@@ -313,6 +315,7 @@ An irreversible call you asked for in the current turn runs without a prompt.
 The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
 
 Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible.
+A delete is eligible only as a `strict` entry you decided to add, and its targets must be in your own words in the turn; the `gh api` deletes of a branch protection setting, a label, a milestone, a branch or tag ref, and a team or its members are such entries.
 A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
 Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
 The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.

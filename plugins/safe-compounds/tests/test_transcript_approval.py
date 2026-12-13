@@ -124,9 +124,27 @@ def test_unreadable_transcript_is_none(tmp_path):
      "gh api PATCH repos/<repo>/issues/comments/<id>"),
     ("gh api -XPOST repos/example/widgets/pulls/42/reviews/5/events -f event=COMMENT",
      "gh api POST repos/<repo>/pulls/<number>/reviews/<id>/events"),
+    ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection/required_status_checks",
+     "gh api DELETE repos/<repo>/branches/<ref>/protection<rest>"),
+    ("gh api -X DELETE repos/example/widgets/labels/wontfix", "gh api DELETE repos/<repo>/labels/<name>"),
+    ("gh api -X DELETE repos/{owner}/{repo}/milestones/3", "gh api DELETE repos/<repo>/milestones/<number>"),
+    ("gh api -X DELETE repos/example/widgets/git/refs/heads/feature/x",
+     "gh api DELETE repos/<repo>/git/refs/heads/<ref>"),
+    ("gh api -X DELETE repos/example/widgets/git/refs/tags/v1.0", "gh api DELETE repos/<repo>/git/refs/tags/<ref>"),
+    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone", "gh api DELETE orgs/<org>/teams/<name><rest>"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
+
+
+@pytest.mark.parametrize("segment, targets", [
+    ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
+     [("example/widgets", "repo"), ("release/2.x", "positional")]),
+    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
+     [("example", "repo"), ("admins", "positional")]),
+])
+def test_delete_targets(segment, targets):
+    assert ta._parse_bash(segment)[2]["targets"] == targets
 
 
 @pytest.mark.parametrize("segment", [
@@ -154,6 +172,10 @@ def test_eligible_shapes(segment, shape):
     "gh api repos/{a,b}/r/pulls/42/comments -f body=x",         # a brace list
     "gh api repos/o/r/pulls/4*/comments -f body=x",             # a wildcard
     "gh api repos/o/r/issues/3/comments -f body=x",             # a top-level comment: gh issue comment
+    "gh api -X DELETE repos/o/r/git/refs/heads/a/../main",      # a `..` segment
+    "gh api -X DELETE repos/o/r/labels/good%20first%20issue",   # a percent-encoded name
+    "gh api -X DELETE repos/o/r/branches/main",                 # not a protection setting
+    "gh api -X DELETE repos/o/r",                               # the repo itself
 ])
 def test_ineligible_shapes(segment):
     assert ta._parse_bash(segment) is None

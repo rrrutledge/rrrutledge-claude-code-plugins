@@ -47,7 +47,13 @@ An API entry names a REST call instead of `words` and `options`:
                          target), <id> (a comment or review id, which goes
                          to the AI and counts toward "once per turn" but
                          need not appear in the conversation, since ids are
-                         opaque); a call whose only target is an <id> is
+                         opaque), <org> (an owner, a target read like a
+                         repo), <name> (one path segment, such as a label or
+                         team, a target), <ref> (a branch or tag name, slashes
+                         allowed, a target), <rest> (any further path
+                         segments, which go to the AI and are not a target;
+                         no placeholder takes a `.` or `..` segment or a `%`);
+                         a call whose only target is an <id> is
                          ineligible, since the script check would have
                          nothing to find
 
@@ -271,7 +277,12 @@ API_PROGRAMS = {
         'current_repo': '{owner}/{repo}',
     },
 }
-_PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)'}
+# A path segment other than `.` or `..`, which could name a path the template
+# doesn't read as the one it is.
+_SEGMENT = r'[\w-][\w.-]*'
+_PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)',
+                 '<org>': rf'(?P<org>{_SEGMENT})', '<name>': rf'(?P<name>{_SEGMENT})',
+                 '<ref>': rf'(?P<ref>{_SEGMENT}(?:/{_SEGMENT})*)', '<rest>': rf'(?:/{_SEGMENT})*'}
 
 
 def _read_api(words, entry):
@@ -299,8 +310,11 @@ def _read_api(words, entry):
     repo = m.groupdict().get('repo')
     if repo and repo != spec['current_repo']:
         targets.append((repo, 'repo'))
-    if m.groupdict().get('number'):
-        targets.append((m['number'], 'positional'))
+    if m.groupdict().get('org'):
+        targets.append((m['org'], 'repo'))
+    for name in ('number', 'name', 'ref'):
+        if m.groupdict().get(name):
+            targets.append((m[name], 'positional'))
     if m.groupdict().get('id'):
         targets.append((m['id'], 'id'))
     if all(kind == 'id' for _, kind in targets):

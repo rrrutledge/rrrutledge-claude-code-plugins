@@ -113,5 +113,35 @@
     "program": "gh",
     "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/reviews/<id>"},
     "tier": "standard"
+  },
+  "gh api DELETE repos/<repo>/branches/<ref>/protection<rest>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/branches/<ref>/protection<rest>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/labels/<name>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/labels/<name>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/milestones/<number>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/git/refs/heads/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/heads/<ref>"},
+    "tier": "strict"
+  },
+  "gh api DELETE repos/<repo>/git/refs/tags/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/tags/<ref>"},
+    "tier": "strict"
+  },
+  "gh api DELETE orgs/<org>/teams/<name><rest>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name><rest>"},
+    "tier": "strict"
   }
 }
