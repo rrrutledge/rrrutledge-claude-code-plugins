@@ -6,7 +6,7 @@ import json
 import os
 import re
 from typing import NamedTuple
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 from . import ai, config, curl_judge, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
@@ -303,7 +303,7 @@ class ApiRule(NamedTuple):
     """One rule in a host's API write table. `path` is spelled with the host's
     `<placeholder>`s. `fields` is ANY_FIELD (each parameter passes the host's
     own check) or {name: value regex} (each parameter one of these names,
-    given once, its value matching in full). `allow=False` makes a match
+    given once unless it ends `[]`, its value matching in full). `allow=False` makes a match
     prompt, for a path under a broader rule further down. `why` says how the
     call is undone, or why it prompts."""
     methods: frozenset
@@ -332,9 +332,9 @@ def api_write_ok(rules, method, path, params, any_field_ok):
     """True when the first of `rules` (compiled) that matches `method` and
     `path` allows the call and passes `params`, its (name, value) pairs. A
     value is None when the host can't read it. A call no rule matches
-    prompts, and so does a `.` or `..` path segment, which could name a path
-    the rules don't read as the one it is."""
-    if any(segment in ('.', '..') for segment in path.split('/')):
+    prompts, and so does a `.` or `..` path segment, percent-encoded or not,
+    which could name a path the rules don't read as the one it is."""
+    if any(unquote(segment) in ('.', '..') for segment in path.split('/')):
         return False
     for rule, regex in rules:
         if method in rule.methods and regex.fullmatch(path):
@@ -348,7 +348,7 @@ def _api_params_ok(rule, params, any_field_ok):
     seen = set()
     for name, value in params:
         pattern = rule.fields.get(name)
-        if pattern is None or name in seen or value is None or not re.fullmatch(pattern, value, re.DOTALL):
+        if pattern is None or (name in seen and not name.endswith('[]')) or value is None or not re.fullmatch(pattern, value, re.DOTALL):
             return False
         seen.add(name)
     return rule.required <= seen
@@ -548,18 +548,59 @@ _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_
                          | {'--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
-# A `glab api` path: <project> is a project's id or its percent-encoded path,
-# and <n> a number.
-GLAB_API_PLACEHOLDERS = {'<project>': r'[\w%.:-]+', '<n>': r'\d+'}
+# A `glab api` path: <project> and <group> are an id or a percent-encoded path,
+# <label> a label's id or encoded name (a scoped label's `::` included), and
+# <n> a number.
+_GLAB_ID = r'[\w%.:-]+'
+GLAB_API_PLACEHOLDERS = {'<project>': _GLAB_ID, '<group>': _GLAB_ID, '<label>': _GLAB_ID, '<n>': r'\d+'}
 _POST = frozenset({'POST'})
+_PUT = frozenset({'PUT'})
 _GLAB_TEXT = r'.*'
-# The `glab api` writes approved. Every other write prompts, and the BLOCK
-# redirects in `enforce.py` take notes, discussions, draft notes, and merge
-# request edits before this table is read. A parameter of an ANY_FIELD rule
-# passes `_glab_any_param_ok`.
+# Text with no line GitLab runs as a quick action: `_has_quick_action` as a
+# regex, for a description in a field list.
+_GLAB_BODY = r'(?!(?:.*[\n\r\v\f\x1c-\x1e\x85  ])?\s*/).*'
+# The fields of a new merge request or issue: the ones its `glab mr create` or
+# `glab issue create` flags send. Each list leaves out a field that reaches
+# past the new item: `allow_collaboration` (and its alias
+# `allow_maintainer_to_push`) lets others push to the source branch, as
+# `--allow-collaboration` does, and `merge_request_to_resolve_discussions_of`
+# resolves another merge request's threads, as `--linked-mr` does.
+_GLAB_NEW_ITEM_FIELDS = {
+    'title': _GLAB_TEXT, 'description': _GLAB_BODY, 'labels': _GLAB_TEXT, 'milestone_id': r'\d+',
+    'assignee_id': r'\d+', 'assignee_ids': r'[\d,]+', 'assignee_ids[]': r'\d+',
+}
+_GLAB_NEW_MR_FIELDS = {
+    **_GLAB_NEW_ITEM_FIELDS, 'source_branch': _GLAB_TEXT, 'target_branch': _GLAB_TEXT,
+    'reviewer_ids': r'[\d,]+', 'reviewer_ids[]': r'\d+', 'remove_source_branch': r'true|false',
+    'squash': r'true|false',
+}
+_GLAB_NEW_ISSUE_FIELDS = {
+    **_GLAB_NEW_ITEM_FIELDS, 'due_date': _GLAB_TEXT, 'weight': r'\d+', 'confidential': r'true',
+}
+# The `glab api` writes approved. Every other write prompts, every DELETE
+# among them, since GitLab deletes are permanent; and the BLOCK redirects in
+# `enforce.py` take notes, discussions, draft notes, and merge request edits
+# before this table is read. A parameter of an ANY_FIELD rule passes
+# `_glab_any_param_ok`.
 GLAB_API_WRITES = compile_api_rules([
-    ApiRule(_POST, 'projects/<project>/merge_requests',
+    ApiRule(_POST, 'projects/<project>/merge_requests', fields=_GLAB_NEW_MR_FIELDS,
             why='opens a merge request, which closing undoes'),
+    ApiRule(_PUT, 'projects/<project>/merge_requests/<n>/merge',
+            why='merges a merge request, which a revert undoes, as `glab mr merge` is approved'),
+    ApiRule(_POST, 'projects/<project>/issues', fields=_GLAB_NEW_ISSUE_FIELDS,
+            why='opens an issue, which closing undoes'),
+    ApiRule(_PUT, 'projects/<project>/issues/<n>',
+            why='edits, closes or reopens an issue, which setting it back undoes; GitLab keeps a '
+                "description's history"),
+    ApiRule(_POST, 'projects/<project>/issues/<n>/links', why='links two issues, which deleting the link undoes'),
+    *(ApiRule(_POST, f'{owner}/{family}', why=f'creates a {family[:-1]}, which deleting undoes')
+      for owner in ('projects/<project>', 'groups/<group>') for family in ('labels', 'milestones')),
+    *(ApiRule(_PUT, f'{owner}/{path}', why='edits or closes it, which setting it back undoes')
+      for owner in ('projects/<project>', 'groups/<group>') for path in ('labels/<label>', 'milestones/<n>')),
+    ApiRule(_POST, 'projects/<project>/repository/branches', why='creates a branch, which deleting undoes'),
+    *(ApiRule(_POST, f'projects/<project>/{item}/<n>{note}/award_emoji',
+              why='adds an emoji reaction, which deleting undoes')
+      for item in ('merge_requests', 'issues') for note in ('', '/notes/<n>')),
     ApiRule(_POST, 'groups', fields={
                 'name': _GLAB_TEXT, 'path': _GLAB_TEXT, 'parent_id': _GLAB_TEXT, 'description': _GLAB_TEXT,
                 'visibility': r'private|internal'},
@@ -567,8 +608,7 @@ GLAB_API_WRITES = compile_api_rules([
             why='creates a group or subgroup, which starts empty, and deleting it undoes; a group description '
                 'runs no quick actions. Every other field (membership, sharing, settings) changes who can reach '
                 'code, and an omitted visibility takes the instance default, which may be public'),
-    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks', fields=dict.fromkeys(
-                ('blocking_merge_request_id', 'blocking_merge_request_iid', 'blocking_project_id'), r'[\w.%/-]+'),
+    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
 ], GLAB_API_PLACEHOLDERS)
 
@@ -607,9 +647,12 @@ def _glab_params(query, flags):
 def _glab_any_param_ok(name, text):
     """True for a parameter whose text can be checked. A description passes
     when no line of it is a quick action, as `_glab_mr_update_safe` allows for
-    `-d`."""
-    return (bool(_GLAB_FIELD_NAME.fullmatch(name)) and text is not None
-            and (name != 'description' or not _has_quick_action(text)))
+    `-d`. `sudo` acts as another user, so it fails, and `confidential` passes
+    only as `true`, since unsetting it shows an issue to everyone who can see
+    the project."""
+    return (bool(_GLAB_FIELD_NAME.fullmatch(name)) and text is not None and name != 'sudo'
+            and (name != 'description' or not _has_quick_action(text))
+            and (name != 'confidential' or text == 'true'))
 
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
