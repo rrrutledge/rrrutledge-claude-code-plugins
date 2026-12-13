@@ -149,11 +149,11 @@ def test_eligible_shapes(segment, shape):
 
 @pytest.mark.parametrize("segment, targets", [
     ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
-     [("example/widgets", "repo"), ("release/2.x", "positional")]),
+     [("example/widgets", "repo"), ("release/2.x", "name")]),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
-     [("example", "repo"), ("admins", "positional"), ("someone", "positional")]),
+     [("example", "repo"), ("admins", "name"), ("someone", "name")]),
     ("glab api -X DELETE projects/example%2Fwidgets/repository/branches/feature%2Fx",
-     [("example/widgets", "repo"), ("feature/x", "positional")]),
+     [("example/widgets", "repo"), ("feature/x", "name")]),
     ("glab api -X DELETE projects/:fullpath/milestones/4", [("4", "positional")]),
 ])
 def test_delete_targets(segment, targets):
@@ -205,6 +205,13 @@ def test_ineligible_shapes(segment):
     ("42", "positional", "MR 1423", False),
     ("example/widgets", "repo", "in widgets", True),
     ("example/widgets", "repo", "in widgetsmith", False),
+    ("v1.0", "name", "delete tag v1.0.1", False),
+    ("v1.0", "name", "delete tag v1.0.", True),
+    ("release", "name", "drop release/2.x protection", False),
+    ("2.x", "name", "drop release/2.x protection", False),
+    ("feature/x", "name", "delete the feature/x branch", True),
+    ("bug", "name", "remove the bug-fix label", False),
+    ("42", "positional", "see https://github.com/o/r/pull/42/files", True),
 ])
 def test_target_named(value, kind, text, named):
     assert ta.target_named(value, kind, text) is named

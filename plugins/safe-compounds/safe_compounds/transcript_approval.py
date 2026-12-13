@@ -335,9 +335,11 @@ def _read_api(words, entry):
         targets.append((unquote(repo), 'repo'))
     if m.groupdict().get('org'):
         targets.append((unquote(m['org']), 'repo'))
-    for name in ('number', 'name', 'user', 'ref'):
+    if m.groupdict().get('number'):
+        targets.append((m['number'], 'positional'))
+    for name in ('name', 'user', 'ref'):
         if m.groupdict().get(name):
-            targets.append((unquote(m[name]), 'positional'))
+            targets.append((unquote(m[name]), 'name'))
     if m.groupdict().get('id'):
         targets.append((m['id'], 'id'))
     if all(kind == 'id' for _, kind in targets):
@@ -348,7 +350,7 @@ def _read_api(words, entry):
             body_files.append(value)
         elif name == '--field' and value.partition('=')[2].startswith('@'):
             body_files.append(value.partition('=')[2][1:])
-    return {'targets': targets, 'positionals': [v for v, kind in targets if kind == 'positional'],
+    return {'targets': targets, 'positionals': [v for v, kind in targets if kind in ('positional', 'name')],
             'body_files': body_files}
 
 
@@ -470,11 +472,15 @@ def _normal(text):
 
 def target_named(value, kind, text):
     """True when the target appears as a whole word in `text`. A repo path
-    (`group/project`) also counts when its last part appears."""
+    (`group/project`) also counts when its last part appears. A `name` (a
+    branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
+    carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
+    `release/2.x`; a sentence's closing `.` still ends it."""
     candidates = [value]
     if kind == 'repo' and '/' in value:
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
-    return any(re.search(rf'(?<!\w){re.escape(c)}(?!\w)', text, re.IGNORECASE) for c in candidates if c)
+    before, after = (r'(?<![\w./-])', r'(?![\w/-]|\.\w)') if kind == 'name' else (r'(?<!\w)', r'(?!\w)')
+    return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 
 def quote_source(quote, current):
@@ -649,7 +655,7 @@ def _approves(data, refused):
         targets.append((resolved, 'positional'))
         call['acts_on'] = resolved
     use = {'session_id': data.get('session_id', ''), 'turn': current[0]['uuid'], 'shape': shape,
-           'acts_on': sorted(value for value, kind in targets if kind in ('positional', 'id'))}
+           'acts_on': sorted(value for value, kind in targets if kind != 'repo')}
     if _consumed(use):
         log_debug(f'transcript approval: {shape}: already used this turn on {use["acts_on"]}')
         return False
