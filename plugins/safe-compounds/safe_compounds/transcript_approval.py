@@ -291,9 +291,7 @@ def _read_api(words, entry):
     method, endpoint, flags = parsed
     if method not in entry['api']['methods'] or any(name not in spec['allowed'] for name, _ in flags):
         return None
-    pattern = re.escape(entry['api']['path']).replace(re.escape('<repo>'), f'(?P<repo>{spec["repo"]})')
-    for name, regex in _PLACEHOLDERS.items():
-        pattern = pattern.replace(re.escape(name), regex)
+    pattern = commands.api_path_regex(entry['api']['path'], {'<repo>': f'(?P<repo>{spec["repo"]})', **_PLACEHOLDERS})
     m = re.fullmatch(pattern, endpoint.lstrip('/'))
     if not m:
         return None

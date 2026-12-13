@@ -5,6 +5,8 @@ start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod/mkdir).
 import json
 import os
 import re
+from typing import NamedTuple
+from urllib.parse import unquote_plus
 
 from . import ai, config, curl_judge, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
@@ -289,6 +291,69 @@ WEVTUTIL_TRUSTED_SUBCOMMANDS = {
 }
 
 
+# ------------------------------------------------------------ API writes ------
+# `gh api` and `glab api` writes are judged by one table per host. Each rule
+# names the methods, an endpoint path template, and the parameters the call
+# may carry; the first rule whose method and path match decides. A new write
+# of a shape the table already holds is a new rule, with no new code.
+ANY_FIELD = None
+
+
+class ApiRule(NamedTuple):
+    """One rule in a host's API write table. `path` is spelled with the host's
+    `<placeholder>`s. `fields` is ANY_FIELD (each parameter passes the host's
+    own check) or {name: value regex} (each parameter one of these names,
+    given once, its value matching in full). `allow=False` makes a match
+    prompt, for a path under a broader rule further down. `why` says how the
+    call is undone, or why it prompts."""
+    methods: frozenset
+    path: str
+    why: str
+    fields: object = ANY_FIELD
+    required: frozenset = frozenset()
+    allow: bool = True
+
+
+def api_path_regex(template, placeholders):
+    """`template` as a regex, each `<name>` in `placeholders` replaced by its
+    pattern and the rest matched literally."""
+    pattern = re.escape(template)
+    for name, regex in placeholders.items():
+        pattern = pattern.replace(re.escape(name), regex)
+    return pattern
+
+
+def compile_api_rules(rules, placeholders):
+    """Each rule paired with its compiled path."""
+    return [(rule, re.compile(api_path_regex(rule.path, placeholders))) for rule in rules]
+
+
+def api_write_ok(rules, method, path, params, any_field_ok):
+    """True when the first of `rules` (compiled) that matches `method` and
+    `path` allows the call and passes `params`, its (name, value) pairs. A
+    value is None when the host can't read it. A call no rule matches
+    prompts, and so does a `.` or `..` path segment, which could name a path
+    the rules don't read as the one it is."""
+    if any(segment in ('.', '..') for segment in path.split('/')):
+        return False
+    for rule, regex in rules:
+        if method in rule.methods and regex.fullmatch(path):
+            return rule.allow and _api_params_ok(rule, params, any_field_ok)
+    return False
+
+
+def _api_params_ok(rule, params, any_field_ok):
+    if rule.fields is ANY_FIELD:
+        return all(any_field_ok(name, value) for name, value in params)
+    seen = set()
+    for name, value in params:
+        pattern = rule.fields.get(name)
+        if pattern is None or name in seen or value is None or not re.fullmatch(pattern, value, re.DOTALL):
+            return False
+        seen.add(name)
+    return rule.required <= seen
+
+
 # ------------------------------------------------------------------ gh --------
 # `pr comment`, `pr review` and `issue comment` post where others see and act
 # on them, so they are left out: they reach the transcript check
@@ -301,41 +366,32 @@ GH_TRUSTED_SUBCOMMANDS = {
     'release':  {'view', 'list', 'create', 'edit'},
     'workflow': {'view', 'list', 'run'},
 }
-GH_WRITE_METHODS = {'POST', 'PUT', 'PATCH', 'DELETE'}
-# The bare repo endpoint (repos/owner/repo). A PATCH here edits repo settings
-# (delete_branch_on_merge, default_branch, visibility, ...) which is reversible -
-# just flip the value back. A DELETE here destroys the whole repo and is NOT
-# reversible, so it is deliberately excluded below (DELETE keeps prompting).
-GH_REPO_SETTINGS_PATTERN = re.compile(r'/?repos/[^/]+/[^/]+/?$')
-GH_REVERSIBLE_API_PATTERNS = [
-    re.compile(r'/?orgs/[^/]+/teams(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/branches(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/pulls(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/issues(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/labels(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/milestones(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/comments(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/git/refs(?:/|$)'),
-    re.compile(r'/?repos/[^/]+/[^/]+/projects(?:/|$)'),
-]
-# Comments, reviews, and team discussions, which post where others see and
-# act on them, so a write to one is not approved as reversible, though its
-# path sits under a reversible one above; the README's `gh api` comments
-# bullet gives what each write does. Reactions and other paths under these
-# stay reversible.
+# A `gh api` path: <owner>, <repo> and <team> are one segment each, <n> a
+# number, and <rest> anything further down a path family. No placeholder takes
+# a `%`, since a percent-encoded spelling could name a path these rules don't
+# read as the one it is.
+GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
+                       '<rest>': r'(?:/[^%]*)?'}
+_GH_WRITES = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
+_GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
+GH_API_WRITES = compile_api_rules([
+    ApiRule(frozenset({'DELETE'}), 'repos/<owner>/<repo>/pulls/<n>/reviews/<n>', fields={},
+            why='GitHub deletes only a pending review, a draft its author alone sees'),
+    *(ApiRule(_GH_WRITES, 'repos/<owner>/<repo>/' + path, allow=False, why=_GH_COMMENT_WHY) for path in (
+        'issues/<n>/comments', 'issues/comments/<n>',
+        'pulls/<n>/comments', 'pulls/<n>/comments/<n>/replies', 'pulls/comments/<n>',
+        'pulls/<n>/reviews', 'pulls/<n>/reviews/<n>', 'pulls/<n>/reviews/<n>/events',
+        'pulls/<n>/reviews/<n>/dismissals', 'comments/<n>')),
+    *(ApiRule(_GH_WRITES, 'orgs/<owner>/teams/<team>/' + path, allow=False, why=_GH_COMMENT_WHY) for path in (
+        'discussions', 'discussions/<n>', 'discussions/<n>/comments', 'discussions/<n>/comments/<n>')),
+    ApiRule(frozenset({'POST', 'PUT', 'PATCH'}), 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    ApiRule(_GH_WRITES, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
+    *(ApiRule(_GH_WRITES, f'repos/<owner>/<repo>/{family}<rest>', why='reversible under this path family')
+      for family in ('branches', 'pulls', 'issues', 'labels', 'milestones', 'comments', 'git/refs', 'projects')),
+], GH_API_PLACEHOLDERS)
+# Posting a top-level issue or pull request comment, which `enforce.py` blocks
+# with a redirect to `gh pr comment` / `gh issue comment`.
 GH_ISSUE_COMMENTS_PATTERN = re.compile(r'repos/[^/]+/[^/]+/issues/\d+/comments')
-GH_COMMENT_API_PATTERNS = [GH_ISSUE_COMMENTS_PATTERN] + [re.compile(r'repos/[^/]+/[^/]+/' + p) for p in (
-    r'issues/comments/\d+',
-    r'pulls/\d+/comments(?:/\d+/replies)?',
-    r'pulls/comments/\d+',
-    r'pulls/\d+/reviews(?:/\d+(?:/events|/dismissals)?)?',
-    r'comments/\d+',
-)] + [re.compile(r'orgs/[^/]+/teams/[^/]+/discussions(?:/\d+(?:/comments(?:/\d+)?)?)?')]
-# A DELETE of one of these paths, with no flag outside GH_DRAFT_DELETE_FLAGS
-# (so no field or body), discards a draft only its author sees. A pull request
-# review: GitHub deletes only a pending one and answers 422 for a submitted one.
-GH_DRAFT_DELETE_API_PATTERNS = [re.compile(r'repos/[^/]+/[^/]+/pulls/\d+/reviews/\d+')]
-GH_DRAFT_DELETE_FLAGS = {'--method', '--jq', '--silent'}
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
@@ -400,10 +456,10 @@ def gh_api_path(endpoint):
 
 
 def _gh_api_safe(args):
-    """gh api: reads are fine; writes only to reversible endpoints. GraphQL sends
-    reads and writes alike as a POST, so its query document decides. A word that
-    starts with `$` stands for text bash fills in, possibly a flag, so it
-    prompts."""
+    """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
+    field. GraphQL sends reads and writes alike as a POST, so its query
+    document decides. A word that starts with `$` stands for text bash fills
+    in, possibly a flag, so it prompts."""
     parsed = parse_gh_api(args)
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
@@ -413,20 +469,11 @@ def _gh_api_safe(args):
         return _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
         return True
-    if method not in GH_WRITE_METHODS:
-        return False
-    if method != 'DELETE' and GH_REPO_SETTINGS_PATTERN.match(path):
-        return True
-    # A percent-encoded spelling could name a path the patterns below don't
-    # read as the one it is.
-    if '%' in path:
-        return False
-    if (method == 'DELETE' and {name for name, _ in flags} <= GH_DRAFT_DELETE_FLAGS
-            and any(p.fullmatch(path) for p in GH_DRAFT_DELETE_API_PATTERNS)):
-        return True
-    if any(p.fullmatch(path) for p in GH_COMMENT_API_PATTERNS):
-        return False
-    return any(p.match(path) for p in GH_REVERSIBLE_API_PATTERNS)
+    # Every flag but --method, --jq and --silent counts as a parameter, so a
+    # rule that takes none refuses a body, a header, or another host.
+    params = [value.partition('=')[::2] if name in _API_FIELD_FLAGS else (name, value)
+              for name, value in flags if name not in ('--method', '--jq', '--silent')]
+    return api_write_ok(GH_API_WRITES, method, path, params, lambda name, value: True)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -500,9 +547,30 @@ _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--f
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
-# The merge request collection, with no query string to carry more parameters.
-_GLAB_NEW_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests')
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
+# A `glab api` path: <project> is a project's id or its percent-encoded path,
+# and <n> a number.
+GLAB_API_PLACEHOLDERS = {'<project>': r'[\w%.:-]+', '<n>': r'\d+'}
+_POST = frozenset({'POST'})
+_GLAB_TEXT = r'.*'
+# The `glab api` writes approved. Every other write prompts, and the BLOCK
+# redirects in `enforce.py` take notes, discussions, draft notes, and merge
+# request edits before this table is read. A parameter of an ANY_FIELD rule
+# passes `_glab_any_param_ok`.
+GLAB_API_WRITES = compile_api_rules([
+    ApiRule(_POST, 'projects/<project>/merge_requests',
+            why='opens a merge request, which closing undoes'),
+    ApiRule(_POST, 'groups', fields={
+                'name': _GLAB_TEXT, 'path': _GLAB_TEXT, 'parent_id': _GLAB_TEXT, 'description': _GLAB_TEXT,
+                'visibility': r'private|internal'},
+            required=frozenset({'name', 'path', 'visibility'}),
+            why='creates a group or subgroup, which starts empty, and deleting it undoes; a group description '
+                'runs no quick actions. Every other field (membership, sharing, settings) changes who can reach '
+                'code, and an omitted visibility takes the instance default, which may be public'),
+    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks', fields=dict.fromkeys(
+                ('blocking_merge_request_id', 'blocking_merge_request_iid', 'blocking_project_id'), r'[\w.%/-]+'),
+            why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
+], GLAB_API_PLACEHOLDERS)
 
 
 def parse_glab_api(args):
@@ -516,20 +584,32 @@ def _has_quick_action(text):
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _glab_field_ok(flag, field):
-    """True for a field whose text can be checked. A description passes when no
-    line of it is a quick action, written in the command or read from a file,
-    as `_glab_mr_update_safe` allows for `-d`. A `--field` value `@file` sends
-    that file's content, so only a `.tmp` file passes."""
-    name, _, value = field.partition('=')
-    if not _GLAB_FIELD_NAME.fullmatch(name):
-        return False
-    if flag != '--field' or not value.startswith('@'):
-        return name != 'description' or not _has_quick_action(value)
-    text = scratch_text(value[1:])
-    if text is None:
-        return False
-    return name != 'description' or not _has_quick_action(text)
+def _glab_params(query, flags):
+    """The request's parameters as (name, text) pairs: the query string's,
+    decoded as GitLab decodes them, then each field's. A `--field` value
+    `@file` sends that file's content, so its text is the content of a `.tmp`
+    file, and None for any other file. A server may read `;` in a query string
+    as a separator, and the client drops what follows a `#`, so a query string
+    holding either gives None."""
+    if ';' in query or '#' in query:
+        return None
+    params = [(name, unquote_plus(value)) for name, _, value in
+              (param.partition('=') for param in query.split('&') if query)]
+    for flag, field in flags:
+        if flag in _API_FIELD_FLAGS:
+            name, _, value = field.partition('=')
+            if flag == '--field' and value.startswith('@'):
+                value = scratch_text(value[1:])
+            params.append((name, value))
+    return params
+
+
+def _glab_any_param_ok(name, text):
+    """True for a parameter whose text can be checked. A description passes
+    when no line of it is a quick action, as `_glab_mr_update_safe` allows for
+    `-d`."""
+    return (bool(_GLAB_FIELD_NAME.fullmatch(name)) and text is not None
+            and (name != 'description' or not _has_quick_action(text)))
 
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
@@ -668,65 +748,13 @@ def _glab_issue_create_safe(args):
     return not positionals and _glab_flags_safe(options, allowed)
 
 
-# `glab api -X POST groups` creates a group or subgroup. It is additive: a new
-# group starts empty, and deleting it undoes the call. Only these fields pass; a
-# group's description runs no quick actions. Every other field (membership,
-# sharing, settings) and every other `groups/...` path prompts, since
-# those change who can reach code.
-_GLAB_NEW_GROUP_FIELDS = {'name', 'path', 'parent_id', 'visibility', 'description'}
-_GLAB_GROUP_VISIBILITY = {'private', 'internal'}
-
-
-def _glab_new_group_ok(flags):
-    """True for a group-creating POST whose fields are all in
-    `_GLAB_NEW_GROUP_FIELDS`, written out in the command (no `@file` value), and
-    whose visibility is given and not public (an omitted one takes the
-    instance default, which may be public)."""
-    seen = set()
-    for name, value in flags:
-        if name == '--output':
-            return False
-        if name not in _API_FIELD_FLAGS:
-            continue
-        key, sep, text = value.partition('=')
-        if not sep or key not in _GLAB_NEW_GROUP_FIELDS or key in seen or text.startswith('@'):
-            return False
-        seen.add(key)
-        if key == 'visibility' and text not in _GLAB_GROUP_VISIBILITY:
-            return False
-    return {'name', 'path', 'visibility'} <= seen
-
-
-# A POST to a merge request's `blocks` adds a dependency on a blocking merge
-# request: the dependency holds this merge request until the blocking one
-# merges, and deleting the dependency undoes the POST.
-_GLAB_MR_BLOCKS_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/blocks')
-# The parameters that name the blocking merge request.
-_GLAB_MR_BLOCK_PARAMS = {'blocking_merge_request_id', 'blocking_merge_request_iid', 'blocking_project_id'}
-# An ID or a project path. A server may read `;` as a parameter separator, and
-# `-F` sends a file's content for `@file`, so neither passes.
-_GLAB_MR_BLOCK_VALUE = re.compile(r'[\w.%/-]+')
-
-
-def _glab_new_block_ok(query, flags):
-    """True when every parameter, in the query string or a field, is one of
-    `_GLAB_MR_BLOCK_PARAMS` with a `_GLAB_MR_BLOCK_VALUE` value."""
-    params = query.split('&') if query else []
-    params += [value for name, value in flags if name in _API_FIELD_FLAGS]
-    for param in params:
-        name, _, value = param.partition('=')
-        if name not in _GLAB_MR_BLOCK_PARAMS or not _GLAB_MR_BLOCK_VALUE.fullmatch(value):
-            return False
-    return True
-
-
 def _glab_endpoint_question_mark(words):
     """(`words` with a `?` in place of its wildcard mark, that word), or
     (None, None) when the words hold any other unquoted wildcard or a `?` outside
     one word. An unquoted `?` is how a query string is usually written
     (`members/all?user_ids=0`). Bash can swap it for a local file's name, but that
-    names another endpoint, and the method check still allows only a read or one of the
-    POSTs `is_glab_command_safe` names. The caller checks that the word is the endpoint."""
+    names another endpoint, and the method check still allows only a read or a write
+    `GLAB_API_WRITES` allows. The caller checks that the word is the endpoint."""
     star, question = WILDCARDS['*'], WILDCARDS['?']
     if any(star in word for word in words):
         return None, None
@@ -738,12 +766,11 @@ def _glab_endpoint_question_mark(words):
 
 
 def is_glab_command_safe(seg):
-    """`glab api` reads are fine, and so is opening a merge request, which can be
-    closed (through the API, or with `mr create` or its alias `mr new` as
-    `_glab_mr_create_safe` allows), and so is opening an issue (`issue create` or
-    `issue new`, `_glab_issue_create_safe`), and creating a group (`_glab_new_group_ok`), which can be
-    deleted, and so is adding a merge request dependency (`_glab_new_block_ok`),
-    which can be removed. Other `glab api` writes prompt, and the AI judges every other glab command,
+    """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows.
+    Opening a merge request with `mr create` or its alias `mr new` is approved as
+    `_glab_mr_create_safe` allows, and opening an issue with `issue create` or
+    `issue new` as `_glab_issue_create_safe` allows. Other `glab api` writes
+    prompt, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
@@ -788,16 +815,12 @@ def is_glab_command_safe(seg):
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
-    if endpoint.strip('/') == 'graphql':
-        allowed = _graphql_reads_only(flags)
-    else:
-        allowed = method in ('GET', 'HEAD') or (method == 'POST' and bool(_GLAB_NEW_MR_ENDPOINT.fullmatch(endpoint)))
-    if method == 'POST' and endpoint.strip('/') == 'groups':
-        return _glab_new_group_ok(flags)
+    if endpoint.strip('/') == 'graphql' or method in ('GET', 'HEAD'):
+        return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
+                and all(_glab_any_param_ok(name, text) for name, text in _glab_params('', flags)))
     path, _, query = endpoint.partition('?')
-    if method == 'POST' and _GLAB_MR_BLOCKS_ENDPOINT.fullmatch(path):
-        return _glab_new_block_ok(query, flags)
-    return allowed and all(_glab_field_ok(name, value) for name, value in flags if name in _API_FIELD_FLAGS)
+    params = _glab_params(query, flags)
+    return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params, _glab_any_param_ok)
 
 
 # Read-only WMI verbs; everything else (call/delete/set/create/assoc) mutates.
