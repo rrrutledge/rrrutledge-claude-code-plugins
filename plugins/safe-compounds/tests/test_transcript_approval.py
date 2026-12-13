@@ -134,6 +134,14 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("gh api -X DELETE orgs/example/teams/admins", "gh api DELETE orgs/<org>/teams/<name>"),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
      "gh api DELETE orgs/<org>/teams/<name>/memberships/<user>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/labels/wontfix", "glab api DELETE projects/<repo>/labels/<name>"),
+    ("glab api --method DELETE groups/example%2Fteam/milestones/4", "glab api DELETE groups/<org>/milestones/<number>"),
+    ("glab api -X DELETE projects/:id/repository/branches/feature%2Fx",
+     "glab api DELETE projects/<repo>/repository/branches/<ref>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/protected_tags/v1.0 --silent",
+     "glab api DELETE projects/<repo>/protected_tags/<ref>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/issues/7/links/31",
+     "glab api DELETE projects/<repo>/issues/<number>/links/<id>"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
@@ -144,6 +152,9 @@ def test_eligible_shapes(segment, shape):
      [("example/widgets", "repo"), ("release/2.x", "positional")]),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
      [("example", "repo"), ("admins", "positional"), ("someone", "positional")]),
+    ("glab api -X DELETE projects/example%2Fwidgets/repository/branches/feature%2Fx",
+     [("example/widgets", "repo"), ("feature/x", "positional")]),
+    ("glab api -X DELETE projects/:fullpath/milestones/4", [("4", "positional")]),
 ])
 def test_delete_targets(segment, targets):
     assert ta._parse_bash(segment)[2]["targets"] == targets
@@ -179,6 +190,11 @@ def test_delete_targets(segment, targets):
     "gh api -X DELETE repos/o/r/branches/main",                 # not a protection setting
     "gh api -X DELETE repos/o/r",                               # the repo itself
     "gh api -X DELETE orgs/o/teams/t/discussions/5",            # a team post, not the team
+    "glab api -X DELETE projects/g%2Fp/repository/branches/a%2F%2E%2E%2Fmain",   # an encoded `..`
+    "glab api -X DELETE projects/g%2Fp/labels/bug -f x=1",      # a field
+    "glab api -X DELETE projects/g%2Fp/members/12",             # a member, named by id
+    "glab api -X DELETE projects/g%2Fp",                        # the project itself
+    "glab api -X DELETE projects/g%2Fp/issues/7/award_emoji/3/x",
 ])
 def test_ineligible_shapes(segment):
     assert ta._parse_bash(segment) is None

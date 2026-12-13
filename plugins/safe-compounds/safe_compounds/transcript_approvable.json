@@ -148,5 +148,65 @@
     "program": "gh",
     "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name>/memberships/<user>"},
     "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/labels/<name>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/labels/<name>"},
+    "tier": "strict"
+  },
+  "glab api DELETE groups/<org>/labels/<name>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "groups/<org>/labels/<name>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/milestones/<number>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "glab api DELETE groups/<org>/milestones/<number>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "groups/<org>/milestones/<number>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/repository/branches/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/repository/branches/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/protected_branches/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/protected_branches/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/repository/tags/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/repository/tags/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/protected_tags/<ref>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/protected_tags/<ref>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/issues/<number>/award_emoji/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/issues/<number>/award_emoji/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/merge_requests/<number>/award_emoji/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/award_emoji/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/issues/<number>/links/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/issues/<number>/links/<id>"},
+    "tier": "strict"
+  },
+  "glab api DELETE projects/<repo>/merge_requests/<number>/blocks/<id>": {
+    "program": "glab",
+    "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/blocks/<id>"},
+    "tier": "strict"
   }
 }

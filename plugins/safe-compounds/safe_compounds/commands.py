@@ -589,7 +589,9 @@ _GLAB_NEW_ISSUE_FIELDS = {
     **_GLAB_NEW_ITEM_FIELDS, 'due_date': _GLAB_TEXT, 'weight': r'\d+', 'confidential': r'true',
 }
 # The `glab api` writes approved. Every other write prompts, every DELETE
-# among them, since GitLab deletes are permanent; and the BLOCK redirects in
+# among them, since GitLab deletes are permanent; the deletes with `strict`
+# entries in `transcript_approvable.json` run when Russell asks for them in
+# the turn. The BLOCK redirects in
 # `enforce.py` take notes, discussions, draft notes, and merge request edits
 # before this table is read. A parameter of an ANY_FIELD rule passes
 # `_glab_any_param_ok`.

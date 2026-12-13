@@ -158,8 +158,8 @@ For each tool call the hook produces one of:
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
 - **`gh api` and `glab api` writes** - a write is approved when the first rule that matches it in its host's table allows it: `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py`, where each rule says why in its `why` and the `ApiRule` docstring defines the keys.
-  Any other write prompts, apart from the BLOCK redirects and the `gh api` shapes listed in `transcript_approvable.json`, which run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
-  Every `glab api` DELETE prompts (the comment above `GLAB_API_WRITES` gives the reason).
+  Any other write prompts, apart from the BLOCK redirects and the `gh api` and `glab api` shapes listed in `transcript_approvable.json`, which run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
+  A `glab api` DELETE outside those shapes always prompts (the comment above `GLAB_API_WRITES` gives the reason).
   A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts; the comment above `GH_API_WRITES` gives the reason.
   A DELETE under pulls, issues, comments or projects is approved where no comment or review rule above it matches, since adding back undoes it (its rule in `GH_API_WRITES`).
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
