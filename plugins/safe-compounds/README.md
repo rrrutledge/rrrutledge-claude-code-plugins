@@ -200,7 +200,7 @@ For each tool call the hook produces one of:
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `python -m py_spy`, which fails because the py-spy package has no Python module, with a request to run the `py-spy` program (the `detect_py_spy_module` docstring).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
-  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
+  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --`, and `$[` outside single quotes, which bash reads as arithmetic (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
   So is a command headed for a prompt that bash can't parse, with bash's own error in the message (the `detect_syntax_error` docstring).
   Each returns a message pointing at the validatable alternative.
