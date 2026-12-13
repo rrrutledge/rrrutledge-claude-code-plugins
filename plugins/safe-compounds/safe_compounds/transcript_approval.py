@@ -61,12 +61,12 @@ A web request entry, keyed by the same file, holds `program` and `tier` with
                          aside (`/unsubscribe.php`)
 
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
-URL, literal bodies, harmless flags and headers), `-L` allowed, so the host
-he named may redirect the request elsewhere, as it could in a browser. Its
-target is the URL's host, which the conversation names by a sender address
-(`target_named`). An address that shows up only in the current turn's tool
-output or Claude's text is not in the conversation the check reads, so the
-call prompts. It reads nothing from the working directory, so it may be piped
+URL, literal bodies, harmless flags and headers), `-L` allowed: the server he
+named can redirect the request, POST and literal body, to any other host, and
+the checks see only the first URL. Its target is the URL's host, which the
+conversation names by an email address at its domain (`target_named`). An
+address that shows up only in the current turn's tool output or Claude's text
+is not in the conversation the check reads, so the call prompts. It reads nothing from the working directory, so it may be piped
 on.
 
 Any other Bash call that reads a body file, uses a resolver, or names no repo
@@ -463,7 +463,7 @@ def _normal(text):
 def target_named(value, kind, text):
     """True when the target appears as a whole word in `text`. A repo path
     (`group/project`) also counts when its last part appears. A host counts
-    only when `text` holds a sender address at it or at a parent domain
+    only when `text` holds an email address at it or at a parent domain
     (`news@example.com` for `info.example.com`), since a bare domain also turns
     up inside other people's names (`acme-mail.com`, `acme.github.io`)."""
     if kind == 'host':
