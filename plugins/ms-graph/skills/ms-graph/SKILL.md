@@ -42,7 +42,10 @@ All under `scripts/`:
   - List calendars: `node calendar.js --list-calendars` (prints `name<TAB>id`)
   - List a named calendar over a date range: `node calendar.js --list --calendar="InnerSource Commons" --start=2026-05-01 --end=2026-05-31 [--tz=] [--json]` (`calendarView` expands recurrences and paginates; `--json` emits a structured array for scripts)
   - Create: `node calendar.js --create --subject="Dentist" --start="2026-06-20T15:00:00" --end="2026-06-20T16:00:00" [--location=] [--body=] [--attendees=a@x,b@y] [--reminder=N]`
-  - Update reminder: `node calendar.js --update --subject="Dentist" --reminder=off`
+  - Update reminder: `node calendar.js --update --subject="Dentist" --reminder=off [--date=YYYY-MM-DD]`
+  - Delete by name: `node calendar.js --delete-event --subject="Dentist" --date=2026-06-20` (`--delete-occurrence` takes the same flags for one day of a recurring series)
+  - The commands that find an event by `--subject` (`--update`, `--delete-event`, and the `--*-occurrence` commands) search all editable calendars, or just `--calendar="..."`.
+    `--date` matches the day an event starts, and `--update` without it sets the reminder on the matches on the next date that has one.
   - Times are `--tz` (default `America/Chicago`). Events have **no** reminder unless `--reminder=N` (minutes before; 0 = at start).
   - Reusable from other scripts: `require('<…>/calendar.js')` exports `getCalendars()`, `getEvents({calendar,start,end,tz})`, `resolveCalendarId()` (CLI is `require.main`-guarded, so requiring it is side-effect-free).
     `getEvents` resolves to `[{ id, date, subject, minutes, start, end, allDay }]`; a recurring meeting comes back once per occurrence, each with its own instance id.
