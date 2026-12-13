@@ -178,7 +178,7 @@ Then the card ends in exactly one of these:
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
-Otherwise it ends in outcome 2 while its cadence allows another follow-up, in outcome 3 once the follow-ups are spent (see "When the follow-ups are spent" under Nudge cadence), and in outcome 4 only while another ask to the same contact is held (its held-ask bullet).
+Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact is held (its held-ask bullet).
 
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
@@ -249,8 +249,10 @@ When the ask requires real commitment or internal approval from the contact (e.g
 When the card's board `purpose` (or its initiative) sets a follow-up interval, that interval is the card's cadence interval for every card there, in every rule below.
 
 **When the follow-ups are spent.**
-Once the 1st follow-up has gone unanswered past its interval, the card's follow-ups are spent, and the card ends in DUE-CARD outcome 3: propose abandoning it, with one more follow-up as the alternative Russell can pick.
-A board or initiative cadence that sets its own number of follow-ups spends them at that number the same way, and one that sets only an interval keeps the single follow-up.
+Once the 1st follow-up has gone unanswered past its interval, the card's follow-ups on the channel it went out on are spent.
+While `document-authoring`'s **After two messages in a row go unanswered** rule leaves a channel to try, the card ends in DUE-CARD outcome 2 with a follow-up there.
+Otherwise it ends in outcome 3: propose abandoning it, with one more follow-up as the alternative Russell can pick.
+A board or initiative cadence that sets its own number of follow-ups spends them at that number the same way, and one that sets only an interval keeps the single follow-up; the channel switch follows the same `document-authoring` rule under either.
 
 **Time the contact is away doesn't count - an out-of-office pauses the clock.**
 The cadence measures how long the contact has had to answer, and days they spent on vacation or leave gave them none.
@@ -268,6 +270,6 @@ After his own reaction, Russell's next written reply is still his first follow-u
 N/A - outreach cards are curated, not inbound noise.
 
 ## DRAFT-MODE
-`message-draft` skill, in the mode matching the card's channel (`outlook` / `teams` / `slack`).
-A card whose channel has no mode (LinkedIn, a text message) stages its draft in the chat per `document-authoring`'s **Draft text in chat**, handed to Russell in the same message as the link or place, then compared against his screenshot of what he sent.
+`message-draft` skill, in the mode matching the channel the message goes out on (`outlook` / `teams` / `slack`): the card's channel, or the one `document-authoring`'s **After two messages in a row go unanswered** picks.
+A message whose channel has no mode (LinkedIn, a text message) stages its draft in the chat per `document-authoring`'s **Draft text in chat**, handed to Russell in the same message as the link or place, then compared against his screenshot of what he sent.
 Before writing the body, follow the pre-draft step in `email-base.md`.
