@@ -315,7 +315,7 @@ An irreversible call you asked for in the current turn runs without a prompt.
 The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
 
 Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible.
-A delete is eligible only as a `strict` entry you decided to add, and its targets must be in your own words in the turn; the `gh api` deletes of a branch protection setting, a label, a milestone, a branch or tag ref, and a team or its members are such entries.
+A delete is eligible only as a `strict` entry you decided to add, and its targets must be in your own words in the turn; the `gh api` deletes of a branch protection setting, a label, a milestone, a branch or tag ref, a team, and a team member are such entries.
 A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
 Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
 The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.

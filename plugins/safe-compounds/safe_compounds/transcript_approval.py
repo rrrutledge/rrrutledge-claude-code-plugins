@@ -49,10 +49,13 @@ An API entry names a REST call instead of `words` and `options`:
                          need not appear in the conversation, since ids are
                          opaque), <org> (an owner, a target read like a
                          repo), <name> (one path segment, such as a label or
-                         team, a target), <ref> (a branch or tag name, slashes
-                         allowed, a target), <rest> (any further path
-                         segments, which go to the AI and are not a target;
-                         no placeholder takes a `.` or `..` segment or a `%`);
+                         team, a target), <user> (a user's login, a target),
+                         <ref> (a branch or tag name, slashes allowed, a
+                         target), <rest> (any further path segments, which go
+                         to the AI and are not a target, so a template ends
+                         in one only where those segments narrow what the
+                         targets before them name; no placeholder takes a
+                         `.` or `..` segment or a `%`);
                          a call whose only target is an <id> is
                          ineligible, since the script check would have
                          nothing to find
@@ -282,6 +285,7 @@ API_PROGRAMS = {
 _SEGMENT = r'[\w-][\w.-]*'
 _PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)',
                  '<org>': rf'(?P<org>{_SEGMENT})', '<name>': rf'(?P<name>{_SEGMENT})',
+                 '<user>': rf'(?P<user>{_SEGMENT})',
                  '<ref>': rf'(?P<ref>{_SEGMENT}(?:/{_SEGMENT})*)', '<rest>': rf'(?:/{_SEGMENT})*'}
 
 
@@ -312,7 +316,7 @@ def _read_api(words, entry):
         targets.append((repo, 'repo'))
     if m.groupdict().get('org'):
         targets.append((m['org'], 'repo'))
-    for name in ('number', 'name', 'ref'):
+    for name in ('number', 'name', 'user', 'ref'):
         if m.groupdict().get(name):
             targets.append((m[name], 'positional'))
     if m.groupdict().get('id'):

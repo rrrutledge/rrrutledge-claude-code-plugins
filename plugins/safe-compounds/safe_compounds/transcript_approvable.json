@@ -139,9 +139,14 @@
     "api": {"methods": ["DELETE"], "path": "repos/<repo>/git/refs/tags/<ref>"},
     "tier": "strict"
   },
-  "gh api DELETE orgs/<org>/teams/<name><rest>": {
+  "gh api DELETE orgs/<org>/teams/<name>": {
     "program": "gh",
-    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name><rest>"},
+    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name>"},
+    "tier": "strict"
+  },
+  "gh api DELETE orgs/<org>/teams/<name>/memberships/<user>": {
+    "program": "gh",
+    "api": {"methods": ["DELETE"], "path": "orgs/<org>/teams/<name>/memberships/<user>"},
     "tier": "strict"
   }
 }

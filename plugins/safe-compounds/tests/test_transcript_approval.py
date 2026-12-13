@@ -131,7 +131,9 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("gh api -X DELETE repos/example/widgets/git/refs/heads/feature/x",
      "gh api DELETE repos/<repo>/git/refs/heads/<ref>"),
     ("gh api -X DELETE repos/example/widgets/git/refs/tags/v1.0", "gh api DELETE repos/<repo>/git/refs/tags/<ref>"),
-    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone", "gh api DELETE orgs/<org>/teams/<name><rest>"),
+    ("gh api -X DELETE orgs/example/teams/admins", "gh api DELETE orgs/<org>/teams/<name>"),
+    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
+     "gh api DELETE orgs/<org>/teams/<name>/memberships/<user>"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
@@ -141,7 +143,7 @@ def test_eligible_shapes(segment, shape):
     ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
      [("example/widgets", "repo"), ("release/2.x", "positional")]),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
-     [("example", "repo"), ("admins", "positional")]),
+     [("example", "repo"), ("admins", "positional"), ("someone", "positional")]),
 ])
 def test_delete_targets(segment, targets):
     assert ta._parse_bash(segment)[2]["targets"] == targets
@@ -176,6 +178,7 @@ def test_delete_targets(segment, targets):
     "gh api -X DELETE repos/o/r/labels/good%20first%20issue",   # a percent-encoded name
     "gh api -X DELETE repos/o/r/branches/main",                 # not a protection setting
     "gh api -X DELETE repos/o/r",                               # the repo itself
+    "gh api -X DELETE orgs/o/teams/t/discussions/5",            # a team post, not the team
 ])
 def test_ineligible_shapes(segment):
     assert ta._parse_bash(segment) is None
