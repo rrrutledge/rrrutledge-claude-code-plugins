@@ -113,5 +113,10 @@
     "program": "gh",
     "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/reviews/<id>"},
     "tier": "standard"
+  },
+  "curl POST unsubscribe": {
+    "program": "curl",
+    "post_url_path": "unsubscribe",
+    "tier": "standard"
   }
 }

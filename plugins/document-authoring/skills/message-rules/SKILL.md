@@ -330,6 +330,7 @@ The specifics that most often separate a message that reads as Russell's from on
   That means the short form of a compound first name, a nickname he uses, or the form the Japanese-contact bullet below sets.
 - **Address someone who outranks you by their title, not their first name** — pointedly in church contexts ("Thanks, Bishop"). Keep thanks to a superior to a single word; piling on extra gratitude reads as patronizing.
   When the message hands them a judgment call rather than just seeking a decision from a peer, hedge the recommendation itself instead of stating it flat — "I feel like it may be time for that" — so the call visibly stays theirs even though you're the one bringing it to them.
+  **When the ask gives his view on that call but no decision, end the message on the view, worded as his opinion.**
 - **Address a Japanese contact by closeness** — someone Russell knows well goes by first name alone ("Yuto"); a contact he knows less well gets the formal surname + "-san" ("Tanaka-san"), in any register and at any point in the relationship, not only a first introduction.
   **This governs direct address only.** Referring to that same contact in the third person, in a status update to other colleagues who already know them well, drops the honorific for their plain full name ("Kenji Tanaka", "Hiro Sato") — the "-san" is how Russell speaks to the contact, not how he refers to them among people on equally close terms.
 - **Ellipses for softening** — "If you need to leave you can just say so ... especially if we're going over time."

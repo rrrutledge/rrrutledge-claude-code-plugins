@@ -27,7 +27,7 @@ import subprocess
 from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
-from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _GLAB_MR_UPDATE_VALUE_FLAGS, _dest_allowed,
+from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, GLAB_COMMANDS, _dest_allowed,
                        _gh_find_group, gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
@@ -1094,12 +1094,12 @@ def detect_glab_mr_update_dash_description(command):
     """True if a `glab mr update` takes its description from `-`. `-d -` and
     `--description -` open an editor, and `--description-file -` reads stdin,
     which the hook can't check for a quick action. `--description-file` with a
-    `.tmp` file sends the same text in a form `_glab_mr_update_safe` approves,
-    so the call is blocked with a pointer to it."""
+    `.tmp` file sends the same text in a form the `glab mr update` entry in
+    `GLAB_COMMANDS` approves, so the call is blocked with a pointer to it."""
     for words in _runs_of(command, 'glab'):
         if words[1:3] != ['mr', 'update']:
             continue
-        options, _ = split_options(words[3:], _GLAB_MR_UPDATE_VALUE_FLAGS)
+        options, _ = split_options(words[3:], GLAB_COMMANDS[('mr', 'update')].values)
         if any(name in ('-d', '--description', '--description-file') and value == '-'
                for name, value in options):
             return True

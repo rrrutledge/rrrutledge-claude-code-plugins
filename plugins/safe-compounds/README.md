@@ -170,11 +170,9 @@ For each tool call the hook produces one of:
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
-- **`glab` new merge requests** - `glab mr create` and its alias `glab mr new` are approved like `gh pr create`, assignees and reviewers included, in the forms the `_glab_mr_create_safe` docstring and the flag comment above it in `commands.py` allow.
+- **`glab` subcommands judged by flag** - a subcommand in `GLAB_COMMANDS` in `commands.py` is approved in the forms its entry allows, where its `why` says how the call is undone, the comment above its flag sets says why each unlisted flag prompts, and the `GlabCommand` docstring defines the keys.
   A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
-- **`glab` new issues** - `glab issue create` and its alias `glab issue new` are approved like `gh issue create`, in the forms the `_glab_issue_create_safe` docstring and the flag comment above it in `commands.py` allow.
-- **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
-  A description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
+  A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
@@ -352,6 +350,7 @@ One that passes goes where its form belongs:
 | A subcommand, option, or config key of a program with a spec | Its entry, with a role where one applies, in `safe_compounds/specs/<program>.json` |
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
+| A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
