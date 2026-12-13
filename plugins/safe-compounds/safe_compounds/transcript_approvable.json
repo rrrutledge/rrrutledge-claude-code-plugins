@@ -208,5 +208,10 @@
     "program": "glab",
     "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/blocks/<id>"},
     "tier": "strict"
+  },
+  "curl POST unsubscribe": {
+    "program": "curl",
+    "post_url_path": "unsubscribe",
+    "tier": "standard"
   }
 }

@@ -485,6 +485,65 @@ def test_glab_note_approved(ai_on):
     assert ta.approves(data(command), [command]) is True
 
 
+CONFIRM = 'curl -sL -X POST --data "confirm=1" "https://info.{domain}/unsubscribe.php?M=1&H=abc"'
+
+
+@pytest.mark.parametrize("segment", [
+    CONFIRM.format(domain="example.com"),
+    'curl -s -d confirm=1 https://example.com/lists/unsubscribe',
+])
+def test_unsubscribe_post_is_eligible(segment):
+    assert ta._parse_bash(segment)[0] == "curl POST unsubscribe"
+
+
+@pytest.mark.parametrize("segment", [
+    'curl -sL -X POST -d confirm=1 "https://example.com/account/delete"',          # another path
+    'curl -X POST -d confirm=1 "https://example.com/pay?next=unsubscribe"',        # only the query says it
+    'curl -d email=a@example.org https://example.com/lists/1/unsubscribers',       # a bulk suppression API
+    'curl -X DELETE https://example.com/unsubscribe',                              # not a POST
+    'curl -L https://example.com/unsubscribe',                                     # a GET
+    'curl -d confirm=1 https://example.com/unsubscribe https://example.com/pay',   # a second target
+    'curl -d @secrets.txt https://example.com/unsubscribe',                        # a file body
+    'curl -d confirm=1 -b cookies.txt https://example.com/unsubscribe',            # a cookie jar
+    'curl -d confirm=1 -o out.html https://example.com/unsubscribe',               # an output file
+    'curl -d confirm=1 https://example.com/unsubscribe?u=1',                       # an unquoted wildcard
+])
+def test_other_requests_are_ineligible(segment):
+    assert ta._parse_bash(segment) is None
+
+
+@pytest.mark.parametrize("host, text, named", [
+    ("info.example.com", "Acme (news@example.com)", True),
+    ("email.abc.com", "from news@abc.com.", True),
+    ("info.example.com", "Acme (news@other.com)", False),
+    ("example.com", "see example.com", False),                     # no sender address
+    ("mail.com", "news@acme-mail.com", False),
+    ("example.com", "news@example.com.au", False),
+    ("other.github.io", "news@acme.github.io", False),
+    ("shop.co.uk", "news@other.co.uk", False),
+])
+def test_host_target_named(host, text, named):
+    assert ta.target_named(host, "host", text) is named
+
+
+def test_unsubscribe_approved_once_per_sender(ai_on, tmp_path):
+    ai_on["text"] = "AUTHORIZED: unsubscribe from Acme and Globex"
+    transcript = write_transcript(tmp_path, [
+        human("u0", "what came in?"), claude("Acme (news@example.com) and Globex (hi@example.org)."),
+        human("u1", "unsubscribe from Acme and Globex")])
+    first, second = CONFIRM.format(domain="example.com"), CONFIRM.format(domain="example.org")
+    piped = first + " | grep -i unsubscribed"
+    assert ta.approves(data(piped, transcript), [first]) is True
+    assert ta.approves(data(first, transcript), [first]) is False
+    assert ta.approves(data(second, transcript), [second]) is True
+
+
+def test_unsubscribe_from_an_unnamed_domain_prompts(ai_on):
+    command = CONFIRM.format(domain="example.net")
+    assert ta.approves(data(command), [command]) is False
+    assert ai_on["prompts"] == []
+
+
 def test_mcp_entry(ai_on, monkeypatch):
     monkeypatch.setattr(ta, "_entries", {"widget publish": {
         "tool": "mcp__widgets__publish_note", "target_fields": ["mr"], "tier": "standard"}})
