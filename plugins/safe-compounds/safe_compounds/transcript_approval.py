@@ -63,11 +63,9 @@ A web request entry holds `program`, `tier`, and
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
 URL, literal bodies, harmless flags and headers), `-L` allowed: the server at
 that URL can redirect the request, POST and literal body, to any other host,
-and the checks see only the first URL. Its target is the URL's host, which the
-conversation names by an email address at its domain (`target_named`). An
-address that shows up only in tool output, or in Claude's text from the
-current turn, is not in the conversation the check reads, so the call prompts. It reads nothing from the working directory, so it may be piped
-on.
+and the checks see only the first URL. Its target is the URL's host; "How it
+decides" says how the conversation names it. The call reads nothing from the
+working directory, so it may be piped on.
 
 Any other Bash call that reads a body file, uses a resolver, or names no repo
 must be the whole command, since an earlier `cd` or `git checkout` would change what
