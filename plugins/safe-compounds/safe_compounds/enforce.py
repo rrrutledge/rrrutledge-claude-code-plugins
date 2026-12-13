@@ -619,8 +619,8 @@ _POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
 
 
 def detect_positional_expansion(command):
-    """Return the first text outside single quotes that bash replaces though it
-    reads as literal: `$<digit>` with the rest of its number (`$195.95`), or
+    """Return the first text outside single quotes that looks literal but that
+    bash replaces: `$<digit>` with the rest of its number (`$195.95`), or
     `$[`, else None. A tool call starts with no positional parameters, so unless
     the command assigns them with `set --`, a literal amount arrives mangled. A
     bare `$0` passes: it names the running shell. `$[...]` is bash's old
@@ -1791,7 +1791,7 @@ def enforce_bash(command, written=None):
     if positional == '$[':
         return ('BLOCKED: "$[" is outside single quotes, so bash reads "$[...]" as arithmetic and the '
                 'program would receive different text from what is written. Single-quote the argument '
-                '(a regex dollar sign is then written \\$), or escape the dollar as \\$[.')
+                '(a regex dollar sign is then written \\$).')
     if positional:
         return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
                 'parameter. This command has no `set --`, so the program would receive different text '
