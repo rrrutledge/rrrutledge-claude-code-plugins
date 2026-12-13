@@ -36,6 +36,7 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_LAUNCH", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_FLAG_LOOKUP", "1")
     monkeypatch.setenv("SAFE_COMPOUNDS_TRANSCRIPT_APPROVALS", str(tmp_path / "transcript-approvals.jsonl"))
+    monkeypatch.setenv("SAFE_COMPOUNDS_WORKTREES", str(tmp_path / "worktrees.jsonl"))
 
 
 @pytest.fixture(scope="session")
