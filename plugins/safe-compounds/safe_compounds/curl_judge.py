@@ -84,8 +84,7 @@ def _split_option(token):
 def parse_request(tokens, extra_short=''):
     """Return (url, body_values) for a command in the narrow shape this module
     will judge, or None for anything else. `extra_short` names further
-    valueless short flags a caller accepts, such as `L` in the transcript
-    check, where Russell asked for the request and a redirect is expected."""
+    valueless short flags a caller accepts."""
     url = None
     bodies = []
     method = None

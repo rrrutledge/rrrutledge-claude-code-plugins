@@ -55,18 +55,18 @@ How a program's API is read is API_PROGRAMS, keyed by `program`; the comment
 above it lists what each entry holds. A query string, a URL, or a field read from
 stdin also makes the call ineligible.
 
-A web request entry, keyed by the same file, holds `program` and `tier` with
+A web request entry holds `program`, `tier`, and
 
     post_url_path        a segment the URL's path must hold, any extension
                          aside (`/unsubscribe.php`)
 
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
-URL, literal bodies, harmless flags and headers), `-L` allowed: the server he
-named can redirect the request, POST and literal body, to any other host, and
-the checks see only the first URL. Its target is the URL's host, which the
+URL, literal bodies, harmless flags and headers), `-L` allowed: the server at
+that URL can redirect the request, POST and literal body, to any other host,
+and the checks see only the first URL. Its target is the URL's host, which the
 conversation names by an email address at its domain (`target_named`). An
-address that shows up only in the current turn's tool output or Claude's text
-is not in the conversation the check reads, so the call prompts. It reads nothing from the working directory, so it may be piped
+address that shows up only in tool output, or in Claude's text from the
+current turn, is not in the conversation the check reads, so the call prompts. It reads nothing from the working directory, so it may be piped
 on.
 
 Any other Bash call that reads a body file, uses a resolver, or names no repo
@@ -109,7 +109,8 @@ How it decides
 1. Script: every target the call names (or its resolver finds) other than
    an <id> appears as a whole word in Russell's current-turn messages or the lead-up, Claude's text
    included, so a proposal Claude made and Russell approved names it. A repo
-   path also matches by its last part. A `strict` entry needs every target in
+   path also matches by its last part, and a host matches by an email address
+   at it or at a parent domain. A `strict` entry needs every target in
    Russell's own current-turn words.
 2. AI: one Sonnet call reads the call, the lead-up and the current-turn
    messages and answers `AUTHORIZED: <his words>` or `NOT: <reason>`. The quote
@@ -348,8 +349,9 @@ def matches_segment(segment):
     """True when a Bash segment runs an entry's program and words, whatever
     its arguments, so it is left to this check. A form the entry turns away
     (a quick action, a missing body, an option outside its list) then
-    prompts rather than reaching the command judge. An `api` entry matches
-    only an eligible call, since the gh check refuses the rest."""
+    prompts rather than reaching the command judge. An `api` or web request
+    entry matches only an eligible call: the gh check refuses other `api`
+    forms, and the curl judge sees other `curl` requests."""
     if _parse_bash(segment) is not None:
         return True
     _, rest = split_leading_assignments(segment)
@@ -465,7 +467,7 @@ def target_named(value, kind, text):
     (`group/project`) also counts when its last part appears. A host counts
     only when `text` holds an email address at it or at a parent domain
     (`news@example.com` for `info.example.com`), since a bare domain also turns
-    up inside other people's names (`acme-mail.com`, `acme.github.io`)."""
+    up inside other owners' domain names (`acme-mail.com`, `acme.github.io`)."""
     if kind == 'host':
         labels = value.split('.')
         return any(re.search(rf'@{re.escape(".".join(labels[i:]))}(?![\w-]|\.\w)', text, re.IGNORECASE)
