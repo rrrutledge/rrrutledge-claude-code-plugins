@@ -81,9 +81,10 @@ def _split_option(token):
     return token, None
 
 
-def parse_request(tokens):
+def parse_request(tokens, extra_short=''):
     """Return (url, body_values) for a command in the narrow shape this module
-    will judge, or None for anything else."""
+    will judge, or None for anything else. `extra_short` names further
+    valueless short flags a caller accepts."""
     url = None
     bodies = []
     method = None
@@ -91,7 +92,7 @@ def parse_request(tokens):
     while i < len(tokens):
         name, value = _split_option(tokens[i])
         i += 1
-        if len(name) > 1 and set(name[1:]) <= _SHORT_FLAGS and name[0] == '-':
+        if len(name) > 1 and set(name[1:]) <= _SHORT_FLAGS | set(extra_short) and name[0] == '-':
             continue
         if name in _LONG_FLAGS and value is None:
             continue
