@@ -451,6 +451,7 @@ def test_unsubscribe_post_is_eligible(segment):
 @pytest.mark.parametrize("segment", [
     'curl -sL -X POST -d confirm=1 "https://example.com/account/delete"',          # another path
     'curl -X POST -d confirm=1 "https://example.com/pay?next=unsubscribe"',        # only the query says it
+    'curl -d email=a@example.org https://example.com/lists/1/unsubscribers',       # a bulk suppression API
     'curl -X DELETE https://example.com/unsubscribe',                              # not a POST
     'curl -L https://example.com/unsubscribe',                                     # a GET
     'curl -d confirm=1 https://example.com/unsubscribe https://example.com/pay',   # a second target
@@ -465,9 +466,13 @@ def test_other_requests_are_ineligible(segment):
 
 @pytest.mark.parametrize("host, text, named", [
     ("info.example.com", "Acme (news@example.com)", True),
+    ("email.abc.com", "from news@abc.com.", True),
     ("info.example.com", "Acme (news@other.com)", False),
-    ("example.com", "info.example.org", False),
-    ("shop.co.uk", "see other.co.uk", False),
+    ("example.com", "see example.com", False),                     # no sender address
+    ("mail.com", "news@acme-mail.com", False),
+    ("example.com", "news@example.com.au", False),
+    ("other.github.io", "news@acme.github.io", False),
+    ("shop.co.uk", "news@other.co.uk", False),
 ])
 def test_host_target_named(host, text, named):
     assert ta.target_named(host, "host", text) is named

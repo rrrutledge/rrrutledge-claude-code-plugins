@@ -57,14 +57,17 @@ stdin also makes the call ineligible.
 
 A web request entry, keyed by the same file, holds `program` and `tier` with
 
-    post_url_path        text the URL's path must contain
+    post_url_path        a segment the URL's path must hold, any extension
+                         aside (`/unsubscribe.php`)
 
 It matches a `curl` POST in the shape `curl_judge.parse_request` reads (one
-URL, literal bodies, harmless flags and headers), `-L` allowed. Its target is
-the URL's host, which the conversation may name by its parent domain
-(`target_named`). A host that shows up only in the current turn's tool output
-or Claude's text is not in the conversation the check reads, so it prompts.
-The call reads nothing from the working directory, so it may be piped on.
+URL, literal bodies, harmless flags and headers), `-L` allowed, so the host
+he named may redirect the request elsewhere, as it could in a browser. Its
+target is the URL's host, which the conversation names by a sender address
+(`target_named`). An address that shows up only in the current turn's tool
+output or Claude's text is not in the conversation the check reads, so the
+call prompts. It reads nothing from the working directory, so it may be piped
+on.
 
 Any other Bash call that reads a body file, uses a resolver, or names no repo
 must be the whole command, since an earlier `cd` or `git checkout` would change what
@@ -336,7 +339,7 @@ def _read_post(words, entry):
     if request is None:
         return None
     url = urllib.parse.urlsplit(request[0])
-    if entry['post_url_path'] not in url.path.lower():
+    if entry['post_url_path'] not in [part.split('.')[0] for part in url.path.lower().split('/')]:
         return None
     return {'targets': [(url.hostname, 'host')], 'positionals': [], 'body_files': []}
 
@@ -459,16 +462,17 @@ def _normal(text):
 
 def target_named(value, kind, text):
     """True when the target appears as a whole word in `text`. A repo path
-    (`group/project`) also counts when its last part appears, and a host when
-    its parent domain does (`info.example.com` as `example.com`), unless that
-    parent starts with a short label such as the `co` of `co.uk`."""
+    (`group/project`) also counts when its last part appears. A host counts
+    only when `text` holds a sender address at it or at a parent domain
+    (`news@example.com` for `info.example.com`), since a bare domain also turns
+    up inside other people's names (`acme-mail.com`, `acme.github.io`)."""
+    if kind == 'host':
+        labels = value.split('.')
+        return any(re.search(rf'@{re.escape(".".join(labels[i:]))}(?![\w-]|\.\w)', text, re.IGNORECASE)
+                   for i in range(len(labels) - 1))
     candidates = [value]
     if kind == 'repo' and '/' in value:
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
-    if kind == 'host':
-        parent = value.split('.')[1:]
-        if len(parent) > 1 and len(parent[0]) > 3:
-            candidates.append('.'.join(parent))
     return any(re.search(rf'(?<!\w){re.escape(c)}(?!\w)', text, re.IGNORECASE) for c in candidates if c)
 
 
@@ -620,8 +624,7 @@ def _approves(data, refused):
     targets = list(parsed['targets'])
     call = {'tool': tool, 'command': command} if tool == 'Bash' else {'tool': tool, 'input': tool_input}
     resolve = not parsed['positionals'] and entry.get('resolver')
-    reads_cwd = (tool == 'Bash' and 'post_url_path' not in entry
-                 and not any(kind == 'repo' for _, kind in targets))
+    reads_cwd = tool == 'Bash' and not any(kind in ('repo', 'host') for _, kind in targets)
     if (resolve or parsed.get('body_files') or reads_cwd) and len([s for s in split_segments(command) if s.strip()]) != 1:
         log_debug(f'transcript approval: {shape}: reads live state, so it must run alone')
         return False
