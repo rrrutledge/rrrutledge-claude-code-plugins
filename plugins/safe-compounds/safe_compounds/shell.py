@@ -317,8 +317,9 @@ def bash_words(segment, wildcards=False, expansions=False):
     leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
-    variable or `~` after set_variables_may_change(True), a value that word
-    splitting would break up, any other `$` form, `~+` / `~-` / `~user`, a
+    variable or `~` after set_variables_may_change(True), an unquoted value that
+    word splitting would break up or filename matching would rewrite, any other
+    `$` form, `~+` / `~-` / `~user`, a
     backtick, an unquoted operator, brace or glob, or an unclosed quote.
     With `wildcards`, an unquoted `*` or `?` is kept as its WILDCARDS mark
     instead, for a caller that judges every name it could match.
@@ -365,7 +366,7 @@ def bash_words(segment, wildcards=False, expansions=False):
             if not match:
                 return None
             value = _variable_value(match.group(1) or match.group(2))
-            if value is None or (quote is None and (not value or re.search(r'\s', value))):
+            if value is None or (quote is None and (not value or re.search(r'[\s*?\[]', value))):
                 return None
             current.append(value)
             in_word = True
