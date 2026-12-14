@@ -2188,13 +2188,23 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
-        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js',
+                    'node --test "lib/{a,new}.test.js"', 'node --test "{lib,.tmp}/*.test.js"'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,none}.test.js"',
+            'node --test "lib/{a,{new}}.test.js"', 'node --test "lib/{a}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash path mapping')
+    def test_node_test_brace_list_giving_a_slash_path_prompts(self, monkeypatch):
+        from safe_compounds import wildcards
+        monkeypatch.setattr(wildcards, 'trusted_matches', lambda pattern, recursive=False: ['x.test.js'])
+        for seg in ('node --test "/tmp/{a,b}/*.test.js"', 'node --test "{,}/tmp/*.test.js"'):
+            assert is_segment_trusted(seg, set()) is False, seg
+        assert is_segment_trusted('node --test "{a,b}/*.test.js"', set()) is True
 
     def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
         import subprocess
