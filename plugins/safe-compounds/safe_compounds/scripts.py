@@ -531,12 +531,8 @@ def _cwd_shadows(*names):
     """True when a module or package in CWD has a standard library module's
     name, or one of `names`: `python -m` searches CWD first, so it would run in
     place of the installed one."""
-    return _folder_shadows(os.environ.get('CLAUDE_CWD', os.getcwd()), *names)
-
-
-def _folder_shadows(folder, *names):
-    """_cwd_shadows, for any folder `python -m` is run in."""
-    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([folder]))
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
 
 
 # Modules that are a command's other spelling, as {module: command}. A module
@@ -565,8 +561,8 @@ def _runs_isolated(seg, args):
 
 # venv options that only shape the environment built in the named folders.
 # --upgrade-deps installs the newest pip into it, a package install like any
-# other. --clear is left out: it first deletes everything in the folder, and
-# the folder need not be a virtual environment.
+# other. --clear is left out: it first deletes everything in the folder,
+# including any files added to an existing virtual environment.
 _VENV_FLAGS = {
     '--system-site-packages', '--symlinks', '--copies', '--without-pip', '--upgrade', '--upgrade-deps',
     '--without-scm-ignore-files', '-h', '--help',
@@ -574,17 +570,18 @@ _VENV_FLAGS = {
 
 
 def _venv_can_fill(folder):
-    """True when `folder` is missing, empty, or already a virtual environment.
-    venv replaces files it finds there (since Python 3.13 the .gitignore, with
-    one that ignores everything), and runs `-m ensurepip` and `-m pip` from
-    inside it without -I, so it must also hold no module those would load."""
+    """True when `folder` is missing, empty, or a virtual environment in a
+    trusted script folder. venv replaces files it finds there (since Python 3.13
+    the .gitignore, with one that ignores everything), and in an existing
+    environment it runs that environment's interpreter, packages, and any module
+    in the folder, so only code that runs unread may be there."""
     try:
         names = os.listdir(folder)
     except FileNotFoundError:
         return True
     except OSError:
         return False
-    return not names or 'pyvenv.cfg' in names and not _folder_shadows(folder, 'pip')
+    return not names or 'pyvenv.cfg' in names and is_in_trusted_script_dir(folder)
 
 
 def _venv_writes_only_allowed(seg, args):
