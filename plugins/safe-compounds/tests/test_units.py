@@ -2310,6 +2310,18 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted('python -m venv .tmp/env', set()) is False
         assert is_segment_trusted('python -I -m venv .tmp/env', set()) is True
 
+    def test_venv_fills_only_a_new_empty_or_virtual_env_folder(self, cwd):
+        for folder, names in (('empty', []), ('env', ['pyvenv.cfg']), ('project', ['.gitignore']),
+                              ('planted', ['pyvenv.cfg', 'ensurepip.py']), ('planted-pip', ['pyvenv.cfg', 'pip.py'])):
+            (cwd / '.tmp' / folder).mkdir(parents=True)
+            for name in names:
+                (cwd / '.tmp' / folder / name).write_text("", encoding="utf-8")
+        for folder in ('missing', 'empty', 'env'):
+            assert is_segment_trusted(f'python -m venv .tmp/{folder}', set()) is True, folder
+        for folder in ('project', 'planted', 'planted-pip'):
+            assert is_segment_trusted(f'python -I -m venv .tmp/{folder}', set()) is False, folder
+        assert is_segment_trusted('python -m venv .', set()) is False
+
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
         assert is_segment_trusted(f'python -m json.tool "{source}" .tmp/b.json', set()) is False

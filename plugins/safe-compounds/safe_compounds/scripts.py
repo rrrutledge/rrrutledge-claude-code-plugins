@@ -531,8 +531,12 @@ def _cwd_shadows(*names):
     """True when a module or package in CWD has a standard library module's
     name, or one of `names`: `python -m` searches CWD first, so it would run in
     place of the installed one."""
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([cwd]))
+    return _folder_shadows(os.environ.get('CLAUDE_CWD', os.getcwd()), *names)
+
+
+def _folder_shadows(folder, *names):
+    """_cwd_shadows, for any folder `python -m` is run in."""
+    return any(m.name in sys.stdlib_module_names or m.name in names for m in pkgutil.iter_modules([folder]))
 
 
 # Modules that are a command's other spelling, as {module: command}. A module
@@ -569,11 +573,26 @@ _VENV_FLAGS = {
 }
 
 
+def _venv_can_fill(folder):
+    """True when `folder` is missing, empty, or already a virtual environment.
+    venv replaces files it finds there (since Python 3.13 the .gitignore, with
+    one that ignores everything), and runs `-m ensurepip` and `-m pip` from
+    inside it without -I, so it must also hold no module those would load."""
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not names or 'pyvenv.cfg' in names and not _folder_shadows(folder, 'pip')
+
+
 def _venv_writes_only_allowed(seg, args):
     """True when `python -m venv args` uses only the options above and
-    `--prompt NAME`, every folder it names is one a command may write to
-    (commands._dest_allowed) and adds nothing new directly in home or a drive
-    root, and, without -P or -I, nothing in CWD shadows the standard library."""
+    `--prompt NAME`, every folder it names passes _venv_can_fill, is one a
+    command may write to (commands._dest_allowed), and adds nothing new
+    directly in home or a drive root, and, without -P or -I, nothing in CWD
+    shadows the standard library."""
     from .commands import _dest_allowed
     opts, folders = split_options(args, {'--prompt'})
     if any(name != '--prompt' and name not in _VENV_FLAGS for name, _ in opts):
@@ -581,7 +600,7 @@ def _venv_writes_only_allowed(seg, args):
     if not _runs_isolated(seg, args) and _cwd_shadows():
         return False
     return all(
-        path is not None and _dest_allowed(path) and not stray_root_entry(path)
+        path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
         for path in map(local_script_path, folders))
 
 
