@@ -38,7 +38,7 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
+    ASSIGNMENT_ONLY, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
     variables_may_change,
 )
 from .trust import get_trusted
@@ -279,18 +279,30 @@ _PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'}
 _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 
 
-def command_words(segment):
+def command_words(segment, wildcards=False):
     """bash_words for a command, or None when unsure, when it starts with a
     `NAME=value` word, or when another segment can set variables: either can
     change the code an interpreter loads. For python and node, another segment
     that only exports names that load no code (approve.only_harmless_exports)
     doesn't count."""
-    words = bash_words(segment)
+    words = bash_words(segment, wildcards=wildcards)
     changed = variables_may_change() and not (
         exports_are_harmless() and words and _program(words[0]) in ('python', 'python3', 'py', 'node'))
     if changed or (words and re.match(r'[A-Za-z_]\w*=', words[0])):
         return None
     return words
+
+
+def _without_wildcard_args(seg):
+    """`seg` cut before its first word holding an unquoted `*` or `?`, else
+    `seg` unchanged. For the unread-script checks: a script that runs unread is
+    approved whatever its arguments, and a wildcard after the script path only
+    changes which arguments it gets (`--path=report?lang=eng`). A wildcard in
+    or before the script path cuts the script off, so the call isn't approved."""
+    words = command_words(seg, wildcards=True) or []
+    marks = set(WILDCARDS.values())
+    cut = next((i for i, word in enumerate(words) if marks & set(word)), None)
+    return seg if cut is None else shlex.join(words[:cut])
 
 
 def _pytest_stays_in_repo(args, folder=None):
@@ -425,6 +437,7 @@ def is_unread_script_call(seg):
     """True for `<python or node> script args` where the script, as bash passes
     it, sits in a trusted script folder (_runs_unread), so it runs without a
     read of its contents."""
+    seg = _without_wildcard_args(seg)
     words = command_words(seg)
     if not words:
         return False
@@ -472,8 +485,8 @@ def _env_chdir_run(seg):
 def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the script form is_env_chdir_safe describes, else None."""
-    found = _env_chdir_run(seg)
-    if not found or found[1][0] not in ('node', 'python', 'python3', 'py'):
+    found = _env_chdir_run(_without_wildcard_args(seg))
+    if not found or not found[1] or found[1][0] not in ('node', 'python', 'python3', 'py'):
         return None
     base, rest = found
     script = extract_script_filename(shlex.join(rest), rest[0])
@@ -910,7 +923,7 @@ def _expand_script_args(seg, command):
     is judged on the words it receives: the script file is still read, with the
     expanded command line as its context. Left alone, so the call prompts
     when it holds a brace in any other form (a range, a nested list, a `$`,
-    a glob, an unclosed brace, a redirect), a brace before the script path, or more than
+    an unclosed brace, a redirect), a brace before the script path, or more than
     _MAX_BRACE_WORDS words once expanded. A segment with a quote, backslash,
     `$`, or backtick is left alone too, since bash may read its braces
     otherwise; a quoted brace is then a literal word, as in any other call."""
@@ -959,6 +972,9 @@ def _check_segment(seg, command, language):
         return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
+    if is_unread_script_call(seg):
+        log_debug("Unread script with wildcard arguments, allowing")
+        return True
     log_debug(f"{language} call runs code the hook can't read")
     return False
 
@@ -975,7 +991,8 @@ def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
     words = command_words(seg)
     if not words:
-        return False
+        words = command_words(_without_wildcard_args(seg))
+        return bool(words) and _runs_unread(words[0])
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)
 
