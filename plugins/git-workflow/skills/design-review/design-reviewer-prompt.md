@@ -28,6 +28,8 @@ A design that adds a call at the point Russell named usually beats one that adds
 Settle each decision the new code makes in plain code before reaching for a model call.
 The new code decides from the artifact a decision is about, what landed, before any record of the process that produced it.
 A plain signal that is right nearly every time beats a model call that also covers a rare exception, even an exception Russell's words name; the sketch names the exception the plain signal gets wrong.
+When the new code decides whether two records are the same thing, an exact identifier the project already keys records on decides wherever both records carry it; a match on any other field serves to find the identifier, and decides only where one record lacks it.
+The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
@@ -52,6 +54,8 @@ Read the note, then report each of these:
   Name the copies and the one function they become.
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
   Name the values and the place in that caller they move to.
+- **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
+  Name the identifier, the match, and the records it would wrongly join or split.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
@@ -63,4 +67,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, lets each exact identifier decide wherever both records carry it, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
