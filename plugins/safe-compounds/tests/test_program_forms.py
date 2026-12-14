@@ -233,6 +233,32 @@ def test_kill_approves_a_bash_pid_only_when_its_windows_process_is_ours(monkeypa
     assert program_forms.is_program_form_safe('kill', 'kill 777') is False
 
 
+@pytest.mark.parametrize('command, approved', [
+    ('rm "{synced}/a.pdf"', True),
+    ('rm -f .tmp/shot.png "{synced}/sub/a.pdf"', True),
+    ('rm -fv "{synced}"/*.pdf', True),
+    ('rm -r "{synced}/sub"', False),
+    ('rm -rf "{synced}/a.pdf"', False),
+    ('rm -d "{synced}/sub"', False),
+    ('rm "{synced}/../a.pdf"', False),
+    ('rm "{synced}-other/a.pdf"', False),
+    ('rm "{synced}/.git/config"', False),
+    ('rm "{synced}/$NAME"', False),
+])
+def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved):
+    monkeypatch.setattr(paths, 'system_temp_roots', lambda: [])
+    monkeypatch.setattr(paths, 'is_in_temp_location', lambda path: False)
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    synced = tmp_path / 'synced'
+    (synced / 'sub').mkdir(parents=True)
+    command = command.format(synced=synced.as_posix())
+    set_config(recoverable_delete_dirs=[str(synced)])
+    assert is_segment_trusted(command, trust.get_trusted()) is approved
+    set_config()
+    if 'synced' in command:
+        assert is_segment_trusted(command, trust.get_trusted()) is False
+
+
 def test_no_name_with_a_rule_is_on_the_trusted_list():
     assert not set(program_forms.CHECKERS) & trust.TRUSTED_COMMANDS
 
