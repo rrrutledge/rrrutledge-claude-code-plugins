@@ -31,6 +31,8 @@ def isolated_ai_and_learned_store(tmp_path, monkeypatch):
     monkeypatch.setenv("TEMP", str(systmp))
     monkeypatch.delenv("CLAUDE_CODE_TMPDIR", raising=False)
     monkeypatch.setenv("SAFE_COMPOUNDS_DISABLE_AI", "1")
+    from safe_compounds import ai
+    monkeypatch.setattr(ai, "credential", lambda name: os.environ.get(name) or None)
     monkeypatch.setenv("SAFE_COMPOUNDS_LEARNED_JSON", str(tmp_path / "learned.json"))
     monkeypatch.setenv("SAFE_COMPOUNDS_LOG", str(tmp_path / "hook-debug.log"))
     monkeypatch.setenv("SAFE_COMPOUNDS_NO_LAUNCH", "1")
