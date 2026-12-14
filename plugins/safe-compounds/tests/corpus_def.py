@@ -962,6 +962,12 @@ CASES = [
     {"id": "find_under_root_wildcard", "tool": "Bash", "command": "find /* -name x", "expect": "BLOCK"},
     {"id": "find_under_home_wildcard", "tool": "Bash", "command": "find ~/* -name x", "expect": "BLOCK"},
     {"id": "find_top_level_wildcard", "tool": "Bash", "command": "find /c* -name x", "expect": "BLOCK"},
+    {"id": "find_quoted_home_wildcard", "tool": "Bash",
+     "command": 'find "$HOME"/Sync* -maxdepth 5 -ipath "*report*"', "expect": "ALLOW"},
+    {"id": "find_quoted_home_wildcard_unbounded", "tool": "Bash", "command": 'find "$HOME"* -name x', "expect": "BLOCK"},
+    {"id": "find_quoted_home_contents_unbounded", "tool": "Bash", "command": 'find "$HOME"/* -name x', "expect": "BLOCK"},
+    {"id": "find_quoted_home_wildcard_delete", "tool": "Bash",
+     "command": 'find "$HOME"/Sync* -maxdepth 2 -delete', "expect": "PROMPT"},
 
     # --- enforcement (can't statically validate -> rewrite) -----------------
     {"id": "heredoc", "tool": "Bash", "command": "cat << EOF\nhi\nEOF", "expect": "BLOCK"},

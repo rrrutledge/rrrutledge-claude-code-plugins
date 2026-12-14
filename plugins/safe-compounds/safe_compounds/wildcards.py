@@ -7,7 +7,7 @@ import os
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
-from .shell import ShellTokenizer, bash_words, shell_tokenize
+from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize
 
 # A word holding any of these is left alone: quoting, expansions, other pattern
 # forms, operators, and assignments all change how bash reads it.
@@ -105,13 +105,22 @@ def quote_fixed_start_wildcards(segment):
     """`segment` with each unquoted `*` or `?` word quoted when its first
     character settles that no file it matches is `+` or starts with `-`, so a
     program that spells its actions that way, as `find` does, reads the same
-    actions whether or not bash expands the word. A word starting with a
-    wildcard, `-`, `+`, or `#`, or holding a character in _NOT_PLAIN, stays
-    unquoted."""
+    actions whether or not bash expands the word. The word is read as bash
+    reads it (shell.bash_words: quotes, `~`, known variables), and stays as
+    written when that is unsure, or when what it reads starts with a wildcard,
+    `-`, `+`, `#`, or `\\`."""
     def quoted(word):
-        if has_wildcard(word) and not _NOT_PLAIN & set(word) and not word.startswith(('-', '+', '#', '*', '?')):
-            return shlex.quote(word)
-        return None
+        if not has_wildcard(word):
+            return None
+        read = bash_words(word, wildcards=True)
+        if not read or len(read) != 1:
+            return None
+        text = read[0]
+        for char, mark in WILDCARDS.items():
+            text = text.replace(mark, char)
+        if text == read[0] or text.startswith(('-', '+', '#', '*', '?', '\\')):
+            return None
+        return shlex.quote(text)
     return _rewrite_words(segment, quoted)
 
 

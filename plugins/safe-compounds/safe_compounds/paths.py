@@ -631,10 +631,12 @@ _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= assignment in this command's segments."""
+    """Note every NAME= assignment and `for` / `select` loop variable in this
+    command's segments."""
     _assigned_vars.clear()
     for seg in segments:
         _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+        _assigned_vars.update(re.findall(r'(?:^|\s)(?:for|select)\s+([A-Za-z_]\w*)', seg))
 
 
 def assigned_vars():
