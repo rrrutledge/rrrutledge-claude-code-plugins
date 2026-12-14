@@ -288,6 +288,15 @@ def test_rm_in_a_recoverable_delete_dir(tmp_path, monkeypatch, command, approved
     assert is_segment_trusted(command, trust.get_trusted()) is False
 
 
+@pytest.mark.parametrize('value', ['~/synced', '/', ['synced'], ['.']])
+def test_a_malformed_recoverable_delete_dirs_value_adds_nothing(tmp_path, monkeypatch, value):
+    monkeypatch.setattr(program_forms, 'is_in_temp_location', lambda path: False)
+    (tmp_path / 'synced').mkdir()
+    set_config(recoverable_delete_dirs=value)
+    command = f'rm "{(tmp_path / "synced" / "a.pdf").as_posix()}"'
+    assert is_segment_trusted(command, trust.get_trusted()) is False
+
+
 def test_no_name_with_a_rule_is_on_the_trusted_list():
     assert not set(program_forms.CHECKERS) & trust.TRUSTED_COMMANDS
 

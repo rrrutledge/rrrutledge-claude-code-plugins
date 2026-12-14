@@ -317,17 +317,22 @@ def is_in_recoverable_delete_dir(path):
     back. The links in the path's folders are followed (real_path_keep_last),
     and a path holding `..` never matches, since collapsing `link/..` as text
     names a different folder than rm reaches. Case counts where the
-    filesystem counts it. A relative entry adds nothing, since it would name a
-    different folder in every working directory."""
+    filesystem counts it, and a path that lands in a `.git` folder never
+    matches. A relative entry adds nothing, and on Windows neither does one
+    with no drive, since it would name a different folder from one working
+    directory to another. A value that is not a list adds nothing."""
     from .config import get_config
     real = real_path_keep_last(path)
-    if not real or '..' in re.split(r'[\\/]+', path):
+    bases = get_config().get('recoverable_delete_dirs', [])
+    if not real or not isinstance(bases, list) or '..' in re.split(r'[\\/]+', path):
         return False
-    for base in get_config().get('recoverable_delete_dirs', []):
+    if '.git' in (part.lower() for part in re.split(r'[\\/]+', real)):
+        return False
+    for base in bases:
         base = os.path.expanduser(base)
         if os.name == 'nt':
             base = convert_msys_path_to_windows(base)
-        if not os.path.isabs(base):
+        if not os.path.isabs(base) or (os.name == 'nt' and not os.path.splitdrive(base)[0]):
             continue
         root = os.path.normcase(os.path.realpath(base)).rstrip(os.sep) + os.sep
         if os.path.normcase(real).startswith(root):

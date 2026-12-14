@@ -54,8 +54,9 @@ existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
 
 `recoverable_delete_dirs` names folders where a deleted file can be brought
-back. `rm` without `-r` is approved there (`program_forms._rm_ok`). List a
-folder only when you accept the folder's recovery window.
+back. An `rm` that removes only files is approved there (flags and exceptions:
+`program_forms._rm_ok`). List a folder only when you accept the folder's
+recovery window.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
