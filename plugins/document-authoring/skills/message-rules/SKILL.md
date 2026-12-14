@@ -296,7 +296,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **When the contact shows you warmth, return at least that level, in your own words, ahead of the business, even in a short reply** - the returned line survives the terse-reply rules, which shorten only what follows it.
     A contact who shows none gets the opener this section otherwise sets, and the neutral exceptions under **Register** move to warm on the signal that bullet names.
     **Exception - a reply the 👍 rule settles as a 👍:** the 👍 is the returned warmth, per **Acknowledge with the channel's native 👍 reaction**.
-  - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; reserve "good" for the rest of that Check's cases.
+  - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; every other case follows that Check.
   - **Before critiquing something the recipient built or owns, the warmth needs to be genuine credit for the work itself**, ahead of the flaws in it.
     When the ask supplied praise for the work, give that praise as the credit.
     When it supplied none, make the credit a thanks for the work, since any verdict on its quality would be invented.
