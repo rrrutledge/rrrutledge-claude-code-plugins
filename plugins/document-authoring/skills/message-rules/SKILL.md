@@ -268,6 +268,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas and for that two-point question.
 - **Banned words in a drafted message.**
   Russell doesn't use these, and they read as AI, so write the plain alternative.
+  - "big help": write "very helpful".
   - "nudge", as a noun or a verb: name what the message does - "follow up", "check back", "reminder", or "pointing that out" when thanking someone.
   - "flag" for raising something: the rule in `authoring-rules` ("Plain words over corporate and AI filler") holds the alternatives; a literal command-line flag keeps the word.
   - "Wishing you all the best" and other stock well-wishes closing a reply that already thanks them: they read impersonal, so close on the thanks itself (**Warm sandwich**); a well-wish the situation calls for keeps its own rule.
