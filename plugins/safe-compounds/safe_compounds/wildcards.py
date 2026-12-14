@@ -3,10 +3,7 @@ they match, so a call over files in trusted locations is judged as the call that
 names each one, or quote those whose first character already settles how a
 program reads them."""
 import glob
-import itertools
-import math
 import os
-import re
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
@@ -47,31 +44,6 @@ def trusted_matches(pattern, recursive=False):
         if path.startswith('-') or local is None or not is_in_trusted_location(local):
             return None
     return found
-
-
-def _comma_lists_written_out(pattern):
-    """Every pattern a `{a,b}` comma list stands for, or None for a brace form
-    this doesn't read: a nested or unmatched brace, a group with no comma
-    (`{1..3}`), a `\\` or `$` beside it, or more than _MAX_MATCHES patterns."""
-    if '{' not in pattern:
-        return [pattern]
-    if '\\' in pattern or '$' in pattern:
-        return None
-    pieces = re.split(r'\{([^{}]*)\}', pattern)
-    fixed, groups = pieces[0::2], [group.split(',') for group in pieces[1::2]]
-    if any('{' in text or '}' in text for text in fixed) or any(len(group) < 2 for group in groups):
-        return None
-    if math.prod(map(len, groups)) > _MAX_MATCHES:
-        return None
-    return [''.join(map(''.join, zip(fixed, (*choice, '')))) for choice in itertools.product(*groups)]
-
-
-def node_test_pattern_is_trusted(pattern):
-    """True when a quoted pattern given to `node --test`, which expands it
-    itself, matches only files in trusted locations. Each pattern a comma list
-    stands for has to pass trusted_matches on its own."""
-    forms = _comma_lists_written_out(pattern)
-    return forms is not None and all(trusted_matches(form, recursive=True) is not None for form in forms)
 
 
 def _raw_words(segment):

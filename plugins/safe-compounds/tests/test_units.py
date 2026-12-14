@@ -2198,6 +2198,14 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash path mapping')
+    def test_node_test_brace_list_giving_a_slash_path_prompts(self, monkeypatch):
+        from safe_compounds import wildcards
+        monkeypatch.setattr(wildcards, 'trusted_matches', lambda pattern, recursive=False: ['x.test.js'])
+        for seg in ('node --test "/tmp/{a,b}/*.test.js"', 'node --test "{,}/tmp/*.test.js"'):
+            assert is_segment_trusted(seg, set()) is False, seg
+        assert is_segment_trusted('node --test "{a,b}/*.test.js"', set()) is True
+
     def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
         import subprocess
         repo = tmp_path / "gitrepo"
