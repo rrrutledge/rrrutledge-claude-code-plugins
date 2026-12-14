@@ -28,6 +28,8 @@ NEUTRAL = {"familiarity": 50, "stakes": 50, "content_latitude": 50, "fact_suppor
 def _isolated_env(tmp_path, monkeypatch):
     monkeypatch.setenv("SEND_CONFIDENCE_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("SEND_CONFIDENCE_JUDGE", "off")
+    monkeypatch.setattr(sc, "_anthropic_api_key",
+                        lambda: os.environ.get("ANTHROPIC_HOOK_API_KEY") or os.environ.get("ANTHROPIC_API_KEY"))
     monkeypatch.delenv("ANTHROPIC_HOOK_API_KEY", raising=False)
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     for name in [n for n in os.environ if n.startswith("GMAIL_SIGNATURE_HTML")]:
