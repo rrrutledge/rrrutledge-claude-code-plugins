@@ -140,7 +140,7 @@ Good news can brighten a close, but it modulates warmth *within* the relationshi
 ### Brevity (overrides everything but a bad-news response)
 
 Messages are **short**. Default to the fewest sentences that carry the point.
-Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further (a first favor ask keeps the extra out set under **Close nearly any ask**).
+Before finalizing, delete any sentence that restates something already clear from context, offers unrequested help or a next step, or softens an already-polite message further (a first favor ask keeps the extra out set under **Close nearly any ask**, and a significant or touchy ask keeps the conditional offer set under **Brevity** in `situations/money-sponsors-partners.md`).
 A single clear sentence ending in a question is usually the whole message — resist padding it.
 
 - **A clause split out of a run-on, or a sign-off line that echoes something either of you already said on the thread, still counts as restatement.**
