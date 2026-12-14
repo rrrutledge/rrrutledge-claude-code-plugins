@@ -1,7 +1,7 @@
 """Programs safe in only some forms: each case pins one form approved or prompted."""
 import pytest
 
-from safe_compounds import enforce, paths, procs, program_forms, trust
+from safe_compounds import enforce, paths, procs, program_forms, shell, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
 
@@ -179,6 +179,35 @@ def test_safe_form_approved(cmd):
 @pytest.mark.parametrize('cmd', PROMPTED)
 def test_other_forms_prompt(cmd):
     assert is_segment_trusted(cmd, trust.get_trusted()) is False
+
+
+@pytest.mark.parametrize('root, approved', [
+    ('"$ROOT"/a*', True), ('$ROOT/a*', True), ('"$ROOT/a"*', True), ('"My Docs"/a*', True),
+    ('"$DASH"*', False), ('""-del*', False), ('"$UNSET_DIR"/a*', False), ('"$@"/a*', False),
+    ('$GLOB*', False), ('$GLOB/a', False), ('$SLASH*', False), ('"$(pwd)"/a*', False),
+])
+def test_find_wildcard_roots_read_as_bash_does(monkeypatch, root, approved):
+    monkeypatch.setenv('ROOT', '/srv/app')
+    monkeypatch.setenv('DASH', '-del')
+    monkeypatch.setenv('GLOB', '[-]delete')
+    monkeypatch.setenv('SLASH', '\\-delete')
+    monkeypatch.delenv('UNSET_DIR', raising=False)
+    assert program_forms.is_program_form_safe('find', f'find {root} -name x') is approved
+
+
+def test_plain_wildcard_root_passes_when_variables_may_change(monkeypatch):
+    monkeypatch.setattr(shell, '_variables_may_change', True)
+    assert program_forms.is_program_form_safe('find', 'find ~/proj* -maxdepth 2') is True
+
+
+@pytest.mark.parametrize('loop', ['for ROOT in -delete', '(for ROOT in -delete'])
+def test_loop_variable_value_is_unknown(monkeypatch, loop):
+    monkeypatch.setenv('ROOT', '/srv/app')
+    paths.record_assigned_vars([loop, 'do find . "$ROOT"*'])
+    try:
+        assert program_forms.is_program_form_safe('find', 'find . "$ROOT"*') is False
+    finally:
+        paths.record_assigned_vars([])
 
 
 @pytest.mark.parametrize('root, wide', [
