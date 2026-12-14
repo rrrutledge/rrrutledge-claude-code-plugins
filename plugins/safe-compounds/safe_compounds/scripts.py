@@ -298,7 +298,7 @@ def _without_wildcard_args(seg):
     `seg` unchanged. For the unread-script checks: a script that runs unread is
     approved whatever its arguments, and a wildcard after the script path only
     changes which arguments it gets. A wildcard in or before the script path
-    cuts the script off, so the call isn't approved."""
+    cuts the script off, so this check doesn't approve the call."""
     words = bash_words(seg, wildcards=True) or []
     cut = next((i for i, word in enumerate(words) if any(mark in word for mark in WILDCARDS.values())), None)
     return seg if cut is None else shlex.join(words[:cut])
@@ -734,9 +734,8 @@ def classify_interpreter_call(segment, command):
 
 
 def extract_script_filename(segment, command):
-    """Return the script file a node/python call runs, as bash passes it, or None.
-    Wildcard arguments don't hide it (_without_wildcard_args)."""
-    kind, value = classify_interpreter_call(_without_wildcard_args(segment), command)
+    """Return the script file a node/python call runs, as bash passes it, or None."""
+    kind, value = classify_interpreter_call(segment, command)
     return value if kind == 'file' else None
 
 
