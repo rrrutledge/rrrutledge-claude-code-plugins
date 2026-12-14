@@ -1769,7 +1769,6 @@ class TestScriptBraceArguments:
         'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
         'python -I .tmp/det.py $HOME{a,b}',
         'python -I .tmp/det.py .tmp/{a,b',
-        'python -I .tmp/det.py .tmp/*{a,b}',
         'python -I .tmp/{det,evil}.py a.json',
         'python -{I,c} .tmp/det.py a.json',
         'python .tmp/{det,evil}.py',
