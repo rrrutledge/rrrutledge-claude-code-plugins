@@ -977,7 +977,7 @@ def detect_unbounded_wide_find(command):
         while i < len(tokens) and not tokens[i].startswith(('-', '(', '!', '\\(')):
             roots.append(tokens[i])
             i += 1
-        if any(_is_wide_find_root(_expand_variables(r)) for r in roots):
+        if any(_is_wide_find_root(r) or _is_wide_find_root(_expand_variables(r)) for r in roots):
             return True
     return False
 

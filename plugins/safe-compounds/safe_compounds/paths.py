@@ -636,7 +636,7 @@ def record_assigned_vars(segments):
     _assigned_vars.clear()
     for seg in segments:
         _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
-        _assigned_vars.update(re.findall(r'(?:^|\s)(?:for|select)\s+([A-Za-z_]\w*)', seg))
+        _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
 
 
 def assigned_vars():

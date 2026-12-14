@@ -133,7 +133,7 @@ For each tool call the hook produces one of:
   Four `PYTHON*` names also pass in an `export`, since each only changes how python prints or caches: `PYTHONIOENCODING` with a plain encoding name, and `PYTHONUTF8`, `PYTHONUNBUFFERED` and `PYTHONDONTWRITEBYTECODE` set to `0` or `1` (the `is_inert_python_setting` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action.
-  The word is read with its quotes and known variables applied, so `find "$HOME"/Sync*` passes; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
+  The word is read with its quotes and known variables applied; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh`, and a script string given to a shell's `-c`, are BLOCKed (see Enforcement).
   A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
   A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
