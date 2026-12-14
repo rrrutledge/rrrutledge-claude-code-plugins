@@ -311,6 +311,21 @@ def is_path_within_trusted_destination(path):
     return False
 
 
+def is_in_recoverable_delete_dir(path):
+    """True if `path` sits in a `recoverable_delete_dirs` entry from
+    safe-compounds-config.json: a folder a sync service or the like keeps
+    deleted files from, so a delete there can be undone. The links in the
+    path's folders are followed (real_path_keep_last). A relative entry adds
+    nothing, since it would name a different folder in every working
+    directory."""
+    from .config import get_config
+    real = real_path_keep_last(path)
+    if not real:
+        return False
+    bases = (os.path.expanduser(base) for base in get_config().get('recoverable_delete_dirs', []))
+    return any(path_under(real, os.path.realpath(base), resolve_cwd=False) for base in bases if os.path.isabs(base))
+
+
 # Paths declared by "git worktree add <path>" in the current compound command.
 _pending_worktree_paths = set()
 

@@ -17,8 +17,8 @@ import re
 from . import procs
 from .commands import _dest_allowed
 from .paths import (
-    claude_temp_dirs, is_in_git_work_tree, is_in_temp_location, is_path_within_claude_plugins, is_path_within_cwd,
-    is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
+    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
+    is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
 from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
@@ -99,7 +99,7 @@ def _holds_protected_root(target):
     return any(path_under(root, resolved if resolve else target, resolve_cwd=False) for root, resolve in roots)
 
 
-_RM_WILDCARD_FLAGS = {'-f', '-v', '--force', '--verbose'}
+_RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
 _WILDCARD_MARKS = ''.join(WILDCARDS.values())
 
 
@@ -135,7 +135,10 @@ def _is_own_worktree_tmp(target):
 
 
 def _rm_ok(args):
-    """Delete only inside _deletable. A protected root (_holds_protected_root)
+    """Delete only inside _deletable, or, when every flag is -f or -v (or
+    --force, --verbose), inside a folder whose deletes can be undone
+    (paths.is_in_recoverable_delete_dir), since without -r rm removes no
+    folder. A protected root (_holds_protected_root)
     or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The exception is
     the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
@@ -149,14 +152,17 @@ def _rm_ok(args):
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
+    no_recurse = all(name in _RM_NO_RECURSE_FLAGS for name, _ in opts)
     for target in targets:
         if any(mark in target for mark in _WILDCARD_MARKS):
-            if any(name not in _RM_WILDCARD_FLAGS for name, _ in opts):
+            if not no_recurse:
                 return False
             target = _one_match(target)
             if target is None:
                 return False
-        if _holds_protected_root(target) or not _deletable(target):
+        if _holds_protected_root(target):
+            return False
+        if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
         if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target)):
