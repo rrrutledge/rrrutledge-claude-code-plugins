@@ -619,15 +619,17 @@ _POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
 
 
 def detect_positional_expansion(command):
-    """Return the first `$<digit>` text outside single quotes, with the rest of
-    its number (`$195.95`), or None. A tool call starts with no positional
-    parameters, so unless the command assigns them with `set --`, bash hands the
-    program different text from what is written, and a literal amount arrives
-    mangled. A bare `$0` passes: it names the running shell."""
+    """Return the first text outside single quotes that looks literal but that
+    bash replaces: `$<digit>` with the rest of its number (`$195.95`), or
+    `$[`, else None. A tool call starts with no positional parameters, so unless
+    the command assigns them with `set --`, a literal amount arrives mangled. A
+    bare `$0` passes: it names the running shell. `$[...]` is bash's old
+    arithmetic, so a double-quoted regex `"$[0-9]"` reaches the program as `-9`."""
+    assigns_positionals = False
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
         if words[:1] == ['set'] and '--' in words:
-            return None
+            assigns_positionals = True
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.consume_escape():
@@ -639,7 +641,9 @@ def detect_positional_expansion(command):
             if command.startswith('$$', tok.pos):  # the shell's PID; what follows is literal
                 tok.advance(2)
                 continue
-            match = _POSITIONAL.match(command, tok.pos)
+            if command.startswith('$[', tok.pos):
+                return '$['
+            match = None if assigns_positionals else _POSITIONAL.match(command, tok.pos)
             if match:
                 return match.group()
         tok.advance()
@@ -1784,6 +1788,10 @@ def enforce_bash(command, written=None):
 
     # Last, so a loop, a function, or `$(awk ...)` gets its own message above.
     positional = detect_positional_expansion(command)
+    if positional == '$[':
+        return ('BLOCKED: "$[" is outside single quotes, so bash reads "$[...]" as arithmetic and the '
+                'program would receive different text from what is written. Single-quote the argument '
+                '(a regex dollar sign is then written \\$).')
     if positional:
         return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
                 'parameter. This command has no `set --`, so the program would receive different text '
