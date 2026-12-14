@@ -372,8 +372,15 @@ GH_TRUSTED_SUBCOMMANDS = {
 # read as the one it is.
 GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
                        '<rest>': r'(?:/[^%]*)?'}
-_GH_WRITES = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
+_GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
+_GH_WRITES = _GH_EDITS | {'DELETE'}
 _GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
+# A DELETE no rule matches prompts. The branches, labels, milestones, git/refs
+# and teams families take no DELETE, since deleting one of those can't be
+# undone: a label or milestone comes off every issue that had it, a deleted
+# ref or protection setting is gone, and a team takes its members' access with
+# it. Those deletes run when Russell asks for them in the turn, by their
+# `strict` entries in `transcript_approvable.json`.
 GH_API_WRITES = compile_api_rules([
     ApiRule(frozenset({'DELETE'}), 'repos/<owner>/<repo>/pulls/<n>/reviews/<n>', fields={},
             why='GitHub deletes only a pending review, a draft its author alone sees'),
@@ -384,10 +391,14 @@ GH_API_WRITES = compile_api_rules([
         'pulls/<n>/reviews/<n>/dismissals', 'comments/<n>')),
     *(ApiRule(_GH_WRITES, 'orgs/<owner>/teams/<team>/' + path, allow=False, why=_GH_COMMENT_WHY) for path in (
         'discussions', 'discussions/<n>', 'discussions/<n>/comments', 'discussions/<n>/comments/<n>')),
-    ApiRule(frozenset({'POST', 'PUT', 'PATCH'}), 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
-    ApiRule(_GH_WRITES, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
-    *(ApiRule(_GH_WRITES, f'repos/<owner>/<repo>/{family}<rest>', why='reversible under this path family')
-      for family in ('branches', 'pulls', 'issues', 'labels', 'milestones', 'comments', 'git/refs', 'projects')),
+    ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
+    *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
+      for family in ('branches', 'labels', 'milestones', 'git/refs')),
+    *(ApiRule(_GH_WRITES, f'repos/<owner>/<repo>/{family}<rest>',
+              why="reversible under this path family; a DELETE here takes off a reviewer request, an issue's "
+                  'label or assignee, a lock or a reaction, which adding back undoes')
+      for family in ('pulls', 'issues', 'comments', 'projects')),
 ], GH_API_PLACEHOLDERS)
 # Posting a top-level issue or pull request comment, which `enforce.py` blocks
 # with a redirect to `gh pr comment` / `gh issue comment`.
@@ -578,7 +589,9 @@ _GLAB_NEW_ISSUE_FIELDS = {
     **_GLAB_NEW_ITEM_FIELDS, 'due_date': _GLAB_TEXT, 'weight': r'\d+', 'confidential': r'true',
 }
 # The `glab api` writes approved. Every other write prompts, every DELETE
-# among them, since GitLab deletes are permanent; and the BLOCK redirects in
+# among them, since GitLab deletes are permanent; the deletes with `strict`
+# entries in `transcript_approvable.json` run when Russell asks for them in
+# the turn. The BLOCK redirects in
 # `enforce.py` take notes, discussions, draft notes, and merge request edits
 # before this table is read. A parameter of an ANY_FIELD rule passes
 # `_glab_any_param_ok`.

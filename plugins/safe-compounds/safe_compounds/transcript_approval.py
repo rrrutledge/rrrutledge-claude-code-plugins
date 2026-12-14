@@ -47,7 +47,17 @@ An API entry names a REST call instead of `words` and `options`:
                          target), <id> (a comment or review id, which goes
                          to the AI and counts toward "once per turn" but
                          need not appear in the conversation, since ids are
-                         opaque); a call whose only target is an <id> is
+                         opaque), <org> (an owner, a target read like a
+                         repo), <name> (one path segment, such as a label or
+                         team, a target), <user> (a user's login, a target),
+                         <ref> (a branch or tag name, slashes allowed, a
+                         target), <rest> (any further path segments, which go
+                         to the AI and are not a target, so a template ends
+                         in one only where those segments narrow what the
+                         targets before them name; a `%` passes only as
+                         GitLab's encoded `/`, and a `.` or `..` segment,
+                         decoded or not, makes the call ineligible);
+                         a call whose only target is an <id> is
                          ineligible, since the script check would have
                          nothing to find
 
@@ -127,6 +137,7 @@ import re
 import subprocess
 import time
 import urllib.parse
+from urllib.parse import unquote
 
 from . import ai, curl_judge
 from .log import log_debug
@@ -273,49 +284,77 @@ def _commands():
     return commands
 
 
-# How each program's REST API is read for an `api` entry: the flags an
-# eligible call may carry (the method, the fields, output-only flags, and a
-# body file), the endpoint's repo spelling, and the one the CLI fills in from
-# the working directory. Only gh has `api` entries, so the call is parsed by
-# `commands.parse_gh_api`, the way gh reads it.
+# How each program's REST API is read for an `api` entry: the `commands`
+# parser and value-flag set that read the call the way the CLI does, the flags
+# an eligible call may carry (the method, the fields, output-only flags, and a
+# body file), the endpoint's repo spelling, the spellings the CLI fills in
+# from the working directory, and placeholders the program spells its own way.
+# A GitLab path names a project or group, and a branch or tag with a `/` in
+# it, percent-encoded (`group%2Fproject`).
+# A path segment other than `.` or `..`, which could name a path the template
+# doesn't read as the one it is.
+_SEGMENT = r'[\w-][\w.-]*'
+_GLAB_PATH = rf'{_SEGMENT}(?:%2[Ff]{_SEGMENT})*'
 API_PROGRAMS = {
     'gh': {
+        'parse': 'parse_gh_api', 'value_flags': '_GH_API_VALUE_FLAGS',
         'allowed': {'--method', '--raw-field', '--field', '--input', '--jq', '--template',
                     '--silent', '-i', '--include'},
         'repo': r'[\w.-]+/[\w.-]+|\{owner\}/\{repo\}',
-        'current_repo': '{owner}/{repo}',
+        'current_repo': {'{owner}/{repo}'},
+        'placeholders': {},
+    },
+    'glab': {
+        'parse': 'parse_glab_api', 'value_flags': '_GLAB_API_VALUE_FLAGS',
+        'allowed': {'--method', '--silent', '-i', '--include'},
+        'repo': rf'{_GLAB_PATH}|:id|:fullpath',
+        'current_repo': {':id', ':fullpath'},
+        'placeholders': {'<org>': rf'(?P<org>{_GLAB_PATH})',
+                         '<ref>': rf'(?P<ref>{_SEGMENT}(?:(?:/|%2[Ff]){_SEGMENT})*)'},
     },
 }
-_PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)'}
+_PLACEHOLDERS = {'<number>': r'(?P<number>\d+)', '<id>': r'(?P<id>\d+)',
+                 '<org>': rf'(?P<org>{_SEGMENT})', '<name>': rf'(?P<name>{_SEGMENT})',
+                 '<user>': rf'(?P<user>{_SEGMENT})',
+                 '<ref>': rf'(?P<ref>{_SEGMENT}(?:/{_SEGMENT})*)', '<rest>': rf'(?:/{_SEGMENT})*'}
 
 
 def _read_api(words, entry):
     """`_read_args`'s result for an `api` entry's call, or None. The endpoint
-    fills the entry's path template. A `--field name=@file` or `--input file`
-    sends that file, so it is a body file."""
+    fills the entry's path template, and a target's value is percent-decoded,
+    as the conversation names it; a decoded `.` or `..` segment makes the call
+    ineligible. A `--field name=@file` or `--input file` sends that file, so
+    it is a body file."""
     if words[1:2] != ['api']:
         return None
     spec = API_PROGRAMS[entry['program']]
     commands = _commands()
     args = words[2:]
-    if len(split_options(args, commands._GH_API_VALUE_FLAGS)[1]) != 1:
+    if len(split_options(args, getattr(commands, spec['value_flags']))[1]) != 1:
         return None
-    parsed = commands.parse_gh_api(args)
+    parsed = getattr(commands, spec['parse'])(args)
     if parsed is None:
         return None
     method, endpoint, flags = parsed
     if method not in entry['api']['methods'] or any(name not in spec['allowed'] for name, _ in flags):
         return None
-    pattern = commands.api_path_regex(entry['api']['path'], {'<repo>': f'(?P<repo>{spec["repo"]})', **_PLACEHOLDERS})
-    m = re.fullmatch(pattern, endpoint.lstrip('/'))
+    if any(segment in ('.', '..') for segment in unquote(endpoint).split('/')):
+        return None
+    placeholders = {'<repo>': f'(?P<repo>{spec["repo"]})', **_PLACEHOLDERS, **spec['placeholders']}
+    m = re.fullmatch(commands.api_path_regex(entry['api']['path'], placeholders), endpoint.lstrip('/'))
     if not m:
         return None
     targets = []
     repo = m.groupdict().get('repo')
-    if repo and repo != spec['current_repo']:
-        targets.append((repo, 'repo'))
+    if repo and repo not in spec['current_repo']:
+        targets.append((unquote(repo), 'repo'))
+    if m.groupdict().get('org'):
+        targets.append((unquote(m['org']), 'repo'))
     if m.groupdict().get('number'):
         targets.append((m['number'], 'positional'))
+    for name in ('name', 'user', 'ref'):
+        if m.groupdict().get(name):
+            targets.append((unquote(m[name]), 'name'))
     if m.groupdict().get('id'):
         targets.append((m['id'], 'id'))
     if all(kind == 'id' for _, kind in targets):
@@ -326,7 +365,7 @@ def _read_api(words, entry):
             body_files.append(value)
         elif name == '--field' and value.partition('=')[2].startswith('@'):
             body_files.append(value.partition('=')[2][1:])
-    return {'targets': targets, 'positionals': [v for v, kind in targets if kind == 'positional'],
+    return {'targets': targets, 'positionals': [v for v, kind in targets if kind in ('positional', 'name')],
             'body_files': body_files}
 
 
@@ -460,7 +499,10 @@ def _normal(text):
 
 def target_named(value, kind, text):
     """True when the target appears as a whole word in `text`. A repo path
-    (`group/project`) also counts when its last part appears. A host counts
+    (`group/project`) also counts when its last part appears. A `name` (a
+    branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
+    carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
+    `release/2.x`; a sentence's closing `.` still ends it. A host counts
     only when `text` holds an email address at it or at a parent domain
     (`news@example.com` for `info.example.com`), since a bare domain also turns
     up inside other owners' domain names (`acme-mail.com`, `acme.github.io`)."""
@@ -471,7 +513,8 @@ def target_named(value, kind, text):
     candidates = [value]
     if kind == 'repo' and '/' in value:
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
-    return any(re.search(rf'(?<!\w){re.escape(c)}(?!\w)', text, re.IGNORECASE) for c in candidates if c)
+    before, after = (r'(?<![\w./-])', r'(?![\w/-]|\.\w)') if kind == 'name' else (r'(?<!\w)', r'(?!\w)')
+    return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 
 def quote_source(quote, current):
@@ -646,7 +689,7 @@ def _approves(data, refused):
         targets.append((resolved, 'positional'))
         call['acts_on'] = resolved
     use = {'session_id': data.get('session_id', ''), 'turn': current[0]['uuid'], 'shape': shape,
-           'acts_on': sorted(value for value, kind in targets if kind in ('positional', 'id', 'host'))}
+           'acts_on': sorted(value for value, kind in targets if kind != 'repo')}
     if _consumed(use):
         log_debug(f'transcript approval: {shape}: already used this turn on {use["acts_on"]}')
         return False
