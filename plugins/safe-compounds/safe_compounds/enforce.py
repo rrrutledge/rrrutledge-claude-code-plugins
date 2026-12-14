@@ -704,6 +704,13 @@ def _expand_variables(word):
     return expanded[0] if expanded and len(expanded) == 1 else word
 
 
+def _first_prefix(words, read):
+    """What `read` finds in the shortest leading run of `words` it finds anything
+    in. `join` drops the quotes that kept a `*`, `[` or brace literal, and such
+    a word after the script would leave the whole call unread."""
+    return next(filter(None, (read(join(words[:i])) for i in range(2, len(words) + 1))), None)
+
+
 def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
@@ -716,7 +723,7 @@ def _subprocess_in_tmp_python(command):
         if words[0].lower().endswith('.py'):
             filenames.append(words[0])
         elif program in interpreters:
-            filenames.append(extract_script_filename(join(words), program))
+            filenames.append(_first_prefix(words, lambda text: extract_script_filename(text, program)))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
     for seg in command_segments(command):
@@ -724,7 +731,8 @@ def _subprocess_in_tmp_python(command):
         if not words or _program(words[0]) not in WRAPPERS:
             continue
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
-        found = None if start is None else env_chdir_script(join(map(_expand_variables, words[start:])))
+        found = None if start is None else _first_prefix(
+            list(map(_expand_variables, words[start:])), env_chdir_script)
         if found and found[0] in interpreters:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:
