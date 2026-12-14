@@ -62,7 +62,7 @@ class Provider(ProviderBase):
     # --------------------------------------------------------------- config
     def configure(self, cfg):
         self.runtime_dir = cfg.get("runtime_dir")
-        block = self._zoom_block(cfg.get("repo"))
+        block = self._config_block(cfg.get("repo"))
         client_id = self._str_knob(block, "client_id") or os.environ.get("ZOOM_CLIENT_ID")
         self.owner_names = self._list_knob(block, "owner_names")
         self.lookback_hours = self._int_knob(block, "lookback_hours", self.lookback_hours)
@@ -77,8 +77,8 @@ class Provider(ProviderBase):
             token_cache = None
         self._zoom = ZoomClient(client_id=client_id, token_cache=token_cache, error_prefix=self.name)
 
-    @staticmethod
-    def _zoom_block(repo):
+    def _config_block(self, repo):
+        """The indented body of `providers.<name>` in the repo's drainer.local.md."""
         if not repo:
             return ""
         try:
@@ -88,7 +88,7 @@ class Provider(ProviderBase):
             return ""
         out, in_block = [], False
         for line in text.splitlines():
-            if re.match(r"^  zoom\s*:\s*$", line):
+            if re.match(rf"^  {re.escape(self.name)}\s*:\s*$", line):
                 in_block = True
                 continue
             if in_block:
@@ -186,6 +186,18 @@ class Provider(ProviderBase):
                 out[m["uuid"]] = {"topic": m.get("topic"), "uuid": m["uuid"], "id": m.get("id"), "start_time": st}
         return sorted(out.values(), key=lambda x: x["start_time"])
 
+    def _fetch_summary(self, inst):
+        """`(status, summary)` for one instance from `_collect_instances`.
+
+        A subclass reaching Zoom summaries through another API overrides `_collect_instances` and
+        `_fetch_summary` to reuse `enumerate`, and needs `providers.<name>.owner_names` configured or its
+        own `_owner_tokens`. Instances are oldest first, each with `uuid`, `id`, `topic`, and `start_time`
+        (`YYYY-MM-DDTHH:MM:SSZ`); a failed listing raises `ProviderError`. `status` is an HTTP status int,
+        and `summary` has Zoom's shape as `_meeting_items` reads it; a generated one carries `next_steps`,
+        `[]` when there are none."""
+        enc = self._zoom.double_encode(inst["uuid"])
+        return self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
+
     @staticmethod
     def _step_ids(summary_content):
         """{normalized bullet text -> (stepId, meetingIdEnc)} from summary_content. Steps are grouped by
@@ -211,11 +223,11 @@ class Provider(ProviderBase):
         return summary.get("next_steps") is not None
 
     # --------------------------------------------------------------- walk anchor
-    # `<runtime_dir>/zoom-walk-state.json` holds `walked_to`: when the last walk that finished without a rate
+    # `<runtime_dir>/<name>-walk-state.json` holds `walked_to`: when the last walk that finished without a rate
     # limit or server error started. Each walk reaches lookback_hours behind it, so a stretch with no finished
     # walk is covered once walks finish again. Kept apart from the throttle's state, which counts every attempt.
     def _walk_state_path(self):
-        return os.path.join(self.runtime_dir, "zoom-walk-state.json") if self.runtime_dir else None
+        return os.path.join(self.runtime_dir, f"{self.name}-walk-state.json") if self.runtime_dir else None
 
     def _walked_to(self):
         p = self._walk_state_path()
@@ -244,7 +256,7 @@ class Provider(ProviderBase):
     # network fetch, never the dedup. Each entry also keeps the meeting's instance (topic, ids, start), so a
     # meeting that has aged out of the lookback window can still offer its unrecorded items (see enumerate).
     def _summary_cache_path(self):
-        return os.path.join(self.runtime_dir, "zoom-summary-cache.json") if self.runtime_dir else None
+        return os.path.join(self.runtime_dir, f"{self.name}-summary-cache.json") if self.runtime_dir else None
 
     def _load_summary_cache(self):
         p = self._summary_cache_path()
@@ -296,8 +308,8 @@ class Provider(ProviderBase):
         if not owner_tokens:
             # Without owner names no action item is anyone's, so a listing would offer recaps only and the
             # poller would prune every waiting action item; fail the listing so its pending entries stay.
-            raise ProviderError("zoom: no owner names - /v2/users/me failed or carries no name; "
-                                "set providers.zoom.owner_names if this persists", kind="auth")
+            raise ProviderError(f"{self.name}: no owner names - /v2/users/me failed or carries no name; "
+                                f"set providers.{self.name}.owner_names if this persists", kind="auth")
         now = datetime.now(timezone.utc)
         # The walk reaches lookback_hours behind the last finished walk (see the walk-anchor block).
         self._hold_anchor, self._retry_from = False, None
@@ -317,8 +329,7 @@ class Provider(ProviderBase):
             if s is not None and not self._summary_generated(s):
                 s = None
             if s is None:  # not cached (or cached-shell) - fetch it
-                enc = self._zoom.double_encode(uuid)
-                status, fetched = self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
+                status, fetched = self._fetch_summary(inst)
                 self._note_transient(status, inst["start_time"])
                 if status != 200 or not isinstance(fetched, dict):
                     continue  # 404 = no AI summary; other non-200 = transient, retry next cycle

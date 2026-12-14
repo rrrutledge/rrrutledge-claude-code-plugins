@@ -354,7 +354,38 @@ def test_throttled_cycle_skips_its_listing():
           s["count"] == 2, s)
 
 
+def test_subclass_swaps_discovery_and_fetch():
+    print("test: a renamed subclass overriding discovery and fetch keeps its own config block and state files")
+    now = datetime.now(timezone.utc)
+    repo, rt = tempfile.mkdtemp(), tempfile.mkdtemp()
+    os.makedirs(os.path.join(repo, ".claude"))
+    with open(os.path.join(repo, ".claude", "drainer.local.md"), "w", encoding="utf-8") as f:
+        f.write("providers:\n  zoom:\n    lookback_hours: 1\n  other-host:\n    lookback_hours: 72\n")
+
+    class OtherHost(adapter_mod.Provider):
+        name = "other-host"
+
+        def _collect_instances(self, from_ts, to_ts):
+            return [{"uuid": UUID, "topic": TOPIC, "start_time": iso(now - timedelta(hours=3))}]
+
+        def _fetch_summary(self, inst):
+            return 200, generated("recap", OWNER_STEPS)
+
+    p = OtherHost()
+    p.configure({"runtime_dir": rt, "repo": repo})
+    p.owner_names = list(OWNER)
+    check("reads its own config block", p.lookback_hours == 72, p.lookback_hours)
+    items = p.enumerate(100)
+    check("offers the recap and 6 action items through the inherited walk", len(items) == 7, kinds(items))
+    check("ids carry its name", all(p.stable_id(it).startswith("other-host-") for it in items))
+    check("state files carry its name",
+          {"other-host-walk-state.json", "other-host-summary-cache.json"} <= set(os.listdir(rt))
+          and not any(n.startswith("zoom-") and n != "zoom-tokens.json" for n in os.listdir(rt)),
+          os.listdir(rt))
+
+
 if __name__ == "__main__":
+    test_subclass_swaps_discovery_and_fetch()
     test_throttled_cycle_skips_its_listing()
     test_aged_out_meeting_keeps_offering_unrecorded_items()
     test_failed_owner_lookup_fails_the_listing()
