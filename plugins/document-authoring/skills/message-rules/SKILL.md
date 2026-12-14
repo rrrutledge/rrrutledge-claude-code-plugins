@@ -266,6 +266,8 @@ The specifics that most often separate a message that reads as Russell's from on
   A thing called off and what replaces it are likewise one idea, so a short answer states both in one sentence joined by "and".
   A question whose trailing clause adds a second point of the same decision for the reader to settle also splits, into two short questions.
   **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas and for that two-point question.
+  **Speak of Russell's current work humbly: say he is putting time into the organization it serves and leave out his title,** most of all to a reader who may be looking for a job.
+  The title stays where the reader needs it to know who is writing.
 - **Banned words in a drafted message.**
   Russell doesn't use these, and they read as AI, so write the plain alternative.
   - "nudge", as a noun or a verb: name what the message does - "follow up", "check back", "reminder", or "pointing that out" when thanking someone.
@@ -469,7 +471,7 @@ Read every file below whose row matches the message, after this core; a message 
 | `situations/follow-ups.md` | a follow-up on an open ask, a status check, a check-in, a reminder, or a same-day or short-notice request for a deliverable |
 | `situations/money-sponsors-partners.md` | anything to a sponsor or partner, any ask involving money, billing, invoices, or a negotiation, any other sizable or touchy ask (a real chunk of someone's time), or a commitment that waits on an outstanding fact |
 | `situations/declines-setbacks-feedback.md` | a decline either way, bad news, a mistake of Russell's, critical feedback, a problem report or closing out an inquiry about one, reporting a fix, or a delay |
-| `situations/job-search.md` | anything to a recruiter, interviewer, referrer, or contact helping with Russell's job search, or a message to a contact who takes his current work for his new job |
+| `situations/job-search.md` | anything to a recruiter, interviewer, referrer, or contact helping with Russell's job search |
 | `situations/scheduling.md` | proposing, accepting, confirming, or moving a call or meeting, inviting someone to something at short notice, or a calendar invite body |
 | `situations/groups-and-org.md` | a channel or group post, a welcome to a newcomer there, a multi-recipient message or reply, a message speaking for an org Russell leads, work handed to or reviewed with colleagues, or a message where someone else owns the answer, the work, or the plan (routing to an owner, writing to a domain expert, sharing meeting notes) |
 | `situations/reports-and-deliverables.md` | a formal document or any message in the formal register (a formal email, a PR description, a public announcement), a report or status update, a run of status updates in one thread, a report-back on a completed task, a plan, or research, a handoff of a finished deliverable, a record proving what you did, or a message that carries an attachment, an image, or a link, or shares a document or resource |

@@ -18,10 +18,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   Phrase the ask as "how they evaluated me", which asks for their read without claiming what they saw in his skills and fit.
 - Under **The exceptions to warm by default**: An active interview process relayed through an ATS under a rotating cast of named coordinators (a recruiter, then a scheduling coordinator, then another) is one correspondence for this purpose, not a fresh contact each time a different name signs the automated message - once warmth is on record anywhere in that process, the next coordinator relaying it gets the same close.
 
-## Holding the voice
-
-- Under **Stay warm but understated.**: **Current work mistaken for a new job** - to a contact who takes it that way, describe it as time Russell is giving to the organization that work serves, and leave out his title, since a title reads as the job that ends his search.
-
 ## Core voice
 
 - Under **Light, genuine appreciation**: **A months-later job-lead check-back** puts its reminder (see **Remind them of long-past context first**) in place of a thanks, says he is still looking, and asks whether they can tell if the lead's teams have roles open now.
