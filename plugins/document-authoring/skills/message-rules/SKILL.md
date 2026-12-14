@@ -268,6 +268,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **A caveat that qualifies the very fact just stated stays joined to it with "but," not split into its own sentence** — "End of this week works, but if you run out of time that's OK too!" This is one idea (the timing, plus its own caveat), not two; reserve the split-and-flatten treatment above for genuinely separate ideas and for that two-point question.
 - **Banned words in a drafted message.**
   Russell doesn't use these, and they read as AI, so write the plain alternative.
+  - "big help": write "very helpful".
   - "nudge", as a noun or a verb: name what the message does - "follow up", "check back", "reminder", or "pointing that out" when thanking someone.
   - "flag" for raising something: the rule in `authoring-rules` ("Plain words over corporate and AI filler") holds the alternatives; a literal command-line flag keeps the word.
   - "Wishing you all the best" and other stock well-wishes closing a reply that already thanks them: they read impersonal, so close on the thanks itself (**Warm sandwich**); a well-wish the situation calls for keeps its own rule.
@@ -296,7 +297,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **When the contact shows you warmth, return at least that level, in your own words, ahead of the business, even in a short reply** - the returned line survives the terse-reply rules, which shorten only what follows it.
     A contact who shows none gets the opener this section otherwise sets, and the neutral exceptions under **Register** move to warm on the signal that bullet names.
     **Exception - a reply the 👍 rule settles as a 👍:** the 👍 is the returned warmth, per **Acknowledge with the channel's native 👍 reaction**.
-  - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; every other case follows that Check.
+  - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; reserve "good" for the rest of that Check's cases.
   - **Before critiquing something the recipient built or owns, the warmth needs to be genuine credit for the work itself**, ahead of the flaws in it.
     When the ask supplied praise for the work, give that praise as the credit.
     When it supplied none, make the credit a thanks for the work, since any verdict on its quality would be invented.
