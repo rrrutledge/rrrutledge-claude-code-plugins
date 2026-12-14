@@ -1502,6 +1502,8 @@ CASES = [
      "expect": "ALLOW"},
     {"id": "json_tool_overwrite_prompts", "tool": "Bash", "command": "python -m json.tool data.json data.json",
      "expect": "PROMPT"},
+    {"id": "venv_in_tmp", "tool": "Bash", "command": "python -m venv .tmp/env", "expect": "ALLOW"},
+    {"id": "venv_clear_prompts", "tool": "Bash", "command": "python -m venv --clear .tmp/env", "expect": "PROMPT"},
     {"id": "pyflakes_module_after_py_compile", "tool": "Bash",
      "command": "python -m py_compile src/run.py && python -m pyflakes --version",
      "files": {"src/run.py": "print(1)\n"}, "expect": "ALLOW"},

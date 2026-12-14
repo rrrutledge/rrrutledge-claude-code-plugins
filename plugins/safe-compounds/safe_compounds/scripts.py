@@ -35,6 +35,7 @@ from .cloud import _program
 from .paths import (
     assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
     is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
+    stray_root_entry,
 )
 from .shell import (
     ASSIGNMENT_ONLY, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
@@ -548,6 +549,58 @@ _MODULE_COMMANDS = {
 _THIRD_PARTY_IMPORTERS = {'docx2pdf', 'yt_dlp'}
 
 
+def _runs_isolated(seg, args):
+    """True when the interpreter options of `python <options> -m module args`
+    hold -P or -I, which keep CWD off the module search path."""
+    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
+    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
+    # option's value, not the flag.
+    return any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+               for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
+
+
+# venv options that only shape the environment built in the named folders.
+# --upgrade-deps installs the newest pip into it, a package install like any
+# other. --clear is left out: it first deletes everything in the folder,
+# including any files added to an existing virtual environment.
+_VENV_FLAGS = {
+    '--system-site-packages', '--symlinks', '--copies', '--without-pip', '--upgrade', '--upgrade-deps',
+    '--without-scm-ignore-files', '-h', '--help',
+}
+
+
+def _venv_can_fill(folder):
+    """True when `folder` is missing, empty, or a virtual environment in a
+    trusted script folder. venv replaces files it finds there (since Python 3.13
+    the .gitignore, with one that ignores everything), and in an existing
+    environment it runs that environment's interpreter, packages, and any module
+    in the folder, so only code that runs unread may be there."""
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not names or 'pyvenv.cfg' in names and is_in_trusted_script_dir(folder)
+
+
+def _venv_writes_only_allowed(seg, args):
+    """True when `python -m venv args` uses only the options above and
+    `--prompt NAME`, every folder it names passes _venv_can_fill, is one a
+    command may write to (commands._dest_allowed), and adds nothing new
+    directly in home or a drive root, and, without -P or -I, nothing in CWD
+    shadows the standard library."""
+    from .commands import _dest_allowed
+    opts, folders = split_options(args, {'--prompt'})
+    if any(name != '--prompt' and name not in _VENV_FLAGS for name, _ in opts):
+        return False
+    if not _runs_isolated(seg, args) and _cwd_shadows():
+        return False
+    return all(
+        path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
+        for path in map(local_script_path, folders))
+
+
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
     _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
@@ -557,12 +610,7 @@ def _module_command_ok(seg, module, args):
     both checks in such a folder, since it runs that folder's code unread
     anyway."""
     from .approve import is_segment_trusted
-    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
-    # option's value, not the flag.
-    isolated = any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
-                   for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
-    if not isolated:
+    if not _runs_isolated(seg, args):
         trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
         if not (module == 'pytest' and trusted_cwd) and (
                 _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
@@ -891,6 +939,8 @@ def _check_segment(seg, command, language):
             return _py_compile_stays_in_repo(args)
         if name == 'json.tool':
             return _json_tool_writes_only_scratch(args)
+        if name == 'venv':
+            return _venv_writes_only_allowed(seg, args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
