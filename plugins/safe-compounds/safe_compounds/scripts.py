@@ -489,15 +489,25 @@ def env_chdir_script(seg):
     return rest[0], os.path.join(base, script)
 
 
-def _node_tests_stay_in_repo(files):
-    """True when every file or folder `node --test` is told to run sits in a
-    trusted script folder (_runs_unread). node expands a quoted wildcard
-    itself, so one passes when its matches are all in trusted locations
-    (wildcards.trusted_matches)."""
-    return all(
-        wildcards.trusted_matches(target, recursive=True) is not None if wildcards.has_wildcard(target)
-        else _runs_unread(target)
-        for target in files)
+def _node_test_target_is_trusted(target):
+    """True when a file or folder `node --test` is told to run is trusted. A
+    plain path passes when it sits in a trusted script folder (_runs_unread).
+    node expands a quoted wildcard, brace list, or range itself, so one of
+    those passes when every item of each list (_expand_brace_words, which
+    refuses a range) gives a pattern whose matches are all in trusted
+    locations (wildcards.trusted_matches). A list holding a `$` or `\\` doesn't
+    pass, and on Windows neither does one with an expanded pattern starting
+    with `/`: Git Bash can hand node a different folder from the one that path
+    maps to here."""
+    braces = '{' in target and (',' in target or re.search(r'\{[^{}]*\.\.[^{}]*\}', target))
+    if not (braces or wildcards.has_wildcard(target)):
+        return _runs_unread(target)
+    forms = _expand_brace_words(target)
+    if forms is None:
+        return False
+    if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
+        return False
+    return all(wildcards.trusted_matches(f, recursive=True) is not None for f in forms)
 
 
 # json.tool options that only change how the JSON is parsed or printed.
@@ -932,7 +942,7 @@ def _check_segment(seg, command, language):
     if kind in ('no-code', 'test-runner'):
         return True
     if kind == 'test-files':
-        return _node_tests_stay_in_repo(value)
+        return all(map(_node_test_target_is_trusted, value))
     if kind == 'module':
         name, args = value
         if name == 'py_compile':
