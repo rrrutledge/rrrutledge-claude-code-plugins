@@ -2155,6 +2155,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m json.tool a.json .tmp/../b.json', 'python -m json.tool *.json',
         'python -m json.tool a.json .tmp/b.json c.json', 'python -m json.tool --indent x a.json',
         'python -m json.tool --unknown a.json',
+        'python -m venv --clear .tmp/env', 'python -m venv --cle .tmp/env', 'python -m venv --unknown .tmp/env',
+        'python -m venv ../elsewhere/env', 'python -m venv .tmp/env ../elsewhere/env',
+        'python -m venv ~/env', 'python -m venv "$HOME/env"', 'python -m venv .tmp/env*',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -2167,6 +2170,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
         'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
         'python -m json.tool --indent=4 a.json .tmp/b.json', 'python -m json.tool a.json --compact .tmp/b.json',
+        'python -m venv .venv', 'python3 -m venv --upgrade-deps --prompt demo .tmp/env other-env',
+        'python -I -m venv --system-site-packages .tmp/env', 'python -m venv --help',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -2299,6 +2304,11 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m json.tool a.json', set()) is False
+
+    def test_venv_prompts_when_cwd_shadows_the_stdlib_unless_isolated(self, cwd):
+        (cwd / 'argparse.py').write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m venv .tmp/env', set()) is False
+        assert is_segment_trusted('python -I -m venv .tmp/env', set()) is True
 
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
