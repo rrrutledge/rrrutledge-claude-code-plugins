@@ -9,7 +9,7 @@ check, so a name trusted in config or settings.json is still judged here.
 Where a rule lets a program write a file, the file must sit where cp and mv may
 write (commands._dest_allowed): the working directory, a trusted location, a
 worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
-own set, in _deletable.
+own set, in _rm_ok.
 """
 import os
 import re
@@ -135,17 +135,15 @@ def _is_own_worktree_tmp(target):
 
 
 def _rm_ok(args):
-    """Delete only inside _deletable, or, when every flag is -f or -v (or
-    --force, --verbose), inside a folder whose deletes can be undone
-    (paths.is_in_recoverable_delete_dir), since without -r rm removes no
-    folder. A protected root (_holds_protected_root)
-    or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
+    """Delete only inside _deletable, or, with no flag but -f or -v (or
+    --force, --verbose; without -r rm removes no folder), inside a folder whose
+    deletes can be undone (paths.is_in_recoverable_delete_dir). A protected
+    root (_holds_protected_root) or any folder above one, a `.git` folder, and a `.tmp` folder as a whole
     always prompt: each removes far more than one task's own files. The exception is
     the `.tmp` of a linked worktree of this session's (_is_own_worktree_tmp).
     Folder names are matched without case, as Windows matches them.
     A wildcard over trusted files arrives written out (wildcards.py). Any other
-    `*` or `?` passes only when every flag is -f or -v (or --force, --verbose),
-    since without -r rm removes no folder, and in the pattern _one_match reads;
+    `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe)."""
     opts, targets = split_options(args, set())

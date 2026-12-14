@@ -313,17 +313,26 @@ def is_path_within_trusted_destination(path):
 
 def is_in_recoverable_delete_dir(path):
     """True if `path` sits in a `recoverable_delete_dirs` entry from
-    safe-compounds-config.json: a folder a sync service or the like keeps
-    deleted files from, so a delete there can be undone. The links in the
-    path's folders are followed (real_path_keep_last). A relative entry adds
-    nothing, since it would name a different folder in every working
-    directory."""
+    safe-compounds-config.json: a folder whose deleted files can be brought
+    back. The links in the path's folders are followed (real_path_keep_last),
+    and a path holding `..` never matches, since collapsing `link/..` as text
+    names a different folder than rm reaches. Case counts where the
+    filesystem counts it. A relative entry adds nothing, since it would name a
+    different folder in every working directory."""
     from .config import get_config
     real = real_path_keep_last(path)
-    if not real:
+    if not real or '..' in re.split(r'[\\/]+', path):
         return False
-    bases = (os.path.expanduser(base) for base in get_config().get('recoverable_delete_dirs', []))
-    return any(path_under(real, os.path.realpath(base), resolve_cwd=False) for base in bases if os.path.isabs(base))
+    for base in get_config().get('recoverable_delete_dirs', []):
+        base = os.path.expanduser(base)
+        if os.name == 'nt':
+            base = convert_msys_path_to_windows(base)
+        if not os.path.isabs(base):
+            continue
+        root = os.path.normcase(os.path.realpath(base)).rstrip(os.sep) + os.sep
+        if os.path.normcase(real).startswith(root):
+            return True
+    return False
 
 
 # Paths declared by "git worktree add <path>" in the current compound command.

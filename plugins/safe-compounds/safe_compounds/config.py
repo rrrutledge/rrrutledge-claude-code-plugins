@@ -54,9 +54,8 @@ existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
 
 `recoverable_delete_dirs` names folders where a deleted file can be brought
-back, such as a synced folder whose service keeps a recycle bin. `rm` without
-`-r` is approved there (`paths.is_in_recoverable_delete_dir`). List a folder
-only when you accept that service's recovery window.
+back. `rm` without `-r` is approved there (`program_forms._rm_ok`). List a
+folder only when you accept the folder's recovery window.
 
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);

@@ -70,7 +70,7 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
-- **`rm` of files also passes where deletes can be undone**: in a `recoverable_delete_dirs` folder from your [config](#configuration), such as a synced folder with a recycle bin, `rm` without `-r` is approved even outside a trusted location.
+- **`rm` passes where deletes are recoverable**: in a `recoverable_delete_dirs` folder from your [config](#configuration), an `rm` that removes only files is approved even outside a trusted location (the `_rm_ok` docstring gives the flags and the paths that still prompt).
 - **Your own linked worktrees take more**: a session may delete the whole `.tmp` folder of a linked worktree (`git worktree add`) it is working in, or one it or its subagents made.
   That delete still prompts in a main checkout or another session's worktree.
   The hook records each worktree a session makes with `git worktree add` or a named `EnterWorktree`; one made another way, by a script or a subagent's own isolation, counts only while the session works in it.
@@ -270,7 +270,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
-| `recoverable_delete_dirs` | Folders where a deleted file can be brought back (a synced folder's recycle bin), where `rm` without `-r` is approved; name each by its absolute or `~` path |
+| `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved ([Trusted locations](#trusted-locations)); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
