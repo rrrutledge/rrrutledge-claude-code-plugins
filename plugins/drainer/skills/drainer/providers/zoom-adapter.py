@@ -189,12 +189,12 @@ class Provider(ProviderBase):
     def _fetch_summary(self, inst):
         """`(status, summary)` for one instance from `_collect_instances`.
 
-        A subclass reaching Zoom summaries through another API overrides these two to reuse `enumerate`,
-        and needs `providers.<name>.owner_names` configured or its own `_owner_tokens`. Instances are oldest
-        first, each with `uuid`, `id`, `topic`, and `start_time` (`YYYY-MM-DDTHH:MM:SSZ`); a failed listing
-        raises `ProviderError` rather than returning a short list. `status` is an HTTP status int, and
-        `summary` has Zoom's shape as `_meeting_items` reads it; a generated one carries `next_steps`, `[]`
-        when there are none."""
+        A subclass reaching Zoom summaries through another API overrides `_collect_instances` and
+        `_fetch_summary` to reuse `enumerate`, and needs `providers.<name>.owner_names` configured or its
+        own `_owner_tokens`. Instances are oldest first, each with `uuid`, `id`, `topic`, and `start_time`
+        (`YYYY-MM-DDTHH:MM:SSZ`); a failed listing raises `ProviderError`. `status` is an HTTP status int,
+        and `summary` has Zoom's shape as `_meeting_items` reads it; a generated one carries `next_steps`,
+        `[]` when there are none."""
         enc = self._zoom.double_encode(inst["uuid"])
         return self._zoom.get(f"/v2/meetings/{enc}/meeting_summary")
 
