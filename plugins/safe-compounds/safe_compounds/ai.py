@@ -14,6 +14,7 @@ import subprocess
 import urllib.error
 import urllib.request
 
+from .credential_env import credential
 from .log import log_debug
 
 
@@ -51,7 +52,7 @@ def enabled():
     falls back to None there)."""
     return not _ai_disabled() and bool(
         os.environ.get('ANTHROPIC_VERTEX_PROJECT_ID')
-        or os.environ.get('ANTHROPIC_HOOK_API_KEY') or os.environ.get('ANTHROPIC_API_KEY'))
+        or credential('ANTHROPIC_HOOK_API_KEY') or credential('ANTHROPIC_API_KEY'))
 
 
 def _vertex_token():
@@ -79,7 +80,7 @@ def _build_request(prompt, max_tokens, model, effort):
     vertex_region = os.environ.get('CLOUD_ML_REGION', 'us-east5')
     if vertex_region in ('us', 'us-central1'):
         vertex_region = 'us-east5'
-    anthropic_key = os.environ.get('ANTHROPIC_HOOK_API_KEY') or os.environ.get('ANTHROPIC_API_KEY')
+    anthropic_key = credential('ANTHROPIC_HOOK_API_KEY') or credential('ANTHROPIC_API_KEY')
 
     if vertex_project:
         log_debug(f"Using Vertex AI (project: {vertex_project}, region: {vertex_region})")
