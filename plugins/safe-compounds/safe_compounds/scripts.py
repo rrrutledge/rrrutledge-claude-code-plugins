@@ -490,11 +490,11 @@ def env_chdir_script(seg):
 
 def _node_tests_stay_in_repo(files):
     """True when every file or folder `node --test` is told to run sits in a
-    trusted script folder (_runs_unread). node expands a quoted wildcard
-    itself, so one passes when its matches are all in trusted locations
-    (wildcards.trusted_matches)."""
+    trusted script folder (_runs_unread). node expands a quoted wildcard or
+    brace list itself, so one passes when its matches are all in trusted
+    locations (wildcards.node_test_pattern_is_trusted)."""
     return all(
-        wildcards.trusted_matches(target, recursive=True) is not None if wildcards.has_wildcard(target)
+        wildcards.node_test_pattern_is_trusted(target) if wildcards.has_wildcard(target) or '{' in target
         else _runs_unread(target)
         for target in files)
 

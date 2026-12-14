@@ -2183,10 +2183,12 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
-        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js',
+                    'node --test "lib/{a,new}.test.js"', 'node --test "{lib,.tmp}/*.test.js"'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,none}.test.js"',
+            'node --test "lib/{a,{new}}.test.js"', 'node --test "lib/{a}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
