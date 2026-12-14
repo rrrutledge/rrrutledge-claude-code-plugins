@@ -279,13 +279,13 @@ _PYTEST_CODE_PATHS = {'--rootdir', '--confcutdir', '-c', '--config-file'}
 _PYTEST_WRITE_PATHS = {'--junitxml', '--junit-xml', '--log-file', '--debug'}
 
 
-def command_words(segment, wildcards=False):
+def command_words(segment):
     """bash_words for a command, or None when unsure, when it starts with a
     `NAME=value` word, or when another segment can set variables: either can
     change the code an interpreter loads. For python and node, another segment
     that only exports names that load no code (approve.only_harmless_exports)
     doesn't count."""
-    words = bash_words(segment, wildcards=wildcards)
+    words = bash_words(segment)
     changed = variables_may_change() and not (
         exports_are_harmless() and words and _program(words[0]) in ('python', 'python3', 'py', 'node'))
     if changed or (words and re.match(r'[A-Za-z_]\w*=', words[0])):
@@ -297,11 +297,10 @@ def _without_wildcard_args(seg):
     """`seg` cut before its first word holding an unquoted `*` or `?`, else
     `seg` unchanged. For the unread-script checks: a script that runs unread is
     approved whatever its arguments, and a wildcard after the script path only
-    changes which arguments it gets (`--path=report?lang=eng`). A wildcard in
-    or before the script path cuts the script off, so the call isn't approved."""
-    words = command_words(seg, wildcards=True) or []
-    marks = set(WILDCARDS.values())
-    cut = next((i for i, word in enumerate(words) if marks & set(word)), None)
+    changes which arguments it gets. A wildcard in or before the script path
+    cuts the script off, so the call isn't approved."""
+    words = bash_words(seg, wildcards=True) or []
+    cut = next((i for i, word in enumerate(words) if any(mark in word for mark in WILDCARDS.values())), None)
     return seg if cut is None else shlex.join(words[:cut])
 
 
@@ -486,7 +485,7 @@ def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the script form is_env_chdir_safe describes, else None."""
     found = _env_chdir_run(_without_wildcard_args(seg))
-    if not found or not found[1] or found[1][0] not in ('node', 'python', 'python3', 'py'):
+    if not found or found[1][0] not in ('node', 'python', 'python3', 'py'):
         return None
     base, rest = found
     script = extract_script_filename(shlex.join(rest), rest[0])
@@ -735,8 +734,9 @@ def classify_interpreter_call(segment, command):
 
 
 def extract_script_filename(segment, command):
-    """Return the script file a node/python call runs, as bash passes it, or None."""
-    kind, value = classify_interpreter_call(segment, command)
+    """Return the script file a node/python call runs, as bash passes it, or None.
+    Wildcard arguments don't hide it (_without_wildcard_args)."""
+    kind, value = classify_interpreter_call(_without_wildcard_args(segment), command)
     return value if kind == 'file' else None
 
 

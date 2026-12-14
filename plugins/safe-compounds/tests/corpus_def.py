@@ -1573,12 +1573,16 @@ CASES = [
     {"id": "pyfile_wrapper_file_glob", "tool": "Bash", "command": "timeout 60 python .tmp/run.py *.csv",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
 
-    # A script that runs unread is approved whatever wildcards its arguments
-    # hold. One the AI must read, or a wildcard in or before the script path,
-    # still doesn't pass.
+    # Wildcards in script calls (the `_without_wildcard_args` docstring in
+    # `scripts.py`).
     {"id": "unread_script_query_string", "tool": "Bash",
      "command": 'node .tmp/run.js --port=9222 --path=@report/list?lang=eng --len=10 | grep -A40 "^API"',
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},
+    {"id": "unread_script_wildcard_subprocess_blocked", "tool": "Bash", "command": "python .tmp/bad.py *.csv",
+     "files": {".tmp/bad.py": "import subprocess\n"}, "expect": "BLOCK"},
+    {"id": "wrapped_unread_script_wildcard_subprocess_blocked", "tool": "Bash",
+     "command": "timeout 60 python .tmp/bad.py a?b",
+     "files": {".tmp/bad.py": "import subprocess\n"}, "expect": "BLOCK"},
     {"id": "unread_script_env_var_wildcard", "tool": "Bash", "command": "env TZ=UTC python .tmp/run.py a?b",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
     {"id": "unread_script_env_chdir_wildcard", "tool": "Bash", "command": "env -C .tmp node run.js a?b",
