@@ -43,7 +43,9 @@ After deciding, a run in which the AI judged a command SAFE starts the rule
 proposer in the background (journal.start_proposer).
 
 The same entrypoint also takes the PermissionRequest event, which Claude Code
-sends only when it is about to show a prompt. For that event the hook starts
+sends only when it is about to show a prompt. For that event the hook first
+offers the call to transcript_approval.approves_general, the general path for
+a call no entry covers, and allows it when that approves; otherwise it starts
 the call's investigation (prompts.on_prompt) and decides nothing.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
@@ -158,6 +160,43 @@ def deny_if_unparseable(command):
         deny(reason)
 
 
+def prepare_segments(judged):
+    """The non-empty segments of a rewritten command and the trusted set, with
+    the per-command state the segment checks read set from them."""
+    non_empty = [s for s in split_segments(judged, process_substitution=True) if s.strip()]
+    set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
+    set_exports_are_harmless(only_harmless_exports(non_empty))
+    paths.record_assigned_vars(non_empty)
+    return non_empty, get_trusted()
+
+
+def bash_refused(command):
+    """Every segment of `command` the hook refuses, or None when it is unsure
+    how bash reads the command or a script check set a block reason."""
+    judged, unsure, _ = rewrite_for_judging(command)
+    if unsure:
+        return None
+    non_empty, trusted = prepare_segments(judged)
+    refused = [seg for seg in non_empty if not is_segment_trusted(seg, trusted)]
+    return None if scripts.get_block_reason() else refused
+
+
+def on_permission_request(data):
+    """Claude Code is about to prompt for the call in `data`: allow it when the
+    general transcript path approves it, else start its investigation. Only a
+    call that would really prompt pays for the general path's AI call."""
+    reset_state(data)
+    if transcript_approval.general_wanted(data):
+        command = (data.get('tool_input') or {}).get('command', '')
+        refused = bash_refused(command) if data.get('tool_name') == 'Bash' else None
+        if transcript_approval.approves_general(data, refused):
+            log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
+            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                     'decision': {'behavior': 'allow'}}}))
+            return
+    prompts.on_prompt(data)
+
+
 def handle_bash(command):
     if not command:
         defer('empty Bash command')
@@ -174,15 +213,9 @@ def handle_bash(command):
         log_debug("DECISION: Defer (unsure how bash reads a quote, `#`, or `&`)")
         defer('unsure how bash reads a quote, `#`, or `&` in this command')
 
-    segments = split_segments(judged, process_substitution=True)
-    non_empty = [s for s in segments if s.strip()]
+    non_empty, trusted = prepare_segments(judged)
     if not non_empty:
         allow()  # only comments and separators: nothing runs
-
-    trusted = get_trusted()
-    set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
-    set_exports_are_harmless(only_harmless_exports(non_empty))
-    paths.record_assigned_vars(non_empty)
 
     untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
     if untrusted is not None:
@@ -221,7 +254,10 @@ def main():
         defer()
 
     if isinstance(data, dict) and data.get('hook_event_name') == 'PermissionRequest':
-        prompts.on_prompt(data)  # starts the call's investigation; prints no decision
+        try:
+            on_permission_request(data)
+        except Exception:
+            log_debug(f"PermissionRequest failed, leaving the prompt:\n{traceback.format_exc()}")
         sys.exit(0)
 
     try:
@@ -241,13 +277,17 @@ def note_entered_worktree(tool_input):
         paths.note_new_worktree(os.path.join(top, '.claude', 'worktrees', name))
 
 
-def dispatch(data):
+def reset_state(data):
     config.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
     workflow.reset_unsafe_reason()
+
+
+def dispatch(data):
+    reset_state(data)
 
     tool = data.get('tool_name')
     tool_input = data.get('tool_input', {})

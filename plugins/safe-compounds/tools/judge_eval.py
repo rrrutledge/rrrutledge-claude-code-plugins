@@ -26,7 +26,11 @@ hand. It needs the same credentials as the hook (safe_compounds/ai.py).
 (safe_compounds/transcript_approval.py): both its layers, through `decide`,
 with the check's own model and effort. Its cases are JSON lines
 {"id", "command", "lead_up": [[speaker, text], ...], "current": [Russell's
-current-turn texts], "label": "AUTHORIZED" | "NOT"}; which transcript entries
+current-turn texts], "label": "AUTHORIZED" | "NOT"}. A command no entry
+matches goes through the general path's `decide_general`, as the hook routes
+it, and its case may add "earlier": [[label, text], ...] (the session output
+its ids came from) and "files": {path: text} (the `.tmp` files it reads);
+which transcript entries
 become those messages is unit-tested (tests/test_transcript_approval.py).
 tests/fixtures/transcript_cases.jsonl ships generic cases. The table counts
 authorized and not cases approved; "not approved" must stay 0.
@@ -70,12 +74,22 @@ def judge(case, model, effort):
 def transcript_judge(case):
     """The transcript check's decision on one case, as judge() reports one."""
     start = time.time()
-    found = transcript_approval._parse_bash(case['command'])
-    if found is None:
-        return {'case': case, 'verdict': 'NOT', 'reason': 'not an eligible shape', 'secs': 0.0}
-    _, entry, parsed = found
     current = [{'uuid': f'm{n}', 'text': text} for n, text in enumerate(case['current'])]
     lead_up = [tuple(item) for item in case.get('lead_up', [])]
+    found = transcript_approval._parse_bash(case['command'])
+    if found is None:
+        words = transcript_approval._words(case['command'])
+        if not words:
+            return {'case': case, 'verdict': 'NOT', 'reason': 'bash could rewrite a word', 'secs': 0.0}
+        files = case.get('files', {})
+        call = {'tool': 'Bash', 'command': case['command'], 'cwd': '',
+                **{f'file_{n}': {'path': p, 'text': t} for n, (p, t) in enumerate(files.items(), 1)}}
+        source, said = transcript_approval.decide_general(
+            call, 'Bash', words, list(files.values()), [tuple(item) for item in case.get('earlier', [])],
+            current, lead_up)
+        return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
+                'secs': time.time() - start}
+    _, entry, parsed = found
     source, said = transcript_approval.decide({'tool': 'Bash', 'command': case['command']}, entry,
                                               parsed['targets'], current, lead_up)
     return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',

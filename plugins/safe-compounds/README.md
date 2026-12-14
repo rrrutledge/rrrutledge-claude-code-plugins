@@ -97,7 +97,7 @@ For each tool call the hook produces one of:
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
   The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
   The `describe_taskkill` docstring in `commands.py` says which calls are described.
-  A call that would prompt runs instead when it is an eligible shape and your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
+  A call that would prompt runs instead when your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for)).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the hook asks for a different call: an equivalent form it
   can validate when the command's safety can't be statically determined -
@@ -275,6 +275,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
+| `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no listed shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
 ### Environment variables
 
@@ -317,13 +318,15 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 An irreversible call you asked for in the current turn runs without a prompt.
 The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
 
-Only the shapes listed in `safe_compounds/transcript_approvable.json` are eligible.
+A shape listed in `safe_compounds/transcript_approvable.json` is checked just before its prompt, with a script that finds each target the entry names in the conversation.
 A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
-Only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
-The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, and every check.
+Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`: when Claude Code is about to show the prompt, the hook checks that it can read everything the call does, that the call is outside the kinds that always prompt (credentials, money, force pushes, messages to people), and that every opaque id in it appeared earlier in the session, and then asks the AI whether your own words this turn name the action and what it acts on.
+With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
+On either path only your current-turn words authorize the call, checked by a script and one AI call, and each approval runs once.
+The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, the general path's steps, and every check.
 
 Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, which is how the check knows a turn's approval was already used.
-`tools/judge_eval.py --judge transcript` measures the AI step against labeled cases.
+`tools/judge_eval.py --judge transcript` measures both paths' AI step against labeled cases.
 
 ## Investigating prompts
 
