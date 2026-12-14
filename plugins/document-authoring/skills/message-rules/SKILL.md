@@ -284,6 +284,7 @@ The specifics that most often separate a message that reads as Russell's from on
     Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
+    **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** in `outreach-and-introductions.md`.
   - **When the recipient is heading away (travel, leave), the closing warm line is a short well-wish for the trip or leave;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
