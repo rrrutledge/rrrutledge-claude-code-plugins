@@ -129,9 +129,11 @@
 //                 instead of a generic company inbox)
 
 // TOKEN/COOKIE are `let`, not `const` — refreshCreds() below reassigns them in place after a successful
-// auto-refresh, so every call after the first retry (in THIS process) uses the fresh pair too.
-let TOKEN = process.env.SLACK_BOT_TOKEN;
-let COOKIE = process.env.SLACK_COOKIE_D;
+// auto-refresh, so every call after the first retry (in THIS process) uses the fresh pair too. The pair is
+// read registry-first, so a pair another process refreshed since this one's session started is used as is.
+const { credential } = require('./credential-env');
+let TOKEN = credential('SLACK_BOT_TOKEN');
+let COOKIE = credential('SLACK_COOKIE_D');
 const TEAM = process.env.SLACK_TEAM_ID;
 
 const args = Object.fromEntries(

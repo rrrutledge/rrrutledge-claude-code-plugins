@@ -182,7 +182,8 @@ def _load_aspects(path=ASPECTS_PATH):
 
 
 def _anthropic_api_key():
-    return os.environ.get("ANTHROPIC_HOOK_API_KEY") or os.environ.get("ANTHROPIC_API_KEY")
+    from credential_env import credential
+    return credential("ANTHROPIC_HOOK_API_KEY") or credential("ANTHROPIC_API_KEY")
 
 
 # --- the Haiku calls ---

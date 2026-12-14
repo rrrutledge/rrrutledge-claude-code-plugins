@@ -9,10 +9,16 @@ import json
 import mimetypes
 import os
 import re
+import sys
 import urllib.request
 import urllib.parse
 import uuid
 from datetime import datetime, timezone
+
+# Callers load this module by file path (the drainer's trello source among them) without putting this
+# folder on sys.path, so it is appended for the vendored credential reader beside it.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+from credential_env import credential  # noqa: E402
 
 BASE_URL = 'https://api.trello.com/1'
 
@@ -83,8 +89,8 @@ def _refuse_unfinished_archive(target, session):
 
 
 def get_trello_session():
-    api_key = os.environ.get('TRELLO_API_KEY')
-    token = os.environ.get('TRELLO_TOKEN')
+    api_key = credential('TRELLO_API_KEY')
+    token = credential('TRELLO_TOKEN')
     if not api_key or not token:
         raise RuntimeError(
             'Trello credentials not found. TRELLO_API_KEY and TRELLO_TOKEN live in the User '

@@ -10,7 +10,7 @@
 // bypassing purge.
 //
 // Secrets come from env vars (never a file): GMAIL_OAUTH_CLIENT_ID, GMAIL_OAUTH_CLIENT_SECRET (from a
-// Google Cloud OAuth "Desktop app" client). The client auto-refreshes the access token from the cached
+// Google Cloud OAuth "Desktop app" client), read registry-first through credential-env.js. The client auto-refreshes the access token from the cached
 // refresh token, so every script runs silently after the one-time sign-in.
 //
 // Multiple accounts. By default the skill serves one account, cached at ~/.claude/gmail/oauth-token.json.
@@ -37,6 +37,7 @@ const DEP_HOME = path.join(os.homedir(), '.claude', 'gmail');
 module.paths.push(path.join(DEP_HOME, 'node_modules'));
 
 const { OAuth2Client } = require('google-auth-library');
+const { credential } = require('./credential-env');
 
 // Which account this invocation serves. --account=<name> on the command line wins; GMAIL_ACCOUNT is the
 // fallback; neither set means the default (single-file) account. The name is a filename fragment, so it's
@@ -123,10 +124,10 @@ async function assertAccountEmail(authedClient) {
 // client. <NAME> is the account name uppercased with hyphens turned to underscores.
 function accountEnv(base) {
   if (ACCOUNT_NAME) {
-    const scoped = process.env[`${base}_${ACCOUNT_NAME.toUpperCase().replace(/-/g, '_')}`];
+    const scoped = credential(`${base}_${ACCOUNT_NAME.toUpperCase().replace(/-/g, '_')}`);
     if (scoped) return scoped;
   }
-  return process.env[base];
+  return credential(base);
 }
 
 function buildOAuthClient() {

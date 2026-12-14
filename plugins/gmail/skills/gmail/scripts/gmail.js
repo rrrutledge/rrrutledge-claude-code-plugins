@@ -150,6 +150,7 @@ const { getAuthedClient, assertAccountEmail, signInCommand, ACCOUNT_NAME } = req
 const { excludeAddresses } = require('./recipients');
 const { isDraft, isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji } = require('./threading');
 const { pickTextPart, partAsMime } = require('./body-part');
+const { credential } = require('./credential-env');
 
 const USER_ID = 'me';
 let gmail; // the Gmail API client, built in main() after auth so a sign-in error is reported cleanly.
@@ -371,7 +372,7 @@ async function listFolder(labelId, name) {
 // handling live in imap-client.js.
 function withGmailImap(fn) {
   const user = process.env.GMAIL_ADDRESS;
-  const pass = process.env.GMAIL_APP_PASSWORD;
+  const pass = credential('GMAIL_APP_PASSWORD');
   if (!user || !pass) {
     throw new Error('IMAP operations require GMAIL_ADDRESS and GMAIL_APP_PASSWORD in the environment.');
   }
