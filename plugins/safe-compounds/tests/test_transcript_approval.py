@@ -124,9 +124,40 @@ def test_unreadable_transcript_is_none(tmp_path):
      "gh api PATCH repos/<repo>/issues/comments/<id>"),
     ("gh api -XPOST repos/example/widgets/pulls/42/reviews/5/events -f event=COMMENT",
      "gh api POST repos/<repo>/pulls/<number>/reviews/<id>/events"),
+    ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection/required_status_checks",
+     "gh api DELETE repos/<repo>/branches/<ref>/protection<rest>"),
+    ("gh api -X DELETE repos/example/widgets/labels/wontfix", "gh api DELETE repos/<repo>/labels/<name>"),
+    ("gh api -X DELETE repos/{owner}/{repo}/milestones/3", "gh api DELETE repos/<repo>/milestones/<number>"),
+    ("gh api -X DELETE repos/example/widgets/git/refs/heads/feature/x",
+     "gh api DELETE repos/<repo>/git/refs/heads/<ref>"),
+    ("gh api -X DELETE repos/example/widgets/git/refs/tags/v1.0", "gh api DELETE repos/<repo>/git/refs/tags/<ref>"),
+    ("gh api -X DELETE orgs/example/teams/admins", "gh api DELETE orgs/<org>/teams/<name>"),
+    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
+     "gh api DELETE orgs/<org>/teams/<name>/memberships/<user>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/labels/wontfix", "glab api DELETE projects/<repo>/labels/<name>"),
+    ("glab api --method DELETE groups/example%2Fteam/milestones/4", "glab api DELETE groups/<org>/milestones/<number>"),
+    ("glab api -X DELETE projects/:id/repository/branches/feature%2Fx",
+     "glab api DELETE projects/<repo>/repository/branches/<ref>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/protected_tags/v1.0 --silent",
+     "glab api DELETE projects/<repo>/protected_tags/<ref>"),
+    ("glab api -X DELETE projects/example%2Fwidgets/issues/7/links/31",
+     "glab api DELETE projects/<repo>/issues/<number>/links/<id>"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
+
+
+@pytest.mark.parametrize("segment, targets", [
+    ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
+     [("example/widgets", "repo"), ("release/2.x", "name")]),
+    ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
+     [("example", "repo"), ("admins", "name"), ("someone", "name")]),
+    ("glab api -X DELETE projects/example%2Fwidgets/repository/branches/feature%2Fx",
+     [("example/widgets", "repo"), ("feature/x", "name")]),
+    ("glab api -X DELETE projects/:fullpath/milestones/4", [("4", "positional")]),
+])
+def test_delete_targets(segment, targets):
+    assert ta._parse_bash(segment)[2]["targets"] == targets
 
 
 @pytest.mark.parametrize("segment", [
@@ -154,6 +185,16 @@ def test_eligible_shapes(segment, shape):
     "gh api repos/{a,b}/r/pulls/42/comments -f body=x",         # a brace list
     "gh api repos/o/r/pulls/4*/comments -f body=x",             # a wildcard
     "gh api repos/o/r/issues/3/comments -f body=x",             # a top-level comment: gh issue comment
+    "gh api -X DELETE repos/o/r/git/refs/heads/a/../main",      # a `..` segment
+    "gh api -X DELETE repos/o/r/labels/good%20first%20issue",   # a percent-encoded name
+    "gh api -X DELETE repos/o/r/branches/main",                 # not a protection setting
+    "gh api -X DELETE repos/o/r",                               # the repo itself
+    "gh api -X DELETE orgs/o/teams/t/discussions/5",            # a team post, not the team
+    "glab api -X DELETE projects/g%2Fp/repository/branches/a%2F%2E%2E%2Fmain",   # an encoded `..`
+    "glab api -X DELETE projects/g%2Fp/labels/bug -f x=1",      # a field
+    "glab api -X DELETE projects/g%2Fp/members/12",             # a member, named by id
+    "glab api -X DELETE projects/g%2Fp",                        # the project itself
+    "glab api -X DELETE projects/g%2Fp/issues/7/award_emoji/3/x",
 ])
 def test_ineligible_shapes(segment):
     assert ta._parse_bash(segment) is None
@@ -164,6 +205,13 @@ def test_ineligible_shapes(segment):
     ("42", "positional", "MR 1423", False),
     ("example/widgets", "repo", "in widgets", True),
     ("example/widgets", "repo", "in widgetsmith", False),
+    ("v1.0", "name", "delete tag v1.0.1", False),
+    ("v1.0", "name", "delete tag v1.0.", True),
+    ("release", "name", "drop release/2.x protection", False),
+    ("2.x", "name", "drop release/2.x protection", False),
+    ("feature/x", "name", "delete the feature/x branch", True),
+    ("bug", "name", "remove the bug-fix label", False),
+    ("42", "positional", "see https://github.com/o/r/pull/42/files", True),
 ])
 def test_target_named(value, kind, text, named):
     assert ta.target_named(value, kind, text) is named
