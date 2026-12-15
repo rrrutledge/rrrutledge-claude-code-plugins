@@ -2508,7 +2508,7 @@ class TestBashWords(object):
         assert bash_words(f'x ${follower}b') is None
 
     @pytest.mark.parametrize('seg', [
-        'python "$SC_NO_SUCH_VAR"','python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
+        'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
         'python "$OLDPWD/x.py"', 'python "a$$"', 'python $"a"', 'python "a$',
     ])

@@ -1266,6 +1266,9 @@ CASES = [
      "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "PROMPT"},
     {"id": "touch_project_memory_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/memory/n.md",
      "expect": "PROMPT"},
+    # A `$` that starts no expansion is literal text.
+    {"id": "node_tmp_script_bare_trailing_dollar", "tool": "Bash", "command": "node .tmp/read.js --port=9222 --click=^Account$", "files": {".tmp/read.js": ""}, "expect": "ALLOW"},
+    {"id": "node_tmp_script_dollar_pid", "tool": "Bash", "command": "node .tmp/read.js --click=^Account$$", "files": {".tmp/read.js": ""}, "expect": "PROMPT"},
     # A wildcard over files in a trusted location is judged written out.
     {"id": "node_test_wildcard", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js 2>&1 | tail -8", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "rm_wildcard_in_tmp", "tool": "Bash", "command": "rm -f .tmp/out/*.log", "files": {".tmp/out/a.log": ""}, "expect": "ALLOW"},
@@ -1277,9 +1280,7 @@ CASES = [
     {"id": "node_test_timeout", "tool": "Bash", "command": "node --test --test-timeout=60000 .tmp/lib/*.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "node_test_concurrency", "tool": "Bash", "command": "node --test --test-concurrency 2 .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "node_test_timeout_not_number", "tool": "Bash", "command": "node --test --test-timeout=$(id) .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "BLOCK"},
-    {"id": "node_tmp_script_bare_trailing_dollar", "tool": "Bash", "command": "node .tmp/read.js --port=9222 --click=^Account$", "files": {".tmp/read.js": ""}, "expect": "ALLOW"},
-    {"id": "node_tmp_script_dollar_substitution", "tool": "Bash", "command": "node .tmp/read.js --click=^Account$$", "files": {".tmp/read.js": ""}, "expect": "PROMPT"},
-    {"id": "node_test_timeout_word","tool": "Bash", "command": "node --test --test-timeout=soon .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
+    {"id": "node_test_timeout_word", "tool": "Bash", "command": "node --test --test-timeout=soon .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     {"id": "node_test_timeout_unicode_digit", "tool": "Bash", "command": "node --test --test-timeout=² .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     {"id": "node_test_builtin_reporter", "tool": "Bash", "command": "node --test --test-reporter=tap .tmp/lib/*.test.js | grep -E '^not ok'", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "node_test_module_reporter", "tool": "Bash", "command": "node --test --test-reporter=some-package .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
