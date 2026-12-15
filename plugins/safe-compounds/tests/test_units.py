@@ -2429,6 +2429,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     @pytest.mark.parametrize('seg, sets', [
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
         ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
         ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
     ])
     def test_sets_variables(self, seg, sets):
