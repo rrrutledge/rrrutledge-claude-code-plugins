@@ -63,8 +63,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   Paying a vendor invoice is action taken on the org's behalf too, so it stays "we'll" - "we'll send that over" - regardless of whether Russell personally executes the transfer or fronts it himself for reimbursement; the recipient only needs to know the org is paying, not who personally sends it.
 - **Disclosing a gap in the org's own records that predates Russell's tenure: attribute it to the time before he led it, not a flat statement of the gap.**
   Frame it as inherited context from before he took the role, even while speaking for the org's current position in the same breath.
-- **When telling a member their status in the org is changing, leave out any claim about what their standing, membership, or list status will be.**
-  Russell may not know it and the process owner has yet to settle it; where nothing is arranged next, the rare-exchange close in the core (a hope that your paths cross again) is the warm line that stays true whatever the owner decides.
 - **Sharing AI-generated meeting notes with someone else: say so plainly, and label by name.**
   Open with something like "Here are some AI notes:" rather than framing it as a recap you personally compiled ("here's the recap... so we've got it in writing"), and label each person's action items with their actual name, not "Yours/Mine".
   Let that line itself be the opener — skip a separate warm-up sentence ("Good session today!") before it.
