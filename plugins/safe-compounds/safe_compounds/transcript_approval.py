@@ -135,8 +135,9 @@ that would really prompt pays for it. It approves only when every step passes:
    (HELD_BACK_WORDS), and the AI is told the same kinds, to catch any call
    whose words alone don't show which kind it is. A delete is not held back
    here: it passes on the strict bar of step 5.
-4. Every URL host, email address, repo, group and owner the call or a file it
-   sends names (`named_targets`) appears in the current turn or the lead-up.
+4. Every URL host and email address in the call or a file it sends, and the
+   repo, project, group, org or user its endpoint names (`named_targets`),
+   appears in the current turn or the lead-up.
    Every opaque id (`_OPAQUE_ID`) appears earlier in the session, in
    Russell's message or a tool's output, and the AI gets the excerpt it
    appeared in (`id_origins`). Claude's text and a tool call's own input
@@ -498,7 +499,7 @@ def _items(path):
     message's uuid), 'output' (a tool result; extra: the input of the call
     that made it, which Claude wrote; a subagent's report is left out, since
     Claude wrote that too), or 'end' (a turn's end). The general
-    path reads it twice, so a read is kept until the file changes."""
+    path reads it three times, so a read is kept until the file changes."""
     try:
         stat = os.stat(path)
     except OSError:
@@ -878,14 +879,9 @@ def with_files(call, files):
 
 def read_bash(segment, words):
     """(what the call acts on, the body files it sends, None) for a Bash
-    segment whose whole effect the hook reads, else (None, [], why). It reads `gh api` and `glab api` in the
-    shape the program's parser reads with only API_PROGRAMS' allowed flags
-    and a `_PLAIN_ENDPOINT` with no `.` or `..` segment, acting on its method
-    and endpoint,
-    and `curl` in the shape `curl_judge.parse_request` reads, any method,
-    acting on its URL less the query string; each program is run by its bare name. Any other
-    program prompts. A redirection that feeds the program input or writes a
-    file other than /dev/null prompts too."""
+    segment whose whole effect the hook reads, else (None, [], why). Step 2 of
+    "The general path" says which segments those are, and step 6 what a call
+    acts on."""
     found = find_redirections(segment) or []
     if any(r.feeds_input() or (r.writes_file() and r.word() != '/dev/null') for r in found):
         return None, [], 'a redirection feeds it input or writes a file'
