@@ -1288,6 +1288,9 @@ CASES = [
      "home_files": {".claude/projects/p/s.jsonl": "x"}, "expect": "PROMPT"},
     {"id": "touch_project_memory_file", "tool": "Bash", "command": "touch ~/.claude/projects/p/memory/n.md",
      "expect": "PROMPT"},
+    # A `$` that starts no expansion is literal text.
+    {"id": "node_tmp_script_bare_trailing_dollar", "tool": "Bash", "command": "node .tmp/read.js --port=9222 --click=^Account$", "files": {".tmp/read.js": ""}, "expect": "ALLOW"},
+    {"id": "node_tmp_script_dollar_pid", "tool": "Bash", "command": "node .tmp/read.js --click=^Account$$", "files": {".tmp/read.js": ""}, "expect": "PROMPT"},
     # A wildcard over files in a trusted location is judged written out.
     {"id": "node_test_wildcard", "tool": "Bash", "command": "node --test .tmp/lib/*.test.js 2>&1 | tail -8", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "rm_wildcard_in_tmp", "tool": "Bash", "command": "rm -f .tmp/out/*.log", "files": {".tmp/out/a.log": ""}, "expect": "ALLOW"},

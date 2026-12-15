@@ -2497,6 +2497,16 @@ class TestBashWords(object):
         monkeypatch.delenv('ab', raising=False)
         assert bash_words(f'x "${follower}b"') is None
 
+    @pytest.mark.parametrize('follower', list('/.,:^]=+%~') + [''])
+    def test_dollar_that_starts_no_expansion_is_literal_unquoted(self, follower):
+        assert bash_words(f'x a${follower}') == ['x', f'a${follower}']
+
+    @pytest.mark.parametrize('follower', list('a1_*@#?-$!({["\'`') + ['\\\n'])
+    def test_dollar_that_may_expand_stays_unsure_unquoted(self, follower, monkeypatch):
+        monkeypatch.delenv('a', raising=False)
+        monkeypatch.delenv('ab', raising=False)
+        assert bash_words(f'x ${follower}b') is None
+
     @pytest.mark.parametrize('seg', [
         'python "$SC_NO_SUCH_VAR"', 'python $(x)', 'python `x`', 'python "a', 'python {a,b}.py',
         'python $1', 'python $SC_SPACED', 'python ~+/x.py', 'python ~root/x.py', 'python *.py',
