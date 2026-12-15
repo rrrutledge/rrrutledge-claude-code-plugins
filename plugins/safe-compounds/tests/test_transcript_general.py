@@ -207,10 +207,10 @@ def test_a_call_outside_the_sandbox_prompts(setup):
 
 @pytest.mark.parametrize("command", [
     "gh api repos/example/widgets/issues/12 2>/dev/null",
-    "curl -X DELETE https://example.com/hooks/7",
+    "curl -X DELETE https://example.com/pages/7",
 ])
 def test_calls_the_hook_reads_go_to_the_ai(setup, command):
-    setup["write"](rows()[:-1] + [human("u-now", f"{ASKED} Delete the hook on example.com too.")])
+    setup["write"](rows()[:-1] + [human("u-now", f"{ASKED} Delete the page on example.com too.")])
     ta.approves_general(call(setup, command), [command])
     assert len(setup["prompts"]) == 1
 
@@ -252,7 +252,9 @@ def test_a_file_read_after_another_command_prompts(setup):
 @pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token", "api_key=1",
                                   "X-API-Key: 1", "Authorization: x", "private_key", "--pat",
                                   "repos/example/widgets/keys", "user/gpg_keys", "AWS_ACCESS_KEY_ID=x",
-                                  "ghp_abc", "glpat-abc", "xoxb-1-a"])
+                                  "ghp_abc", "glpat-abc", "xoxb-1-a",
+                                  "repos/example/widgets/hooks", "repos/example/widgets/contents/a.md",
+                                  "repos/example/widgets/git/refs/heads/main", "mutation { mergePullRequest }"])
 def test_held_back_spellings(text):
     assert ta.held_back(["x", text], []) is not None
 

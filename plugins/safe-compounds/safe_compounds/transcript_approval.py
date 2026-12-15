@@ -137,9 +137,9 @@ that would really prompt pays for it. It approves only when every step passes:
    approves unprompted can write it.
 3. Nothing in the call is held back: `held_back` names the script's checks
    (HELD_BACK_WORDS), and the AI is told to refuse the same kinds, plus the
-   kinds a word can't tell apart from ordinary calls: granting access, and a
-   push, commit or merge to a branch. A delete is not held back here: it
-   passes on the strict bar of step 5.
+   spellings a word can't tell apart from ordinary calls, such as GitLab's
+   `merge_requests/12/merge`. A delete is not held back here: it passes on
+   the strict bar of step 5.
 4. Every URL host, email address and repo the call names (`named_targets`)
    appears in the current turn or the lead-up. Every opaque id (`_OPAQUE_ID`)
    appears earlier in the session, in Russell's message or a tool's output,
@@ -636,7 +636,8 @@ def prompt_for(call, lead_up, current, strict, origins=None):
     extra_rule, origin_text = '', ''
     if origins is not None:
         extra_rule = ('\n- The call\'s ids are opaque, so the earlier output shows what each one names.'
-                      '\n- The call is none of these, which always wait for Russell: anything touching credentials '
+                      '\n- The call is none of these, which always wait for Russell. Answer NOT for one of them '
+                      'even when his words name it exactly and ask for it now: anything touching credentials '
                       'or secrets (tokens, API keys, private keys), granting access (a key, webhook, collaborator '
                       'or member), a payment or transfer of money, a push, commit, file change or merge to a branch '
                       '(or moving a branch), or sending a message to another person (email, Slack, Teams, chat).')
@@ -737,8 +738,11 @@ HELD_BACK_WORDS = {
     'send', 'sendmail', 'sendmessage', 'postmessage', 'reply', 'forward', 'smtp',
     # money
     'payment', 'payments', 'invoice', 'refund', 'payout', 'transfer', 'stripe', 'paypal',
-    # a force push (git's spec blocks the flags; this catches other spellings)
-    'force',
+    # granting access
+    'hooks', 'collaborators', 'memberships',
+    # a push, commit or merge to a branch, and GraphQL's names for them
+    'force', 'contents', 'refs', 'merges', 'mergepullrequest', 'mergebranch', 'createcommitonbranch',
+    'createref', 'updateref', 'updaterefs',
 }
 
 # An opaque id: a run of letters, digits, `_` and `-`, 10 or more long, holding
