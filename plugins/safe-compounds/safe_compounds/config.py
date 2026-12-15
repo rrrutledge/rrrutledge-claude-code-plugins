@@ -61,6 +61,11 @@ recovery window.
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
+
+`transcript_approval_general` is "off", "shadow", or "on": whether a call
+about to prompt that no `transcript_approvable.json` entry covers may run
+when your words in the current turn asked for it (transcript_approval.py,
+"The general path").
 """
 import json
 import os
@@ -76,6 +81,7 @@ _DEFAULTS = {
     "trusted_destination_dirs": [],
     "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
+    "transcript_approval_general": "off",
 }
 
 _CONFIG = None
