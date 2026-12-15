@@ -25,7 +25,7 @@ _TOKEN = re.compile(r'''
   | (?P<space>[ \t\r]+)
   | (?P<mark>==|.|\n)
 ''', re.VERBOSE | re.DOTALL)
-_STRING_PART = re.compile(r'(?P<end>")|(?P<template>(?<![$%])[$%]\{)|(?P<newline>\n)|\\.|\$\$\{|%%\{|.', re.DOTALL)
+_STRING_PART = re.compile(r'(?P<end>")|(?P<newline>\n)|\\.|\$\$\{|%%\{|(?P<template>[$%]\{)|.', re.DOTALL)
 
 # Set per hook run.
 _may_change = False
@@ -82,9 +82,12 @@ def _skip_string(text, pos):
 
 def _skip_heredoc(text, pos, marker):
     """The position of the newline that ends the heredoc's closing line. A body
-    that opens another heredoc is not read."""
-    end = re.compile(rf'^[ \t]*{re.escape(marker)}[ \t\r]*$', re.MULTILINE).search(text, pos)
-    if not end or '<<' in text[pos:end.start()]:
+    holding `${` or `%{` is not read, since HCL looks for the closing line only
+    outside an interpolation. A closing line padded with whitespace other than
+    spaces, tabs or a carriage return is not read either, since HCL may close
+    there."""
+    end = re.compile(rf'^[^\S\n]*{re.escape(marker)}[^\S\n]*$', re.MULTILINE).search(text, pos)
+    if not end or end.group().strip(' \t\r') != marker or re.search(r'[$%]\{', text[pos:end.start()]):
         raise ValueError('unread heredoc')
     return end.end()
 

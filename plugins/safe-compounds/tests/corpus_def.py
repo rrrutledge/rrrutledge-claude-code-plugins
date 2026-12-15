@@ -924,7 +924,7 @@ CASES = [
      "command": "timeout 60 tofu plan -state-out=x", "expect": "PROMPT"},
     {"id": "tofu_init_no_color_piped", "tool": "Bash",
      "command": "tofu -chdir=.tmp/schema init -no-color | tail -3", "expect": "ALLOW"},
-    # `test` passes when every `run` block it loads plans; these load no test file.
+    # `test` passes when every `run` block it loads plans; the two ALLOW cases below load no test file.
     {"id": "tofu_test_chdir_piped", "tool": "Bash",
      "command": "tofu -chdir=.tmp/check test -no-color 2>&1 | tail -40", "expect": "ALLOW"},
     {"id": "terraform_test_flags", "tool": "Bash",

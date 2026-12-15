@@ -47,6 +47,9 @@ NOT_ALL_PLAN = [
     PLAN + 'x = "open',
     PLAN + 'x = <<EOT\n',
     'run {\n  command = plan\n}\n',
+    PLAN + 'variables {\n  x = "%${"/*"}"\n}\nrun "b" {}\n# */ }\n',
+    PLAN + 'x = <<EOT\n${ /*\nEOT\n/* */ "" }\nEOT\n',
+    PLAN + 'x = <<EOT\nEOT\x0c\nrun "b" {}\nEOT\n',
 ]
 
 
@@ -108,6 +111,7 @@ def test_plan_only_tests_are_approved(project, command):
     'tofu -chdir=infra test *',
     'tofu -chdir=infra test -test-directory=che?ks',
     'tofu -chdir=infra test extra',
+    'tofu -chdir=infra/../infra test',
     'tofu -chdir=/etc/infra test',
     'tofu -chdir=infra test -test-directory=/etc/infra',
     'tofu -chdir=infra test -json-into=/etc/out.json',
@@ -128,9 +132,16 @@ def _decision(command, cwd):
 @pytest.mark.parametrize('command', [
     'tofu -chdir=infra init -backend=false -input=false -no-color; tofu -chdir=infra test -no-color',
     'tofu -chdir=infra test -no-color 2>&1 | tail -40',
+    'tofu -chdir=infra test -no-color | timeout 10 tail -40',
 ])
 def test_beside_reads_and_tofu_is_approved(project, command):
     assert _decision(command, project) == 'allow'
+
+
+@pytest.mark.parametrize('name', ['TF_CLI_ARGS', 'TF_CLI_ARGS_test'])
+def test_arguments_from_the_environment_prompt(project, monkeypatch, name):
+    monkeypatch.setenv(name, '-test-directory=checks')
+    assert is_segment_trusted('tofu -chdir=infra test', TRUSTED) is False
 
 
 def test_beside_a_segment_that_can_change_files_prompts(project):

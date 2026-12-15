@@ -61,8 +61,9 @@ def leaves_test_files_alone(seg):
     not: neither rewrites the test files a `tofu test` beside it would load
     (`tofu_tests.py`)."""
     runs = wrappers.unwrap(shell_tokenize(seg))
-    programs = [run.tokens[0] for run in runs] if runs else [first_word(seg)]
-    return takes_unseen_args(seg) or all(cloud_tool_name(p) in ('terraform', 'tofu') for p in programs)
+    launched = [wrappers.join(run.tokens) for run in runs] if runs else [seg]
+    return all(takes_unseen_args(c) or cloud_tool_name(first_word(c)) in ('terraform', 'tofu')
+               for c in launched)
 
 
 # Script suffixes whose own checkers read the file's contents, so where the
