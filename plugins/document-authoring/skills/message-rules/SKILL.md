@@ -343,6 +343,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Reply to mail that has sat for a week or more with a brief "Sorry for the delay in responding".
   When the reply delivers the result or answer they were waiting on, that apology opens the reply; otherwise it goes near the sign-off.
   On a chat thread he plainly missed, the same acknowledgment opens the reply ("Sorry I missed this thread:") since a short message has no sign-off to carry it.
+  **An apology goes with something you did or left undone**; the explanation itself, whether of a situation someone asked about or of their confusion over it, stands without one, while a delay or mistake in the reply still takes the apology above.
   Owning a mistake pointed out in chat, being caught unprepared, and deferring promised work follow `declines-setbacks-feedback.md`; a same-day gap on a scheduling ask follows `scheduling.md`.
 - **Confirm understanding with a short question** — "Let me know if I've got that right - one codebase supports two Solutions?"
   A reply that **Short acknowledgements stand alone** makes a bare acknowledgment leaves this confirmation out.
