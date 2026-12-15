@@ -35,9 +35,10 @@ from .cloud import _program
 from .paths import (
     assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
     is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
+    stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
+    ASSIGNMENT_ONLY, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
     variables_may_change,
 )
 from .trust import get_trusted
@@ -292,6 +293,17 @@ def command_words(segment):
     return words
 
 
+def _without_wildcard_args(seg):
+    """`seg` cut before its first word holding an unquoted `*` or `?`, else
+    `seg` unchanged. For the unread-script checks: a script that runs unread is
+    approved whatever its arguments, and a wildcard after the script path only
+    changes which arguments it gets. A wildcard in or before the script path
+    cuts the script off, so this check doesn't approve the call."""
+    words = bash_words(seg, wildcards=True) or []
+    cut = next((i for i, word in enumerate(words) if any(mark in word for mark in WILDCARDS.values())), None)
+    return seg if cut is None else shlex.join(words[:cut])
+
+
 def _pytest_stays_in_repo(args, folder=None):
     """True when `pytest args`, run in `folder` (the working directory when
     None), uses only the options above and names only test paths in a trusted
@@ -424,6 +436,7 @@ def is_unread_script_call(seg):
     """True for `<python or node> script args` where the script, as bash passes
     it, sits in a trusted script folder (_runs_unread), so it runs without a
     read of its contents."""
+    seg = _without_wildcard_args(seg)
     words = command_words(seg)
     if not words:
         return False
@@ -471,7 +484,7 @@ def _env_chdir_run(seg):
 def env_chdir_script(seg):
     """(interpreter, script path joined to DIR) for an `env -C DIR` segment in
     the script form is_env_chdir_safe describes, else None."""
-    found = _env_chdir_run(seg)
+    found = _env_chdir_run(_without_wildcard_args(seg))
     if not found or found[1][0] not in ('node', 'python', 'python3', 'py'):
         return None
     base, rest = found
@@ -488,15 +501,25 @@ def env_chdir_script(seg):
     return rest[0], os.path.join(base, script)
 
 
-def _node_tests_stay_in_repo(files):
-    """True when every file or folder `node --test` is told to run sits in a
-    trusted script folder (_runs_unread). node expands a quoted wildcard
-    itself, so one passes when its matches are all in trusted locations
-    (wildcards.trusted_matches)."""
-    return all(
-        wildcards.trusted_matches(target, recursive=True) is not None if wildcards.has_wildcard(target)
-        else _runs_unread(target)
-        for target in files)
+def _node_test_target_is_trusted(target):
+    """True when a file or folder `node --test` is told to run is trusted. A
+    plain path passes when it sits in a trusted script folder (_runs_unread).
+    node expands a quoted wildcard, brace list, or range itself, so one of
+    those passes when every item of each list (_expand_brace_words, which
+    refuses a range) gives a pattern whose matches are all in trusted
+    locations (wildcards.trusted_matches). A list holding a `$` or `\\` doesn't
+    pass, and on Windows neither does one with an expanded pattern starting
+    with `/`: Git Bash can hand node a different folder from the one that path
+    maps to here."""
+    braces = '{' in target and (',' in target or re.search(r'\{[^{}]*\.\.[^{}]*\}', target))
+    if not (braces or wildcards.has_wildcard(target)):
+        return _runs_unread(target)
+    forms = _expand_brace_words(target)
+    if forms is None:
+        return False
+    if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
+        return False
+    return all(wildcards.trusted_matches(f, recursive=True) is not None for f in forms)
 
 
 # json.tool options that only change how the JSON is parsed or printed.
@@ -548,6 +571,58 @@ _MODULE_COMMANDS = {
 _THIRD_PARTY_IMPORTERS = {'docx2pdf', 'yt_dlp'}
 
 
+def _runs_isolated(seg, args):
+    """True when the interpreter options of `python <options> -m module args`
+    hold -P or -I, which keep CWD off the module search path."""
+    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
+    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
+    # option's value, not the flag.
+    return any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+               for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
+
+
+# venv options that only shape the environment built in the named folders.
+# --upgrade-deps installs the newest pip into it, a package install like any
+# other. --clear is left out: it first deletes everything in the folder,
+# including any files added to an existing virtual environment.
+_VENV_FLAGS = {
+    '--system-site-packages', '--symlinks', '--copies', '--without-pip', '--upgrade', '--upgrade-deps',
+    '--without-scm-ignore-files', '-h', '--help',
+}
+
+
+def _venv_can_fill(folder):
+    """True when `folder` is missing, empty, or a virtual environment in a
+    trusted script folder. venv replaces files it finds there (since Python 3.13
+    the .gitignore, with one that ignores everything), and in an existing
+    environment it runs that environment's interpreter, packages, and any module
+    in the folder, so only code that runs unread may be there."""
+    try:
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return not names or 'pyvenv.cfg' in names and is_in_trusted_script_dir(folder)
+
+
+def _venv_writes_only_allowed(seg, args):
+    """True when `python -m venv args` uses only the options above and
+    `--prompt NAME`, every folder it names passes _venv_can_fill, is one a
+    command may write to (commands._dest_allowed), and adds nothing new
+    directly in home or a drive root, and, without -P or -I, nothing in CWD
+    shadows the standard library."""
+    from .commands import _dest_allowed
+    opts, folders = split_options(args, {'--prompt'})
+    if any(name != '--prompt' and name not in _VENV_FLAGS for name, _ in opts):
+        return False
+    if not _runs_isolated(seg, args) and _cwd_shadows():
+        return False
+    return all(
+        path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
+        for path in map(local_script_path, folders))
+
+
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
     _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
@@ -557,12 +632,7 @@ def _module_command_ok(seg, module, args):
     both checks in such a folder, since it runs that folder's code unread
     anyway."""
     from .approve import is_segment_trusted
-    interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
-    # option's value, not the flag.
-    isolated = any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
-                   for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
-    if not isolated:
+    if not _runs_isolated(seg, args):
         trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
         if not (module == 'pytest' and trusted_cwd) and (
                 _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
@@ -852,7 +922,7 @@ def _expand_script_args(seg, command):
     is judged on the words it receives: the script file is still read, with the
     expanded command line as its context. Left alone, so the call prompts
     when it holds a brace in any other form (a range, a nested list, a `$`,
-    a glob, an unclosed brace, a redirect), a brace before the script path, or more than
+    an unclosed brace, a redirect), a brace before the script path, or more than
     _MAX_BRACE_WORDS words once expanded. A segment with a quote, backslash,
     `$`, or backtick is left alone too, since bash may read its braces
     otherwise; a quoted brace is then a literal word, as in any other call."""
@@ -884,13 +954,15 @@ def _check_segment(seg, command, language):
     if kind in ('no-code', 'test-runner'):
         return True
     if kind == 'test-files':
-        return _node_tests_stay_in_repo(value)
+        return all(map(_node_test_target_is_trusted, value))
     if kind == 'module':
         name, args = value
         if name == 'py_compile':
             return _py_compile_stays_in_repo(args)
         if name == 'json.tool':
             return _json_tool_writes_only_scratch(args)
+        if name == 'venv':
+            return _venv_writes_only_allowed(seg, args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
     if kind == 'inline':
         verdict, reason = ask_ai_about_script(value, language)
@@ -899,6 +971,9 @@ def _check_segment(seg, command, language):
         return verdict is True
     if kind == 'file':
         return _check_script_file(value, seg, language)
+    if is_unread_script_call(seg):
+        log_debug("Unread script with wildcard arguments, allowing")
+        return True
     log_debug(f"{language} call runs code the hook can't read")
     return False
 
@@ -915,7 +990,8 @@ def check_direct_script_segment(seg, language):
     """Handle a segment where the script is the command itself (e.g. `run-poller.py arg`)."""
     words = command_words(seg)
     if not words:
-        return False
+        words = command_words(_without_wildcard_args(seg))
+        return bool(words) and _runs_unread(words[0])
     log_debug(f"Direct {language} script execution: {words[0]}")
     return _check_script_file(words[0], seg, language)
 

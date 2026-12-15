@@ -23,6 +23,7 @@ const path = require('path');
 const os = require('os');
 
 const { OAuth2Client } = require('google-auth-library');
+const { credential } = require('./credential-env');
 
 const DEP_HOME = path.join(os.homedir(), '.claude', 'google-drive');
 
@@ -92,10 +93,10 @@ async function assertAccountEmail(authedClient) {
 // <NAME> is the account name uppercased with hyphens turned to underscores.
 function accountEnv(base) {
   if (ACCOUNT_NAME) {
-    const scoped = process.env[`${base}_${ACCOUNT_NAME.toUpperCase().replace(/-/g, '_')}`];
+    const scoped = credential(`${base}_${ACCOUNT_NAME.toUpperCase().replace(/-/g, '_')}`);
     if (scoped) return scoped;
   }
-  return process.env[base];
+  return credential(base);
 }
 
 function buildOAuthClient() {

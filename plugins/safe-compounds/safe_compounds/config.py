@@ -53,6 +53,11 @@ treated as elevated risk (an out-of-repo write can silently overwrite an
 existing file), so beyond the built-in default, only paths you list here are
 trusted as destinations.
 
+`recoverable_delete_dirs` names folders where a deleted file can be brought
+back. An `rm` that removes only files is approved there (flags and exceptions:
+`program_forms._rm_ok`). List a folder only when you accept the folder's
+recovery window.
+
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
@@ -69,6 +74,7 @@ _DEFAULTS = {
     "learned_sync_exclude": [],
     "workflow_blanket_names": [],
     "trusted_destination_dirs": [],
+    "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
 }
 

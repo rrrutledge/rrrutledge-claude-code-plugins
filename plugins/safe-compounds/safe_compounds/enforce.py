@@ -27,7 +27,7 @@ import subprocess
 from .approve import runs_unvetted_copy
 from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
 from . import engine
-from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, _GLAB_MR_UPDATE_VALUE_FLAGS, _dest_allowed,
+from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, GLAB_COMMANDS, _dest_allowed,
                        _gh_find_group, gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
 from .log import log_debug
 from .paths import (
@@ -619,15 +619,17 @@ _POSITIONAL = re.compile(r'\$(?:[1-9](?:[\d.,]*\d)?|0[\d.,]*\d)')
 
 
 def detect_positional_expansion(command):
-    """Return the first `$<digit>` text outside single quotes, with the rest of
-    its number (`$195.95`), or None. A tool call starts with no positional
-    parameters, so unless the command assigns them with `set --`, bash hands the
-    program different text from what is written, and a literal amount arrives
-    mangled. A bare `$0` passes: it names the running shell."""
+    """Return the first text outside single quotes that looks literal but that
+    bash replaces: `$<digit>` with the rest of its number (`$195.95`), or
+    `$[`, else None. A tool call starts with no positional parameters, so unless
+    the command assigns them with `set --`, a literal amount arrives mangled. A
+    bare `$0` passes: it names the running shell. `$[...]` is bash's old
+    arithmetic, so a double-quoted regex `"$[0-9]"` reaches the program as `-9`."""
+    assigns_positionals = False
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip().lstrip('({')))
         if words[:1] == ['set'] and '--' in words:
-            return None
+            assigns_positionals = True
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.consume_escape():
@@ -639,7 +641,9 @@ def detect_positional_expansion(command):
             if command.startswith('$$', tok.pos):  # the shell's PID; what follows is literal
                 tok.advance(2)
                 continue
-            match = _POSITIONAL.match(command, tok.pos)
+            if command.startswith('$[', tok.pos):
+                return '$['
+            match = None if assigns_positionals else _POSITIONAL.match(command, tok.pos)
             if match:
                 return match.group()
         tok.advance()
@@ -700,6 +704,13 @@ def _expand_variables(word):
     return expanded[0] if expanded and len(expanded) == 1 else word
 
 
+def _first_prefix(words, read):
+    """What `read` finds in the shortest leading run of `words` it finds anything
+    in. `join` drops the quotes that kept a `*`, `[` or brace literal, and such
+    a word after the script would leave the whole call unread."""
+    return next(filter(None, (read(join(words[:i])) for i in range(2, len(words) + 1))), None)
+
+
 def _subprocess_in_tmp_python(command):
     """Return the .tmp/ Python script using subprocess that `command` runs,
     however it is launched: by an interpreter or as the program itself,
@@ -712,7 +723,7 @@ def _subprocess_in_tmp_python(command):
         if words[0].lower().endswith('.py'):
             filenames.append(words[0])
         elif program in interpreters:
-            filenames.append(extract_script_filename(join(words), program))
+            filenames.append(_first_prefix(words, lambda text: extract_script_filename(text, program)))
     # unwrap doesn't read `env -C`, so that form is found from its `env` word,
     # first in the segment or behind another wrapper.
     for seg in command_segments(command):
@@ -720,7 +731,8 @@ def _subprocess_in_tmp_python(command):
         if not words or _program(words[0]) not in WRAPPERS:
             continue
         start = next((i for i, word in enumerate(words) if _program(word) == 'env'), None)
-        found = None if start is None else env_chdir_script(join(map(_expand_variables, words[start:])))
+        found = None if start is None else _first_prefix(
+            list(map(_expand_variables, words[start:])), env_chdir_script)
         if found and found[0] in interpreters:
             filenames.append(found[1].replace('\\', '/'))
     for filename in filenames:
@@ -973,7 +985,7 @@ def detect_unbounded_wide_find(command):
         while i < len(tokens) and not tokens[i].startswith(('-', '(', '!', '\\(')):
             roots.append(tokens[i])
             i += 1
-        if any(_is_wide_find_root(r) for r in roots):
+        if any(_is_wide_find_root(r) or _is_wide_find_root(_expand_variables(r)) for r in roots):
             return True
     return False
 
@@ -1090,12 +1102,12 @@ def detect_glab_mr_update_dash_description(command):
     """True if a `glab mr update` takes its description from `-`. `-d -` and
     `--description -` open an editor, and `--description-file -` reads stdin,
     which the hook can't check for a quick action. `--description-file` with a
-    `.tmp` file sends the same text in a form `_glab_mr_update_safe` approves,
-    so the call is blocked with a pointer to it."""
+    `.tmp` file sends the same text in a form the `glab mr update` entry in
+    `GLAB_COMMANDS` approves, so the call is blocked with a pointer to it."""
     for words in _runs_of(command, 'glab'):
         if words[1:3] != ['mr', 'update']:
             continue
-        options, _ = split_options(words[3:], _GLAB_MR_UPDATE_VALUE_FLAGS)
+        options, _ = split_options(words[3:], GLAB_COMMANDS[('mr', 'update')].values)
         if any(name in ('-d', '--description', '--description-file') and value == '-'
                for name, value in options):
             return True
@@ -1784,6 +1796,10 @@ def enforce_bash(command, written=None):
 
     # Last, so a loop, a function, or `$(awk ...)` gets its own message above.
     positional = detect_positional_expansion(command)
+    if positional == '$[':
+        return ('BLOCKED: "$[" is outside single quotes, so bash reads "$[...]" as arithmetic and the '
+                'program would receive different text from what is written. Single-quote the argument '
+                '(a regex dollar sign is then written \\$).')
     if positional:
         return (f'BLOCKED: "{positional}" is outside single quotes, so bash reads it as a positional '
                 'parameter. This command has no `set --`, so the program would receive different text '

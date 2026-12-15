@@ -6,7 +6,7 @@ import json
 import os
 import re
 from typing import NamedTuple
-from urllib.parse import unquote_plus
+from urllib.parse import unquote, unquote_plus
 
 from . import ai, config, curl_judge, transcript_approval
 from .cloud import CLOUD_SPECS, check_nested_segment
@@ -303,7 +303,7 @@ class ApiRule(NamedTuple):
     """One rule in a host's API write table. `path` is spelled with the host's
     `<placeholder>`s. `fields` is ANY_FIELD (each parameter passes the host's
     own check) or {name: value regex} (each parameter one of these names,
-    given once, its value matching in full). `allow=False` makes a match
+    given once unless it ends `[]`, its value matching in full). `allow=False` makes a match
     prompt, for a path under a broader rule further down. `why` says how the
     call is undone, or why it prompts."""
     methods: frozenset
@@ -332,9 +332,9 @@ def api_write_ok(rules, method, path, params, any_field_ok):
     """True when the first of `rules` (compiled) that matches `method` and
     `path` allows the call and passes `params`, its (name, value) pairs. A
     value is None when the host can't read it. A call no rule matches
-    prompts, and so does a `.` or `..` path segment, which could name a path
-    the rules don't read as the one it is."""
-    if any(segment in ('.', '..') for segment in path.split('/')):
+    prompts, and so does a `.` or `..` path segment, percent-encoded or not,
+    which could name a path the rules don't read as the one it is."""
+    if any(unquote(segment) in ('.', '..') for segment in path.split('/')):
         return False
     for rule, regex in rules:
         if method in rule.methods and regex.fullmatch(path):
@@ -348,7 +348,7 @@ def _api_params_ok(rule, params, any_field_ok):
     seen = set()
     for name, value in params:
         pattern = rule.fields.get(name)
-        if pattern is None or name in seen or value is None or not re.fullmatch(pattern, value, re.DOTALL):
+        if pattern is None or (name in seen and not name.endswith('[]')) or value is None or not re.fullmatch(pattern, value, re.DOTALL):
             return False
         seen.add(name)
     return rule.required <= seen
@@ -372,8 +372,15 @@ GH_TRUSTED_SUBCOMMANDS = {
 # read as the one it is.
 GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^/%]+', '<n>': r'\d+',
                        '<rest>': r'(?:/[^%]*)?'}
-_GH_WRITES = frozenset({'POST', 'PUT', 'PATCH', 'DELETE'})
+_GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
+_GH_WRITES = _GH_EDITS | {'DELETE'}
 _GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
+# A DELETE no rule matches prompts. The branches, labels, milestones, git/refs
+# and teams families take no DELETE, since deleting one of those can't be
+# undone: a label or milestone comes off every issue that had it, a deleted
+# ref or protection setting is gone, and a team takes its members' access with
+# it. Those deletes run when Russell asks for them in the turn, by their
+# `strict` entries in `transcript_approvable.json`.
 GH_API_WRITES = compile_api_rules([
     ApiRule(frozenset({'DELETE'}), 'repos/<owner>/<repo>/pulls/<n>/reviews/<n>', fields={},
             why='GitHub deletes only a pending review, a draft its author alone sees'),
@@ -384,10 +391,14 @@ GH_API_WRITES = compile_api_rules([
         'pulls/<n>/reviews/<n>/dismissals', 'comments/<n>')),
     *(ApiRule(_GH_WRITES, 'orgs/<owner>/teams/<team>/' + path, allow=False, why=_GH_COMMENT_WHY) for path in (
         'discussions', 'discussions/<n>', 'discussions/<n>/comments', 'discussions/<n>/comments/<n>')),
-    ApiRule(frozenset({'POST', 'PUT', 'PATCH'}), 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
-    ApiRule(_GH_WRITES, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
-    *(ApiRule(_GH_WRITES, f'repos/<owner>/<repo>/{family}<rest>', why='reversible under this path family')
-      for family in ('branches', 'pulls', 'issues', 'labels', 'milestones', 'comments', 'git/refs', 'projects')),
+    ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
+    *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
+      for family in ('branches', 'labels', 'milestones', 'git/refs')),
+    *(ApiRule(_GH_WRITES, f'repos/<owner>/<repo>/{family}<rest>',
+              why="reversible under this path family; a DELETE here takes off a reviewer request, an issue's "
+                  'label or assignee, a lock or a reaction, which adding back undoes')
+      for family in ('pulls', 'issues', 'comments', 'projects')),
 ], GH_API_PLACEHOLDERS)
 # Posting a top-level issue or pull request comment, which `enforce.py` blocks
 # with a redirect to `gh pr comment` / `gh issue comment`.
@@ -548,18 +559,61 @@ _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_
                          | {'--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
-# A `glab api` path: <project> is a project's id or its percent-encoded path,
-# and <n> a number.
-GLAB_API_PLACEHOLDERS = {'<project>': r'[\w%.:-]+', '<n>': r'\d+'}
+# A `glab api` path: <project> and <group> are an id or a percent-encoded path,
+# <label> a label's id or encoded name (a scoped label's `::` included), and
+# <n> a number.
+_GLAB_ID = r'[\w%.:-]+'
+GLAB_API_PLACEHOLDERS = {'<project>': _GLAB_ID, '<group>': _GLAB_ID, '<label>': _GLAB_ID, '<n>': r'\d+'}
 _POST = frozenset({'POST'})
+_PUT = frozenset({'PUT'})
 _GLAB_TEXT = r'.*'
-# The `glab api` writes approved. Every other write prompts, and the BLOCK
-# redirects in `enforce.py` take notes, discussions, draft notes, and merge
-# request edits before this table is read. A parameter of an ANY_FIELD rule
-# passes `_glab_any_param_ok`.
+# Text with no line GitLab runs as a quick action: `_has_quick_action` as a
+# regex, for a description in a field list.
+_GLAB_BODY = r'(?!(?:.*[\n\r\v\f\x1c-\x1e\x85  ])?\s*/).*'
+# The fields of a new merge request or issue: the ones its `glab mr create` or
+# `glab issue create` flags send. Each list leaves out a field that reaches
+# past the new item: `allow_collaboration` (and its alias
+# `allow_maintainer_to_push`) lets others push to the source branch, as
+# `--allow-collaboration` does, and `merge_request_to_resolve_discussions_of`
+# resolves another merge request's threads, as `--linked-mr` does.
+_GLAB_NEW_ITEM_FIELDS = {
+    'title': _GLAB_TEXT, 'description': _GLAB_BODY, 'labels': _GLAB_TEXT, 'milestone_id': r'\d+',
+    'assignee_id': r'\d+', 'assignee_ids': r'[\d,]+', 'assignee_ids[]': r'\d+',
+}
+_GLAB_NEW_MR_FIELDS = {
+    **_GLAB_NEW_ITEM_FIELDS, 'source_branch': _GLAB_TEXT, 'target_branch': _GLAB_TEXT,
+    'reviewer_ids': r'[\d,]+', 'reviewer_ids[]': r'\d+', 'remove_source_branch': r'true|false',
+    'squash': r'true|false',
+}
+_GLAB_NEW_ISSUE_FIELDS = {
+    **_GLAB_NEW_ITEM_FIELDS, 'due_date': _GLAB_TEXT, 'weight': r'\d+', 'confidential': r'true',
+}
+# The `glab api` writes approved. Every other write prompts, every DELETE
+# among them, since GitLab deletes are permanent; the deletes with `strict`
+# entries in `transcript_approvable.json` run when Russell asks for them in
+# the turn. The BLOCK redirects in
+# `enforce.py` take notes, discussions, draft notes, and merge request edits
+# before this table is read. A parameter of an ANY_FIELD rule passes
+# `_glab_any_param_ok`.
 GLAB_API_WRITES = compile_api_rules([
-    ApiRule(_POST, 'projects/<project>/merge_requests',
+    ApiRule(_POST, 'projects/<project>/merge_requests', fields=_GLAB_NEW_MR_FIELDS,
             why='opens a merge request, which closing undoes'),
+    ApiRule(_PUT, 'projects/<project>/merge_requests/<n>/merge',
+            why='merges a merge request, which a revert undoes, as `glab mr merge` is approved'),
+    ApiRule(_POST, 'projects/<project>/issues', fields=_GLAB_NEW_ISSUE_FIELDS,
+            why='opens an issue, which closing undoes'),
+    ApiRule(_PUT, 'projects/<project>/issues/<n>',
+            why='edits, closes or reopens an issue, which setting it back undoes; GitLab keeps a '
+                "description's history"),
+    ApiRule(_POST, 'projects/<project>/issues/<n>/links', why='links two issues, which deleting the link undoes'),
+    *(ApiRule(_POST, f'{owner}/{family}', why=f'creates a {family[:-1]}, which deleting undoes')
+      for owner in ('projects/<project>', 'groups/<group>') for family in ('labels', 'milestones')),
+    *(ApiRule(_PUT, f'{owner}/{path}', why='edits or closes it, which setting it back undoes')
+      for owner in ('projects/<project>', 'groups/<group>') for path in ('labels/<label>', 'milestones/<n>')),
+    ApiRule(_POST, 'projects/<project>/repository/branches', why='creates a branch, which deleting undoes'),
+    *(ApiRule(_POST, f'projects/<project>/{item}/<n>{note}/award_emoji',
+              why='adds an emoji reaction, which deleting undoes')
+      for item in ('merge_requests', 'issues') for note in ('', '/notes/<n>')),
     ApiRule(_POST, 'groups', fields={
                 'name': _GLAB_TEXT, 'path': _GLAB_TEXT, 'parent_id': _GLAB_TEXT, 'description': _GLAB_TEXT,
                 'visibility': r'private|internal'},
@@ -567,8 +621,7 @@ GLAB_API_WRITES = compile_api_rules([
             why='creates a group or subgroup, which starts empty, and deleting it undoes; a group description '
                 'runs no quick actions. Every other field (membership, sharing, settings) changes who can reach '
                 'code, and an omitted visibility takes the instance default, which may be public'),
-    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks', fields=dict.fromkeys(
-                ('blocking_merge_request_id', 'blocking_merge_request_iid', 'blocking_project_id'), r'[\w.%/-]+'),
+    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
 ], GLAB_API_PLACEHOLDERS)
 
@@ -606,10 +659,13 @@ def _glab_params(query, flags):
 
 def _glab_any_param_ok(name, text):
     """True for a parameter whose text can be checked. A description passes
-    when no line of it is a quick action, as `_glab_mr_update_safe` allows for
-    `-d`."""
-    return (bool(_GLAB_FIELD_NAME.fullmatch(name)) and text is not None
-            and (name != 'description' or not _has_quick_action(text)))
+    when no line of it is a quick action, as `_glab_flags_safe` allows for
+    `-d`. `sudo` acts as another user, so it fails, and `confidential` passes
+    only as `true`, since unsetting it shows an issue to everyone who can see
+    the project."""
+    return (bool(_GLAB_FIELD_NAME.fullmatch(name)) and text is not None and name != 'sudo'
+            and (name != 'description' or not _has_quick_action(text))
+            and (name != 'confidential' or text == 'true'))
 
 
 # `glab mr note draft create|list`: the flags each takes a value for, and the
@@ -650,17 +706,22 @@ def _glab_draft_note_safe(words):
     return positionals <= (2 if words[4] in ('update', 'delete') else 1)
 
 
-# `glab mr update` flags. Three of its flags stay unlisted, so they prompt:
-# --attach uploads a file at once, and -f/--fill and --fill-commit-body take the
-# text from commit messages, which nothing here reads for a quick action.
-_GLAB_MR_UPDATE_VALUE_FLAGS = {
-    '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '--reviewer',
-    '-l', '--label', '-u', '--unlabel', '-m', '--milestone', '--target-branch', '--state', '-R', '--repo',
-}
-_GLAB_MR_UPDATE_SWITCHES = {
-    '--draft', '--wip', '-r', '--ready', '--unassign', '--lock-discussion', '--unlock-discussion',
-    '--remove-source-branch', '--squash-before-merge', '-y', '--yes', '-h', '--help',
-}
+# ------------------------------------------------- glab subcommand flags ------
+# A `glab` subcommand approved in the forms its flags allow is one entry in
+# GLAB_COMMANDS, judged by `glab_command_ok`. A new subcommand of that shape is
+# a new entry. glab gets this table and no spec in `specs/`: a spec would take
+# over every glab call, `glab api` included, and send a form it doesn't list to
+# a prompt, where `is_glab_command_safe` sends most such forms to the AI judge.
+class GlabCommand(NamedTuple):
+    """One entry in GLAB_COMMANDS. `values` are the flags that take a value and
+    `switches` the bare ones; any other flag prompts. `positionals` is how many
+    words besides flags the call may take. `why` says how the call is undone."""
+    values: frozenset
+    switches: frozenset
+    positionals: int
+    why: str
+
+
 # OWNER/REPO or GROUP/NAMESPACE/REPO. A URL, or a first part with a dot (a host
 # name), could send the request to another server.
 _GLAB_REPO_PATH = re.compile(r'[\w-]+(/[\w.-]+)+')
@@ -685,17 +746,15 @@ def _glab_flags_safe(options, allowed):
     return True
 
 
-def _glab_mr_update_safe(args):
-    """True for a `glab mr update` that can be undone: each change it names can
-    be set back, and GitLab keeps a description's history (comparing versions
-    needs Premium or Ultimate). `_glab_flags_safe` reads the flag values, and
-    `detect_glab_mr_update_dash_description` in `enforce.py` blocks a
-    description taken from `-`."""
-    options, positionals = split_options(args, _GLAB_MR_UPDATE_VALUE_FLAGS)
-    # A URL in place of the id or branch names its own server.
-    if len(positionals) > 1 or any(':' in word for word in positionals):
+def glab_command_ok(command, args):
+    """True when `args`, the words after the subcommand, are a form `command`
+    allows. A positional holding `:` is a URL in place of an id or branch, which
+    names its own server, so it prompts. `_glab_flags_safe` reads the flag
+    values."""
+    options, positionals = split_options(args, command.values)
+    if len(positionals) > command.positionals or any(':' in word for word in positionals):
         return False
-    return _glab_flags_safe(options, _GLAB_MR_UPDATE_VALUE_FLAGS | _GLAB_MR_UPDATE_SWITCHES)
+    return _glab_flags_safe(options, command.values | command.switches)
 
 
 # `glab mr create` flags. The rest stay unlisted, so they prompt:
@@ -706,46 +765,50 @@ def _glab_mr_update_safe(args):
 # another server by URL; --allow-collaboration lets others push to the source
 # branch; --copy-issue-labels only works with --related-issue; --recover writes
 # a file and reloads options from it; -w/--web hands the request to a browser.
-_GLAB_MR_CREATE_VALUE_FLAGS = {
-    '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '--reviewer',
-    '-l', '--label', '-m', '--milestone', '-s', '--source-branch', '-b', '--target-branch', '-R', '--repo',
-}
-_GLAB_MR_CREATE_SWITCHES = {
-    '--draft', '--wip', '--auto-merge', '--remove-source-branch', '--squash-before-merge', '--signoff',
-    '--no-editor', '-y', '--yes', '-h', '--help',
-}
-
-
-def _glab_mr_create_safe(args):
-    """True for a `glab mr create` that can be undone by closing the merge
-    request, assignees and reviewers included. `--auto-merge` passes because
-    merging does. `_glab_flags_safe` reads the flag values."""
-    options, positionals = split_options(args, _GLAB_MR_CREATE_VALUE_FLAGS)
-    allowed = _GLAB_MR_CREATE_VALUE_FLAGS | _GLAB_MR_CREATE_SWITCHES
-    return not positionals and _glab_flags_safe(options, allowed)
-
-
+_GLAB_MR_CREATE = GlabCommand(
+    values=frozenset({
+        '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '--reviewer',
+        '-l', '--label', '-m', '--milestone', '-s', '--source-branch', '-b', '--target-branch', '-R', '--repo'}),
+    switches=frozenset({
+        '--draft', '--wip', '--auto-merge', '--remove-source-branch', '--squash-before-merge', '--signoff',
+        '--no-editor', '-y', '--yes', '-h', '--help'}),
+    positionals=0,
+    why='opens a merge request, assignees and reviewers included, which closing undoes, as `gh pr create` '
+        'is approved; `--auto-merge` passes because merging does')
 # `glab issue create` flags. The rest stay unlisted, so they prompt:
 # --attach uploads a file; --template takes the text from a file, which is not
 # read here for a quick action; --linked-mr resolves a merge request's open
 # threads and can fill the description from them; --epic adds the issue to an
 # epic; --recover writes a file and reloads options from it; --web hands the
 # request to a browser.
-_GLAB_ISSUE_CREATE_VALUE_FLAGS = {
-    '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
-    '-m', '--milestone', '--due-date', '-w', '--weight', '-e', '--time-estimate', '-s', '--time-spent',
-    '--linked-issues', '--link-type', '-R', '--repo',
+_GLAB_ISSUE_CREATE = GlabCommand(
+    values=frozenset({
+        '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
+        '-m', '--milestone', '--due-date', '-w', '--weight', '-e', '--time-estimate', '-s', '--time-spent',
+        '--linked-issues', '--link-type', '-R', '--repo'}),
+    switches=frozenset({'-c', '--confidential', '--no-editor', '-y', '--yes', '-h', '--help'}),
+    positionals=0,
+    why='opens an issue, assignees included, which closing undoes, as `gh issue create` is approved')
+GLAB_COMMANDS = {
+    ('mr', 'create'): _GLAB_MR_CREATE,
+    ('mr', 'new'): _GLAB_MR_CREATE,
+    ('issue', 'create'): _GLAB_ISSUE_CREATE,
+    ('issue', 'new'): _GLAB_ISSUE_CREATE,
+    # Three of its flags stay unlisted, so they prompt: --attach uploads a file
+    # at once, and -f/--fill and --fill-commit-body take the text from commit
+    # messages, which nothing here reads for a quick action.
+    ('mr', 'update'): GlabCommand(
+        values=frozenset({
+            '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '--reviewer',
+            '-l', '--label', '-u', '--unlabel', '-m', '--milestone', '--target-branch', '--state', '-R',
+            '--repo'}),
+        switches=frozenset({
+            '--draft', '--wip', '-r', '--ready', '--unassign', '--lock-discussion', '--unlock-discussion',
+            '--remove-source-branch', '--squash-before-merge', '-y', '--yes', '-h', '--help'}),
+        positionals=1,
+        why='edits a merge request, as `gh pr edit` is approved: each change it names can be set back, and '
+            "GitLab keeps a description's history (comparing versions needs Premium or Ultimate)"),
 }
-_GLAB_ISSUE_CREATE_SWITCHES = {'-c', '--confidential', '--no-editor', '-y', '--yes', '-h', '--help'}
-
-
-def _glab_issue_create_safe(args):
-    """True for a `glab issue create` that can be undone by closing the issue,
-    assignees included, as `gh issue create` is. `_glab_flags_safe` reads the
-    flag values."""
-    options, positionals = split_options(args, _GLAB_ISSUE_CREATE_VALUE_FLAGS)
-    allowed = _GLAB_ISSUE_CREATE_VALUE_FLAGS | _GLAB_ISSUE_CREATE_SWITCHES
-    return not positionals and _glab_flags_safe(options, allowed)
 
 
 def _glab_endpoint_question_mark(words):
@@ -766,16 +829,13 @@ def _glab_endpoint_question_mark(words):
 
 
 def is_glab_command_safe(seg):
-    """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows.
-    Opening a merge request with `mr create` or its alias `mr new` is approved as
-    `_glab_mr_create_safe` allows, and opening an issue with `issue create` or
-    `issue new` as `_glab_issue_create_safe` allows. Other `glab api` writes
-    prompt, and the AI judges every other glab command,
+    """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows;
+    other `glab api` writes prompt. A subcommand in `GLAB_COMMANDS` is approved
+    in the forms its entry allows, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
-    reverted. Editing one with `mr update` matches `gh pr edit`
-    (`_glab_mr_update_safe`).
+    reverted.
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list) prompts. A wrapper rebuilds the command
@@ -793,13 +853,10 @@ def is_glab_command_safe(seg):
         return True
     if tokens[1:3] == ['mr', 'note'] and tokens[3:4] != ['list']:
         return False    # posts, edits, or deletes a comment: the transcript check or a prompt
-    checks = {('mr', 'update'): _glab_mr_update_safe,
-              ('mr', 'create'): _glab_mr_create_safe, ('mr', 'new'): _glab_mr_create_safe,
-              ('issue', 'create'): _glab_issue_create_safe, ('issue', 'new'): _glab_issue_create_safe}
-    check = checks.get(tuple(tokens[1:3]))
-    if check:
+    command = GLAB_COMMANDS.get(tuple(tokens[1:3]))
+    if command:
         words = bash_words(seg)
-        return bool(words) and not any('$' in word for word in words) and check(words[3:])
+        return bool(words) and not any('$' in word for word in words) and glab_command_ok(command, words[3:])
     if tokens[1:2] != ['api']:
         if tokens[1:] and tokens[1].startswith('-') and 'api' in tokens:
             return False

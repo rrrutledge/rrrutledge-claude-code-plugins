@@ -9,6 +9,18 @@ inside any one plugin - so several callers can reuse them without depending on a
 | `wait-done.py` | Block until a completion marker file appears. |
 | `peek.py` | Render a spawned session's transcript as a compact timeline. |
 | `auto_bump_version.py` | Post-merge CI helper: auto-bump a plugin's patch version when its files changed but no manual bump landed. |
+| `credential-env/` | The canonical registry-first credential reader, one file per language, vendored into each plugin that reads a credential. |
+
+## The vendored credential reader - `credential-env/`
+
+A credential lives in one home, the User environment in the registry (`HKCU\Environment`).
+A process inherits its environment when it starts, so a session launched before a rotation holds the old value until it restarts.
+`credential(name)` reads the registry at call time and falls back to the inherited environment when there is no registry (off Windows) or no value in it, so a rotated value is seen on the next read with no restart.
+
+Plugins install into separate versioned cache folders and can't import each other, so each plugin that reads a credential carries a byte-identical copy of `credential-env.js` or `credential_env.py` beside the code that calls it.
+Change the canonical copy here, then copy it over every vendored copy in this repo and the two in personal-ai-pod, `scripts/lib/credential-env.js` and `scripts/credential_env.py`.
+`test_credential_env.py` fails when any copy in this repo differs from the canonical one, and the `credential-env` workflow runs it, with both languages' unit tests, on every pull request that touches a copy.
+personal-ai-pod's `scripts/credential-env-test.py` checks its two copies against the canonical ones.
 
 ## The launch → wait → peek toolkit
 

@@ -70,14 +70,15 @@ Every check that decides by where a path sits uses this one definition (`is_in_t
 - **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
 - **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
   A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
+- **`rm` passes where deletes are recoverable**: in a `recoverable_delete_dirs` folder from your [config](#configuration), an `rm` that removes only files is approved even outside a trusted location (the `_rm_ok` docstring gives the flags and the paths that still prompt).
 - **Your own linked worktrees take more**: a session may delete the whole `.tmp` folder of a linked worktree (`git worktree add`) it is working in, or one it or its subagents made.
   That delete still prompts in a main checkout or another session's worktree.
   The hook records each worktree a session makes with `git worktree add` or a named `EnterWorktree`; one made another way, by a script or a subagent's own isolation, counts only while the session works in it.
   `git clean -f` still prompts in your own linked worktrees, since it also deletes ignored files such as `.env`.
 - **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
-- **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard given to `node --test`, which expands it itself, is read the same way (`wildcards.py` docstrings).
+- **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard or `{a,b}` list given to `node --test`, which expands it itself, is read the same way, each item of the list on its own (the `wildcards.py` docstrings and `_node_test_target_is_trusted` in `scripts.py`).
   `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` is judged as deleting `.tmp`.
-  `find` also takes some wildcards by their spelling alone, as [What it does](#what-it-does) says.
+  `find` also takes some wildcards by their spelling alone, and a script that runs unread takes them in its arguments whatever they match, as [What it does](#what-it-does) says.
 - **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
 - **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
 - **`export NODE_PATH=<folder>` keeps `node` calls readable**: a single `NODE_PATH` folder in a trusted location, full or relative, only adds a place node looks for modules, so it adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`; [What it does](#what-it-does) covers other exports).
@@ -132,7 +133,8 @@ For each tool call the hook produces one of:
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   Four `PYTHON*` names also pass in an `export`, since each only changes how python prints or caches: `PYTHONIOENCODING` with a plain encoding name, and `PYTHONUTF8`, `PYTHONUNBUFFERED` and `PYTHONDONTWRITEBYTECODE` set to `0` or `1` (the `is_inert_python_setting` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
-  An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
+  An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action.
+  The word is read with its quotes and known variables applied; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
   A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh`, and a script string given to a shell's `-c`, are BLOCKed (see Enforcement).
   A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
   A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
@@ -147,7 +149,9 @@ For each tool call the hook produces one of:
 - **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
   A plain brace list in a `python` or `node` script's arguments (`det.py page{1,2,3}.json`) is expanded as bash does, and the script is judged on the words it receives; any other brace still prompts (the `_expand_script_args` docstring in `scripts.py` lists the cases).
   `python -m` on a module in `_MODULE_COMMANDS` (`scripts.py`) is checked for a working directory that would load something else in its place, then judged as its command run directly (the `_module_command_ok` docstring).
-  A script call that starts with the interpreter or script, and has an unquoted wildcard in a URL, is BLOCKed with a request to quote the URL (`find_unquoted_url_block` in `approve.py`).
+  `python -m venv` is approved when every folder it names is one a command may write to and is new, empty, or a virtual environment in a folder whose scripts run unread; `--clear`, which empties the folder first, prompts (the `_venv_writes_only_allowed` docstring).
+  A script that runs unread from a trusted script folder is approved with an unquoted `*` or `?` in its arguments, since its arguments don't decide its approval; a wildcard in or before the script path is left to [the wildcard rule](#trusted-locations) and the plugin-cache rule below (the `_without_wildcard_args` docstring in `scripts.py`).
+  When a command would otherwise prompt, the hook BLOCKs it with a request to quote the URL if one of its script calls starts with the interpreter or script and has an unquoted wildcard in a URL (`find_unquoted_url_block` in `approve.py`).
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
@@ -158,21 +162,22 @@ For each tool call the hook produces one of:
   The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
 - **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
 - **`gh api` and `glab api` writes** - a write is approved when the first rule that matches it in its host's table allows it: `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py`, where each rule says why in its `why` and the `ApiRule` docstring defines the keys.
-  Any other write prompts, apart from the BLOCK redirects and the calls you ask for that the bullets below name.
+  Any other write prompts, apart from the BLOCK redirects and the `gh api` and `glab api` shapes listed in `transcript_approvable.json`, which run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
+  A `glab api` DELETE outside those shapes always prompts (the comment above `GLAB_API_WRITES` gives the reason).
+  A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts; the comment above `GH_API_WRITES` gives the reason.
+  A DELETE under pulls, issues, comments or projects is approved where no comment or review rule above it matches, since adding back undoes it (its rule in `GH_API_WRITES`).
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
   A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
-  The `gh api` shapes listed in `transcript_approvable.json` run when you asked for them ([Calls you ask for](#calls-you-ask-for)).
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
   A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
-- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
+- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason), and so is the API merge, a `glab api` PUT to `merge_requests/<n>/merge` (its rule in `GLAB_API_WRITES` gives the reason).
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
-- **`glab` new merge requests** - `glab mr create` and its alias `glab mr new` are approved like `gh pr create`, assignees and reviewers included, in the forms the `_glab_mr_create_safe` docstring and the flag comment above it in `commands.py` allow.
-- **`glab` new issues** - `glab issue create` and its alias `glab issue new` are approved like `gh issue create`, in the forms the `_glab_issue_create_safe` docstring and the flag comment above it in `commands.py` allow.
-- **`glab` merge request edits** - `glab mr update` is approved like `gh pr edit`, assignees and reviewers included, in the forms the `_glab_mr_update_safe` docstring in `commands.py` allows.
-  A description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
+- **`glab` subcommands judged by flag** - a subcommand in `GLAB_COMMANDS` in `commands.py` is approved in the forms its entry allows, where its `why` says how the call is undone, the comment above its flag sets says why each unlisted flag prompts, and the `GlabCommand` docstring defines the keys.
+  A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
+  A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
 - **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
@@ -198,7 +203,7 @@ For each tool call the hook produces one of:
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
   So is `python -m py_spy`, which fails because the py-spy package has no Python module, with a request to run the `py-spy` program (the `detect_py_spy_module` docstring).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
-  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --` (the `detect_positional_expansion` docstring).
+  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --`, and `$[` outside single quotes, which bash reads as arithmetic (the `detect_positional_expansion` docstring).
   So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
   So is a command headed for a prompt that bash can't parse, with bash's own error in the message (the `detect_syntax_error` docstring).
   Each returns a message pointing at the validatable alternative.
@@ -245,7 +250,8 @@ blanket-approved, etc.).
   "mcp_blanket_servers": ["plugin_product-management_atlassian"],
   "mcp_blanket_tools": ["mcp__claude_ai_Gmail__apply_sensitive_message_label"],
   "trusted_script_dirs": ["~/tools"],
-  "trusted_destination_dirs": ["~/OneDrive/Deliverables"]
+  "trusted_destination_dirs": ["~/OneDrive/Deliverables"],
+  "recoverable_delete_dirs": ["~/OneDrive/Scratch"]
 }
 ```
 
@@ -265,6 +271,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
+| `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved ([Trusted locations](#trusted-locations)); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
 | `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
@@ -350,6 +357,7 @@ One that passes goes where its form belongs:
 | A subcommand, option, or config key of a program with a spec | Its entry, with a role where one applies, in `safe_compounds/specs/<program>.json` |
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
+| A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -357,6 +365,7 @@ One that passes goes where its form belongs:
 | Private or company command, kept out of the public repo | `trusted_commands` in your config |
 | A saved Workflow you always want to run | `workflow_blanket_names` in your config |
 | A folder outside the repo to write to (the Configuration table says which commands may) | `trusted_destination_dirs` in your config |
+| A folder where deleted files can be brought back | `recoverable_delete_dirs` in your config |
 
 Look for a shared shape first.
 A command of a shape that already has a table, a set, or a spec gets an entry there, and a reviewer reads one line of data.

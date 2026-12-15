@@ -1399,6 +1399,9 @@ class TestPositionalExpansion:
         ('set -e; echo "fee $195.95"', '$195.95'),
         ('set -o pipefail; echo $1', '$1'),
         ('grep -n "set" -- notes.txt; echo "fee $195.95"', '$195.95'),
+        ('grep "a\\\\$[0-9]" f', '$['),
+        ('echo $[1+2]', '$['),
+        ('set -- a; echo "$[0-9]"', '$['),
     ])
     def test_expanded(self, command, found):
         assert detect_positional_expansion(command) == found
@@ -1413,6 +1416,9 @@ class TestPositionalExpansion:
         '( set -- a b; echo "$1" )',
         'command set -- a b; echo "$1"',
         'set -e -- a b; echo "$1"',
+        "grep 'a\\$[0-9]' f",
+        'grep "a\\$[0-9]" f',
+        'echo "$$[0]"',
     ])
     def test_left_alone(self, command):
         assert detect_positional_expansion(command) is None
@@ -1763,7 +1769,6 @@ class TestScriptBraceArguments:
         'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
         'python -I .tmp/det.py $HOME{a,b}',
         'python -I .tmp/det.py .tmp/{a,b',
-        'python -I .tmp/det.py .tmp/*{a,b}',
         'python -I .tmp/{det,evil}.py a.json',
         'python -{I,c} .tmp/det.py a.json',
         'python .tmp/{det,evil}.py',
@@ -2149,6 +2154,9 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m json.tool a.json .tmp/../b.json', 'python -m json.tool *.json',
         'python -m json.tool a.json .tmp/b.json c.json', 'python -m json.tool --indent x a.json',
         'python -m json.tool --unknown a.json',
+        'python -m venv --clear .tmp/env', 'python -m venv --cle .tmp/env', 'python -m venv --unknown .tmp/env',
+        'python -m venv ../elsewhere/env', 'python -m venv .tmp/env ../elsewhere/env',
+        'python -m venv ~/env', 'python -m venv "$HOME/env"', 'python -m venv .tmp/env*',
     ])
     def test_unread_code_is_not_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is False
@@ -2161,6 +2169,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'python -m py_compile app/__main__.py .tmp/x.py', 'python3 -m py_compile -q app/__main__.py',
         'python -m json.tool', 'python -m json.tool a.json', 'python3 -m json.tool --sort-keys --indent 2 a.json',
         'python -m json.tool --indent=4 a.json .tmp/b.json', 'python -m json.tool a.json --compact .tmp/b.json',
+        'python -m venv .venv', 'python3 -m venv --upgrade-deps --prompt demo .tmp/env other-env',
+        'python -I -m venv --system-site-packages .tmp/env', 'python -m venv --help',
     ])
     def test_no_code_or_checked_code_is_approved(self, cwd, seg):
         assert is_segment_trusted(seg, set()) is True
@@ -2177,13 +2187,23 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('CLAUDE_CWD', str(repo))
         for seg in ('node --test lib/a.test.js lib/new.test.js', 'node --test lib', 'node --test .tmp/c.test.js'):
             assert is_segment_trusted(seg, set()) is True, seg
-        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js'):
+        for seg in ('node --test "lib/*.test.js"', 'node --test "**/*.test.js"', 'node --test lib/*.test.js',
+                    'node --test "lib/{a,new}.test.js"', 'node --test "{lib,.tmp}/*.test.js"'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
-            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,new}.test.js"',
+            'node --test ../x.test.js', 'node --test "lib/*.none.js"', 'node --test "lib/{a,none}.test.js"',
+            'node --test "lib/{a,{new}}.test.js"', 'node --test "lib/{a}.test.js"',
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
+
+    @pytest.mark.skipif(os.name != 'nt', reason='Git Bash path mapping')
+    def test_node_test_brace_list_giving_a_slash_path_prompts(self, monkeypatch):
+        from safe_compounds import wildcards
+        monkeypatch.setattr(wildcards, 'trusted_matches', lambda pattern, recursive=False: ['x.test.js'])
+        for seg in ('node --test "/tmp/{a,b}/*.test.js"', 'node --test "{,}/tmp/*.test.js"'):
+            assert is_segment_trusted(seg, set()) is False, seg
+        assert is_segment_trusted('node --test "{a,b}/*.test.js"', set()) is True
 
     def test_wildcards_over_trusted_files_are_judged_written_out(self, tmp_path, monkeypatch):
         import subprocess
@@ -2293,6 +2313,22 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m json.tool a.json', set()) is False
+
+    def test_venv_prompts_when_cwd_shadows_the_stdlib_unless_isolated(self, cwd):
+        (cwd / 'argparse.py').write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m venv .tmp/env', set()) is False
+        assert is_segment_trusted('python -I -m venv .tmp/env', set()) is True
+
+    def test_venv_fills_only_a_new_empty_or_trusted_virtual_env_folder(self, cwd):
+        for folder, names in (('.tmp/empty', []), ('.tmp/env', ['pyvenv.cfg']), ('.tmp/project', ['.gitignore']),
+                              ('unread-env', ['pyvenv.cfg'])):
+            (cwd / folder).mkdir(parents=True)
+            for name in names:
+                (cwd / folder / name).write_text("", encoding="utf-8")
+        for folder in ('.tmp/missing', '.tmp/empty', '.tmp/env'):
+            assert is_segment_trusted(f'python -m venv {folder}', set()) is True, folder
+        for folder in ('.tmp/project', 'unread-env', '.'):
+            assert is_segment_trusted(f'python -I -m venv {folder}', set()) is False, folder
 
     def test_json_tool_does_not_copy_a_credential_file(self, cwd):
         source = os.path.expanduser('~/.netrc').replace('\\', '/')
