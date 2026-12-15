@@ -435,24 +435,29 @@ def live_agent(receipt, agents):
                  if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None)
 
 
+def session_record(agent):
+    """Claude Code's own record of a live `claude agents` entry, its `<config dir>/sessions/<pid>.json`,
+    or {} when it can't be read or the pid now belongs to another session."""
+    root = os.path.expanduser(agent.get("configDir") or os.path.join("~", ".claude"))
+    try:
+        with open(os.path.join(root, "sessions", f"{agent['pid']}.json"), encoding="utf-8") as f:
+            rec = json.load(f) or {}
+    except (OSError, ValueError):
+        return {}
+    return rec if rec.get("sessionId") == agent.get("sessionId") else {}
+
+
 def session_address(receipt, agents):
     """`(messaging pipe, config dir)` of the live session a receipt names, or None.
 
-    A session's cross-session inbox is the named pipe in its `<config dir>/sessions/<pid>.json`. That
-    pipe, as a `uds:` address, is the one SendMessage target that names exactly one session: titles
-    can repeat (two `Slack: @mention in #channel` workers), and SendMessage takes no session id."""
+    A session's cross-session inbox is the named pipe in its session_record. That pipe, as a `uds:`
+    address, is the one SendMessage target that names exactly one session: titles can repeat (two
+    `Slack: @mention in #channel` workers), and SendMessage takes no session id."""
     a = live_agent(receipt, agents)
-    if not a:
+    pipe = a and session_record(a).get("messagingSocketPath")
+    if not pipe:
         return None
-    root = os.path.expanduser(a.get("configDir") or os.path.join("~", ".claude"))
-    try:
-        with open(os.path.join(root, "sessions", f"{a['pid']}.json"), encoding="utf-8") as f:
-            rec = json.load(f) or {}
-    except (OSError, ValueError):
-        return None
-    pipe = rec.get("messagingSocketPath")
-    ok = pipe and rec.get("sessionId") == a.get("sessionId")
-    return (pipe, root if a.get("configDir") else None) if ok else None
+    return pipe, os.path.expanduser(a["configDir"]) if a.get("configDir") else None
 
 
 def _note_delivered(stream, to, message):
