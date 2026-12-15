@@ -82,12 +82,12 @@ def transcript_judge(case):
         if not words:
             return {'case': case, 'verdict': 'NOT', 'reason': 'bash could rewrite a word', 'secs': 0.0}
         files = case.get('files', {})
-        _, body_files, why = transcript_approval.read_bash(case['command'], words)
-        if why or set(body_files) - set(files) or transcript_approval.matches_segment(case['command']):
-            return {'case': case, 'verdict': 'NOT', 'reason': why or 'not a call the general path takes', 'secs': 0.0}
+        *_, why = transcript_approval.read_bash(case['command'], words)
+        if why:
+            return {'case': case, 'verdict': 'NOT', 'reason': why, 'secs': 0.0}
         call = transcript_approval.with_files({'tool': 'Bash', 'command': case['command'], 'cwd': ''}, files)
         source, said = transcript_approval.decide_general(
-            call, words, list(files.values()), [(label, text, '') for label, text in case.get('earlier', [])],
+            call, words, files, [(label, text, '') for label, text in case.get('earlier', [])],
             current, lead_up)
         return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
                 'secs': time.time() - start}

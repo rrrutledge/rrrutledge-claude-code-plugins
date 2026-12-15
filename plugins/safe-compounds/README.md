@@ -324,7 +324,7 @@ A shape joins the list by a data entry, which an investigation proposes with the
 Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
 The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
 Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
-Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, granting access, money, pushes and merges, messages to people), and that every opaque id in it appeared earlier in the session.
+Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, granting access, money, commits straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
 Then the AI checks that your own words this turn name the action and what it acts on.
 With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
 On either path only your current-turn words authorize the call, and each approval runs once.

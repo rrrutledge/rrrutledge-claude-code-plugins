@@ -58,7 +58,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
+from safe_compounds import ai, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted, only_harmless_exports  # noqa: E402
 from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
@@ -177,11 +177,13 @@ def prepare_segments(judged):
 
 def bash_refused(command):
     """Every segment of `command` the hook refuses, or None when it is unsure
-    how bash reads the command or a script check set a block reason."""
+    how bash reads the command or a script check set a block reason. No
+    segment gets a second AI verdict: PreToolUse already asked for one."""
     judged, unsure, _ = rewrite_for_judging(command)
     if unsure:
         return None
-    return untrusted_unless_blocked(*prepare_segments(judged))
+    with ai.no_calls():
+        return untrusted_unless_blocked(*prepare_segments(judged))
 
 
 def on_permission_request(data):
@@ -190,18 +192,16 @@ def on_permission_request(data):
     call that would really prompt pays for the general path's AI call, and an
     error in that path counts as no approval."""
     reset_state(data)
-    allowed = False
     try:
         if data.get('tool_name') == 'Bash' and transcript_approval.general_wanted(data):
             refused = bash_refused((data.get('tool_input') or {}).get('command', ''))
-            allowed = transcript_approval.approves_general(data, refused)
+            if transcript_approval.approves_general(data, refused):
+                log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
+                print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                         'decision': {'behavior': 'allow'}}}))
+                return
     except Exception:
         log_debug(f"transcript approval: general: failed, prompting:\n{traceback.format_exc()}")
-    if allowed:
-        log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
-        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
-                                                 'decision': {'behavior': 'allow'}}}))
-        return
     prompts.on_prompt(data)
 
 
