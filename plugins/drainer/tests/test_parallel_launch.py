@@ -228,14 +228,14 @@ check("the broken one stays pending", ids(pending.load_all(rt)), ["broken"])
 check("the skip is logged", any("broken skipped this pass" in line for line in log), True)
 
 print("\ndispatch_pass: each pass writes one summary line to the keeper's log")
-rt, cfg = setup([item("p1", None, "oz"), item("p2", None, "pam"), item("p3", None, "quin")], target=2)
+rt, cfg = setup([item("p1", None, "oz"), item("p2", None, "pam"), item("p3", None, "quin")], target=1)
 outcome["p2"] = False
 log = []
 poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), log=log.append)
 check("one line", len(log), 1)
 line = log[0] if log else ""
 for part in ("2 slot(s) open", "launched 1 worker(s)", "1 failed", "held 1:", "1 no slot",
-             "buffer 0/2 waiting, 0/40 total"):
+             "buffer 0 waiting + 0 working = 0/1 effective, 0/40 total"):
     check(f"says {part!r}", part in line, True)
 rt, cfg = setup([item("h1", None, "zed"), item("h2", None, "zed")], target=0)
 log = []
@@ -278,7 +278,7 @@ def gated_spawn(iid, *a, **k):
 poller.spawn_worker = gated_spawn
 try:
     rt, cfg = setup([item("slow", "sheet|s", "uma", received=LEAD), item("s2", "sheet|s", "uma2"),
-                     item("quick", None, "val")], target=2)
+                     item("quick", None, "val")], target=1)
     t0 = time.monotonic()
     poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
     check("the pass returned without waiting for the slow launch", time.monotonic() - t0 < 5, True)
@@ -288,8 +288,8 @@ try:
           (list(holds["inflight"]), holds["inflight"].get("slow", {}).get("items")), (["slow"], ["slow", "s2"]))
 
     # The next pass: the slow launch's items wait, its correspondent and conversation stay held, and it
-    # takes a slot, so of two new items for a target of two only one launches. (The quick worker has
-    # started, and a started worker is busy, not waiting, so it takes no slot from the target.)
+    # counts as a working session, half of the target of one, so of two new items only one launches. (The
+    # stubbed scan never lists the quick worker, so it counts toward max_concurrent but not the target.)
     for e in [item("uma-again", None, "uma"), item("conv-again", "sheet|s", "wes"),
               item("n1", None, "xia", received=LEAD), item("n2", None, "yul")]:
         pending.put(rt, e)
@@ -320,14 +320,13 @@ try:
     slow_title = poller.load_launch_holds(rt, poller.datetime.now(poller.timezone.utc))["inflight"]["slow"]["title"]
     real_agents = poller._claude_agents
     poller._claude_agents = lambda: [{"name": slow_title, "pid": 1, "sessionId": "g-slow", "status": "busy"}]
-    pending.put(rt, item("n3", None, "zak"))
     launched.clear()
     t0 = time.monotonic()
     try:
         poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt), leave_running=True)
     finally:
         poller._claude_agents = real_agents
-    check("a listed launch takes no second slot", sorted(e[0] for e in launched), ["n2", "n3"])
+    check("a listed launch takes no second slot", [e[0] for e in launched], ["n2"])
     check("a pass's own quick launches don't make it wait for the leftover", time.monotonic() - t0 < 5, True)
 
     # The next pass takes the returned launch over and records and counts it as one of its own.

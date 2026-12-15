@@ -451,6 +451,8 @@ live_agent = getattr(bg_session, "live_agent", lambda receipt, agents: next(
     (a for a in agents or [] if receipt in (a.get("id"), a.get("sessionId")) and a.get("pid")), None))
 session_address = getattr(bg_session, "session_address", lambda receipt, agents: None)
 send_note = getattr(bg_session, "send_note", lambda address, message, cwd: False)
+# Claude Code's own record of a live session; an older session-mgr gives an empty one.
+session_record = getattr(bg_session, "session_record", lambda agent: {})
 
 
 # ---------------------------------------------------------------------------- correspondent identity

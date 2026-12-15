@@ -165,12 +165,21 @@ def setup(entries):
 prov = {"gmail": Provider("gmail"), "slack": Provider("slack")}
 rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z"),
                  item("c", received="2026-11-11T03:00Z"), item("d", received="2026-11-11T02:00Z")])
+cfg["target_reviewable"] = 2
 n = poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
-# One live session is already waiting, so a target of 3 leaves 2 slots.
+# One live session is already waiting, so a target of 2 leaves a gap of 1: 2 new workers at half each.
 check("two workers open, newest first", launched, ["a", "b"])
 check("the pass reports two", n, 2)
 check("both are recorded seen", sorted(seen.get("gmail", {})), ["a", "b"])
 check("the two held items stay pending", ids(pending.load_all(rt)), ["c", "d"])
+
+print("\ndispatch_pass: a working session takes half a place in the buffer")
+rt, cfg = setup([item("a", received="2026-11-11T05:00Z"), item("b", received="2026-11-11T04:00Z")])
+cfg["target_reviewable"] = 2
+agents_scan.append({"pid": 2, "status": "busy", "kind": "background", "id": "w1", "sessionId": "w1-guid"})
+poller.dispatch_pass(cfg, prov, rt, rt, pending.load_all(rt))
+agents_scan.pop()
+check("a gap of 1 less the working session's half opens one worker", launched, ["a"])
 
 print("\ndispatch_pass: an item already dispatched leaves the list without a worker")
 rt, cfg = setup([item("a"), item("b")])

@@ -58,6 +58,7 @@ import glob
 import hashlib
 import importlib.util
 import json
+import math
 import os
 import re
 import shutil
@@ -77,7 +78,7 @@ PLUGIN_ROOT = os.path.dirname(os.path.dirname(SKILL_DIR))
 sys.path.insert(0, SCRIPT_DIR)
 from provider_base import (run_node, run_subprocess_bounded, NO_WINDOW, ProviderError, ListingSkipped, ProviderBase,  # noqa: E402
                            spawn_bg, ensure_session, HANDED, WORK_KEYS, work_holders, spawn_silent, write_receipt, prompt_seed, session_name, claude_agents,
-                           duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note,
+                           duplicate_check_section, paused_sessions, holder_resolver, live_agent, session_address, send_note, session_record,
                            band_rank, slug, self_directed, received_dt, ONE_SHOT_CACHE_FLAGS,
                            load_providers as base_load_providers, load_seen,
                            resolve_skill_dirs, session_mgr_script, bg_session)  # subprocess helpers + typed provider failure + session-mgr's background-session launcher + self-addressed predicate + shared adapter loader + seen-state reader + worker skill-dir resolution + background-session stop and transcript lookup
@@ -1943,24 +1944,33 @@ def order_needs(needs_you_items, now=None):
     return ([it for it in orphans if recent(it)] + other + [it for it in orphans if not recent(it)])
 
 
+# What a working session counts for toward target_reviewable: about half of them come back to Russell,
+# on a first stop or after any of his replies (measured 2026-12-14), and the rest finish on their own.
+WORKING_WEIGHT = 0.5
+# A session busy longer than this counts for nothing toward the target, so stuck or long-running ones
+# can't hold back launches while nothing waits for Russell. 9 in 10 workers first stop within 9 minutes.
+WORKING_LIMIT = timedelta(minutes=20)
+
+
 def worker_counts(agents=_LIVE_UNSET):
-    """The two numbers the dynamic-concurrency dispatch rule reads, as `(waiting, total)`:
+    """The numbers the dynamic-concurrency dispatch rule reads, as `(waiting, working, total)`:
 
       - `waiting` - every live session NOT actively busy (`claude agents --json` status != "busy"): a
         background worker parked for review (blocked, or idle-but-alive), and equally an interactive
         session Russell left sitting idle. Both show the same way in the Claude app and both are something
-        already awaiting his attention, so they count the same here - the buffer is topped up to
-        target_reviewable so that whenever he turns his attention there is always something waiting, and
-        he is never idle on the AI, without piling more on when he already has idle sessions open.
+        already awaiting his attention, so they count the same here.
+      - `working` - every live busy session that has been busy for less than WORKING_LIMIT, whether a fresh
+        worker on its first turn or one he just replied to. Claude Code stamps the start of the busy
+        stretch in the session's own record; one with no readable stamp counts as working.
       - `total` - every live session competing for his attention: background drainer workers AND any
         interactive session he started himself, all of which show together in the Claude app. The
         max_concurrent cap bounds that whole attention load, so the drainer backs off dispatch when he
         already has a lot open, regardless of how each session was started.
 
-    A session's kind (background vs interactive) never changes either count - the two are indistinguishable
+    A session's kind (background vs interactive) never changes any count - the two are indistinguishable
     to Russell in the app, so they are indistinguishable here.
 
-    Both counts are restricted to entries carrying a `pid` - genuinely running processes. `claude agents
+    The counts are restricted to entries carrying a `pid` - genuinely running processes. `claude agents
     --json` also lists background sessions that already exited (stopped or self-closed): they keep their
     registry record with no `pid` and no `status` key, only a stale `state` from before they ended. Left
     in, every one of those permanently inflates `waiting` (a missing `status` trivially satisfies `!=
@@ -1979,23 +1989,33 @@ def worker_counts(agents=_LIVE_UNSET):
     if agents is None:
         return None
     live = [a for a in agents if a.get("pid")]
-    total = len(live)
-    waiting = sum(1 for a in live if a.get("status") != "busy")
-    return waiting, total
+    busy = [a for a in live if a.get("status") == "busy"]
+    cutoff_ms = (time.time() - WORKING_LIMIT.total_seconds()) * 1000
+    working = sum(1 for a in busy if (session_record(a).get("statusUpdatedAt") or math.inf) > cutoff_ms)
+    return len(live) - len(busy), working, len(live)
 
 
-def open_slots(waiting, total, auto_count, cfg):
-    """How many fresh needs-you workers this pass may open, per the dynamic-concurrency rule: top the
-    waiting pile up toward target_reviewable, bounded by the max_concurrent headroom. Each opened worker
-    starts out working (not yet waiting) but consumes one of both budgets - it will mature into a waiting
-    reviewable, and it counts against the concurrency cap now - so the loop decrements this per dispatch.
+def open_slots(waiting, working, total, auto_count, cfg):
+    """How many fresh needs-you workers this pass may open, per the dynamic-concurrency rule: bring the
+    effective waiting count (`waiting` plus WORKING_WEIGHT for each `working` session) up to
+    target_reviewable, bounded by the max_concurrent headroom. Each opened worker starts out working, so
+    it narrows the gap by WORKING_WEIGHT: an empty buffer opens target_reviewable / WORKING_WEIGHT, and
+    one whose working sessions already cover the gap opens nothing. The loop decrements this per dispatch.
     `auto_count` is the auto-handle workers already opened this pass (unconditional, but still live
-    background sessions), subtracted from the concurrency headroom so the cap holds. `waiting`/`total`
-    are None when the session scan failed - then this is 0, fail-closed: open nothing this pass."""
-    if waiting is None or total is None:
+    background sessions), subtracted from the concurrency headroom so the cap holds. The counts are None
+    when the session scan failed - then this is 0, fail-closed: open nothing this pass."""
+    if waiting is None:
         return 0
-    return max(0, min(cfg["target_reviewable"] - waiting,
-                      cfg["max_concurrent"] - total - auto_count))
+    gap = cfg["target_reviewable"] - waiting - WORKING_WEIGHT * working
+    return max(0, min(math.ceil(gap / WORKING_WEIGHT), cfg["max_concurrent"] - total - auto_count))
+
+
+def buffer_text(waiting, working, total, cfg):
+    """The worker buffer as the dispatch log line and the dry run show it."""
+    if waiting is None:
+        return "scan failed"
+    return (f"{waiting} waiting + {working} working = {waiting + WORKING_WEIGHT * working:g}"
+            f"/{cfg['target_reviewable']} effective, {total}/{cfg['max_concurrent']} total")
 
 
 def _session_guid(runtime_dir, iid):
@@ -2489,7 +2509,7 @@ def main():
 
     if args.dry_run:
         wcounts = worker_counts(agents)
-        waiting, total = wcounts or (None, None)
+        waiting, working, total = wcounts or (None, None, None)
         active_correspondents = open_correspondents(cfg["runtime_dir"], live)
         open_convs = open_conversations(agents)
         claimed_convs = set()
@@ -2510,12 +2530,10 @@ def main():
         counts = {b: sum(1 for it in all_new if it["_bucket"] == b)
                   for b in ("needs-you", "auto-handle", "fyi", "junk")}
         total_all = sum(totals.values())
-        buf = ("scan failed" if wcounts is None
-               else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
         print(f"DRY-RUN - {len(all_new)} new of {total_all} across {len(providers)} source(s) | "
               f"{counts['needs-you']} needs-you, {counts['auto-handle']} auto-handle, "
               f"{counts['fyi']} fyi, {counts['junk']} junk ({len(correctly_junked)} correctly-filed junk) | "
-              f"worker buffer {buf}")
+              f"worker buffer {buffer_text(waiting, working, total, cfg)}")
         if auto:
             print("  auto-handle (autonomous worker, not capped):")
             for it in auto:
@@ -2532,7 +2550,7 @@ def main():
                       f"        {it.get('from')} | {it.get('subject')}")
         print("  needs-you (recent orphan-sessions first, then priority band, then level band, then referral band, "
               "then newest-first, then older orphan-sessions):")
-        slots = open_slots(waiting, total, len(auto), cfg)
+        slots = open_slots(waiting, working, total, len(auto), cfg)
         for it in needs:
             key = prov[it["_source"]].conversation_key(it)
             if print_route(it, key):
@@ -2756,7 +2774,7 @@ _IN_FLIGHT = []
 # `title` is the name the other workers launching this pass list it under in their duplicate checks, or
 # None to leave it out. `hold` is what the launch holds while it runs, written to its in-flight record:
 # `items` (the lead and its batch), `corrs` (their hold identities), `conv` (the conversation it claims),
-# and `slot` ("needs" for a needs-you worker, "auto" for an auto-handle one, None for a hand-over).
+# and `slot` (whether it takes a worker slot; a hand-over takes none).
 Launch = namedtuple("Launch", "iid title launch finish hold")
 
 
@@ -2953,14 +2971,17 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # --- worker buffer counts, driving the dynamic-concurrency dispatch rule below (None -> scan failed,
     # fail closed: open no new needs-you workers this pass) ---
     wcounts = worker_counts(agents)
-    waiting, total = wcounts or (None, None)
+    waiting, working, total = wcounts or (None, None, None)
     if total is not None:
         # A worker an earlier pass launched that the scan doesn't list yet still holds a slot, so the cap
         # counts it until the scan catches up.
         total += sum(1 for iid in holds["launches"]
                      if (_session_guid(runtime_dir, iid)[0] or "") not in (live or set()))
-        # So does a launch an earlier pass left running, unless the scan already lists its session by name.
-        total += sum(1 for entry in unlisted if entry.get("slot"))
+        # So does a launch an earlier pass left running, unless the scan already lists its session by name;
+        # it is a working session too, so this pass opens fewer for it.
+        still_launching = sum(1 for entry in unlisted if entry.get("slot"))
+        total += still_launching
+        working += still_launching
     alert = False
     if not channel:  # scan health and its diagnostic are the scheduled keeper's
         with health_lock(runtime_dir):
@@ -3138,7 +3159,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             tally["auto_dispatched"] += 1
 
         launches.append(Launch(iid, _worker_title(iid, json_file), launch, finish,
-                               {"items": [iid], "corrs": [corr] if corr else [], "slot": "auto"}))
+                               {"items": [iid], "corrs": [corr] if corr else [], "slot": True}))
 
     for it in auto:
         try:
@@ -3146,13 +3167,10 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         except Exception as e:  # one item that can't be captured never stops the rest of the pass
             note(f"dispatch: {it['_id']} skipped this pass - deciding it failed: {type(e).__name__}: {e}")
             on_demand.append(f"drain failed - could not prepare {it['_id']}: {e}")
-    # This pass's needs-you budget: top the waiting pile up toward target_reviewable, capped by the
-    # max_concurrent headroom left after the auto workers this pass opens. Decremented per launch decided
-    # below; 0 when the session scan failed, so a failed scan holds every needs-you item (fail-closed).
-    # A needs-you launch an earlier pass left running takes from the waiting budget too, as one decided this
-    # pass does, so this pass opens one fewer for each.
-    starting = sum(1 for entry in unlisted if entry.get("slot") == "needs")
-    slots = slots_open = open_slots(None if waiting is None else waiting + starting, total, len(launches), cfg)
+    # This pass's needs-you budget (open_slots), within the max_concurrent headroom left after the auto
+    # workers this pass opens. Decremented per launch decided below; 0 when the session scan failed, so a
+    # failed scan holds every needs-you item (fail-closed).
+    slots = slots_open = open_slots(waiting, working, total, len(launches), cfg)
     # Every session with a process, of any kind, so the orphan check below also sees an interactive resume.
     running = {a.get("sessionId") for a in agents or [] if a.get("pid") and a.get("sessionId")}
     swept = set()  # items an earlier launch this pass took into its batch
@@ -3177,7 +3195,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
             tally["dispatched"] += 1
 
         launches.append(Launch(iid, None, lambda job: spawn_resume(it["session_id"], it["cwd"], repo), finish,
-                               {"items": [iid], "corrs": [corr] if corr else [], "slot": "needs"}))
+                               {"items": [iid], "corrs": [corr] if corr else [], "slot": True}))
 
     def plan_worker(it, pos, provider, key, corr, json_file, stamp):
         """Decide one worker launch: sweep the items sharing its conversation into its batch, capture and
@@ -3269,7 +3287,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
         launches.append(Launch(iid, None if it.get("_screen") or "_handTo" in it else title, launch, finish,
                                {"items": [iid, *(other["_id"] for other in batch)], "corrs": corrs,
                                 "conv": key if "conversationKey" in stamp else None,
-                                "slot": None if "_handTo" in it else "needs"}))
+                                "slot": "_handTo" not in it}))
 
     for pos, it in enumerate(needs):
         if (it["_source"], it["_id"]) in swept:
@@ -3346,15 +3364,14 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
 
     t = tally
     held = sum(t[k] for k in ("held_corr", "held_conv", "held_paused", "held_cap", "held_slot", "held_launching"))
-    buf = ("scan failed" if wcounts is None
-           else f"{waiting}/{cfg['target_reviewable']} waiting, {total}/{cfg['max_concurrent']} total")
     outcome = (f"launched {t['launched']} worker(s) (+{t['batched']} batched item(s), {t['spawn_archived']} "
                f"source item(s) cleared at spawn) and {t['auto_launched']} auto-handle, {t['failed']} failed, "
                f"{left} still launching")
     rest = (f"{t['forwarded']} handed to the live worker on their conversation; held {held}: "
             f"{t['held_corr']} same correspondent, {t['held_conv']} conversation's worker still starting, "
             f"{t['held_paused']} paused or handed-off worker, {t['held_cap']} batch at {BATCH_MAX}, "
-            f"{t['held_slot']} no slot, {t['held_launching']} launch still running; buffer {buf}")
+            f"{t['held_slot']} no slot, {t['held_launching']} launch still running; "
+            f"buffer {buffer_text(waiting, working, total, cfg)}")
     line = f"dispatch: {slots_open} slot(s) open; {outcome}, in {launch_secs:.1f}s; {rest}"
     print(line)
     # The keeper dispatches every minute, so a pass whose line matches the last one logged (its timing

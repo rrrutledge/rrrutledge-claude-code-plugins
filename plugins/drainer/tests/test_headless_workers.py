@@ -123,8 +123,15 @@ check("None when the scan returns None", poller.live_session_ids(), None)
 poller.claude_agents = real
 
 print("\nworker_counts: waiting = any LIVE session not busy (bg OR interactive, any account); total = live only")
+busy_minutes = {}  # pid -> how long its record says it has been busy
+poller.session_record = lambda a: ({"statusUpdatedAt": (poller.time.time() - busy_minutes[a["pid"]] * 60) * 1000}
+                                   if a["pid"] in busy_minutes else {})
 real = _with_agents(AGENTS)
-check("(waiting=3, total=4) - the pid-less ddd counts toward neither", poller.worker_counts(), (3, 4))
+check("(waiting=3, working=1, total=4) - the pid-less ddd counts toward none", poller.worker_counts(), (3, 1, 4))
+busy_minutes[111] = 19
+check("a session busy 19 minutes is working", poller.worker_counts(), (3, 1, 4))
+busy_minutes[111] = 21
+check("one busy 21 minutes counts only toward the total", poller.worker_counts(), (3, 0, 4))
 poller.claude_agents = real
 
 print("\nworker_counts fails safe to None")
@@ -136,19 +143,26 @@ poller.claude_agents = real
 # ---------------------------------------------------------------------------- dispatch rule: open_slots
 cfg = {"target_reviewable": 5, "max_concurrent": 18}
 
-print("\nopen_slots tops the waiting pile up toward target_reviewable")
-check("empty buffer opens the full target", poller.open_slots(0, 0, 0, cfg), 5)
-check("2 already waiting -> open 3 more", poller.open_slots(2, 4, 0, cfg), 3)
-check("already at target -> open 0", poller.open_slots(5, 8, 0, cfg), 0)
-check("over target -> floored at 0", poller.open_slots(7, 9, 0, cfg), 0)
+print("\nopen_slots brings waiting + half the working up to target_reviewable, each new worker counting as half")
+check("empty buffer opens twice the target", poller.open_slots(0, 0, 0, 0, cfg), 10)
+check("2 waiting -> a gap of 3 takes 6", poller.open_slots(2, 0, 2, 0, cfg), 6)
+check("2 waiting, 3 working -> a gap of 1.5 takes 3", poller.open_slots(2, 3, 5, 0, cfg), 3)
+check("working sessions that cover the gap -> open 0", poller.open_slots(2, 6, 8, 0, cfg), 0)
+check("1 waiting, 15 working (Dec 14, 8:59 PM) -> open 0", poller.open_slots(1, 15, 16, 0, cfg), 0)
+check("already at target -> open 0", poller.open_slots(5, 0, 5, 0, cfg), 0)
+check("over target -> floored at 0", poller.open_slots(7, 2, 9, 0, cfg), 0)
 
 print("\nopen_slots is bounded by the max_concurrent headroom")
-check("near the cap bounds below the review buffer", poller.open_slots(0, 16, 0, cfg), 2)
-check("at the cap opens 0", poller.open_slots(0, 18, 0, cfg), 0)
-check("auto workers opened this pass consume headroom", poller.open_slots(0, 15, 2, cfg), 1)
+check("near the cap bounds below the review buffer", poller.open_slots(0, 0, 16, 0, cfg), 2)
+check("at the cap opens 0", poller.open_slots(0, 0, 18, 0, cfg), 0)
+check("auto workers opened this pass consume headroom", poller.open_slots(0, 0, 15, 2, cfg), 1)
 
 print("\nopen_slots fails closed on an unreadable count")
-check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, 0, cfg), 0)
+check("None waiting -> 0 (fail closed)", poller.open_slots(None, None, None, 0, cfg), 0)
+
+print("\nbuffer_text shows the working count and the effective waiting count")
+check("3 waiting, 5 working", poller.buffer_text(3, 5, 9, cfg), "3 waiting + 5 working = 5.5/5 effective, 9/18 total")
+check("a failed scan says so", poller.buffer_text(None, None, None, cfg), "scan failed")
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
