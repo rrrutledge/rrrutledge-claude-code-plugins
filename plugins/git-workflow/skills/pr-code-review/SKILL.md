@@ -12,7 +12,7 @@ Every size of code change takes the review; a small diff makes a small review.
 
 The steps below call the gate script `<gate>`; invoke the `writing-review` skill, whose mint step (How to run it, step 6) gives the script's path.
 Pass every `<gate>` call the same `--base` and `--head` the PR will use.
-`<review_miss>` is `python "<this skill's folder>/scripts/review_miss.py"`; the record it keeps of each pass is what the learning session reads when Russell finds a miss.
+`<review_miss>` is `python "<this skill's folder>/scripts/review_miss.py"`; the record it keeps of each pass is what the learning session reads when a reviewer finds a miss.
 
 ## How to run it
 
@@ -25,7 +25,7 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    Dispatch a fresh subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, Russell's request in his own words, the path of the design note `design-review` settled, and the absolute path of `design-review/design-reviewer-prompt.md`.
    The reviewer must come to the diff cold, for the same reason `writing-review` gives for its own reviewer.
    Write its reply to a `.tmp/` file and log it with `<review_miss> log --kind lean --file <file>`.
-4. Apply the findings you accept from both passes, run the repo's build and tests (the commands its `CLAUDE.md` or `CONTRIBUTING.md` names), and commit once they pass.
+4. Apply the findings you accept from both passes, run the repo's build and tests (the commands the repo's rule files name, per `git-workflow`), and commit once they pass.
    These commits stay local until squashed per `git-workflow`'s "Each round of review feedback".
    A failure from a fix is a new finding for this round: fix it the same way before committing.
    **A finding whose fix adds code to mechanism this branch itself adds reopens the design.**
@@ -43,13 +43,14 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
 
 The PR body carries one line per finding you rejected and why.
 
-## When Russell finds what the review passed
+## When a reviewer finds what the review passed
 
-Anything Russell raises about a PR's code or design, in chat or on GitHub, that this review and `design-review` passed is a miss, whatever kind of finding it is.
-Each miss improves the review:
+Anything Russell or another reviewer raises about a PR's design, code, docs, or description, in chat or on the PR, is a miss when this review and `design-review` passed it, whatever kind of finding it is, an optional suggestion included.
+Each miss improves the next plan and PR.
+For Russell's comment, run these steps when he makes it; for another reviewer's comments, run them once the comments are answered, with the commits pushed and the replies posted, so the learning session reads the comments and their answers together:
 
-1. Write his words verbatim to a `.tmp/` file.
-2. Run `<review_miss> record --pr <n> --feedback-file <file>`, adding `--repo <owner/repo>` when this session's checkout is a different repo from the PR's.
+1. Write the comments verbatim to a `.tmp/` file, each with who wrote it and the file and line it sits on.
+2. Run `<review_miss> record --pr <the PR's URL> --feedback-file <file>`.
 3. Run the spawn command it prints, and name the new session by its title in your reply.
 
 The learning session follows `learn-from-miss.md`.

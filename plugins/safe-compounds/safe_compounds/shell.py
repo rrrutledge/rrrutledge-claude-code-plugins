@@ -210,12 +210,8 @@ def _is_node_path_in_trusted_location(words):
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    path = value[0]
-    # A `$`, `%` or leading `~` bash_words left is literal to node, while the location check expands it.
-    if re.search(r'[$%;]|^~', path) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
-        return False
-    from .paths import is_in_trusted_location
-    return is_in_trusted_location(path)
+    from .paths import is_one_trusted_folder
+    return is_one_trusted_folder(value[0])
 
 
 def sets_variables(segment):

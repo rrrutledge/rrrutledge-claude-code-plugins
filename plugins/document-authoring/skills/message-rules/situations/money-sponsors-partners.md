@@ -18,6 +18,9 @@ Each heading names the core section its rules extend, and a pointer to a section
   **A significant or touchy ask — money is one example, a real chunk of someone's time is another — calls for going soft and gentle rather than barreling through the specifics.** State the general need plainly (it's time to renew, we could use a hand with X) and let the amount, the time commitment, or the mechanism surface in their reply, instead of restating the dollar figure, the hours, or the specific portal or process yourself — even ones already agreed or used before, since leading with all the specifics reads as forward for an ask sizable enough to feel like an imposition.
   A nudge on such an ask keeps this softness, per **Let the thread carry the context** in `follow-ups.md`.
   For a sponsorship they haven't yet agreed to continue, this leaves out the invoice and payment details, attachments included, and offers to share more information if they can go ahead.
+- Under **Keep asks open and tentative — don't pre-commit.**: **Get to business on known interest.**
+  When someone already knows Russell wants their money behind something, let the message's own ask, if it has one, carry that wish, since saying it again reads as pushy.
+  A renewal ask's history and value sentences and the hedged wider-ask aside below stay, and a reply to a still-deciding reader's questions follows **Energizing close** in the core.
 - Under **Keep asks open and tentative — don't pre-commit.**: **A renewal ask recalls their sponsorship.**
   Say that the recipient's organization has sponsored before, and under whom when a source shows it, then add one sentence that the support is modest and makes a real difference to the organization Russell speaks for and to its cause.
   The person asked may not be the one who started the sponsorship, so this history and value are the reason for the ask.
