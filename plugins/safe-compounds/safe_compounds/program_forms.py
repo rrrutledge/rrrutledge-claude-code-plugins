@@ -758,8 +758,14 @@ def is_program_form_safe(name, seg):
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
     both read as literal. For `find`, the wildcards
-    `quote_fixed_start_wildcards` quotes read as literal too."""
-    _, rest = split_leading_assignments(seg)
+    `quote_fixed_start_wildcards` quotes read as literal too.
+
+    A variable set ahead of the program prompts, since it can change what the
+    program does (`npm_config_registry` for npx) and a spelling the assignment
+    block misses (`A+=x`, `! A=x`) reaches here."""
+    names, rest = split_leading_assignments(seg)
+    if names:
+        return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',

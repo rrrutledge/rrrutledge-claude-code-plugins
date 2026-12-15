@@ -19,8 +19,8 @@ from .paths import (
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
-    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_leading_assignments,
-    split_options, strip_redirections,
+    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+    variables_may_change,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -243,27 +243,17 @@ def _extract_subcommand(tokens, global_opts, flag_style):
     return None, []
 
 
-def _names_runner(tokens, runner):
-    """True when `runner` could be the subcommand of `tokens`: only flags, and
-    the word after a flag, which may be its value, stand ahead of it."""
-    for before, word in zip(tokens, tokens[1:]):
-        if word == runner:
-            return True
-        if not word.startswith('-') and not (before.startswith('-')):
-            return False
-    return False
-
-
 def _check_subcommand_tool(seg, spec):
     """Generic evaluator for a subcommand-shaped tool (see SUBCOMMAND_SPECS)."""
     if spec.get('nested'):
         return check_nested_segment(seg, spec)
     tokens = shell_tokenize(seg)
     runner = spec.get('runner')
-    if runner and _names_runner(tokens, runner):
+    if runner and runner in tokens[1:]:
         # Only `<tool> <runner> <package> ...` is read, so a flag ahead of the
-        # runner, which could move the folder the package runs in, prompts.
-        words = bash_words(split_leading_assignments(seg)[1])
+        # runner, which could move the folder the package runs in, prompts, and
+        # so does a call with the runner's name anywhere else.
+        words = bash_words(seg)
         return words is not None and words[1:2] == [runner] and is_runner_package_safe(words[2:])
     sub, args = _extract_subcommand(tokens, spec.get('global_opts', set()), spec.get('flag_style', 'simple'))
     if sub is None:
@@ -311,7 +301,7 @@ WEVTUTIL_TRUSTED_SUBCOMMANDS = {
 
 # ------------------------------------------------------- package runners ------
 # `npx` and `yarn dlx` download the package named and run it, so only a package
-# listed here passes. Prettier 3 has no dependencies or install scripts.
+# listed here passes: Prettier, by name or version number, which only formats.
 _RUNNER_PACKAGE = re.compile(r'prettier(@\d+(\.\d+){0,2})?')
 # Every other Prettier flag prompts: `--config` and `--plugin` load code from
 # the path they name, `--cache-location` writes there, and the rest haven't been
@@ -323,11 +313,16 @@ def is_runner_package_safe(words):
     """True for `prettier[@<version>]` formatting stdin, checking, or rewriting
     files, where `words` are what follows the runner. Prettier runs the config
     files and plugins it finds beside the working directory and beside each file
-    it formats, so those must all be trusted locations. A wildcard prompts, since
-    Prettier expands a quoted one itself and it could reach outside them."""
-    if not words or not _RUNNER_PACKAGE.fullmatch(words[0]):
+    it formats, so those must all be trusted locations. A config in a folder
+    above them isn't checked, an accepted risk like node's module lookup above a
+    trusted script. A wildcard in a file
+    argument prompts, since Prettier expands a quoted one itself and it could
+    reach outside them. A command that also sets a variable prompts, since one
+    such as `npm_config_registry` changes where the package comes from."""
+    if variables_may_change() or not words or not _RUNNER_PACKAGE.fullmatch(words[0]):
         return False
     paths = [os.environ.get('CLAUDE_CWD', os.getcwd())]
+    files = []
     args = iter(words[1:])
     for arg in args:
         name, joined, value = arg.partition('=')
@@ -340,8 +335,10 @@ def is_runner_package_safe(words):
             if arg not in _PRETTIER_FLAGS:
                 return False
         else:
-            paths.append(arg)
-    return all(not re.search(r'[*?\[{(]', path) and is_in_trusted_location(path) for path in paths)
+            files.append(arg)
+    if any(re.search(r'[*?\[{(]', file) for file in files):
+        return False
+    return all(map(is_in_trusted_location, paths + files))
 
 
 # ------------------------------------------------------------ API writes ------
