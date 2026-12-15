@@ -6,14 +6,13 @@ A new block that says "this program, these subcommand words, this flag: use that
 
 Russell's request: "Is there a way, like, with these blocks to have them kind of more config driven instead of having to write new code each time?"
 
-## Decision for Russell
+## Decision
 
-**Should the two `tofu` flag blocks move into the data file too?**
+**The two `tofu` flag blocks move into the data file too.**
 They are `tofu show -json` and `tofu plan -state-out`/`-backup`.
-The handoff brief says "Behavior must not change for existing blocks; the corpus is the spec", and moving them blocks both commands behind a wrapper such as `timeout 60`, where they prompt today, with the same redirect the unwrapped command gets.
+Moving them blocks both commands behind a wrapper such as `timeout 60`, where they prompt today, with the same redirect the unwrapped command gets.
 One existing test case changes its expected result from PROMPT to BLOCK: `timeout 60 tofu plan -state-out=x`.
-I recommend moving them: the redirect is right for the wrapped command too, and about 45 lines of code go away.
-The rest of this plan assumes yes.
+Russell approved this: a prompt that becomes a block is one less thing for him to review.
 
 ## What an entry looks like
 
@@ -46,7 +45,7 @@ The keys:
 | `program` | the program names the entry covers |
 | `words` | the subcommand words, first after the program once leading flags are skipped |
 | `flags` | the call carries one of these, as `-m x`, `-mx`, `--message x` or `--message=x` |
-| `flag_value` | the flag's value is exactly this text, as `-` is for `glab mr update -d -` |
+| `flag_value` | the flag's value is exactly this text, as `-` is for `glab mr update -d -`; a one-letter flag also counts at the end of a bundle (`-yd -`) |
 | `unless` | the block is off when any word of the call before `--` is one of these |
 | `api` | the methods and endpoint paths of a `gh api` or `glab api` call |
 | `why` | the reason for the block |
@@ -85,7 +84,7 @@ These commands prompt today and will be blocked with the existing redirect:
 - **Attached draft-note fields:** a `glab api` draft note write spelled `-fnote=x` or `--field=note=x`.
 - **A flag ahead of the subcommand:** `glab --repo=g/p mr note 5 -m x`.
 
-One goes the other way: `glab mr update 10 -yd -`, with `-d` bundled behind another flag, is blocked today and will prompt.
+Every command these blocks stop today stays blocked.
 
 A command holding two blocked forms shows one form's message, and which of the two it shows may change.
 
@@ -112,6 +111,6 @@ These checks show that only the changes listed above happen:
 - **The existing corpus passes,** with the one `tofu plan` case above changed.
 - **Every entry needs a test case.**
   A new test fails when an entry in `blocks.json` has no BLOCK case in the corpus that it fires on, or carries a key the reader doesn't know.
-- **Each change listed above gets a corpus case,** and so does a flag ahead of the endpoint.
+- **Each change listed above gets a corpus case,** and so do a flag ahead of the endpoint and `glab mr update 10 -yd -`.
 - **The Contents API unit tests move** from the removed detector to the table's reader.
 - **A one-off comparison** runs main and the branch over every Bash command in the corpus and checks that the messages match word for word outside the changes listed above.
