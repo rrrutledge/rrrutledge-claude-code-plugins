@@ -217,9 +217,15 @@ def _is_node_path_in_trusted_location(words):
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
     for the segments after it. `export NODE_PATH=<folder in a trusted
-    location>` doesn't count (_is_node_path_in_trusted_location)."""
+    location>` doesn't count (_is_node_path_in_trusted_location), and neither
+    does a bare `cd .`: it stays in the same folder and sets no variable that
+    loads code (`.` is never searched through CDPATH; OLDPWD is already
+    treated as unknown), so a later python or node segment can still be read.
+    Any other cd, with a flag, another target, or a redirect, still counts."""
     words = strip_command_prefixes(segment.split())
     if not words:
+        return False
+    if words == ['cd', '.']:
         return False
     if _is_node_path_in_trusted_location(words):
         return False
