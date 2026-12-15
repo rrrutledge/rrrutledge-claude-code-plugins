@@ -1153,7 +1153,7 @@ def detect_glab_mr_note_bare(command):
     would prompt unchecked; it is blocked with a pointer to `create`. A call
     with `--resolve` or `--unresolve` manages a thread and is left alone, as
     is any call with a subcommand word anywhere after `note`, even behind a
-    leading flag (`glab mr note -R g/p create 42 -m x`)."""
+    leading flag."""
     for words in _runs_of(command, 'glab'):
         if words[1:3] != ['mr', 'note']:
             continue
