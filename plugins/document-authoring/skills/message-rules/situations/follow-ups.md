@@ -37,6 +37,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   **When the fresh reason is news of your own on the initiative the open ask belongs to, send that news as the follow-up in place of any question, on a favor, a task, or their own work alike.**
   The news is new to them and bears on the open ask, and it lets the message remind without pressing; a status question is for when you have no news to give.
   **When they are waiting on someone else's answer for you, follow the news with a short request to let you know whatever they hear,** even when they already said they would; it keeps the favor in view and leaves open whether there is anything to report.
+  **When they never replied to the ask, restate the original ask after the news,** since they have not agreed to it; when they already said they would take the step, the news alone (plus the short request above) is enough and the ask is not repeated.
   The news follow-up replaces the status-check forms (**Save status questions on their own work**, the favor presumption, the repeat-nudge binary); an unanswered factual question, a sent deliverable, and a silent-repeat receipt check keep their own bullets.
 - **On a sent deliverable, confirm receipt, not review, and release the timeline** — "did you get it? Look at it on whatever schedule works", not "did you get a chance to look at it?"
   Calendar invites you sent are a deliverable too: ask whether they got them and whether the address used is right, then stop.
