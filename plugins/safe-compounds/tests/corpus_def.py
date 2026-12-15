@@ -670,6 +670,7 @@ CASES = [
     {"id": "glab_api_mr_query_string", "tool": "Bash", "command": "glab api -X POST \"projects/1/merge_requests?description=%2Fmerge\"", "expect": "PROMPT"},
     {"id": "glab_api_other_write", "tool": "Bash", "command": "glab api -X POST projects/1/pipeline -f ref=main", "expect": "PROMPT"},
     {"id": "glab_api_mr_merge", "tool": "Bash", "command": "glab api -X PUT projects/1/merge_requests/5/merge -f squash=true", "expect": "PROMPT"},
+    {"id": "glab_api_mr_pipeline_create", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests/18/pipelines | jq -r '.id,.status'", "expect": "PROMPT"},
     {"id": "glab_api_job_play", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/play | jq -r '.status,.name'", "expect": "PROMPT"},
     {"id": "glab_api_job_retry", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/retry", "expect": "PROMPT"},
     {"id": "glab_api_mr_approve", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests/5/approve", "expect": "PROMPT"},
@@ -1954,6 +1955,9 @@ CASES = [
     {"id": "write_temp_name", "tool": "Write", "file_path": "{CWD}/commit_tmp.txt", "expect": "ALLOW"},
     {"id": "write_in_gitrepo", "tool": "Write", "file_path": "{CWD}/src/file.py", "cwd": "git", "expect": "ALLOW"},
     {"id": "write_skill", "tool": "Write", "file_path": "{HOME}/.claude/skills/foo/SKILL.md", "expect": "ALLOW"},
+    {"id": "edit_own_config", "tool": "Edit", "file_path": "{HOME}/.claude/safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
+    {"id": "edit_own_config_dotdot", "tool": "Edit", "file_path": "{HOME}/.claude/x/../safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
+    {"id": "write_other_claude_config_file", "tool": "Write", "file_path": "{HOME}/.claude/other-config.json", "cwd": "plain", "expect": "PROMPT"},
     {"id": "edit_in_gitrepo", "tool": "Edit", "file_path": "{CWD}/src/file.py", "cwd": "git", "expect": "ALLOW"},
     # ~/.claude/drainer/ (including main-worktree/.tmp/...) is blocked even though it matches the
     # .tmp/-anywhere allow rule -- Claude Code's own sensitive-path prompt for ~/.claude/ can't be
