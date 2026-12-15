@@ -23,6 +23,8 @@ Each heading names the core section its rules extend, and a pointer to a section
   A reminder of how you know the recipient states the fact outright ("We met in X"), so the opener asks nothing of their memory.
   With someone close who is glad to help, the favor needs no naming, since it isn't a big deal to them.
   When the closeness is unclear, name it, since an unneeded plain sentence costs less than an unannounced ask.
+  **When the favor is a commitment the person must decide to take on, from someone you have not worked with in years, an ownership line after the ask replaces the "if not, that's OK too" release.**
+  The line owns the awkwardness on your side ("I know it's a lot to ask after this long"), so they can decline without having to say no, and it is separate from the opener's long-gap acknowledgment.
   **When the favor serves a project Russell is running, the naming sentence presents the project as something the reader may be able to help with** ("I have a side project that you may be able to help with"), which keeps an introduction request to a friendly contact light.
   **Write a target's role as a hedged impression ("looks to lead", "I think she leads") when it comes from a profile or listing Russell hasn't confirmed.**
   **Name an introduction target by first name when the source gives only a surname initial.**
