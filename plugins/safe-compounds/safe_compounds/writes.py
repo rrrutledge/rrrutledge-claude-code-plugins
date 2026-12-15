@@ -10,6 +10,11 @@ or a .claude config dir is approved *before* the temp-name check, so e.g.
 ".tmp/commit_tmp.txt" is allowed rather than redirected, and a temp-named file
 in a git work tree outside its temp folders is redirected.
 
+The hook's own ~/.claude/safe-compounds-config.json is approved by exact path,
+ahead of the temp-name check, so a session can edit the hook's trusted folders
+and approval settings without a hook prompt. Claude Code may still confirm that
+write itself.
+
 A write that would create a file or folder directly in the home folder or a
 drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
 destination dir takes new files only; the reason sits beside that check in
@@ -23,7 +28,7 @@ from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -165,6 +170,12 @@ def decide_write_edit(file_path):
 
     resolved = os.path.normpath(resolve_against_cwd(file_path)).replace('\\', '/')
     if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
+        return 'allow', None
+
+    # The hook's own machine-local config (config.py) is this plugin's file: the one file, by exact
+    # name, directly in a .claude folder in the home folder. No other file in that folder joins it.
+    # Approval is by path alone: a symlink at that name is not followed, and the config's path override is not read.
+    if path_under(file_path, os.path.expanduser('~/.claude/safe-compounds-config.json')):
         return 'allow', None
 
     if looks_like_temp_file_by_name(file_path):

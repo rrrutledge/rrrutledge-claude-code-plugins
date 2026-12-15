@@ -38,7 +38,7 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
+    ASSIGNMENT_ONLY, EXPANSIONS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
     variables_may_change,
 )
 from .trust import get_trusted
@@ -294,14 +294,20 @@ def command_words(segment):
 
 
 def _without_wildcard_args(seg):
-    """`seg` cut before its first word holding an unquoted `*` or `?`, else
-    `seg` unchanged. For the unread-script checks: a script that runs unread is
-    approved whatever its arguments, and a wildcard after the script path only
-    changes which arguments it gets. A wildcard in or before the script path
-    cuts the script off, so this check doesn't approve the call."""
-    words = bash_words(seg, wildcards=True) or []
-    cut = next((i for i, word in enumerate(words) if any(mark in word for mark in WILDCARDS.values())), None)
-    return seg if cut is None else shlex.join(words[:cut])
+    """`seg` cut before its first word holding an unquoted `*`, `?` or `[`
+    opening a glob character class, else `seg` unchanged. For the unread-script checks: a
+    script that runs unread is approved whatever its arguments, and a wildcard
+    after the script path only changes which arguments it gets. A wildcard in
+    or before the script path cuts the script off, so this check doesn't
+    approve the call. An unquoted brace before the cut leaves `seg` unchanged,
+    so a call with a brace still prompts; a brace after the cut changes only
+    arguments, like the wildcard itself."""
+    words = bash_words(seg, expansions=True) or []
+    marks = [EXPANSIONS[c] for c in '*?[']
+    cut = next((i for i, word in enumerate(words) if any(mark in word for mark in marks)), None)
+    if cut is None or any(EXPANSIONS[c] in word for word in words[:cut] for c in '{}'):
+        return seg
+    return shlex.join(words[:cut])
 
 
 def _pytest_stays_in_repo(args, folder=None):
