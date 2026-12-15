@@ -57,33 +57,12 @@ on - a separate idea.)
 
 A trusted location is a folder where a command may run, write, edit, or delete without a prompt:
 
-- **A temp folder anywhere on disk**: a `.tmp` folder anywhere, `jobs` inside a `.claude` or `.claude-*` config folder (`~/.claude/jobs`, `~/.claude-backup/jobs`), and system temp (`%TEMP%`, `/tmp`, `CLAUDE_CODE_TMPDIR`) with Claude Code's scratchpad inside it.
-  On Windows, `/tmp/...` is read as the user temp folder, where Git Bash mounts it.
+- **A temp folder anywhere on disk**: a `.tmp` folder, the jobs folder of a Claude config folder, and system temp.
   What lands there is throwaway.
-- **Any Git work tree**, outside its `.git` folder, wherever it sits on disk: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
-  A work tree whose top is the home folder, a folder above it, or a drive root doesn't count, since it would cover everything.
+- **Any Git work tree**, outside its `.git` folder: whatever is worth keeping there goes into Git, so the rest of the tree is disposable.
 
-A Write/Edit or `mkdir` that would create something new directly in home or a drive root is BLOCKed, even when its path lands in a trusted location; the `stray_root_entry` docstring in `paths.py` gives the reason and the exempt paths.
-
-Every check that decides by where a path sits uses this one definition (`is_in_trusted_location` in `paths.py`, with the comment above it), then adds or removes places by its own rule:
-
-- **Writes also take the working directory**: every command and tool that writes a file, `git diff --output` included (the `_dest_allowed` docstring in `commands.py` lists the places).
-- **`rm` prompts on repo-sized deletes**: outside the working directory, a delete that could take a repo, `.git`, or a temp root with it prompts (`_rm_ok` and `_deletable` in `program_forms.py` list the cases).
-  A wildcard that the wildcard rule below leaves unapproved passes only in the form the `_rm_ok` and `_one_match` docstrings describe.
-- **`rm` passes where deletes are recoverable**: in a `recoverable_delete_dirs` folder from your [config](#configuration), an `rm` that removes only files is approved even outside a trusted location (the `_rm_ok` docstring gives the flags and the paths that still prompt).
-- **Your own linked worktrees take more**: a session may delete the whole `.tmp` folder of a linked worktree (`git worktree add`) it is working in, or one it or its subagents made.
-  That delete still prompts in a main checkout or another session's worktree.
-  The hook records each worktree a session makes with `git worktree add` or a named `EnterWorktree`; one made another way, by a script or a subagent's own isolation, counts only while the session works in it.
-  `git clean -f` still prompts in your own linked worktrees, since it also deletes ignored files such as `.env`.
-- **Only a trusted location makes repos**: `git init`, `git clone` and `git worktree add` make a repo only in the working directory or a trusted location, and a `.git` git didn't make, or one in `~/Downloads`, marks no work tree (`git_work_tree_top` in `paths.py`).
-- **A wildcard is judged by what it matches**: when every file an unquoted `*` or `?` word matches is in a trusted location, a call that would prompt as written is approved if the same call naming each file is; a quoted wildcard or `{a,b}` list given to `node --test`, which expands it itself, is read the same way, each item of the list on its own (the `wildcards.py` docstrings and `_node_test_target_is_trusted` in `scripts.py`).
-  `rm dir/*` also counts as deleting `dir`, so `rm -rf .tmp/*` is judged as deleting `.tmp`.
-  `find` also takes some wildcards by their spelling alone, and a script that runs unread takes them in its arguments whatever they match, as [What it does](#what-it-does) says.
-- **Whole-tree `git checkout .` passes in a trusted location**: `git checkout .` and `./` (including `--ours`/`--theirs`) approve when the folder the call acts in, moved by `-C`, is a temp folder or a git work tree, as `git reset --hard` does; `:/` and any other folder still prompt, and `--ours`/`--theirs` there are blocked (`allowed_in_trusted` in the `engine.py` docstring).
-- **A link is judged where it lands**: a write or run through a link a repo carries counts as outside the repo when the link points outside it; `rm` judges the link itself, since that's what it removes.
-- **`export NODE_PATH=<folder>` keeps `node` calls readable**: a single `NODE_PATH` folder in a trusted location, full or relative, only adds a place node looks for modules, so it adds no code from outside a trusted location (`_is_node_path_in_trusted_location` in `shell.py`; [What it does](#what-it-does) covers other exports).
-- **Write/Edit redirects temp-named files**: a temp-named file in a work tree is redirected into `.tmp/`, and writes to a `.claude` or `.claude-*` config folder's `jobs` (`~/.claude/jobs`, `~/.claude-backup/jobs`) are BLOCKed, since Claude Code confirms writes under its config folder itself.
-  A background job's `tmp` folder under a `.claude-*` config folder (`~/.claude-backup/jobs/<id>/tmp`) is approved, as the scratch folder jobs are told to use (`writes.py`, `is_within_alt_job_tmp_dir` in `paths.py`).
+Every check that decides by where a path sits uses this one definition, `is_in_trusted_location` in `paths.py`, then adds or removes places by its own rule.
+The docstring of each check says which: `_dest_allowed` in `commands.py` for writes, `_rm_ok` in `program_forms.py` for deletes, `writes.py` for Write/Edit, and `wildcards.py` for a wildcard, which is judged by the files it matches.
 
 Downloaded or unzipped files can land in a trusted location and then run unread; that is an accepted cost of not prompting there.
 
@@ -95,154 +74,39 @@ For each tool call the hook produces one of:
 - **PROMPT** - add no decision and let Claude Code's normal permission flow ask you.
   This is the default for anything not provably safe, a script or Workflow the AI judges unsafe included; Claude is told the judge's reason.
   Your allow rules in settings still apply to a call that prompts, so any allow rule matching it runs it, even a script the AI judged unsafe.
-  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop (the [`process_prompt.py` docstring](safe_compounds/process_prompt.py)), and that prompt appears even when an allow rule matches.
-  The `describe_taskkill` docstring in `commands.py` says which calls are described.
+  The exception is a refused `taskkill /PID` whose targets the hook can describe: the hook returns an `ask` decision, so the prompt can name what the call would stop, even when an allow rule matches (the `describe_taskkill` docstring in `commands.py` says which calls).
   A call that would prompt can run instead when your own words in the current turn asked for it ([Calls you ask for](#calls-you-ask-for) says which calls).
 - **BLOCK** - deny *with a corrective message*. A block does **not** mean
   "forbidden". It means the hook asks for a different call: an equivalent form it
   can validate when the command's safety can't be statically determined -
   e.g. move complex bash into a `.tmp/` Python script (which it can read and
   check), or use the Write tool instead of `>` redirection - or a corrected one
-  when the call would fail as written ([nonexistent flags and commands bash can't parse](#what-it-does)).
+  when the call would fail as written (a nonexistent flag, or a command bash can't parse).
   A block overrides your allow rules, so it is kept for those two cases.
 
 ## What it does
 
-- **git** - judged by its spec, as [Programs with a spec](#programs-with-a-spec) describes.
-  The `remote_branch_held` docstring in `checks.py` says which remote branch deletes are approved, your own pushed work among them, so a branch you renamed or rewrote can be cleaned up.
-  `git reset --hard` with no target or `HEAD` is approved in the working directory or a trusted location, since it discards only uncommitted changes in a tree whose committed work is in Git, and the `work_tree_discard` docstring gives the rest.
-  In a clone that lives wholly in a temp folder, `reset --hard` to any commit, `checkout -f`, `switch -f` and `--discard-changes`, `tag -d`, and `clean` are approved, since all they can lose is throwaway (the `throwaway_clone` docstring in `checks.py` says which repositories count).
-- **Bash** - splits a compound command (`a && b | c & d`) into segments and approves
-  it only if *every* segment is trusted or a recognized-safe form: `git` as its spec allows, read-only/reversible `gh`,
-  `curl` with no write flag to any URL, or with any method when every target is localhost or a configured domain (the `is_curl_safe` docstring), package-manager installs,
-  `cp`/`mv`/`touch`/`ln`/`mkdir` writing in the working directory or a [trusted location](#trusted-locations) (`cp`/`mv`/`ln`/`mkdir` also trust `~/Downloads` as a
-  destination by default, plus any dirs in `trusted_destination_dirs`),
-  `unzip`/`tar`/`zip` (see `archives.py`),
-  `start`/`explorer` opening a viewable file, a folder, or a web URL,
-  and a Chromium-family browser opening a window on a web URL or a local viewable file (the `is_browser_open_safe` docstring).
-  Each check that judges a program by its words reads the segment with its redirections taken out, wherever they stand, so it judges the program and arguments bash runs (the `find_redirections` docstring in `shell.py`).
-  A program with a rule in `tool_rules.json` or in `CHECKERS` in `program_forms.py` is judged by that rule, even when `trusted_commands` config or settings.json names it; [Rule or code](#rule-or-code) says which home a program's rule takes and where a form it refuses goes.
-  A copy or archive source that could take in a credential folder (`SENSITIVE_READ_DIRS` in `paths.py`) prompts: the folder itself, a file inside it, a folder above it, or a glob or brace group that could match it.
-  A wrapper (`env`, `timeout`, `xargs`, `find -exec`, ...) is judged by each command it runs, through any nesting, as the `wrappers.py` docstring describes; an option outside that wrapper's allowlist prompts.
-  The exception is `env -C <dir>` (or `--chdir`) running `python` or `node` on a script that, looked up from `<dir>`, sits in a [trusted location](#trusted-locations) or another trusted script folder, or running `pytest` (or `python -m pytest`) when `<dir>` is a trusted location and the run would be approved from there (the `is_env_chdir_safe` docstring in `scripts.py`).
-  `env -C <dir> git`, and a `python` or `node` script under `env -C` with `..` in the folder or script path, are BLOCKed with the form to use instead (the `detect_env_chdir_rewrite` docstring in `enforce.py`).
-  Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
-  Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it, or a subcommand its spec marks `takes_stdin`, such as `git commit`.
-  A command given a variable through `env` prompts, under any wrapper, apart from the `GIT_DIR` BLOCK below and a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
-  `env` and `export` may also give it four of this plugin's own settings at the one value that turns something off: `SAFE_COMPOUNDS_DISABLE_AI=1`, `SAFE_COMPOUNDS_NO_LAUNCH=1`, `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` and `SAFE_COMPOUNDS_LOG=/dev/null`, since the script then does less than it would without them (the `is_switch_off_setting` docstring); every other `SAFE_COMPOUNDS_*` setting prompts.
-  `env` may also give that script a `PATH` whose folders are each admin-only, already on the session's `PATH`, or in a [trusted location](#trusted-locations), and may set `HOME`, `USERPROFILE`, `APPDATA` or `LOCALAPPDATA` to one folder in a trusted location (the `is_checked_folder_assignment` docstring gives the forms).
-  A command chooses the order of the `PATH` folders it names, so a program in a folder you can write to can win over a system program of the same name.
-  A `python` or `node` script that runs unread and is given a `GIT_DIR` naming a checkout's git folder, with no other variable beside it, is BLOCKed with a request to run it as `env -C <checkout>` (the `detect_git_dir_script` docstring).
-  A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
-  The four switch-off settings above also pass in an `export` (the `is_switch_off_setting` docstring).
-  Four `PYTHON*` names also pass in an `export`, since each only changes how python prints or caches: `PYTHONIOENCODING` with a plain encoding name, and `PYTHONUTF8`, `PYTHONUNBUFFERED` and `PYTHONDONTWRITEBYTECODE` set to `0` or `1` (the `is_inert_python_setting` docstring).
-  `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
-  An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action.
-  The word is read with its quotes and known variables applied; the `quote_fixed_start_wildcards` docstring in `wildcards.py` gives the test.
-  A shell, `source`, or any other program that runs a command line handed to it prompts (`SHELLS` in `wrappers.py`); a shell script run through `bash`/`sh`, and a script string given to a shell's `-c`, are BLOCKed (see Enforcement).
-  A `case` statement prompts, since its arms run commands the hook doesn't read (the comment on `SHELL_STRUCTURE_ONLY` in `shell.py`).
-  A bash reserved word (`SHELL_RESERVED_WORDS` in `shell.py`) trusted by name in config or settings prompts, since it would approve whatever follows it.
-  `wt` (Windows Terminal) always prompts, since the command line it runs in a new tab goes unchecked.
-  A batch file (`.cmd`/`.bat`) prompts, since `&` chains, `%`-expansion and `call` hide what it runs; one directly in a `.tmp` folder is BLOCKed instead (see Enforcement).
-  This holds in a `trusted_script_dirs` folder too.
-  A trusted name counts when written bare (`git`) or as a full path into a folder only an administrator can write (the comment above `ADMIN_ONLY_PROGRAM_TREES` in `paths.py` lists the folders and why each qualifies).
-  A program in a trusted location with no extension, or `.exe`, is approved whatever its name, except that a name with a checker or rule of its own is judged by that (the `is_trusted_location_program` docstring in `paths.py` says which paths count).
-  Any other program path prompts, because a file there could be named anything.
-  A script file (`.py`, `.js`, and the other `CONTENT_CHECKED_SUFFIXES` in `approve.py`) skips these folder rules and goes to the script checker instead.
-  A writable folder already on PATH is an accepted risk (the `sets_path` docstring in `approve.py` gives the reason).
-- **`python`, `py`, `node`** - approved only when the hook has checked the code that runs, or the call runs none; anything that could change which code loads prompts.
-  A plain brace list in a `python` or `node` script's arguments (`det.py page{1,2,3}.json`) is expanded as bash does, and the script is judged on the words it receives; any other brace still prompts (the `_expand_script_args` docstring in `scripts.py` lists the cases).
-  `python -m` on a module in `_MODULE_COMMANDS` (`scripts.py`) is checked for a working directory that would load something else in its place, then judged as its command run directly (the `_module_command_ok` docstring).
-  `python -m venv` is approved when every folder it names is one a command may write to and is new, empty, or a virtual environment in a folder whose scripts run unread; `--clear`, which empties the folder first, prompts (the `_venv_writes_only_allowed` docstring).
-  A script that runs unread from a trusted script folder is approved with an unquoted `*` or `?` in its arguments, since its arguments don't decide its approval; a wildcard in or before the script path is left to [the wildcard rule](#trusted-locations) and the plugin-cache rule below (the `_without_wildcard_args` docstring in `scripts.py`).
-  When a command would otherwise prompt, the hook BLOCKs it with a request to quote the URL if one of its script calls starts with the interpreter or script and has an unquoted wildcard in a URL (`find_unquoted_url_block` in `approve.py`).
-  A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
-  A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
-  The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
-- **`npx` and `yarn dlx`** - each downloads the package named and runs it, so the one package approved is Prettier, in limited forms on files in a [trusted location](#trusted-locations) (the `is_runner_package_safe` docstring in `commands.py` and the `_npx_ok` docstring in `program_forms.py`).
-- **`git apply`** - a report option (`--check`, `--stat`, `--numstat`, `--summary`) is approved anywhere unless the same command turns the report off (`--apply`, `--no-check`, `--no-stat`, `--no-numstat`, `--no-summary`), which prompts.
-  A plain `git apply <patch>` is approved inside a git work tree, where a patch reverses with `-R` and git refuses one whose context doesn't match.
-  `--unsafe-paths` always prompts, and `--build-fake-ancestor` prompts when its path is outside the places a command may write (the `why` text in `specs/git.json` gives the reason for each flag).
-- **`glab ci` pipeline and job reads** - the `glab ci` subcommands in `READ_ONLY_FOR_UNSEEN_ARGS` (`trace`, `get`, `list`, `status`) are approved with any words after them, under `xargs` and `find -exec` as well, since each only reads a pipeline or a job log.
-  The rest of `glab ci` prompts; the comment above `READ_ONLY_FOR_UNSEEN_ARGS` in `approve.py` gives the reason for each.
-- **`gh` and `glab` help** - `<group> <sub>... --help` is approved for a built-in command group; the comment above `HELP_GROUPS` in `approve.py` gives the reason and the groups.
-- **`gh api` and `glab api` writes** - a write is approved when the first rule that matches it in its host's table allows it: `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py`, where each rule says why in its `why` and the `ApiRule` docstring defines the keys.
-  Any other write prompts, apart from the BLOCK redirects and the calls that run because you asked for them in the current turn ([Calls you ask for](#calls-you-ask-for) says which).
-  A `glab api` DELETE you didn't ask for always prompts (the comment above `GLAB_API_WRITES` gives the reason).
-  A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts; the comment above `GH_API_WRITES` gives the reason.
-  A DELETE under pulls, issues, comments or projects is approved where no comment or review rule above it matches, since adding back undoes it (its rule in `GH_API_WRITES`).
-- **API branch moves and merges** - `gh api` moving or renaming a branch, merging a pull request or updating its branch from the base, and `glab api` merging a merge request, run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
-  Moving or renaming a branch needs your own words to name the branch, its new name, and the repo when the call names one.
-  The commit a branch moves to must come from your message or an earlier command's output, and a forced move always prompts.
-  Creating a branch is approved, and so is creating a tag with `gh api`, since neither changes an existing branch.
-- **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
-  A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
-  A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
-- **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
-  A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
-  So is the bare `glab mr note <id> -m "text"`, which glab runs as `create`, with a redirect to `glab mr note create` (`detect_glab_mr_note_bare` in `enforce.py`).
-- **`glab ci retry`** - re-running a job runs whatever the job does, which its name can't show.
-  It runs when you asked for it ([Calls you ask for](#calls-you-ask-for)): the call names the job, your current-turn words name the job and any `-R` repo, and the pipeline id (`-p`) need not appear.
-  It prompts otherwise.
-- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
-- **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
-  Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
-  Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
-- **`glab` subcommands judged by flag** - a subcommand in `GLAB_COMMANDS` in `commands.py` is approved in the forms its entry allows, where its `why` says how the call is undone, the comment above its flag sets says why each unlisted flag prompts, and the `GlabCommand` docstring defines the keys.
-  A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
-  A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
-  A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved (`delete` also takes `--yes` or `-y`, which only skips glab's confirmation), since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
-  The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
-  A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
-- **`glab api` write parameters** - a parameter is read as the `_glab_params` docstring in `commands.py` states, from the query string and `-f`/`-F` fields alike, and a `GLAB_API_WRITES` rule that takes any field passes each one as `_glab_any_param_ok` allows.
-- **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
-  `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
-- **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
-  `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c` in any spelling, run directly or through a wrapper the hook reads (the `detect_cmd_c` docstring), `sed -i`, `$VAR`
-  expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
-  3+-stage pipelines, brace groups; a loop or conditional keyword inside quotes or escaped by a backslash is not counted, with exceptions in the `detect_complex_bash` docstring), and shell scripts run directly or via
-  `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
-  (rewrite as a `.tmp/` Python script).
-  Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
-  So is a `cp` or `mv` into a temp-named folder directly under home (`~/sc-tmp`, `~/tmp`), with a request to use `.tmp/` (the `detect_home_temp_folder_copy` docstring).
-  So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
-  So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
-  So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
-  So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
-  So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
-  So is `tofu test` (or `terraform test`) beside a command that could change the test files it loads, with a request to run the two in separate calls; the test is then approved when every `run` block plans (the `find_test_beside_change_block` docstring in `approve.py`).
-  So is `gh pr create` run through `env -C`, with a request to run it from the working directory with `--head` (the `detect_env_chdir_pr_create` docstring).
-  So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
-  So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
-  So is `python -m py_spy`, which fails because the py-spy package has no Python module, with a request to run the `py-spy` program (the `detect_py_spy_module` docstring).
-  So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
-  So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --`, and `$[` outside single quotes, which bash reads as arithmetic (the `detect_positional_expansion` docstring).
-  So is a command the hook would otherwise approve that starts jobs with `&` and then `wait`s for them, with a request to use the Bash tool's `run_in_background` instead (the comment above `BACKGROUND_JOB_REASON` in `hook.py`).
-  So is a command headed for a prompt that bash can't parse, with bash's own error in the message (the `detect_syntax_error` docstring).
-  Each returns a message pointing at the validatable alternative.
-- **Nonexistent flags (BLOCK)** - a call headed for a prompt that passes a flag its program doesn't have is blocked with the flag's name, since it would fail however you answered.
-  The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
-- **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, plus the hook's own `~/.claude/safe-compounds-config.json`, with the exceptions that section lists.
-  The config file is approved by that exact path, so a session can edit the hook's trusted folders and approval settings without a hook prompt.
-  Claude Code may still confirm that write itself.
-  A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
-  A write into a saved tool result folder or `~/.claude/uploads/` is BLOCKed with a redirect to `.tmp/`, since Claude Code confirms it whatever the hook decides (`SAVED_FILE_PATTERN` in `paths.py`).
-  The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
-  A trusted destination folder takes new files only (the reason: the trusted-destination check in `writes.py`).
-  A new file or folder directly in home or a drive root is BLOCKed, as [Trusted locations](#trusted-locations) says.
-- **MCP** - approves read-only and reversible-write verbs; prompts on destructive
-  verbs (`delete`, `purge`, …).
-  Known read-only or surely reversible tools whose names carry no verb from the
-  lists in `mcp.py` are built in and approved by full name.
-  A tool in `MCP_INPUT_RULES` in `mcp.py` is judged by its input: accepting a
-  calendar invite with no comment is approved, and every other reply prompts.
-  The Claude in Chrome `computer` tool is approved for the actions that only look (the `_is_chrome_look` docstring in `mcp.py`).
-  Whole servers can be blanket-approved via config, and individual tools (by full
-  name) can be blanket-approved too.
-- **Workflow** - approves a saved workflow named in `workflow_blanket_names`; an inline script is approved by the AI when it reads the prompts the script hands to `agent()` as safe, and prompts otherwise.
-- **TaskStop** - approved when its only input is a `task_id` (the `hook.py` docstring gives the reason); any other input prompts.
-- **EnterWorktree / ExitWorktree** - approves creating a new worktree and leaving one without forcing past unsaved work; entering an existing worktree or forcing a discard is BLOCKed with a redirect (the `worktree_tool.py` docstring gives the reasons).
+A compound command (`a && b | c & d`) is split into segments, and it is approved only if *every* segment is.
+Each kind of call is judged in one place, and the docstrings, comments, and `why` texts there hold its specific rules:
+
+| Call | What the hook decides | Where its rules live |
+|------|-----------------------|----------------------|
+| A program safe in every form | Approves it by name | `TRUSTED_COMMANDS` in `trust.py` |
+| A program safe in some forms | Approves those forms | `tool_rules.json` or `CHECKERS` in `program_forms.py` ([Rule or code](#rule-or-code)) |
+| `git` | Approves reads and what Git can undo | `specs/git.json` and `checks.py` ([Programs with a spec](#programs-with-a-spec)) |
+| `gh`, `glab`, and the package managers | Approves reads and reversible writes | `commands.py` |
+| `curl`, file copies and moves, and opening a file or browser | Approves by the URL or path the call names | `commands.py`; `archives.py` for archives |
+| Cloud, container, infrastructure, and database CLIs | Approves looking, plus local setup | `cloud.py` |
+| `python` and `node` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
+| `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
+| A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
+| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `enforce.py`; `"on_use": "block"` entries in `specs/` |
+| A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
+| Write and Edit | Approves trusted locations, and redirects stray temp files to `.tmp/` | `writes.py` |
+| MCP tools | Approves read-only and reversible verbs | `mcp.py` |
+| Workflow | Approves saved workflows you name, and has the AI read an inline script's prompts | `workflow.py` |
+| EnterWorktree and ExitWorktree | Approves a new worktree and a leave that loses no work | `worktree_tool.py` |
+| TaskStop | Approves stopping a task this session started | `hook.py` |
 
 ## Programs with a spec
 
@@ -271,26 +135,23 @@ blanket-approved, etc.).
 }
 ```
 
-A script in a trusted location or a `trusted_script_dirs` folder runs without the AI check of its contents.
-Built in, those folders are every [trusted location](#trusted-locations), tracked and untracked files alike, and `~/.claude/` or `CLAUDE_CONFIG_DIR` (installed plugins).
-`pytest` (or `python -m pytest`) and `node --test` on test files and folders in those places also run without the AI check; both pytest forms also need their working directory in one of them.
-`go test` and `go vet` on a repo's own code also run without the AI check, in the forms the `go_tests.py` docstring allows.
-Any other script gets the check, and so does a script path that still holds a shell variable the hook can't resolve.
+A script in a [trusted location](#trusted-locations), the Claude config folder, or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
+Any other script gets the check.
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
 
 | Key | Purpose |
 |-----|---------|
-| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule, per "What it does") |
+| `trusted_commands` | Private commands, trusted on this machine and never synced to the shared PR (a program with a rule stays under that rule) |
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
 | `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir` and `unzip -n` may write to and Write/Edit may create new files in |
-| `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved ([Trusted locations](#trusted-locations)); name each by its absolute or `~` path |
+| `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
-| `auto_explain_repo` | Your local checkout of this repo; turns on an investigation for deferred calls that prompt ([Investigating prompts](#investigating-prompts) says which) |
+| `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
 ### Environment variables
@@ -334,36 +195,23 @@ The `curl` judge remembers its verdicts on this machine instead, per exact endpo
 An irreversible call you asked for in the current turn runs without a prompt.
 The global `CLAUDE.md` rule that a final act waits for you "unless he says to do it in that moment" is the standard, and the hook reads that moment from the session transcript just before the prompt would appear.
 
-A shape listed in `safe_compounds/transcript_approvable.json` is checked just before its prompt, with a script that finds each target the entry names in the conversation.
-A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
-Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
-The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
-Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
-Just before its prompt, the hook checks that the call is outside the kinds this path never approves (credentials, granting access, money, a push, commit or merge made straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
-Then the AI checks that your own words this turn name the action and what it acts on.
-With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
-On either path only your current-turn words authorize the call, and each approval runs once.
-The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, the general path's steps, and every check.
+The hook checks such a call by one of two paths:
 
-Each approval is recorded in `~/.claude/safe-compounds-transcript-approvals.jsonl`, which is how the check knows a turn's approval was already used.
+- **A listed shape**: an entry in `safe_compounds/transcript_approvable.json`.
+  A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
+- **The general path**: any other call that only talks to a server and prints, when `transcript_approval_general` in your [config](#configuration) is `on`.
+  With `shadow`, it records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
+
+On either path the AI checks that your own words this turn authorize the call, and each approval runs once.
+The [`transcript_approval.py` docstring](safe_compounds/transcript_approval.py) gives the entry format, which messages count, how explicit your words must be, the kinds of call the general path holds back, and every other check.
 `tools/judge_eval.py --judge transcript` measures both paths' AI step against labeled cases.
 
 ## Investigating prompts
 
-With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you is investigated automatically, apart from the cases below.
-The hook records the call with why it deferred, and when Claude Code is about to show the prompt (its `PermissionRequest` event), starts `tools/explain.py` on it in the background, which starts a Sonnet session for the call through the session-mgr plugin; the `prompts.py` and `explain.py` docstrings give the steps.
-That session follows [`investigate-prompt.md`](investigate-prompt.md).
-A deferred call that a settings allow rule or Claude Code's own checks let through never prompts, so it gets no investigation.
-Neither does a call from an investigation session, whose probe commands would otherwise start investigations of their own.
-Nor does a repeat you already settled as stays-a-prompt: when you settle that verdict, the session proposes a pattern for the calls its reason covers, and a later call the pattern matches is recorded in the ledger as `settled-repeat` in place of a launch (the `settled_cover` docstring in `explain.py` says when).
-When main, or a rule you chose whose PR is still open, already handles the call, it records that and closes without bringing you anything.
-It closes on a repeat of a shape you settled as stays-a-prompt, when that verdict's reason still covers the call's input, first asking you to agree to a covers pattern that matches the call.
-Otherwise it judges the call's command shape against [Philosophy](#philosophy), brings you its result and recommendation, and records the verdict you settle on in a ledger on this machine.
-When you pick a rule (allow, block, or approvable on your word), it opens a draft PR for that rule and stays open until you ship or drop it.
-Any other repeat of a shape gets an investigation too, and the repeat's brief lists that shape's earlier verdicts.
-The brief also carries the call's full command text in a code block, and the session's first reply quotes it to Russell before any analysis ([`investigate-prompt.md`](investigate-prompt.md) gives the format).
-Each launch names its shape to session-mgr as the work it is for, so a repeat that arrives while an investigation of its shape is still running is handed to that session as a note; the `explain.py launch` docstring says how, and what happens when the note can't be delivered.
-The `shape_key` docstring says what a shape holds.
+With `auto_explain_repo` set in your config, a call the hook defers that goes on to prompt you starts a background Sonnet session that investigates it.
+That session follows [`investigate-prompt.md`](investigate-prompt.md): it judges the call's shape against [Philosophy](#philosophy), brings you its recommendation, and opens a draft PR when you pick a rule.
+It records the verdict you settle on in a ledger on this machine, so a repeat you already settled as a prompt starts nothing.
+The `prompts.py` docstring says which calls are recorded, and the `tools/explain.py` docstrings say how a launch, a repeat, and the ledger work.
 For a prompt that never passed through the hook's deferral, ask a session to follow `investigate-prompt.md` on that call.
 
 ## Adding a safe command
@@ -447,10 +295,7 @@ safe_compounds/
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
   wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
-  procs.py               live Windows process-ancestry walk (ctypes, no deps) -
-                         backs the taskkill checker's tab-host and own-descendant proofs
-                         and the kill rule's own-descendant proof,
-                         and treats a PID already gone from the process table as safe
+  procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
@@ -472,17 +317,9 @@ investigate-prompt.md    what an investigation session does
 
 Each module's docstrings and comments hold the full rules for what it decides and why; read them before changing that module.
 
-A program with a spec file is judged by `engine.py` ([Programs with a spec](#programs-with-a-spec)).
-The other subcommand-shaped tools (gh, the package managers, the cloud and database
-CLIs) share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in
-`commands.py` - adding a new such tool is a table entry (in `CLOUD_SPECS` in
-`cloud.py` for a cloud or database CLI), not new code.
-Tools whose safety isn't
-subcommand-shaped (curl URLs, `sed -i`, `start`/`explorer` targets,
-working-directory and trusted-location file ops, `unzip`/`tar`/`zip` (see `archives.py` above),
-`taskkill` (see `procs.py` above), `go test`/`go vet` (see `go_tests.py` above), and the programs whose rule lives in code
-(see `program_forms.py` above)) stay
-as small purpose-built checkers.
+Git is judged by `engine.py` from its spec.
+The other subcommand-shaped tools share one `check_subcommand_tool` engine driven by `SUBCOMMAND_SPECS` in `commands.py`, so a new such tool is a table entry (in `CLOUD_SPECS` in `cloud.py` for a cloud or database CLI).
+Tools whose safety isn't subcommand-shaped stay as small purpose-built checkers.
 
 One orchestrator (not two separate hook processes) preserves the block-then-
 approve ordering, which the Write/Edit path depends on (a temp-named file

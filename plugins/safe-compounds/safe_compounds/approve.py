@@ -31,7 +31,9 @@ from .wildcards import write_out_wildcards
 # The rest prompt, each for its own reason:
 # - `lint` and `config compile` send a file's contents to the server, so a credential file's contents could be sent.
 # - `artifact` writes files.
-# - `cancel`, `delete`, `retry`, `run`, `run-trig` and `trigger` change pipelines and jobs.
+# - `cancel`, `delete`, `retry`, `run`, `run-trig` and `trigger` change pipelines and jobs. `retry` runs
+#   whatever the job does, which its name can't show, so it runs when Russell asks for it in the turn
+#   (its entry in `transcript_approvable.json`).
 # - `view` can run, retry and cancel.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
@@ -152,7 +154,9 @@ def is_checked_folder_assignment(word):
     - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
       so a name looked up on it finds only what an administrator installed,
       what the session could already find, or what runs unread anyway. A `;`
-      fails, since a Windows program reads it as one more separator.
+      fails, since a Windows program reads it as one more separator. The
+      command chooses the folders' order, so a program in a folder the user
+      can write to can win over a system program of the same name.
     - a HOME_FOLDER_VARIABLES name set to one folder in a trusted location
       (_is_trusted_value_folder), so a program loads its user config and
       modules from a trusted location."""
@@ -418,7 +422,8 @@ def _is_written_segment_trusted(seg, trusted):
 
     if not commands.is_output_redirection_safe(seg):
         return False
-    # Input fed on stdin, as the README's "What it does" Bash bullet says.
+    # Input fed through a redirection is unseen (Redirection.feeds_input in shell.py), so only a
+    # command that reads in every form takes it, or a subcommand its spec marks `takes_stdin`.
     if (any(r.feeds_input() for r in find_redirections(seg)) and not takes_unseen_args(seg)
             and not engine.takes_stdin(engine.segment_words(strip_redirections(seg).strip()))):
         return False
