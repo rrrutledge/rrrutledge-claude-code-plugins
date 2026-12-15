@@ -142,6 +142,16 @@ def test_unreadable_transcript_is_none(tmp_path):
      "glab api DELETE projects/<repo>/protected_tags/<ref>"),
     ("glab api -X DELETE projects/example%2Fwidgets/issues/7/links/31",
      "glab api DELETE projects/<repo>/issues/<number>/links/<id>"),
+    ("gh api -X PATCH repos/example/widgets/git/refs/heads/feature/x -f sha=abc",
+     "gh api PATCH repos/<repo>/git/refs/heads/<ref>"),
+    ("gh api repos/example/widgets/branches/feature/x/rename -f new_name=y",
+     "gh api POST repos/<repo>/branches/<ref>/rename"),
+    ("gh api -X PUT repos/example/widgets/pulls/12/merge -f merge_method=squash",
+     "gh api PUT repos/<repo>/pulls/<number>/merge"),
+    ("gh api -X PUT repos/example/widgets/pulls/12/update-branch",
+     "gh api PUT repos/<repo>/pulls/<number>/update-branch"),
+    ("glab api -X PUT projects/example%2Fwidgets/merge_requests/12/merge -f squash=true",
+     "glab api PUT projects/<repo>/merge_requests/<number>/merge"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
@@ -189,6 +199,9 @@ def test_delete_targets(segment, targets):
     "gh api -X DELETE repos/o/r/labels/good%20first%20issue",   # a percent-encoded name
     "gh api -X DELETE repos/o/r/branches/main",                 # not a protection setting
     "gh api -X DELETE repos/o/r",                               # the repo itself
+    "gh api -X PATCH repos/o/r/git/refs/heads/main -f sha=a -F force=true",    # a forced move
+    "gh api -X PATCH repos/o/r/git/refs/heads/main --input .tmp/b.json",       # a body that could force it
+    "glab api -X PUT projects/g%2Fp/merge_requests/5/merge -f sudo=root",      # a field outside the list
     "gh api -X DELETE orgs/o/teams/t/discussions/5",            # a team post, not the team
     "glab api -X DELETE projects/g%2Fp/repository/branches/a%2F%2E%2E%2Fmain",   # an encoded `..`
     "glab api -X DELETE projects/g%2Fp/labels/bug -f x=1",      # a field
@@ -217,6 +230,24 @@ def test_target_named(value, kind, text, named):
     assert ta.target_named(value, kind, text) is named
 
 
+def test_a_branch_moves_only_to_a_commit_the_session_showed(monkeypatch):
+    monkeypatch.setattr(ta, "_ai_verdict", lambda prompt, current: (current[0], prompt))
+    current = [{"uuid": "u1", "text": "Move main in example/widgets up to release."}]
+    _, entry, parsed = ta._parse_bash("gh api -X PATCH repos/example/widgets/git/refs/heads/main -f sha=abc1234")
+    for source, approved in ((("output of git rev-parse release", "abc1234", "git rev-parse release"), True),
+                             (("output of echo abc1234", "abc1234", "echo abc1234"), False),
+                             (("output of git rev-parse release", "abc12345", ""), False)):
+        message, prompt = ta.decide({}, entry, parsed["targets"], current, [("Claude", "It is at abc1234.")],
+                                    parsed["ids"], [source])
+        assert (message is not None) is approved
+        assert not approved or "git rev-parse release]: abc1234" in prompt and "always wait" not in prompt
+
+
+def test_a_rename_targets_the_new_name_too():
+    parsed = ta._parse_bash("gh api repos/o/r/branches/typo/rename -f new_name=main")[2]
+    assert parsed["targets"] == [("o/r", "repo"), ("typo", "name"), ("main", "name")]
+
+
 def test_quote_must_come_from_a_current_message():
     current = [{"uuid": "u1", "text": "Yeah,  looks good,\ndo it."}, {"uuid": "u2", "text": "Yes."},
                {"uuid": "u3", "text": "Check the token"}]
@@ -233,6 +264,9 @@ def test_quote_must_come_from_a_current_message():
     ("**AUTHORIZED:** do it", ("AUTHORIZED", "do it")),
     ("NOT: names another MR", ("NOT", "names another MR")),
     ("AUTHORIZED: do it\nNOT: actually no", (None, None)),
+    ("The call matches what he asked.\n\nAUTHORIZED: do it", ("AUTHORIZED", "do it")),
+    ("It would be AUTHORIZED: do it", (None, None)),          # not on its own line
+    ("AUTHORIZED: do it\nAUTHORIZED: merge it", (None, None)),
     ("Sure, go ahead", (None, None)),
     (None, (None, None)),
 ])

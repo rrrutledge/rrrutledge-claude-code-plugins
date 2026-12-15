@@ -109,6 +109,12 @@ A dated note on the item saying something is still pending is the claim to check
 When a check can't be run - the page URL is unknown, a sign-in has expired - name what's unchecked and what blocked it, and ask Russell for that instead of drafting a nudge on the old note.
 Only a check showing it really hasn't happened leads to a ping, addressed to whoever owns the next step.
 
+**A ping about a job role also checks the posting is still open.**
+Before staging any follow-up, nudge, reminder, or news note that asks a contact to keep acting on a role, open the role's posting URL (from the role card's description) and confirm it is still live; a 404, a redirect to the board's listing or error page, or "no longer accepting applications" means it is closed.
+When it is closed, stage nothing, close the cards that only existed to wait on that role with a dated comment naming what the check showed, and tell Russell.
+When the check can't decide, ask Russell to look instead of assuming the role is open.
+A contact's earlier reply does not stand in for this check.
+
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
 
 **Search around before concluding.**

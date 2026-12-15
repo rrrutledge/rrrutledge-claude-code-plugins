@@ -5,27 +5,35 @@ description: "Russell's git and GitHub rules. Use for any branch, commit, PR, me
 
 # git-workflow
 
-## Before opening a PR - read the target repo's own CLAUDE.md and CONTRIBUTING.md
-Every repo can carry its own contribution rules on top of everything in this skill - a required screenshot, a local build/test step, a specific PR template.
-Read that repo's own `CLAUDE.md`, `CONTRIBUTING.md`, and any `.github/PULL_REQUEST_TEMPLATE*` before opening a PR there, every time, even in a repo worked in before - a rule can be added after the last visit.
+## Before opening a PR - read the target repo's own contribution rules
+Every repo can carry its own contribution rules on top of everything in this skill - a required screenshot, a local build/test step, a style rule, a specific PR template.
+The **repo's rule files** are its `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, and PR template (`.github/PULL_REQUEST_TEMPLATE*`, or `.gitlab/merge_request_templates/` on GitLab).
+Read them before opening a PR there, every time, even in a repo worked in before - a rule can be added after the last visit.
 Match their PR template if one exists.
 
-**This is a hard gate, and `gh pr create` is the gate.**
-Before any `gh pr create`, list every PR requirement found in the files read above.
-A `CLAUDE.md` already loaded in context counts - re-read it for PR rules, since any of the three files can hold a requirement the other two lack.
+**This is a hard requirement before every `gh pr create`, and every `glab mr create` on GitLab.**
+Before either command, list every PR requirement and every style rule found in the repo's rule files, and check the diff against each style rule.
+A `CLAUDE.md` already loaded in context counts - re-read it for PR rules, since any one of the files can hold a rule the others lack.
 Complete each requirement first, or open the PR as a draft with each undone requirement named as pending in the description.
 A leftover step listed in the summary does not satisfy a requirement; only completing it, or naming it as pending in a draft PR's description, does.
 
 **When the work targets a repo other than the session's working directory, root the session in that repo's own checkout.**
 This is the case whenever a session started in one repo picks up a task that turns out to need changes in another.
-Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory tree, so a session editing a different repo never sees that repo's rules on its own - and `CONTRIBUTING.md` and the PR template never auto-load even when the working directory is the repo.
-Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's `~/Dev` checkout, per "Writing files to other repos" below, and write the seed so it tells the new session to read that repo's `CONTRIBUTING.md` and any `.github/PULL_REQUEST_TEMPLATE*`, so the reminder rides in with the launch rather than depending on memory.
+Claude Code auto-loads `CLAUDE.md` only from the session's own working-directory tree, so a session editing a different repo never sees that repo's rules on its own - and the other rule files never auto-load even when the working directory is the repo.
+Launch a fresh session (the handoff-launcher pattern) whose cwd is that repo's `~/Dev` checkout, per "Writing files to other repos" below, and write the seed so it tells the new session to read the repo's rule files, so the reminder rides in with the launch rather than depending on memory.
+
+## Every claim in the description holds at the PR's head
+A reviewer checks the description against the diff, so before opening or updating a PR, check each claim in its description against the code and the latest run.
+A claim that something was tested names the test in the diff, or says the run was a one-off and why its test stays out.
+A stated result names every condition it depends on.
+A reply to a review comment takes the same check.
 
 ## Everything in the diff is reviewed before the PR opens
 A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.
 A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
 Shipped prose takes `writing-flow`'s Review step, a cold `writing-review` pass; code takes the `pr-code-review` skill.
 `gh pr create` is the gate for both; `writing-review`'s **The stage gate** covers how it works.
+That gate reads GitHub PRs, so on GitLab the session runs both reviews itself before `glab mr create`.
 
 ## Auto Branch/Commit/PR
 **HARD RULE: Never push directly to main. All changes go through a PR - no exceptions.**
@@ -44,6 +52,13 @@ Analysis and review agents run on the uncommitted working tree, or on local comm
 History cleanliness doesn't matter, so a mistake in pushed work gets a follow-up commit (a corrective commit or a revert) pushed normally, not an amend or rebase followed by `--force`.
 Amending and squashing are fine for local commits that have not been pushed yet; squash them into the round's one commit before the push.
 The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-lease`, `+ref`) with this same instruction.
+
+**A reviewer's optional suggestion is decided when it arrives.**
+Take it when it fits what the PR already changes and costs less there than in a PR of its own; otherwise name it as a follow-up.
+The reply says which, and tells the reviewer what they don't already know from their own comment.
+
+**Comments from a reviewer other than Russell end in learning.**
+Once they are answered, run `pr-code-review`'s **When a reviewer finds what the review passed**.
 
 **Closing a PR without merging it (superseded, duplicate, abandoned experiment): use `gh pr close <n> --delete-branch` as one command.**
 GitHub's repo-level "auto-delete branch on merge" setting only fires on merge, never on close, so a closed PR's branch needs explicit cleanup.
