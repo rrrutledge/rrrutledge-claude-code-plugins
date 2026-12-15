@@ -1142,6 +1142,29 @@ def detect_glab_api_mr_edit(command):
                for args, method in _glab_api_calls(command))
 
 
+_GLAB_MR_NOTE_SUBCOMMANDS = {'create', 'delete', 'draft', 'list', 'reopen', 'resolve', 'update'}
+
+
+def detect_glab_mr_note_bare(command):
+    """True if a `glab mr note` call posts a comment with `-m`/`--message`
+    and names no subcommand. glab runs that bare form as `glab mr note
+    create`, but the hook's approval-on-Russell's-word check and its
+    quick-action refusal cover only the spelled-out `create`, so the bare form
+    would prompt unchecked; it is blocked with a pointer to `create`. A call
+    with `--resolve` or `--unresolve` manages a thread and is left alone, as
+    is any call with a subcommand word anywhere after `note`, even behind a
+    leading flag."""
+    for words in _runs_of(command, 'glab'):
+        if words[1:3] != ['mr', 'note']:
+            continue
+        rest = words[3:]
+        if any(t in _GLAB_MR_NOTE_SUBCOMMANDS or t in ('--resolve', '--unresolve') for t in rest):
+            continue
+        if any(t.startswith(('-m', '--message')) for t in rest):
+            return True
+    return False
+
+
 def detect_glab_mr_update_dash_description(command):
     """True if a `glab mr update` takes its description from `-`. `-d -` and
     `--description -` open an editor, and `--description-file -` reads stdin,
@@ -1577,6 +1600,12 @@ def enforce_bash(command, written=None):
                 '`glab mr note update`, and comment on an issue with `glab issue note <id> -m "text"`. '
                 'Add `-R group/project` for another project. `glab mr note create` and `glab issue note` '
                 'run when Russell asked for the comment in his current message, and ask him otherwise.')
+
+    if detect_glab_mr_note_bare(command):
+        return ('BLOCKED: `glab mr note <mr-id> -m "text"` posts a comment without naming the '
+                'subcommand. Spell it `glab mr note create <mr-id> -m "text"`, which runs when '
+                'Russell asked for the comment in his current message and asks him otherwise. '
+                'Add `-R group/project` for another project.')
 
     if detect_glab_api_mr_edit(command):
         return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
