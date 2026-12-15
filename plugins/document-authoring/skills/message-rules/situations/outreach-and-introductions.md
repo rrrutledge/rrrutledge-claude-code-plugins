@@ -23,8 +23,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   A reminder of how you know the recipient states the fact outright ("We met in X"), so the opener asks nothing of their memory.
   With someone close who is glad to help, the favor needs no naming, since it isn't a big deal to them.
   When the closeness is unclear, name it, since an unneeded plain sentence costs less than an unannounced ask.
-  **When the favor is a commitment the person must decide to take on, from someone you have not worked with in years, an ownership line after the ask replaces the "if not, that's OK too" release.**
-  The line owns the awkwardness on your side ("I know it's a lot to ask after this long"), so they can decline without having to say no, and it is separate from the opener's long-gap acknowledgment.
   **When the favor serves a project Russell is running, the naming sentence presents the project as something the reader may be able to help with** ("I have a side project that you may be able to help with"), which keeps an introduction request to a friendly contact light.
   **Write a target's role as a hedged impression ("looks to lead", "I think she leads") when it comes from a profile or listing Russell hasn't confirmed.**
   **Name an introduction target by first name when the source gives only a surname initial.**
@@ -63,6 +61,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   An introduction is bigger than a small favor (see **Brevity**), so the thanks carries that clause, and it names their message generically (see **Never repeat back what they just told you**).
   **When a contact hedges an offer to help on whether it will work, mirror the hedge so the call stays theirs:** make your yes conditional on their read, and when the doubt is trouble on their side, extend the no-pressure release to name that trouble as theirs to weigh.
   For an introduction hedged on whether the named person would engage, open "no problem", then "if you feel [they] would respond, yes please do connect us".
+  **A small favor asked of someone who firmly offered to help skips the no-pressure release,** since the offer already made saying no cheap; a hedged offer keeps the release per the hedge rule above.
   When Russell's instructions don't show whether the contact's offer is firm or hedged, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Frame a proactive, unsolicited update - something new you're sending because you thought of the person - as a no-obligation share:** open on genuine personal warmth ("I was thinking of you today"), and close by naming it as just an update with a plain well-wish ("Anyway, thought I'd send the update. Hope you're doing well.") that asks nothing back, rather than pitching the update's usefulness up front or ending on a question that expects a reply.
 - **Delivering something you promised in a live conversation: open per Core voice's written-follow-up-to-a-live-discussion rule, and let the one-line gist tie the piece back to that conversation** (see the attached-document rule in `reports-and-deliverables.md`).
