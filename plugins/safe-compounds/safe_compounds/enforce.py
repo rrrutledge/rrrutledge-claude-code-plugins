@@ -675,7 +675,9 @@ def _blank_quoted_text(command):
 
 
 # Commands that run a string argument as shell, so a keyword inside quotes is real.
-_RUNS_A_STRING = re.compile(r'\b(?:eval|sh|bash|zsh|dash|ksh|xargs|watch|ssh|su|source|exec|timeout|nohup|env)\b')
+_RUNS_A_STRING = re.compile(
+    r'(?<![\w.-])(?:eval|sh|bash|zsh|xargs|watch|ssh|su|trap|parallel|tmux|screen|flock|script|runuser|at)(?![\w.-])')
+_COMMENT_START = re.compile(r'(?:^|\s)#')
 
 
 def detect_complex_bash(command):
@@ -683,9 +685,12 @@ def detect_complex_bash(command):
 
     A loop or conditional keyword inside quoted or backslash-escaped text is
     plain text, not a loop, so `note "wait until dinner"` passes. The keywords
-    are still read in the raw command when it has an unclosed quote (a comment
-    or heredoc apostrophe throws the quote scan off) or names a command that
-    runs a string as shell (`eval`, `sh -c`, `xargs`, `watch`, ...)."""
+    are still read in the raw command when it has an unclosed quote or a `#`
+    comment (an apostrophe in a comment throws the quote scan off), or names
+    outside quotes a command that runs a string as shell (`eval`, `sh -c`,
+    `xargs`, `trap`, ...). A backtick inside double quotes counts as command
+    substitution, since bash runs it, so a markdown backtick in a quoted commit
+    message blocks."""
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.update_quote_state():
@@ -700,8 +705,10 @@ def detect_complex_bash(command):
         tok.advance()
 
     unquoted = command
-    if not tok.in_quotes() and not _RUNS_A_STRING.search(command):
-        unquoted = _blank_quoted_text(command)
+    if not tok.in_quotes() and not _COMMENT_START.search(command):
+        blanked = _blank_quoted_text(command)
+        if not _RUNS_A_STRING.search(blanked):
+            unquoted = blanked
     if re.search(r'\bfor\s+\w+\s+in\b', unquoted):
         return True, "for loop"
     if re.search(r'\bwhile\s+', unquoted):

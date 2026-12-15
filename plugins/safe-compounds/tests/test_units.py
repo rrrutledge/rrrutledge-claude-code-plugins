@@ -1395,6 +1395,16 @@ class TestComplexBash:
     def test_keyword_glued_to_quoted_word(self):
         assert detect_complex_bash('note "a"while x')[0] is False
 
+    def test_loop_between_comment_apostrophes(self):
+        assert detect_complex_bash("# what's there\nfor f in *.md; do echo $f; done\n# that's all")[0] is True
+
+    def test_loop_in_trap_string(self):
+        assert detect_complex_bash("trap 'while true; do sleep 1; done' EXIT")[0] is True
+
+    def test_runner_word_inside_quotes_or_filename_does_not_disable_relief(self):
+        assert detect_complex_bash('git commit -m "wait until source is loaded"')[0] is False
+        assert detect_complex_bash('python script.sh --env prod "wait until dinner"')[0] is False
+
     def test_real_while_loop(self):
         assert detect_complex_bash("while true; do sleep 1; done")[0] is True
 
