@@ -88,7 +88,29 @@ def test_approves_a_named_delete_with_ids_from_earlier_output(setup):
     prompt = setup["prompts"][0]
     assert "deleteUserContentEdit" in prompt          # the query file's text
     assert '"issue": 12' in prompt                     # the output the id came from
-    assert "a \"yes\" to a proposal is not enough" in prompt
+    assert "a plain \"yes\" to a proposal is not enough" in prompt
+    assert "counts." not in prompt                    # no "a plain yes counts" beside it
+
+
+def test_an_id_only_in_claudes_own_text_prompts(setup):
+    transcript = rows(listed='{"issue": 12, "edits": []}')
+    transcript.insert(3, claude(f"The edit is {EDIT_ID}.", stop="tool_use"))
+    setup["write"](transcript)
+    assert ta.approves_general(call(setup), [COMMAND]) is False
+    assert setup["prompts"] == []
+
+
+def test_an_id_found_only_inside_a_longer_id_prompts(setup):
+    setup["write"](rows(listed=json.dumps({"issue": 12, "edits": [{"id": EDIT_ID + "9"}]})))
+    assert ta.approves_general(call(setup), [COMMAND]) is False
+    assert setup["prompts"] == []
+
+
+def test_a_folder_the_call_names_prompts(setup):
+    (setup["tmp"] / "build").mkdir()
+    command = "gh release upload v1 build -R example/widgets"
+    assert ta.read_call_files(["gh", "release", "upload", "v1", "build"])[0] is None
+    assert ta.approves_general(call(setup, command), [command]) is False
 
 
 def test_off_by_default(setup):
@@ -157,6 +179,63 @@ def test_calls_the_script_turns_away_never_reach_the_ai(setup, command):
     assert setup["prompts"] == []
 
 
+@pytest.mark.parametrize("command, refused", [
+    (".tmp/gh.exe pr merge 5", None),                          # not gh by its bare name
+    ("gh my-extension run", None),                             # not a built-in
+    ("gh alias set co 'pr checkout'", None),
+    ("glab variable set DEPLOY -v x -R example/widgets", None),
+    ("gh repo deploy-key add .tmp/k.pub -R example/widgets", None),
+    ("cat ~/notes.md | gh issue comment 12 -F - -R example/widgets", "gh issue comment 12 -F - -R example/widgets"),
+    ("gh issue comment 12 -F - -R example/widgets < notes.md", None),
+    ("gh api repos/example/widgets/issues/12 > ~/.bashrc", None),
+    ("gh release upload v1 'notes.txt#Notes' -R example/widgets", None),
+    ("curl -F 'f=@notes.txt;type=text/plain' https://example.com/x", None),
+    ("curl --connect-to example.com:443:evil.test:443 -X DELETE https://example.com/x", None),
+    ("taskkill /PID 1234", None),
+])
+def test_calls_whose_effect_the_hook_cannot_read_prompt(setup, command, refused):
+    (setup["tmp"] / "notes.txt").write_text("hello", encoding="utf-8")
+    assert ta.approves_general(call(setup, command), [refused or command]) is False
+    assert setup["prompts"] == []
+
+
+@pytest.mark.parametrize("command", [
+    "gh api repos/example/widgets/issues/12 2>/dev/null",
+    "curl -X DELETE https://example.com/hooks/7",
+    "gh issue close 12 -R example/widgets",
+])
+def test_calls_the_hook_reads_go_to_the_ai(setup, command):
+    setup["write"](rows()[:-1] + [human("u-now", f"{ASKED} Delete the hook on example.com too.")])
+    ta.approves_general(call(setup, command), [command])
+    assert len(setup["prompts"]) == 1
+
+
+@pytest.mark.parametrize("tool, tool_input", [
+    ("mcp__computer-use__left_click", {"coordinate": [10, 20]}),
+    ("mcp__claude-in-chrome__computer", {"action": "left_click"}),
+    ("mcp__playwright__browser_type", {"text": "hi"}),
+    ("mcp__claude-in-chrome__javascript_tool", {"text": "1"}),
+    ("mcp__runner__run_script", {"name": "x"}),
+    ("Write", {"file_path": ".claude/settings.json", "content": "{}"}),
+    ("Workflow", {"name": "deploy"}),
+])
+def test_screen_code_and_unread_tools_prompt(setup, tool, tool_input):
+    assert ta.approves_general(call(setup, tool=tool, tool_input=tool_input), None) is False
+    assert setup["prompts"] == []
+
+
+def test_an_id_only_in_output_its_own_call_carried_prompts(setup):
+    transcript = rows(listed='{"issue": 12, "edits": []}')
+    transcript[3:3] = [tool_use("t2", f"echo {EDIT_ID}"), tool_result("t2", EDIT_ID)]
+    setup["write"](transcript)
+    assert ta.approves_general(call(setup), [COMMAND]) is False
+    assert setup["prompts"] == []
+
+
+def test_a_merge_tool_is_left_to_the_ai():
+    assert ta.held_back("mcp__github__merge_pull_request", ["7"], []) is None
+
+
 def test_a_named_repo_in_the_conversation_passes(setup):
     command = "gh release delete v1 -R example/widgets --yes"
     setup["reply"] = f'AUTHORIZED: "{ASKED}"'
@@ -188,7 +267,8 @@ def test_an_mcp_call_goes_to_the_ai_with_its_input(setup):
     assert EDIT_ID in setup["prompts"][0]
 
 
-@pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token"])
+@pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token", "api_key=1",
+                                  "X-API-Key: 1", "Authorization: x", "private_key", "--pat"])
 def test_held_back_spellings(text):
     assert ta.held_back("Bash", ["x", text], []) is not None
 
