@@ -183,7 +183,7 @@ For each tool call the hook produces one of:
   A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
   A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
+- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` (which also takes `-y`/`--yes`, to skip its confirmation) are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **`glab api` write parameters** - a parameter is read as the `_glab_params` docstring in `commands.py` states, from the query string and `-f`/`-F` fields alike, and a `GLAB_API_WRITES` rule that takes any field passes each one as `_glab_any_param_ok` allows.
