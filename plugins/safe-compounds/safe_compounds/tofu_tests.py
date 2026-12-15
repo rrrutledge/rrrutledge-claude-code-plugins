@@ -8,7 +8,8 @@ or comment, unbalanced braces.
 
 The files are read before the command runs, so `test` also prompts beside a
 segment that could change them first (`set_test_files_may_change`, set by
-hook.py from `approve.leaves_test_files_alone`).
+hook.py from `approve.leaves_test_files_alone`). `approve.find_test_beside_change_block`
+then blocks such a call with a request to run the two parts in separate calls.
 """
 import os
 import re
@@ -34,6 +35,10 @@ _may_change = False
 def set_test_files_may_change(value):
     global _may_change
     _may_change = value
+
+
+def test_files_may_change():
+    return _may_change
 
 
 def _read_code(text, pos, tokens):

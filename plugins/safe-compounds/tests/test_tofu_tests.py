@@ -144,5 +144,22 @@ def test_arguments_from_the_environment_prompt(project, monkeypatch, name):
     assert is_segment_trusted('tofu -chdir=infra test', TRUSTED) is False
 
 
-def test_beside_a_segment_that_can_change_files_prompts(project):
-    assert _decision('cp applies/a.tftest.hcl infra && tofu -chdir=infra test', project) == 'prompt'
+@pytest.mark.parametrize('command', [
+    'cp applies/a.tftest.hcl infra && tofu -chdir=infra test',
+    'python .tmp/gen.py && tofu -chdir=infra test -no-color | grep -E "run " && tofu -chdir=infra fmt -check',
+])
+def test_beside_a_segment_that_can_change_files_is_blocked(project, command):
+    (project / '.tmp').mkdir()
+    (project / '.tmp' / 'gen.py').write_text('print(1)\n', encoding='utf-8')
+    assert _decision(command, project) == 'deny'
+
+
+def test_an_applying_test_beside_a_change_prompts_not_blocks(project):
+    assert _decision('cp infra/a.tftest.hcl applies && tofu -chdir=applies test', project) == 'prompt'
+
+
+def test_the_two_calls_are_each_approved(project):
+    (project / '.tmp').mkdir()
+    (project / '.tmp' / 'gen.py').write_text('print(1)\n', encoding='utf-8')
+    assert _decision('python .tmp/gen.py', project) == 'allow'
+    assert _decision('tofu -chdir=infra test -no-color | grep -E "run " && tofu -chdir=infra fmt -check', project) == 'allow'

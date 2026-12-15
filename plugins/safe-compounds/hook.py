@@ -60,7 +60,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from safe_compounds import ai, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
-    find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone, only_harmless_exports,
+    find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
+    only_harmless_exports,
 )
 from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
@@ -234,6 +235,7 @@ def handle_bash(command):
         # With `||`, a call that fails on its flag can be the intended path to
         # the fallback.
         block = (scripts.get_block_reason() or find_unquoted_url_block(non_empty)
+                 or find_test_beside_change_block(non_empty, trusted)
                  or ('||' not in command and find_unknown_flag_block(non_empty)))
         if block:
             log_debug(f"DECISION: Deny (script, URL or flag check): {block[:80]}")

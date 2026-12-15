@@ -13,6 +13,7 @@ from .scripts import (
     is_env_chdir_safe,
     is_unread_script_call,
 )
+from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
@@ -317,6 +318,28 @@ def find_unquoted_url_block(segments):
                     'anything after an "&", and rerun.'
                 )
     return None
+
+
+def find_test_beside_change_block(segments, trusted):
+    """A message asking for two calls when `tofu test` or `terraform test`
+    prompts only because another segment could change the test files after the
+    hook read them, and every other segment is trusted, else None. Run as two
+    calls, the commands that make the files come first and the test is judged
+    on the files that are there."""
+    if not tofu_tests.test_files_may_change():
+        return None
+    refused = [s for s in segments if not is_segment_trusted(s, trusted)]
+    tofu_tests.set_test_files_may_change(False)
+    try:
+        if not refused or not all(map(lambda s: is_segment_trusted(s, trusted), refused)):
+            return None
+    finally:
+        tofu_tests.set_test_files_may_change(True)
+    return (
+        'BLOCKED: this call runs `tofu test` beside a command that could change the test files, and the hook '
+        'reads those files before either runs. Run the commands that create or change files in one call, '
+        'then run the `tofu` commands in the next: a test whose every `run` block plans is approved.'
+    )
 
 
 def is_segment_trusted(seg, trusted):
