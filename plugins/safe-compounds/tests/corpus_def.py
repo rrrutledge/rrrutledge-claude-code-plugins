@@ -670,6 +670,7 @@ CASES = [
     {"id": "glab_api_mr_query_string", "tool": "Bash", "command": "glab api -X POST \"projects/1/merge_requests?description=%2Fmerge\"", "expect": "PROMPT"},
     {"id": "glab_api_other_write", "tool": "Bash", "command": "glab api -X POST projects/1/pipeline -f ref=main", "expect": "PROMPT"},
     {"id": "glab_api_mr_merge", "tool": "Bash", "command": "glab api -X PUT projects/1/merge_requests/5/merge -f squash=true", "expect": "PROMPT"},
+    {"id": "glab_api_mr_pipeline_create", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests/18/pipelines | jq -r '.id,.status'", "expect": "PROMPT"},
     {"id": "glab_api_job_play", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/play | jq -r '.status,.name'", "expect": "PROMPT"},
     {"id": "glab_api_job_retry", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/retry", "expect": "PROMPT"},
     {"id": "glab_api_mr_approve", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests/5/approve", "expect": "PROMPT"},
