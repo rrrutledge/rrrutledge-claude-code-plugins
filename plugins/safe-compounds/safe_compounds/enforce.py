@@ -41,7 +41,7 @@ from .program_forms import WRITER_SPECS, writer_outputs
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (classify_interpreter_call, env_chdir_script, extract_script_filename, has_parent_part,
-                      split_chdir_option)
+                      is_unread_script_call, split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -1399,6 +1399,33 @@ def _runs_of(command, program):
     return (words for words in _launched_runs(command) if _program(words[0]) == program)
 
 
+_GIT_DIR_OF_A_CHECKOUT = re.compile(r'GIT_DIR=(?:.*[/\\])?\.git(?:[/\\]worktrees[/\\][^/\\]+)?[/\\]?$')
+
+
+def detect_git_dir_script(command):
+    """True if a python or node script that runs unread is given `GIT_DIR`
+    naming a checkout's git folder (`.git`, or a linked worktree's
+    `.git/worktrees/<name>`): through `env` behind any wrappers, as a leading
+    assignment, or by an earlier `export`. `env -C <checkout>` points the script
+    at that checkout in a form the hook approves. Another variable beside it in
+    `env` or before the program leaves the call to prompt, since that rewrite
+    would drop it (a `GIT_WORK_TREE` would change the tree git acts on)."""
+    exported = False
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if tokens[:1] == ['export']:
+            exported = exported or any(map(_GIT_DIR_OF_A_CHECKOUT.match, tokens[1:]))
+            continue
+        assigned = itertools.takewhile(lambda token: re.match(r'\w+=', token), tokens)
+        assigned = list(assigned)
+        for run in _program_runs(split_leading_assignments(seg)[1]):
+            given = [*assigned, *run.env_set]
+            if ((given or exported) and all(map(_GIT_DIR_OF_A_CHECKOUT.match, given))
+                    and not run.appended and is_unread_script_call(join(run.tokens))):
+                return True
+    return False
+
+
 def detect_py_spy_module(command):
     """True if python or py runs `-m py_spy`. The py-spy package installs a
     program and no Python module, so the call fails as written, with any
@@ -1754,6 +1781,14 @@ def enforce_bash(command, written=None):
     env_chdir = detect_env_chdir_rewrite(command)
     if env_chdir:
         return env_chdir
+
+    if detect_git_dir_script(command):
+        return ('BLOCKED: `GIT_DIR` points this script at another checkout, and the hook approves that as a '
+                'folder, not as a variable. Run the script from that checkout instead, with `env` as the '
+                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node`). Give the '
+                'checkout, the script and any file argument as full paths with no `..`. <checkout> is the '
+                'folder holding `.git`; for `.git/worktrees/<name>`, the `gitdir` file there names '
+                '`<checkout>/.git`.')
 
     inline_flag, inline_alternative = detect_inline_script(command)
     if inline_flag:
