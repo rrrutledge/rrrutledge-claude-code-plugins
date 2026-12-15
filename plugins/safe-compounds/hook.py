@@ -57,7 +57,9 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from safe_compounds import config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
-from safe_compounds.approve import find_unquoted_url_block, is_segment_trusted, only_harmless_exports  # noqa: E402
+from safe_compounds.approve import (  # noqa: E402
+    find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone, only_harmless_exports,
+)
 from safe_compounds.commands import describe_taskkill  # noqa: E402
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
@@ -66,6 +68,7 @@ from safe_compounds.shell import (  # noqa: E402
     first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change, sets_variables,
     split_segments,
 )
+from safe_compounds.tofu_tests import set_test_files_may_change  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds.unknown_flags import find_unknown_flag_block  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
@@ -182,6 +185,7 @@ def handle_bash(command):
     trusted = get_trusted()
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
+    set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
 
     untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)

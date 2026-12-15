@@ -56,6 +56,15 @@ def takes_unseen_args(seg):
     return _read_only_entry(seg) is not None
 
 
+def leaves_test_files_alone(seg):
+    """True for a segment that only reads, or runs tofu or terraform, wrapped or
+    not: neither rewrites the test files a `tofu test` beside it would load
+    (`tofu_tests.py`)."""
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    programs = [run.tokens[0] for run in runs] if runs else [first_word(seg)]
+    return takes_unseen_args(seg) or all(cloud_tool_name(p) in ('terraform', 'tofu') for p in programs)
+
+
 # Script suffixes whose own checkers read the file's contents, so where the
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
 # script dispatch in is_segment_trusted does.

@@ -1,0 +1,137 @@
+"""`tofu test` is approved only when every `run` block it would load plans."""
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+from safe_compounds import tofu_tests
+from safe_compounds.approve import is_segment_trusted
+from safe_compounds.tofu_tests import _every_run_plans
+from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
+
+TRUSTED = SHELL_BUILTINS | TRUSTED_COMMANDS
+HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'hook.py')
+
+PLAN = 'run "a" {\n  command = plan\n}\n'
+APPLY = 'run "a" {\n  command = apply\n}\n'
+
+ALL_PLAN = [
+    '',
+    PLAN,
+    PLAN.replace('\n', '\r\n'),
+    'run "a" { command = plan }\n',
+    'mock_provider "google" {}\n' + PLAN + 'run "b" {\n  command = plan # why\n  module {\n    source = "./t"\n  }\n}\n',
+    'variables {\n  run = "x"\n}\n' + PLAN,
+    'run "a" {\n  command = plan\n  assert {\n    condition = var.a == "}{"\n'
+    '    error_message = "${join("}", [for x in var.b : "{${x}"])} $${ %%{"\n  }\n}\n',
+    'run "a" {\n  command = plan\n  variables {\n    text = <<-EOT\n    run "b" {\n    EOT\n  }\n}\n',
+    '/* run "b" { */\n// run "c" {\n' + PLAN,
+]
+
+NOT_ALL_PLAN = [
+    APPLY,
+    'run "a" {}\n',
+    PLAN + APPLY,
+    'run "a" {\n  # command = plan\n}\n',
+    'run "a" {\n  /* a\n  command = plan\n  */\n}\n',
+    'run "a" {\n  variables {\n    command = plan\n  }\n}\n',
+    'run "a" {\n  command = plan == "x" ? plan : apply\n}\n',
+    'run "a" {\n  command = var.command\n}\n',
+    'run "a" {\n  error = "\n  command = plan\n  "\n}\n',
+    'run "a" {\n  x = <<EOT\n  command = plan\nEOT\n}\n',
+    'run "a" {\n  command = plan\n',
+    PLAN + '}\n',
+    PLAN + '/* open',
+    PLAN + 'x = "open',
+    PLAN + 'x = <<EOT\n',
+    'run {\n  command = plan\n}\n',
+]
+
+
+@pytest.mark.parametrize('text', ALL_PLAN)
+def test_every_run_plans(text):
+    assert _every_run_plans(text) is True
+
+
+def _plans(text):
+    try:
+        return _every_run_plans(text)
+    except ValueError:
+        return False
+
+
+@pytest.mark.parametrize('text', NOT_ALL_PLAN)
+def test_a_run_that_may_apply(text):
+    assert _plans(text) is False
+
+
+@pytest.fixture
+def project(tmp_path, monkeypatch):
+    def write(path, text=PLAN):
+        file = tmp_path / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding='utf-8')
+
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr(tofu_tests, '_may_change', False)  # an in-process hook run sets it
+    write('infra/a.tftest.hcl')
+    write('infra/tests/b.tofutest.hcl')
+    write('applies/a.tftest.hcl', APPLY)
+    write('nested/tests/a.tftest.hcl', APPLY)
+    write('json/a.tftest.json', '{}')
+    write('other/checks/a.tftest.hcl', APPLY)
+    return tmp_path
+
+
+@pytest.mark.parametrize('command', [
+    'tofu -chdir=infra test',
+    'terraform -chdir=infra test -no-color -verbose -var env=dev',
+    'tofu -chdir=infra test -test-directory=checks 2>&1',
+    'timeout 600 tofu -chdir=infra test',
+])
+def test_plan_only_tests_are_approved(project, command):
+    assert is_segment_trusted(command, TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'tofu -chdir=applies test',
+    'tofu -chdir=nested test',
+    'tofu -chdir=json test',
+    'tofu -chdir=other test -test-directory=checks',
+    'tofu -chdir=other test -test-directory checks',
+    'tofu -chdir=infra test -test-directory=../applies',
+    'tofu -chdir=infra test -test-directory=/checks',
+    'tofu -chdir=infra test -test-directory=C:/checks',
+    'tofu -chdir=infra test {-test-directory=checks,-verbose}',
+    'tofu -chdir=infra test *',
+    'tofu -chdir=infra test -test-directory=che?ks',
+    'tofu -chdir=infra test extra',
+    'tofu -chdir=/etc/infra test',
+    'tofu -chdir=infra test -test-directory=/etc/infra',
+    'tofu -chdir=infra test -json-into=/etc/out.json',
+    'terraform -chdir=infra test -cloud-run=app.terraform.io/org/module/provider',
+])
+def test_other_tests_prompt(project, command):
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
+def _decision(command, cwd):
+    data = {'tool_name': 'Bash', 'cwd': str(cwd), 'tool_input': {'command': command}}
+    env = dict(os.environ, CLAUDE_CWD=str(cwd))
+    out = subprocess.run([sys.executable, HOOK], input=json.dumps(data), capture_output=True,
+                         text=True, env=env, cwd=str(cwd), check=True).stdout
+    return json.loads(out)['hookSpecificOutput']['permissionDecision'] if out.strip() else 'prompt'
+
+
+@pytest.mark.parametrize('command', [
+    'tofu -chdir=infra init -backend=false -input=false -no-color; tofu -chdir=infra test -no-color',
+    'tofu -chdir=infra test -no-color 2>&1 | tail -40',
+])
+def test_beside_reads_and_tofu_is_approved(project, command):
+    assert _decision(command, project) == 'allow'
+
+
+def test_beside_a_segment_that_can_change_files_prompts(project):
+    assert _decision('cp applies/a.tftest.hcl infra && tofu -chdir=infra test', project) == 'prompt'

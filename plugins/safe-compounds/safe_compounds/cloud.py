@@ -4,8 +4,9 @@ These tools reach live systems, so what is approved is looking (listing,
 describing, logs, versions, help, viewing settings, and Terraform/OpenTofu
 preview and validation, where a plan may write its output file inside the working
 directory or .tmp/, and `fmt` may reformat files there too) and one local setup step that validation needs,
-`init` in a working or trusted folder (`_init_is_safe` says which forms). Everything else
-prompts, `test` included, since a `run` block that applies creates real infrastructure, including reads that print a secret or token and every psql call. Both
+`init` in a working or trusted folder (`_init_is_safe` says which forms), plus
+Terraform/OpenTofu `test` there when every `run` block plans (`_test_only_plans`). Everything else
+prompts, including reads that print a secret or token and every psql call. Both
 subcommands and flags are allowlists, so a flag that points a tool at another
 server, writes a file, or logs credentials prompts because it is unlisted.
 
@@ -38,8 +39,9 @@ import itertools
 import os
 import re
 
-from .paths import is_in_trusted_location, is_path_within_cwd
+from .paths import is_in_trusted_location, is_path_within_cwd, local_script_path
 from .shell import shell_tokenize
+from .tofu_tests import every_run_plans
 
 _EXECUTABLE_SUFFIX = re.compile(r'\.(exe|cmd|bat)$')
 HELP_WORD = re.compile(r'[a-z][a-z0-9-]*')
@@ -147,7 +149,7 @@ def _kubectl_guard(words, args):
 # ----------------------------------------------------- terraform / tofu --------
 TERRAFORM_TRUSTED = {
     'version', 'validate', 'plan', 'show', 'graph', 'help', 'fmt', 'providers', 'state list',
-    'workspace list', 'workspace show', 'init',
+    'workspace list', 'workspace show', 'init', 'test',
 }
 _OUTPUT_FILE_FLAGS = ('-out', '-generate-config-out', '-json-into', '-junit-xml')
 # Real flags that `-help` leaves out. enforce.py blocks them on `plan`
@@ -214,8 +216,36 @@ def _writable_target(target, chdir):
     return is_path_within_cwd(path) or is_in_trusted_location(path)
 
 
+def _test_only_plans(words, args):
+    """`test` passes when it creates nothing: every test file it would load, in
+    the `-chdir` folder, its `tests` folder and any `-test-directory`, has only
+    `run` blocks that plan (`tofu_tests.py`). Each folder must pass
+    `_writable_target`, since the configuration and test files in it are code.
+
+    Anything that could make tofu load a folder other than the ones read prompts:
+    a second positional word, a variable, brace group or glob in any argument,
+    and a rooted `-test-directory`, which OpenTofu joins under the `-chdir`
+    folder."""
+    if words != ['test'] or any(_SHELL_EXPANDS.search(a) for a in args):
+        return False
+    chdir, directories = '', ['.', 'tests']
+    for i, arg in enumerate(args):
+        name, eq, value = arg.partition('=')
+        if name == '-chdir':
+            chdir = value
+        elif name == '-test-directory':
+            value = value if eq else ''.join(args[i + 1:i + 2])
+            if not value or value.startswith(('/', '\\', '~')) or ':' in value:
+                return False
+            directories.append(value)
+    if not all(_writable_target(directory, chdir) for directory in directories):
+        return False
+    folders = [local_script_path(os.path.join(chdir, directory)) for directory in directories]
+    return None not in folders and every_run_plans(folders)
+
+
 def _terraform_guard(words, args):
-    """Veto `providers mirror` (it writes provider binaries to any folder), a
+    """Veto a `test` that fails `_test_only_plans`, `providers mirror` (it writes provider binaries to any folder), a
     `providers lock` that fails `_providers_lock_is_safe`, `show -json` (which
     prints sensitive values), any flag in `TOFU_STATE_WRITE_FLAGS`, output files outside
     the working directory and .tmp/, and any `init` that neither asks for `-help`
@@ -237,6 +267,8 @@ def _terraform_guard(words, args):
         return False
     if words[0] == 'providers' and 'lock' in words:
         return _providers_lock_is_safe(args)
+    if words[0] == 'test' and not _test_only_plans(words, args):
+        return False
     chdir = ''
     targets = []
     if words[0] == 'fmt':
