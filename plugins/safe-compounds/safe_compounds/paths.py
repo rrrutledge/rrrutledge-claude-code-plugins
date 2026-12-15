@@ -20,7 +20,8 @@ def convert_msys_path_to_windows(path):
     match = re.match(r'^/([a-zA-Z])(/.*)?$', path)
     if match:
         drive = match.group(1).upper()
-        rest = match.group(2) or ''
+        # A bare /c is the drive's root; `C:` alone is its current folder.
+        rest = match.group(2) or '/'
         return f'{drive}:{rest}'
     return _convert_msys_tmp(path)
 
@@ -752,7 +753,7 @@ def is_trusted_location_program(seg):
     one the shell runs. A program there is
     trusted, a downloaded one included; is_segment_trusted still judges a name
     with a checker or rule of its own by that. A `..` never qualifies, for the
-    reason the is_admin_only_program docstring gives."""
+    reason the is_full_local_path docstring gives."""
     match = TMP_PROGRAM.match(seg)
     if not match:
         return False
@@ -763,16 +764,42 @@ def is_trusted_location_program(seg):
     return local is not None and is_in_trusted_location(local)
 
 
+def is_full_local_path(path):
+    """True for a path spelled out from the root or a drive. A path built from a
+    variable, a glob, or a brace names no folder until it runs, a quote left in
+    the token means bash would read the path differently, and a `..` can climb
+    back out through a symlink or junction, so none of these qualifies. A path
+    starting with two slashes or two backslashes names a network share on
+    Windows and in Git Bash, so it doesn't either."""
+    return not (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:[\\/])', path)
+                or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path))
+
+
+def is_one_trusted_folder(folder):
+    """True when `folder`, an environment value as the program receives it,
+    names one folder and it sits in a trusted location. A `$`, `%` or leading
+    `~` is literal to the program while the location check expands it, and a
+    second `:` (beyond a drive letter's) or a `;` can name another folder, so
+    each fails."""
+    if re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder):
+        return False
+    return is_in_trusted_location(folder)
+
+
+def is_on_inherited_path(folder):
+    """True when `folder` is one the hook's own PATH, which it takes from the
+    session, already names in full. Letter case counts wherever the filesystem
+    counts it, so a look-alike folder doesn't pass."""
+    local = local_script_path(folder)
+    own = os.environ.get('PATH', '').split(os.pathsep)
+    return local is not None and os.path.normcase(local) in {
+        os.path.normcase(os.path.normpath(entry)) for entry in own if os.path.isabs(entry)}
+
+
 def is_admin_only_program(path):
-    """True if a program path spelled out in a command sits where only an
-    administrator can put it. A path built from a variable, a glob, or a
-    brace names no folder until it runs, a quote left in the token means bash
-    would read the path differently, and a `..` can climb back out through a
-    symlink or junction, so none of these ever qualifies. A path starting
-    with two slashes or two backslashes names a network share on Windows and
-    in Git Bash, so it never qualifies either."""
-    if (re.search(r'[$*?\[`{}"\']', path) or not re.match(r'^(/|[a-zA-Z]:)', path)
-            or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path)):
+    """True if a program path spelled out in full (is_full_local_path) sits
+    where only an administrator can put it."""
+    if not is_full_local_path(path):
         return False
     canonical = _canonical(path)
     return bool(ADMIN_ONLY_PROGRAM_TREES.match(canonical)

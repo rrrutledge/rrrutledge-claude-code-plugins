@@ -6,13 +6,17 @@ import shlex
 
 from . import ai, archives, commands, engine, program_forms, rules, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
-from .paths import is_admin_only_program, is_trusted_location_program
+from .paths import (
+    is_admin_only_program, is_full_local_path, is_on_inherited_path, is_one_trusted_folder,
+    is_trusted_location_program, local_script_path,
+)
 from .go_tests import is_go_test_safe
 from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
     is_env_chdir_safe,
     is_unread_script_call,
 )
+from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
@@ -54,6 +58,16 @@ def _read_only_entry(seg):
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
     return _read_only_entry(seg) is not None
+
+
+def leaves_test_files_alone(seg):
+    """True for a segment that only reads, or runs tofu or terraform, wrapped or
+    not: neither changes what the `run` blocks do in the test files a `tofu test`
+    beside it would load (`tofu_tests.py`)."""
+    runs = wrappers.unwrap(shell_tokenize(seg))
+    launched = [wrappers.join(run.tokens) for run in runs] if runs else [seg]
+    return all(takes_unseen_args(c) or cloud_tool_name(first_word(c)) in ('terraform', 'tofu')
+               for c in launched)
 
 
 # Script suffixes whose own checkers read the file's contents, so where the
@@ -106,15 +120,46 @@ def is_help_request(seg):
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
 
 
-def is_admin_only_path_assignment(word):
-    """True for `PATH=<folder>[:<folder>...]` where a program in every folder
-    is admin-only (is_admin_only_program), so each name looked up on it finds
-    only what an administrator installed. An empty entry, which means the
-    working directory, fails, as does a variable or a relative folder. So does
-    a `;`, which a Windows program reads as one more separator."""
+# Each names the folder a program reads its user's config and modules from.
+HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
+
+
+def _is_trusted_value_folder(folder):
+    """True for a full path (is_full_local_path) with no `~` to a folder in a
+    trusted location (is_one_trusted_folder)."""
+    if '~' in folder or not is_full_local_path(folder):
+        return False
+    local = local_script_path(folder)
+    return local is not None and is_one_trusted_folder(local)
+
+
+def _is_path_entry(folder):
+    """True for a PATH entry that is admin-only (is_admin_only_program), or is
+    a full path with no `~` or `%` that the session's PATH already names or
+    that sits in a trusted location. An empty entry, which means the working
+    directory, fails, as does a variable or a relative folder."""
+    if is_admin_only_program(folder.rstrip('/') + '/x'):
+        return True
+    if re.search(r'[~%]', folder) or not is_full_local_path(folder):
+        return False
+    return is_on_inherited_path(folder) or _is_trusted_value_folder(folder)
+
+
+def is_checked_folder_assignment(word):
+    """True for an assignment whose name is in the code-loading set but whose
+    every folder passes a check, so a script that runs unread may be given it:
+
+    - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
+      so a name looked up on it finds only what an administrator installed,
+      what the session could already find, or what runs unread anyway. A `;`
+      fails, since a Windows program reads it as one more separator.
+    - a HOME_FOLDER_VARIABLES name set to one folder in a trusted location
+      (_is_trusted_value_folder), so a program loads its user config and
+      modules from a trusted location."""
     name, _, value = word.partition('=')
-    return name == 'PATH' and ';' not in value and all(
-        is_admin_only_program(folder.rstrip('/') + '/x') for folder in value.split(':'))
+    if name == 'PATH':
+        return ';' not in value and all(_is_path_entry(folder) for folder in value.split(':'))
+    return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
 
 
 def sets_path(seg):
@@ -122,8 +167,8 @@ def sets_path(seg):
     argument of a PATH_SETTERS command. A bare name runs whatever copy PATH
     finds first, so a PATH the command chooses for itself would turn a
     trusted name into any file the command points at. `env` giving its command
-    a PATH of admin-only folders (is_admin_only_path_assignment) can't do
-    that, so it doesn't count; is_run_trusted judges what it runs. A writable
+    a PATH whose folders all pass (is_checked_folder_assignment) doesn't
+    count; is_run_trusted judges what it runs. A writable
     folder already on PATH is an accepted risk: anything that can plant a file
     there can already edit the shell profile."""
     names, rest = split_leading_assignments(seg)
@@ -131,7 +176,7 @@ def sets_path(seg):
         return True
     words = shell_tokenize(rest)
     return bool(words) and words[0] in PATH_SETTERS and any(
-        re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_admin_only_path_assignment(w))
+        re.match(r'^PATH\+?=', w) and not (words[0] == 'env' and is_checked_folder_assignment(w))
         for w in words[1:])
 
 
@@ -212,6 +257,24 @@ def is_inert_python_setting(name, value):
     return bool(pattern and re.fullmatch(pattern, value))
 
 
+SWITCH_OFF_SETTINGS = {
+    'SAFE_COMPOUNDS_DISABLE_AI': '1',
+    'SAFE_COMPOUNDS_NO_LAUNCH': '1',
+    'SAFE_COMPOUNDS_NO_FLAG_LOOKUP': '1',
+    'SAFE_COMPOUNDS_LOG': '/dev/null',
+}
+
+
+def is_switch_off_setting(name, value):
+    """True for one of this plugin's own settings given the one value that only
+    turns something off: no AI calls, no investigation or rule-proposer launch,
+    no flag lookups, no debug log. A script given one does less than the same
+    script given none, and a script given no variables already runs unread. The other SAFE_COMPOUNDS_*
+    names stay in the code-loading set, since they take a path that moves a
+    write or swaps the config the hook trusts. Exact name and value only."""
+    return SWITCH_OFF_SETTINGS.get(name.upper()) == value
+
+
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
@@ -235,7 +298,8 @@ def only_harmless_exports(segments):
             name, equals, value = token.partition('=')
             if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
                 return False
-            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value):
+            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value) \
+                    and not is_switch_off_setting(name, value):
                 return False
         return True
 
@@ -250,8 +314,9 @@ def is_run_trusted(run, trusted, words):
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a PATH of
-    admin-only folders (is_admin_only_path_assignment).
+    no interpreter reads reaches only it. It may also be given a PATH or
+    home folder variable that passes is_checked_folder_assignment, or one of
+    the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start
     with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
@@ -278,7 +343,8 @@ def is_run_trusted(run, trusted, words):
         text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
-    names = [word.partition('=')[0] for word in run.env_set if not is_admin_only_path_assignment(word)]
+    names = [word.partition('=')[0] for word in run.env_set
+             if not is_checked_folder_assignment(word) and not is_switch_off_setting(*word.split('=', 1))]
     if run.env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
@@ -307,6 +373,28 @@ def find_unquoted_url_block(segments):
                     'anything after an "&", and rerun.'
                 )
     return None
+
+
+def find_test_beside_change_block(segments, trusted):
+    """Returns a message asking for two calls when the call prompts only because
+    a segment could change the test files after the hook read them (the call
+    would be trusted if the files were fixed), else None. Run as two calls, the
+    commands that make the files come first and the test is judged on the files
+    that are there."""
+    if not tofu_tests.test_files_may_change():
+        return None
+    refused = [s for s in segments if not is_segment_trusted(s, trusted)]
+    tofu_tests.set_test_files_may_change(False)
+    try:
+        if not refused or not all(is_segment_trusted(s, trusted) for s in refused):
+            return None
+    finally:
+        tofu_tests.set_test_files_may_change(True)
+    return (
+        'BLOCKED: this call runs `tofu test` beside a command that could change the test files, and the hook '
+        'reads those files before either runs. Run the commands that create or change files in one call, '
+        'then run the `tofu` commands in the next: a test whose every `run` block plans is approved.'
+    )
 
 
 def is_segment_trusted(seg, trusted):

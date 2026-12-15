@@ -10,12 +10,13 @@ Each heading names the core section its rules extend, and a pointer to a section
   **A recipient who has already scheduled with Russell (their name or address appears on a past booking or invite in his sent folder) gets a one-line reminder with the link and no invite path; the working-relationship exemption above still wins when both apply.**
   **Until the recipient has agreed to meet, the message asks whether they would like to connect and carries no booking link or invite path.**
   A first introduction through a mutual contact is this case, since the recipient has not yet signaled any interest; the booking link goes out once they say yes, or when they ask for times.
-  **When Russell asks for the link up front, still ask whether they would like to meet,** with the link inside that question or after it, conditional on their yes.
+  **When Russell asks for the link up front, still ask whether they would like to connect,** with the link inside that question or after it, conditional on their yes.
   For anyone outside those cases whose meeting is already agreed or requested, include the link the first time a call is proposed on a thread; drop it on later nudges per "Don't re-paste" in `follow-ups.md`.
   **A meeting that others besides Russell must attend asks the recipient to propose times:** name everyone attending and ask the recipient to propose times from their availability, since the booking page shows only Russell's.
 
 ## Brevity (overrides everything but a bad-news response)
 
+- Under **Keep asks open and tentative — don't pre-commit.**: **Ask about their time "to connect"** until Russell's request or the thread settles whether you meet in person or talk remotely, so both stay open.
 - Under **Keep asks open and tentative — don't pre-commit.**: **A same-day or short-notice invitation drops the direct availability question for a low-pressure conditional statement.** A fast turnaround isn't fair grounds to press for a reply or hold someone to a specific commitment (like bringing a topic to the thing they're invited to) — swap a yes/no question for a plain conditional invite instead ("if you're available then come to X") and let a narrower ask fall back to plain attendance.
 - Under **Reporting a completed task, stating what you'll do, sharing a recommendation, or answering a question you researched: lead with the outcome; cut the diagnostic play-by-play and the editorial wrap-up.**: A reply whose only job is to confirm a booked call - accepting a recruiter's or contact's scheduling invite - confirms the slot warmly and stops, saving your own positioning and any substantive question for the conversation the call is for; see **Energizing close** for how warm that close can run when Register already calls for it.
 - **Proposing call times across timezones: filter to the recipient's normal work day, not just your own open calendar.**
