@@ -28,8 +28,9 @@ _TOKEN = re.compile(r'''
 ''', re.VERBOSE | re.DOTALL)
 _STRING_PART = re.compile(r'(?P<end>")|(?P<newline>\n)|\\.|\$\$\{|%%\{|(?P<template>[$%]\{)|.', re.DOTALL)
 
-# Set per hook run.
-_may_change = False
+# Set per hook run. True until `prepare_segments` in hook.py has seen the whole
+# command, so a check reached any other way reads the files as changeable.
+_may_change = True
 
 
 def set_test_files_may_change(value):

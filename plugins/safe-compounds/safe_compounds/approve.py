@@ -331,7 +331,7 @@ def find_test_beside_change_block(segments, trusted):
     refused = [s for s in segments if not is_segment_trusted(s, trusted)]
     tofu_tests.set_test_files_may_change(False)
     try:
-        if not refused or not all(map(lambda s: is_segment_trusted(s, trusted), refused)):
+        if not refused or not all(is_segment_trusted(s, trusted) for s in refused):
             return None
     finally:
         tofu_tests.set_test_files_may_change(True)

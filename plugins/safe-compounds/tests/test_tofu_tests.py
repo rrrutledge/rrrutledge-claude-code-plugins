@@ -154,6 +154,11 @@ def test_beside_a_segment_that_can_change_files_is_blocked(project, command):
     assert _decision(command, project) == 'deny'
 
 
+def test_a_redirect_that_writes_a_test_file_is_blocked(project):
+    command = "printf 'run \"x\" {}' > infra/tests/a.tftest.hcl && tofu -chdir=infra test"
+    assert _decision(command, project) == 'deny'
+
+
 def test_an_applying_test_beside_a_change_prompts_not_blocks(project):
     assert _decision('cp infra/a.tftest.hcl applies && tofu -chdir=applies test', project) == 'prompt'
 
