@@ -43,7 +43,9 @@ After deciding, a run in which the AI judged a command SAFE starts the rule
 proposer in the background (journal.start_proposer).
 
 The same entrypoint also takes the PermissionRequest event, which Claude Code
-sends only when it is about to show a prompt. For that event the hook starts
+sends only when it is about to show a prompt. For that event the hook first
+offers the call to transcript_approval.approves_general, the general path for
+a call no entry covers, and allows it when that approves; otherwise it starts
 the call's investigation (prompts.on_prompt) and decides nothing.
 
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
@@ -56,7 +58,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
+from safe_compounds import ai, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
     find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone, only_harmless_exports,
 )
@@ -148,8 +150,13 @@ def refused_segments(segments, untrusted, trusted):
     reason is left to prompt."""
     if not transcript_approval.matches_segment(untrusted):
         return None
-    rest = segments[segments.index(untrusted) + 1:]
-    refused = [untrusted] + [seg for seg in rest if not is_segment_trusted(seg, trusted)]
+    rest = untrusted_unless_blocked(segments[segments.index(untrusted) + 1:], trusted)
+    return None if rest is None else [untrusted] + rest
+
+
+def untrusted_unless_blocked(segments, trusted):
+    """The segments the hook refuses, or None when a script check set a block reason."""
+    refused = [seg for seg in segments if not is_segment_trusted(seg, trusted)]
     return None if scripts.get_block_reason() else refused
 
 
@@ -159,6 +166,47 @@ def deny_if_unparseable(command):
     if reason:
         log_debug(f"DECISION: Deny (syntax error): {reason[:120]}")
         deny(reason)
+
+
+def prepare_segments(judged):
+    """The non-empty segments of a rewritten command and the trusted set, with
+    the per-command state the segment checks read set from them."""
+    non_empty = [s for s in split_segments(judged, process_substitution=True) if s.strip()]
+    set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
+    set_exports_are_harmless(only_harmless_exports(non_empty))
+    set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
+    paths.record_assigned_vars(non_empty)
+    return non_empty, get_trusted()
+
+
+def bash_refused(command):
+    """Every segment of `command` the hook refuses, or None when it is unsure
+    how bash reads the command or a script check set a block reason. No
+    segment gets a second AI verdict: PreToolUse already asked for one."""
+    judged, unsure, _ = rewrite_for_judging(command)
+    if unsure:
+        return None
+    with ai.no_calls():
+        return untrusted_unless_blocked(*prepare_segments(judged))
+
+
+def on_permission_request(data):
+    """Claude Code is about to prompt for the call in `data`: allow it when the
+    general transcript path approves it, else start its investigation. Only a
+    call that would really prompt pays for the general path's AI call, and an
+    error in that path counts as no approval."""
+    reset_state(data)
+    try:
+        if data.get('tool_name') == 'Bash' and transcript_approval.general_wanted(data):
+            refused = bash_refused((data.get('tool_input') or {}).get('command', ''))
+            if transcript_approval.approves_general(data, refused):
+                log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
+                print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                         'decision': {'behavior': 'allow'}}}))
+                return
+    except Exception:
+        log_debug(f"transcript approval: general: failed, prompting:\n{traceback.format_exc()}")
+    prompts.on_prompt(data)
 
 
 def handle_bash(command):
@@ -177,16 +225,9 @@ def handle_bash(command):
         log_debug("DECISION: Defer (unsure how bash reads a quote, `#`, or `&`)")
         defer('unsure how bash reads a quote, `#`, or `&` in this command')
 
-    segments = split_segments(judged, process_substitution=True)
-    non_empty = [s for s in segments if s.strip()]
+    non_empty, trusted = prepare_segments(judged)
     if not non_empty:
         allow()  # only comments and separators: nothing runs
-
-    trusted = get_trusted()
-    set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
-    set_exports_are_harmless(only_harmless_exports(non_empty))
-    set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
-    paths.record_assigned_vars(non_empty)
 
     untrusted = next((seg for seg in non_empty if not is_segment_trusted(seg, trusted)), None)
     if untrusted is not None:
@@ -225,7 +266,10 @@ def main():
         defer()
 
     if isinstance(data, dict) and data.get('hook_event_name') == 'PermissionRequest':
-        prompts.on_prompt(data)  # starts the call's investigation; prints no decision
+        try:
+            on_permission_request(data)
+        except Exception:
+            log_debug(f"PermissionRequest failed, leaving the prompt:\n{traceback.format_exc()}")
         sys.exit(0)
 
     try:
@@ -245,13 +289,17 @@ def note_entered_worktree(tool_input):
         paths.note_new_worktree(os.path.join(top, '.claude', 'worktrees', name))
 
 
-def dispatch(data):
+def reset_state(data):
     config.reset()
     prompts.set_call(data)
     paths.reset_pending_worktree_paths()
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
     workflow.reset_unsafe_reason()
+
+
+def dispatch(data):
+    reset_state(data)
 
     tool = data.get('tool_name')
     tool_input = data.get('tool_input', {})

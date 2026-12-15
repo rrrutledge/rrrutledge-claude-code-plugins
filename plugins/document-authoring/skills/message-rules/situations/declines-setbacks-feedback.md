@@ -19,6 +19,8 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When Russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest.**
   State the limit plainly, say what they can still have, then close with the no-pressure release from **Core voice** and stop.
   Stopping there keeps the decline free of a new ask: a paid or formal alternative they didn't raise is an offer that hangs on their answer.
+- **Close an accepted no on the coming update:** when someone accepts Russell's no and leaves their offer to take part standing, answer briefly and end on the point after which he'll tell them whether he can take them up on it, with a `[CONFIRM: …]` for that point when no source gives it (see **When unsure**).
+  The sentence saying when he'll tell them is the whole warm close.
 - **When the ask rested on your own mistake, own it plainly, release the other person, and don't pivot to a replacement ask.**
   Say you got mixed up, tell them not to bother, and stop.
 - **Confirming a root cause or closing out an inquiry with an outside party, on any topic: don't assert the specific finding until it's verified on Russell's own side.**

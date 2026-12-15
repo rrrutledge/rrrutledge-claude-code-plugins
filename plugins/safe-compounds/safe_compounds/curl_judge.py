@@ -81,10 +81,11 @@ def _split_option(token):
     return token, None
 
 
-def parse_request(tokens, extra_short=''):
+def parse_request(tokens, extra_short='', methods=('POST',)):
     """Return (url, body_values) for a command in the narrow shape this module
     will judge, or None for anything else. `extra_short` names further
-    valueless short flags a caller accepts."""
+    valueless short flags a caller accepts, and `methods` the request methods
+    it reads."""
     url = None
     bodies = []
     method = None
@@ -119,7 +120,7 @@ def parse_request(tokens, extra_short=''):
             url = tokens[i - 1]
             continue
         return None
-    if url is None or (method or ('POST' if bodies else 'GET')) != 'POST':
+    if url is None or (method or ('POST' if bodies else 'GET')) not in methods:
         return None
     parts = urllib.parse.urlsplit(url)
     if not parts.hostname or parts.username or parts.password or _URL_UNSAFE.search(url):
