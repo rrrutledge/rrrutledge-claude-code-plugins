@@ -210,6 +210,19 @@ class BeforeTheMerge(Base):
         self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
         self.assertFalse(fake.ran(['gh', 'pr', 'ready']))
 
+    def test_behind_check_compares_the_head_commit_so_a_fork_branch_resolves(self):
+        fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 0})))])
+        ship.behind_by(dict(pr_data(), isCrossRepository=True))
+        self.assertEqual(fake.ran(['gh', 'api'])[0][2], f'repos/{ship.GH_REPO}/compare/main...headsha')
+
+    def test_workflows_awaiting_approval_stop_the_ship(self):
+        fake = self.fake([(['gh', 'run', 'list'], done(json.dumps([{'workflowName': 'ci'}])))])
+        with self.assertRaises(ship.ShipError) as e:
+            ship.make_mergeable(pr_data())
+        self.assertIn('approval', str(e.exception))
+        self.assertIn('headsha', fake.ran(['gh', 'run', 'list'])[0])
+        self.assertFalse(fake.ran(['gh', 'pr', 'update-branch']))
+
     def test_conflicting_update_stops(self):
         self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 1}))),
                    (['gh', 'pr', 'update-branch'], done(returncode=1, stderr='merge conflict'))])
@@ -339,9 +352,10 @@ class WholeChain(Base):
             (['git', 'rev-parse', '--abbrev-ref'], done('feature')),
             (['git', 'rev-parse', 'HEAD'], done('headsha')),
             (['gh', 'pr', 'view'], view_answers),
-            (['gh', 'api', f'repos/{slug}/compare/main...feature'], done('{"behind_by": 0}')),
+            (['gh', 'api', f'repos/{slug}/compare/main...headsha'], done('{"behind_by": 0}')),
             (['gh', 'pr', 'checks'], done('[]')),
-            (['gh', 'run', 'list'], done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
+            (['gh', 'run', 'list', '--commit'], done('[]')),
+            (['gh', 'run', 'list'],done(json.dumps([{'status': 'completed', 'conclusion': 'success'}]))),
         ])
 
     def run_ship(self, argv=('--pr', '7')):
@@ -458,7 +472,7 @@ class WholeChain(Base):
         self.assertEqual(code, 0, out)
         self.assertTrue(fake.ran(['gh', 'pr', 'merge', '7', '--repo', 'someone/app']))
         self.assertTrue(fake.ran(['git', 'pull', '--ff-only', 'origin', 'main']))
-        self.assertFalse(fake.ran(['gh', 'run', 'list']))
+        self.assertFalse(fake.ran(['gh', 'run', 'list', '--repo']))
         self.assertFalse(fake.ran(['claude']))
         self.assertNotIn('plugins:', out)
 

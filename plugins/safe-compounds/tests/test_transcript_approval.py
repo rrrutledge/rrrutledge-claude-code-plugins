@@ -387,13 +387,14 @@ def test_hook_collects_refused_segments(command, refused, monkeypatch, trusted_j
 
 
 def test_eval_cases_run_the_shipped_check(ai_on):
-    """Each shipped eval case is an eligible call that judge_eval reads."""
+    """Each shipped eval case is a call judge_eval reads: an entry's shape,
+    or a literal command for the general path."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("judge_eval", os.path.join(FIX, "..", "..", "tools", "judge_eval.py"))
     judge_eval = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(judge_eval)
     for case in judge_eval.load([os.path.join(FIX, "transcript_cases.jsonl")]):
-        assert ta._parse_bash(case["command"]), case["id"]
+        assert ta._parse_bash(case["command"]) or (case["id"].startswith("general_") and ta._words(case["command"])), case["id"]
         assert judge_eval.transcript_judge(case)["verdict"] in ("AUTHORIZED", "NOT")
 
 
