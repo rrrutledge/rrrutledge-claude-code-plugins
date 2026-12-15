@@ -167,6 +167,12 @@ def decide_write_edit(file_path):
     if re.search(r'(^|/)\.claude/(skills|commands|screenshots)/', resolved):
         return 'allow', None
 
+    # The hook's own machine-local config (config.py) is this plugin's file: the one file, by exact
+    # name, directly in a .claude folder in the home folder. No other file in that folder joins it.
+    if os.path.normcase(resolved) == os.path.normcase(
+            os.path.expanduser('~/.claude/safe-compounds-config.json').replace('\\', '/')):
+        return 'allow', None
+
     if looks_like_temp_file_by_name(file_path):
         return 'block', _temp_redirect_reason(file_path)
 
