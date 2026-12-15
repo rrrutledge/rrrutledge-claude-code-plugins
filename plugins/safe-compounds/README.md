@@ -171,12 +171,16 @@ For each tool call the hook produces one of:
   A `glab api` DELETE you didn't ask for always prompts (the comment above `GLAB_API_WRITES` gives the reason).
   A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts; the comment above `GH_API_WRITES` gives the reason.
   A DELETE under pulls, issues, comments or projects is approved where no comment or review rule above it matches, since adding back undoes it (its rule in `GH_API_WRITES`).
+- **API branch moves and merges** - `gh api` moving or renaming a branch, merging a pull request or updating its branch from the base, and `glab api` merging a merge request, run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
+  Moving or renaming a branch needs your own words to name the branch, its new name, and the repo when the call names one.
+  The commit a branch moves to must come from your message or an earlier command's output, and a forced move always prompts.
+  Creating a branch is approved, and so is creating a tag with `gh api`, since neither changes an existing branch.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
   A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
   A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
-- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason), and so is the API merge, a `glab api` PUT to `merge_requests/<n>/merge` (its rule in `GLAB_API_WRITES` gives the reason).
+- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
@@ -329,7 +333,7 @@ A shape joins the list by a data entry, which an investigation proposes with the
 Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
 The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
 Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
-Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, granting access, money, a push, commit or merge made straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
+Just before its prompt, the hook checks that the call is outside the kinds this path never approves (credentials, granting access, money, a push, commit or merge made straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
 Then the AI checks that your own words this turn name the action and what it acts on.
 With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
 On either path only your current-turn words authorize the call, and each approval runs once.
