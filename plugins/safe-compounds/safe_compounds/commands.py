@@ -649,7 +649,9 @@ _GLAB_NEW_ISSUE_FIELDS = {
 # among them, since GitLab deletes are permanent, and so does merging a merge
 # request, since an API call that merges or moves a branch waits for Russell to
 # ask for it (`glab mr merge` and `gh pr merge` are approved); the merge, playing
-# a manual job (which can't be undone once it starts), and the deletes with
+# a manual job (which can't be undone once it starts), creating a merge request
+# pipeline (which starts the jobs that run on merge request events, a deploy or
+# publish among them, and cancelling can't undo one that already ran), and the deletes with
 # entries in `transcript_approvable.json` run when he asks for them in the
 # turn. The BLOCK redirects in `enforce.py` take notes, discussions, draft
 # notes, and merge request edits before this table is read. A parameter of an ANY_FIELD rule passes
@@ -680,10 +682,6 @@ GLAB_API_WRITES = compile_api_rules([
                 'code, and an omitted visibility takes the instance default, which may be public'),
     ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
-    ApiRule(_POST, 'projects/<project>/merge_requests/<n>/pipelines', fields={},
-            why='starts the jobs the CI config runs automatically on the branch, the same ones a push starts and '
-                'manual jobs not among them; cancelling the pipeline undoes it. A parameter (such as `variables`) '
-                'could change what the jobs do, so any parameter prompts'),
 ], GLAB_API_PLACEHOLDERS)
 
 

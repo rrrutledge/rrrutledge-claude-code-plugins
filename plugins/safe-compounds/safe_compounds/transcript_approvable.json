@@ -252,6 +252,11 @@
     "api": {"methods": ["POST"], "path": "projects/<repo>/jobs/<number>/play"},
     "tier": "standard"
   },
+  "glab api POST projects/<repo>/merge_requests/<number>/pipelines": {
+    "program": "glab",
+    "api": {"methods": ["POST"], "path": "projects/<repo>/merge_requests/<number>/pipelines"},
+    "tier": "standard"
+  },
   "curl POST unsubscribe": {
     "program": "curl",
     "post_url_path": "unsubscribe",
