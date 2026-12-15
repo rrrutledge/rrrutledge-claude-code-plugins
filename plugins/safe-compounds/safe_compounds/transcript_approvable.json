@@ -21,6 +21,7 @@
     "program": "glab",
     "words": ["ci", "retry"],
     "options": {"-R": "value", "--repo": "value", "-p": "value", "--pipeline-id": "value"},
+    "required_positionals": 1,
     "max_positionals": 1,
     "target_options": ["-R", "--repo"],
     "id_options": ["-p", "--pipeline-id"],
