@@ -650,6 +650,29 @@ def detect_positional_expansion(command):
     return None
 
 
+def _blank_quoted_text(command):
+    """`command` with every character inside single or double quotes, and every
+    backslash-escaped pair, replaced by a space, so a keyword regex sees only
+    text the shell reads as syntax. Newlines stay, and the quote characters
+    themselves blank out with the text they enclose."""
+    chars = list(command)
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        start = tok.pos
+        if tok.update_quote_state():
+            tok.advance()
+            chars[start] = ' '
+            continue
+        if tok.consume_escape():
+            for i in range(start, tok.pos):
+                chars[i] = ' '
+            continue
+        if tok.in_quotes() and chars[start] != '\n':
+            chars[start] = ' '
+        tok.advance()
+    return ''.join(chars)
+
+
 def detect_complex_bash(command):
     """Return (is_complex, reason) for patterns that belong in a Python script."""
     tok = ShellTokenizer(command)
@@ -665,13 +688,14 @@ def detect_complex_bash(command):
             return True, "backtick command substitution"
         tok.advance()
 
-    if re.search(r'\bfor\s+\w+\s+in\b', command):
+    unquoted = _blank_quoted_text(command)
+    if re.search(r'\bfor\s+\w+\s+in\b', unquoted):
         return True, "for loop"
-    if re.search(r'\bwhile\s+', command):
+    if re.search(r'\bwhile\s+', unquoted):
         return True, "while loop"
-    if re.search(r'\buntil\s+', command):
+    if re.search(r'\buntil\s+', unquoted):
         return True, "until loop"
-    if re.search(r'\bif\s+(\[|\[\[|test\b)', command):
+    if re.search(r'\bif\s+(\[|\[\[|test\b)', unquoted):
         return True, "if conditional"
 
     for segment in split_segments(command):

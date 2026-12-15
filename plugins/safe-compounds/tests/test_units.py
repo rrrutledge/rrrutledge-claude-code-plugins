@@ -1371,6 +1371,24 @@ class TestComplexBash:
     def test_plain(self):
         assert detect_complex_bash("grep x file")[0] is False
 
+    def test_keyword_inside_double_quotes(self):
+        assert detect_complex_bash('script.py --note "wait until dinner, while it rains"')[0] is False
+
+    def test_keyword_inside_single_quotes(self):
+        assert detect_complex_bash("echo 'for x in y; if [ a ]; until z'")[0] is False
+
+    def test_keyword_escaped(self):
+        assert detect_complex_bash(r"echo \until x")[0] is False
+
+    def test_real_while_loop(self):
+        assert detect_complex_bash("while true; do sleep 1; done")[0] is True
+
+    def test_real_until_after_quoted_text(self):
+        assert detect_complex_bash('echo "a"; until grep -q x f; do break; done') == (True, "until loop")
+
+    def test_real_for_after_quoted_separator(self):
+        assert detect_complex_bash("echo 'a;b' ; for x in 1 2; do echo $x; done")[0] is True
+
 
 class TestSimpleExpansion:
     def test_custom_var(self):
