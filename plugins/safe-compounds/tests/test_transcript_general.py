@@ -250,24 +250,46 @@ def test_a_file_read_after_another_command_prompts(setup):
 
 
 @pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token", "api_key=1",
-                                  "X-API-Key: 1", "Authorization: x", "private_key", "--pat"])
+                                  "X-API-Key: 1", "Authorization: x", "private_key", "--pat",
+                                  "repos/example/widgets/keys", "user/gpg_keys", "AWS_ACCESS_KEY_ID=x",
+                                  "ghp_abc", "glpat-abc", "xoxb-1-a"])
 def test_held_back_spellings(text):
     assert ta.held_back(["x", text], []) is not None
 
 
-@pytest.mark.parametrize("host, named", [
-    ("api.example.com", True), ("example.com", True), ("example.net", False), ("com", False),
+@pytest.mark.parametrize("host, text, named", [
+    ("example.com", "Delete the hook on example.com.", True),
+    ("api.example.com", "Delete https://api.example.com/hooks/7", True),
+    ("api.example.com", "Delete the hook on example.com.", False),
+    ("evil.github.io", "the page on acme.github.io", False),
+    ("example.com", "the page on example.com.evil.test", False),
+    ("example.com", "the page on my-example.com", False),
+    ("192.168.0.1", "bump the version to 0.1", False),
 ])
-def test_a_url_host_is_named_by_it_or_a_parent_domain(host, named):
-    assert ta._general_target_named(host, "domain", "Delete the hook on example.com.") is named
+def test_a_url_host_is_named_only_whole(host, text, named):
+    assert ta.target_named(host, "url_host", text) is named
 
 
-@pytest.mark.parametrize("host, text", [
-    ("192.168.0.1", "bump the version to 0.1"),
-    ("evil.co.uk", "the docs on news.co.uk"),
-])
-def test_an_ip_or_public_suffix_is_not_named_by_a_suffix(host, text):
-    assert ta._general_target_named(host, "domain", text) is False
+def test_an_id_only_in_a_subagents_report_prompts(setup):
+    transcript = rows()
+    transcript[1]["message"]["content"][0]["name"] = "Agent"
+    setup["write"](transcript)
+    assert ta.approves_general(call(setup), [COMMAND]) is False
+    assert setup["prompts"] == []
+
+
+def test_a_body_file_that_is_not_there_prompts(setup):
+    command = "gh api graphql -F query=@.tmp/missing.graphql"
+    assert ta.approves_general(call(setup, command), [command]) is False
+    assert setup["prompts"] == []
+
+
+def test_a_call_running_in_another_folder_prompts(setup, monkeypatch):
+    other = setup["tmp"] / "other"
+    other.mkdir()
+    data = {**call(setup), "cwd": str(other)}
+    assert ta.approves_general(data, [COMMAND]) is False
+    assert setup["prompts"] == []
 
 
 def test_ordinary_words_are_not_held_back():
@@ -293,6 +315,18 @@ def test_permission_request_otherwise_starts_the_investigation(monkeypatch, caps
     monkeypatch.setattr(hook.transcript_approval, "general_wanted", lambda data: False)
     monkeypatch.setattr(hook.prompts, "on_prompt", started.append)
     hook.on_permission_request({"tool_name": "Bash", "tool_input": {"command": "shutdown /s"}})
+    assert started and capsys.readouterr().out == ""
+
+
+def test_an_error_in_the_general_path_still_starts_the_investigation(monkeypatch, capsys):
+    import hook
+    started = []
+
+    def fail(data):
+        raise ValueError("unreadable")
+    monkeypatch.setattr(hook.transcript_approval, "general_wanted", fail)
+    monkeypatch.setattr(hook.prompts, "on_prompt", started.append)
+    hook.on_permission_request({"tool_name": "Bash", "tool_input": {"command": COMMAND}})
     assert started and capsys.readouterr().out == ""
 
 

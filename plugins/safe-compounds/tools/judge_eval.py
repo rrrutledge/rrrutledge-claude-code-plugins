@@ -27,8 +27,8 @@ hand. It needs the same credentials as the hook (safe_compounds/ai.py).
 with the check's own model and effort. Its cases are JSON lines
 {"id", "command", "lead_up": [[speaker, text], ...], "current": [Russell's
 current-turn texts], "label": "AUTHORIZED" | "NOT"}. A command no entry
-matches goes through the general path's `decide_general`, as the hook routes
-it, and its case may add "earlier": [[label, text], ...] (the session output
+matches goes through the general path's `read_bash` and `decide_general`, as
+the hook routes it, and its case may add "earlier": [[label, text], ...] (the session output
 its ids came from) and "files": {path: text} (the `.tmp` files it reads).
 Which transcript entries
 become those messages is unit-tested (tests/test_transcript_approval.py).
@@ -82,6 +82,9 @@ def transcript_judge(case):
         if not words:
             return {'case': case, 'verdict': 'NOT', 'reason': 'bash could rewrite a word', 'secs': 0.0}
         files = case.get('files', {})
+        _, body_files, why = transcript_approval.read_bash(case['command'], words)
+        if why or set(body_files) - set(files) or transcript_approval.matches_segment(case['command']):
+            return {'case': case, 'verdict': 'NOT', 'reason': why or 'not a call the general path takes', 'secs': 0.0}
         call = transcript_approval.with_files({'tool': 'Bash', 'command': case['command'], 'cwd': ''}, files)
         source, said = transcript_approval.decide_general(
             call, words, list(files.values()), [(label, text, '') for label, text in case.get('earlier', [])],

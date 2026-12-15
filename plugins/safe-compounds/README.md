@@ -155,6 +155,7 @@ For each tool call the hook produces one of:
   A plugin-cache script path with a `*`, spelled from `~` or the home folder, that matches no file is BLOCKed with a request to check the path, since the interpreter could not open it either.
   A `node` test report destination outside the places a command may write is BLOCKed (`detect_node_report_outside` in `enforce.py`).
   The `scripts.py` docstrings (`classify_interpreter_call`, `_check_segment`, `_pin_plugin_cache_glob`) give the full case list.
+- **`npx` and `yarn dlx`** - each downloads the package named and runs it, so the one package approved is Prettier, in limited forms on files in a [trusted location](#trusted-locations) (the `is_runner_package_safe` docstring in `commands.py` and the `_npx_ok` docstring in `program_forms.py`).
 - **`git apply`** - a report option (`--check`, `--stat`, `--numstat`, `--summary`) is approved anywhere unless the same command turns the report off (`--apply`, `--no-check`, `--no-stat`, `--no-numstat`, `--no-summary`), which prompts.
   A plain `git apply <patch>` is approved inside a git work tree, where a patch reverses with `-R` and git refuses one whose context doesn't match.
   `--unsafe-paths` always prompts, and `--build-fake-ancestor` prompts when its path is outside the places a command may write (the `why` text in `specs/git.json` gives the reason for each flag).
@@ -323,7 +324,7 @@ A shape joins the list by a data entry, which an investigation proposes with the
 Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
 The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
 Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
-Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, money, any `git push`, messages to people), and that every opaque id in it appeared earlier in the session.
+Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, granting access, money, pushes and merges, messages to people), and that every opaque id in it appeared earlier in the session.
 Then the AI checks that your own words this turn name the action and what it acts on.
 With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
 On either path only your current-turn words authorize the call, and each approval runs once.

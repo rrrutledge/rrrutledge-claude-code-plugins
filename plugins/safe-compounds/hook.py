@@ -187,15 +187,21 @@ def bash_refused(command):
 def on_permission_request(data):
     """Claude Code is about to prompt for the call in `data`: allow it when the
     general transcript path approves it, else start its investigation. Only a
-    call that would really prompt pays for the general path's AI call."""
+    call that would really prompt pays for the general path's AI call, and an
+    error in that path counts as no approval."""
     reset_state(data)
-    if data.get('tool_name') == 'Bash' and transcript_approval.general_wanted(data):
-        refused = bash_refused((data.get('tool_input') or {}).get('command', ''))
-        if transcript_approval.approves_general(data, refused):
-            log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
-            print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
-                                                     'decision': {'behavior': 'allow'}}}))
-            return
+    allowed = False
+    try:
+        if data.get('tool_name') == 'Bash' and transcript_approval.general_wanted(data):
+            refused = bash_refused((data.get('tool_input') or {}).get('command', ''))
+            allowed = transcript_approval.approves_general(data, refused)
+    except Exception:
+        log_debug(f"transcript approval: general: failed, prompting:\n{traceback.format_exc()}")
+    if allowed:
+        log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',
+                                                 'decision': {'behavior': 'allow'}}}))
+        return
     prompts.on_prompt(data)
 
 
