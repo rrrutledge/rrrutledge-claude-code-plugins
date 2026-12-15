@@ -2,7 +2,7 @@
 
 You are reviewing the design of a code change before any of it is written.
 
-**Inputs:** Russell's request in his own words, and the path of the author's design note.
+**Inputs:** Russell's request in his own words, the path of the author's design note, and the path of the `design-review` skill file, whose step 1 says what each part of the note settles.
 Read the repo as needed to see what exists already.
 
 ## Step 1 - sketch your own design first
@@ -59,6 +59,10 @@ Read the note, then report each of these:
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
+- **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
+  Name the operation and the smallest thing that covers it.
+- **Proof that doesn't ship.** The design falls short of what **The proof** in the same step asks, or plans a test the tool can't run.
+  Name the check and the test.
 
 Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
 
@@ -67,4 +71,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, lets each exact identifier decide wherever both records carry it, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, lets each exact identifier decide wherever both records carry it, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.

@@ -150,6 +150,7 @@ A card that fails it ends in outcome 1 with CLEAR's **finish**.
 
 **Check before you decide.**
 Run the checks in `../engine/worker-core.md` §2, "Check before you ask", on each thing the card is waiting on, including a hold condition written on the card.
+When the ping would be about a job role, that includes the posting still being open, per the same section's **A ping about a job role also checks the posting is still open**; a closed posting ends the card in outcome 1 with no ping staged.
 
 **A card that prepares for a dated event reaches outcome 1 once that date has passed.**
 When the description names the fixed date of the event the card prepares for, and today is past that date with no later date in its comments, the event is the awaited thing and it has happened.

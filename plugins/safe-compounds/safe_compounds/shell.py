@@ -210,12 +210,8 @@ def _is_node_path_in_trusted_location(words):
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    path = value[0]
-    # A `$`, `%` or leading `~` bash_words left is literal to node, while the location check expands it.
-    if re.search(r'[$%;]|^~', path) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', path):
-        return False
-    from .paths import is_in_trusted_location
-    return is_in_trusted_location(path)
+    from .paths import is_one_trusted_folder
+    return is_one_trusted_folder(value[0])
 
 
 def sets_variables(segment):
@@ -419,6 +415,27 @@ def bash_words(segment, wildcards=False, expansions=False):
 
 # A bare (unquoted) Windows drive-letter path, e.g. C:\Users\...
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
+
+
+def literal_words(segment):
+    """The words bash passes for `segment`, or None when it could rewrite one:
+    an unquoted wildcard or `[`, a brace list, or anything `bash_words` is
+    unsure of. A brace pair holding no `,` or `..` stays literal in bash, so it
+    passes."""
+    words = bash_words(segment, expansions=True)
+    if not words:
+        return None
+    marks = {mark: char for char, mark in EXPANSIONS.items()}
+    out = []
+    for word in words:
+        if any(marks.get(c) in ('*', '?', '[') for c in word):
+            return None
+        literal = ''.join(marks.get(c, c) for c in word)
+        if literal != word and (',' in literal or '..' in literal):
+            return None
+        out.append(literal)
+    return out
+
 
 
 def has_unquoted_windows_drive_path(segment):
