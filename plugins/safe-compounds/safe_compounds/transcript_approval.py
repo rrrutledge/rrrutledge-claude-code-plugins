@@ -113,43 +113,41 @@ that would really prompt pays for it. It approves only when every step passes:
 
 1. Russell typed a message this turn ("Which messages authorize"); a turn
    without one stops here, before any AI call.
-2. The call only talks to a server and prints, so its words say all it
-   does: a Bash call (every other tool prompts) running `gh api` or
-   `glab api` by the program's bare name, in the shape the program's parser
-   reads with only API_PROGRAMS' allowed flags and an endpoint spelled
-   plainly (`_PLAIN_ENDPOINT`), or `curl` in the shape `curl_judge.parse_request` reads, any
-   method (`read_bash`). Any
-   other program prompts, the hook's `ask` cases (taskkill) included; a
-   future `ask` case for one of these programs would need the same
-   exclusion, and so would an `ask` rule in Russell's settings, which this
-   event can't tell from the hook's own prompt. The command has exactly one
-   refused segment, which leads the command (so no earlier segment pipes it
-   input or changes a file it reads), matches no entry's words
-   (`matches_segment`), holds only literal words (`_words`), carries no
-   input redirection and writes no file but /dev/null, and isn't run outside
-   the sandbox. Every file it sends (`read_body_files`) is a `.tmp` text file
-   of at most 4000 characters, read from the folder the call runs in, and its
-   text goes to the AI. The call as the AI sees it fits in 12000 characters. Accepted risk, as with the README's note on a writable folder
-   on PATH: curl's `.curlrc` is read from disk, and no call the hook
-   approves unprompted can write it.
+2. The call only talks to a server and prints, so its words say all it does:
+   a Bash call (every other tool prompts) running `gh api` or `glab api` by
+   the program's bare name, in the shape the program's parser reads with only
+   API_PROGRAMS' allowed flags and an endpoint spelled plainly
+   (`_PLAIN_ENDPOINT`), or `curl` in the shape `curl_judge.parse_request`
+   reads, any method (`read_bash`). Any other program prompts, the hook's
+   `ask` cases (taskkill) included; a future `ask` case for one of these
+   programs would need the same exclusion, and so would an `ask` rule in
+   Russell's settings, which this event can't tell from the hook's own
+   prompt. The command has exactly one refused segment, which leads the
+   command (so no earlier segment pipes it input or changes a file it reads),
+   matches no entry's words (`matches_segment`), holds only literal words
+   (`_words`), carries no input redirection and writes no file but /dev/null,
+   and isn't run outside the sandbox. Every file it sends (`read_body_files`)
+   is a `.tmp` text file of at most 4000 characters, read from the folder the
+   call runs in, and its text goes to the AI. The call as the AI sees it fits
+   in 12000 characters. Accepted risk: curl reads its `.curlrc` from disk,
+   and no call the hook approves unprompted can write it.
 3. Nothing in the call is held back: `held_back` names the script's checks
-   (HELD_BACK_WORDS), and the AI is told to refuse the same kinds, plus the
-   spellings a word can't tell apart from ordinary calls, such as a commit
-   made through GitLab's `repository/files`. A delete is not held back here: it passes on
-   the strict bar of step 5.
-4. Every URL host, email address, repo, group and owner the call or a file
-   it sends names (`named_targets`)
-   appears in the current turn or the lead-up. Every opaque id (`_OPAQUE_ID`)
-   appears earlier in the session, in Russell's message or a tool's output,
-   and the AI gets the excerpt it appeared in (`id_origins`). Claude's text
-   and a tool call's own input don't count, since Claude writes them, and
-   neither does a subagent's report or a result whose own call carried the id.
+   (HELD_BACK_WORDS), and the AI is told the same kinds, to catch any call
+   whose words alone don't show which kind it is. A delete is not held back
+   here: it passes on the strict bar of step 5.
+4. Every URL host, email address, repo, group and owner the call or a file it
+   sends names (`named_targets`) appears in the current turn or the lead-up.
+   Every opaque id (`_OPAQUE_ID`) appears earlier in the session, in
+   Russell's message or a tool's output, and the AI gets the excerpt it
+   appeared in (`id_origins`). Claude's text and a tool call's own input
+   don't count, since Claude writes them, and neither does a subagent's
+   report or a result whose own call carried the id.
 5. The AI answers at the strict bar: Russell's own words name the action and
    what it acts on, and the quote is verified as in "How it decides".
-6. A turn approves a call on one endpoint once (shape `general`, keyed by
-   the program, method and endpoint, or curl's URL), so a reworded retry on
-   the same endpoint prompts. A query string on the URL doesn't make it
-   another endpoint.
+6. A turn approves a call on one endpoint once (shape `general`, keyed by the
+   program, method and endpoint, or curl's URL), so a reworded retry on the
+   same endpoint prompts. A query string on the URL doesn't make it another
+   endpoint.
 
 In "shadow" the path records each call it would approve with the verdict
 `would-approve`, and the call prompts.
