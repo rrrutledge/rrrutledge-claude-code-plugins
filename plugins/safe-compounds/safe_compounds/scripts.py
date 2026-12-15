@@ -904,8 +904,8 @@ _BRACE_LIST = re.compile(r'\{[\w.-]*(?:,[\w.-]*)+\}')
 _MAX_BRACE_WORDS = 200
 # A word that is one quoted string bash passes on unchanged: single quotes
 # hold anything; double quotes hold no `$` or backtick, and a backslash only
-# before a character other than `"`, `\`, `$`, or a backtick, which bash
-# leaves literal.
+# before a character outside `"`, `\`, `$`, backtick, and newline, since bash
+# keeps such a backslash literal.
 _QUOTED_WORD = re.compile(r"""'[^']*'|"(?:[^"$`\\]|\\[^"$`\\\n])*\"""")
 
 
@@ -934,11 +934,10 @@ def _expand_script_args(seg, command):
     expanded command line as its context. Left alone, so the call prompts
     when it holds a brace in any other form (a range, a nested list, a `$`,
     an unclosed brace, a redirect), a brace before the script path, or more than
-    _MAX_BRACE_WORDS words once expanded. A word that is wholly quoted
-    (`_QUOTED_WORD`: no `$` or backtick, and no backslash that bash would read)
-    stays one literal word, braces and all, since bash expands nothing inside
-    quotes, and the script receives it as typed; it may not stand before the
-    script path. A word with any other quote, a backslash, `$`, or a backtick
+    _MAX_BRACE_WORDS words once expanded. A word matching `_QUOTED_WORD`
+    stays one literal word, braces and all, since bash performs no brace
+    expansion inside quotes, and the script receives it as typed. A quoted
+    word before the script path leaves the segment alone. A word with any other quote, a backslash, `$`, or a backtick
     leaves the segment alone, since bash may read its braces otherwise."""
     if '{' not in seg:
         return seg
