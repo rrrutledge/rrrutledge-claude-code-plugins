@@ -295,12 +295,13 @@ def command_words(segment):
 
 def _without_wildcard_args(seg):
     """`seg` cut before its first word holding an unquoted `*`, `?` or `[`
-    (a `[1-7]` class), else `seg` unchanged. For the unread-script checks: a
+    opening a glob character class, else `seg` unchanged. For the unread-script checks: a
     script that runs unread is approved whatever its arguments, and a wildcard
     after the script path only changes which arguments it gets. A wildcard in
     or before the script path cuts the script off, so this check doesn't
     approve the call. An unquoted brace before the cut leaves `seg` unchanged,
-    so a call with a brace still prompts."""
+    so a call with a brace still prompts; a brace after the cut changes only
+    arguments, like the wildcard itself."""
     words = bash_words(seg, expansions=True) or []
     marks = [EXPANSIONS[c] for c in '*?[']
     cut = next((i for i, word in enumerate(words) if any(mark in word for mark in marks)), None)
