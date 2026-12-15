@@ -64,6 +64,8 @@ Builds on the formal-writing basics above.
 
 - **Handing off a finished deliverable: make it a direct invitation to look, not a passing mention.**
   Give the artifact its own sentence and invite the reader to open it, rather than burying it in a subordinate clause.
+  **When you made it in place of the person expected to, put why you stepped in ahead of saying you made it, even when the reader already knows why.**
+  This holds over every rule that cuts restatement or backstory, over leading with the outcome, and over the "done" plus the link form above.
   When the reader's reaction is what the message asks for, end on the invitation to react, ahead of only a closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for, or the warm close in the already-has-your-material case below.
   **Phrase that closing invitation as a short question about the look itself, worded for what the reader is judging** ("Take a look?", "see if that makes sense?" for an explanation to follow, "see if it looks reasonable?" for choices in the work to weigh), **which takes the place of the "let me know" statement close under Core voice except in the already-has-your-material case below; an artifact with its own public channel (a PR, a shared doc) keeps the channel-neutral close in either case.**
   **When the reader wants to learn more and already has your material on the subject, name the material and ask in a "let me know" statement for their thoughts once they've looked at it;** the warm close per **Warm sandwich** still follows.
