@@ -9,8 +9,8 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      plugins repo, the plugins it touches.
   2. If the session sits in a worktree on the PR's branch, require it clean and pushed, since the
      worktree is discarded after the merge.
-  3. Mark a draft ready, merge the base branch into the PR branch on GitHub if it's behind, and wait
-     for checks.
+  3. Mark a draft ready, stop if workflows on the head commit are waiting for approval (a fork PR's
+     can be), merge the base branch into the PR branch on GitHub if it's behind, and wait for checks.
   4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
      commit, and rebase (falling back to `--auto` when branch protection holds it), wait for the merge,
      record the PR's ship-confidence outcome - whether Russell asked for any change before it merged -
@@ -214,7 +214,8 @@ def plugins_touched(files):
 
 
 def behind_by(pr):
-    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefName"]}'])
+    # The head commit resolves in the PR's repo even when its branch lives on a fork; the branch name doesn't.
+    r = run(['gh', 'api', f'repos/{GH_REPO}/compare/{pr["baseRefName"]}...{pr["headRefOid"]}'])
     if r.returncode != 0:
         raise ShipError(f'comparing the branch with {pr["baseRefName"]}: {last_line(r)}')
     return json.loads(r.stdout).get('behind_by', 0)
@@ -242,12 +243,16 @@ def make_mergeable(pr):
         if r.returncode != 0:
             raise ShipError(f'marking ready: {last_line(r)}')
         print('ready: marked the draft ready for review')
+    # A fork PR's workflows can be held for a maintainer's approval, and `gh pr checks` reports none of them.
+    if gh_json('run', 'list', '--commit', pr['headRefOid'], '--status', 'action_required', '--json', 'workflowName'):
+        raise ShipError('workflows are waiting for approval on the PR page, so checks have not run - '
+                        'approve them there, then rerun')
     behind = behind_by(pr)
     if behind:
         r = run(['gh', 'pr', 'update-branch', n, '--repo', GH_REPO])
         if r.returncode != 0:
             raise ShipError(f'merging {pr["baseRefName"]} into the branch failed ({last_line(r)}) - '
-                            'resolve the conflicts in the branch, push, and rerun')
+                            'update the branch, resolving any conflicts, then rerun')
         print(f'updated: merged {behind} new {pr["baseRefName"]} commit(s) into the branch')
         time.sleep(POLL_SECONDS)
     failed = wait_for(lambda: checks_settled(pr), CHECKS_TIMEOUT, 'checks')
