@@ -59,9 +59,10 @@ An API entry names a REST call instead of `words` and `options`:
                          targets before them name; a `%` passes only as
                          GitLab's encoded `/`, and a `.` or `..` segment,
                          decoded or not, makes the call ineligible);
-                         a call whose only target is an <id> is
-                         ineligible, since the script check would have
-                         nothing to find
+                         an entry's call whose only target is an <id> is
+                         ineligible for the entry, since the script check
+                         would have nothing to find (the general path
+                         below checks ids its own way)
 
 How a program's API is read is API_PROGRAMS, keyed by `program`; the comment
 above it lists what each entry holds. A query string, a URL, or a field read from
@@ -115,8 +116,9 @@ that would really prompt pays for it. It approves only when every step passes:
 2. The call only talks to a server and prints, so its words say all it
    does: a Bash call (every other tool prompts) running `gh api` or
    `glab api` by the program's bare name, in the shape the program's parser
-   reads with only API_PROGRAMS' allowed flags, or `curl` in the shape
-   `curl_judge.parse_request` reads, any method (`unreadable_bash`). Any
+   reads with only API_PROGRAMS' allowed flags and no `.` or `..` endpoint
+   segment, or `curl` in the shape `curl_judge.parse_request` reads, any
+   method (`read_bash`). Any
    other program prompts, the hook's `ask` cases (taskkill) included; a
    future `ask` case for one of these programs would need the same
    exclusion, and so would an `ask` rule in Russell's settings, which this
@@ -143,8 +145,9 @@ that would really prompt pays for it. It approves only when every step passes:
    neither does a result whose own call carried the id.
 5. The AI answers at the strict bar: Russell's own words name the action and
    what it acts on, and the quote is verified as in "How it decides".
-6. A turn approves one exact call once (shape `general`, keyed by a hash of
-   the command).
+6. A turn approves a call on one endpoint once (shape `general`, keyed by
+   the program, method and endpoint, or curl's URL), so a reworded retry on
+   the same endpoint prompts.
 
 In "shadow" the path records each call it would approve with the verdict
 `would-approve`, and the call prompts.
@@ -180,7 +183,6 @@ a reply that is not one of the two forms, a quote that fails verification, or
 a resolver that fails: each one prompts.
 """
 import functools
-import hashlib
 import json
 import os
 import re
@@ -901,44 +903,47 @@ def with_files(call, files):
                        for n, (path, text) in enumerate(files.items(), 1)}}
 
 
-def unreadable_bash(segment, words):
-    """Why the hook can't read all a Bash segment does, or None. It reads
-    `gh api` and `glab api` in the shape the program's parser reads with
-    only API_PROGRAMS' allowed flags, and `curl` in the shape
-    `curl_judge.parse_request` reads, any method; each program is run by its
-    bare name. Any other program prompts. A redirection that feeds the
-    program input or writes a file other than /dev/null prompts too."""
+def read_bash(segment, words):
+    """(what the call acts on, None) for a Bash segment whose whole effect
+    the hook reads, else (None, why). It reads `gh api` and `glab api` in the
+    shape the program's parser reads with only API_PROGRAMS' allowed flags
+    and no `.` or `..` endpoint segment, acting on its method and endpoint,
+    and `curl` in the shape `curl_judge.parse_request` reads, any method,
+    acting on its URL; each program is run by its bare name. Any other
+    program prompts. A redirection that feeds the program input or writes a
+    file other than /dev/null prompts too."""
     found = find_redirections(segment) or []
     if any(r.feeds_input() or (r.writes_file() and r.word() != '/dev/null') for r in found):
-        return 'a redirection feeds it input or writes a file'
+        return None, 'a redirection feeds it input or writes a file'
     if words[0] == 'curl':
-        methods = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE')
-        return None if curl_judge.parse_request(words, methods=methods) else 'a curl shape the hook does not read'
+        request = curl_judge.parse_request(words, methods=('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'))
+        return (request[0], None) if request else (None, 'a curl shape the hook does not read')
     if words[0] not in API_PROGRAMS or words[1:2] != ['api']:
-        return f'{words[0]} is not gh api, glab api or curl, which only talk to a server and print'
+        return None, f'{words[0]} is not gh api, glab api or curl, which only talk to a server and print'
     spec = API_PROGRAMS[words[0]]
     parsed = getattr(_commands(), spec['parse'])(words[2:])
-    if parsed is None or any(name not in spec['allowed'] for name, _ in parsed[2]):
-        return f'a {words[0]} api call in a shape the hook does not read'
-    return None
+    if (parsed is None or any(name not in spec['allowed'] for name, _ in parsed[2])
+            or {'.', '..'} & set(unquote(parsed[1]).split('/'))):
+        return None, f'a {words[0]} api call in a shape the hook does not read'
+    return f'{words[0]} {parsed[0]} {parsed[1].lstrip("/")}', None
 
 
 def approves_general(data, refused):
     """True when the Bash call in PermissionRequest input `data` may run on
     Russell's word by the general path ("The general path" above). `refused`
-    lists its refused segments. hook.py catches an error and leaves the
-    prompt."""
+    lists its refused segments. hook.py calls it only for a Bash call
+    `general_wanted` passed, and catches an error and leaves the prompt."""
     tool_input = data.get('tool_input') or {}
-    if data.get('tool_name') != 'Bash' or not refused or len(refused) != 1:
+    if not refused or len(refused) != 1:
         return False
-    if tool_input.get('dangerouslyDisableSandbox') or not general_wanted(data) or matches_segment(refused[0]):
-        return False    # outside the sandbox, not wanted, or an entry's shape its own path decided
+    if tool_input.get('dangerouslyDisableSandbox') or matches_segment(refused[0]):
+        return False    # outside the sandbox, or an entry's shape its own path decided
     names, rest = split_leading_assignments(refused[0])
     words = None if names else _words(strip_redirections(rest).strip())
     if not words:
         log_debug('transcript approval: general: no literal words to read (bash could rewrite one)')
         return False
-    why = unreadable_bash(refused[0], words)
+    acts_on, why = read_bash(refused[0], words)
     files = None
     if not why:
         files, why = read_call_files(words)
@@ -952,11 +957,13 @@ def approves_general(data, refused):
     if len(json.dumps(call)) > _CALL_CHARS:
         log_debug(f'transcript approval: general: the call is over {_CALL_CHARS} characters, more than the AI reads')
         return False
-    current, lead_up = read_conversation(data['transcript_path'])
+    current, lead_up = read_conversation(data['transcript_path']) or ([], [])
+    if not current:
+        return False    # the transcript changed since general_wanted read it
     use = {'session_id': data.get('session_id', ''), 'turn': current[0]['uuid'], 'shape': GENERAL_SHAPE,
-           'acts_on': [hashlib.sha1(command.encode('utf-8')).hexdigest()[:16]]}
+           'acts_on': [acts_on]}
     if _consumed(use):
-        log_debug('transcript approval: general: already used this turn on this exact call')
+        log_debug(f'transcript approval: general: already used this turn on {acts_on}')
         return False
     source, said = decide_general(call, words, list(files.values()),
                                   earlier_sources(data['transcript_path']), current, lead_up)

@@ -116,8 +116,7 @@ def test_a_folder_the_call_names_prompts(setup):
 def test_off_by_default(setup):
     setup["cfg"].write_text("{}", encoding="utf-8")
     config.reset()
-    assert ta.approves_general(call(setup), [COMMAND]) is False
-    assert setup["prompts"] == []
+    assert ta.general_wanted(call(setup)) is False
 
 
 def test_shadow_records_and_prompts(setup):
@@ -135,6 +134,7 @@ def test_used_once_per_turn(setup):
 
 def test_no_message_from_russell_this_turn_skips_the_ai(setup):
     setup["write"](rows()[:-1] + [claude("Done with that.")])
+    assert ta.general_wanted(call(setup)) is False
     assert ta.approves_general(call(setup), [COMMAND]) is False
     assert setup["prompts"] == []
 
