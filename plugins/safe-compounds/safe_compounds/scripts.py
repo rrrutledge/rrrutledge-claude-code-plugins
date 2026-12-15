@@ -929,25 +929,51 @@ def _expand_script_args(seg, command):
     expanded command line as its context. Left alone, so the call prompts
     when it holds a brace in any other form (a range, a nested list, a `$`,
     an unclosed brace, a redirect), a brace before the script path, or more than
-    _MAX_BRACE_WORDS words once expanded. A segment with a quote, backslash,
-    `$`, or backtick is left alone too, since bash may read its braces
-    otherwise; a quoted brace is then a literal word, as in any other call."""
-    if '{' not in seg or re.search(r'[\'"\\$`]', seg):
+    _MAX_BRACE_WORDS words once expanded. A segment with a `$` or backtick is
+    left alone too, since bash may read its braces otherwise. A backslash is
+    read as bash_words reads it, so one inside a quoted regex is literal.
+    A quoted word (a regex, say) stays one literal word and doesn't stop an
+    unquoted list from expanding; a word that mixes a quote with an unquoted
+    brace or wildcard leaves the call alone, as does a quoted brace in a word
+    with an unquoted list."""
+    if '{' not in seg or re.search(r'[$`]', seg):
         return seg
-    words = seg.split()
-    start = next(i for i, w in enumerate(words) if '{' in w or '}' in w)
-    kind, script = classify_interpreter_call(' '.join(w if i < start else 'x' for i, w in enumerate(words)), command)
-    if kind != 'file' or script not in words[:start]:
+    words = bash_words(seg, expansions=True)
+    if not words:
+        return seg
+    marks = {mark: char for char, mark in EXPANSIONS.items()}
+    braces = {EXPANSIONS['{'], EXPANSIONS['}']}
+    start = next((i for i, w in enumerate(words) if braces & set(w)), None)
+    if start is None:
+        return seg
+
+    def emit(word):
+        """The word as text a later check reads back: quoted when it is literal,
+        bare (marks restored) when it holds an unquoted brace or wildcard, or
+        None when it mixes those with a quote."""
+        if not any(c in marks for c in word):
+            return shlex.quote(word)
+        if '{' in word or '}' in word:
+            return None
+        restored = ''.join(marks.get(c, c) for c in word)
+        return restored if re.fullmatch(r'[\w./:@%+=,*?\[\]^{}-]+', restored) else None
+
+    prefix = [emit(w) for w in words[:start]]
+    if None in prefix:
+        return seg
+    kind, script = classify_interpreter_call(' '.join([*prefix, *['x'] * (len(words) - start)]), command)
+    if kind != 'file' or script not in prefix:
         return seg
     expanded = []
     for word in words[start:]:
-        parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
+        text = emit(word)
+        parts = None if text is None else _expand_brace_words(text) if braces & set(word) else [text]
         if parts is None:
             return seg
         expanded.extend(parts)
     if len(expanded) > _MAX_BRACE_WORDS:
         return seg
-    return ' '.join([*words[:start], *expanded])
+    return ' '.join([*prefix, *expanded])
 
 
 def _check_segment(seg, command, language):
