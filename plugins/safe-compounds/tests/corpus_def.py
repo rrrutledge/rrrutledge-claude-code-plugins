@@ -1955,6 +1955,9 @@ CASES = [
     {"id": "write_temp_name", "tool": "Write", "file_path": "{CWD}/commit_tmp.txt", "expect": "ALLOW"},
     {"id": "write_in_gitrepo", "tool": "Write", "file_path": "{CWD}/src/file.py", "cwd": "git", "expect": "ALLOW"},
     {"id": "write_skill", "tool": "Write", "file_path": "{HOME}/.claude/skills/foo/SKILL.md", "expect": "ALLOW"},
+    {"id": "edit_own_config", "tool": "Edit", "file_path": "{HOME}/.claude/safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
+    {"id": "edit_own_config_dotdot", "tool": "Edit", "file_path": "{HOME}/.claude/x/../safe-compounds-config.json", "cwd": "plain", "expect": "ALLOW"},
+    {"id": "write_other_claude_config_file", "tool": "Write", "file_path": "{HOME}/.claude/other-config.json", "cwd": "plain", "expect": "PROMPT"},
     {"id": "edit_in_gitrepo", "tool": "Edit", "file_path": "{CWD}/src/file.py", "cwd": "git", "expect": "ALLOW"},
     # ~/.claude/drainer/ (including main-worktree/.tmp/...) is blocked even though it matches the
     # .tmp/-anywhere allow rule -- Claude Code's own sensitive-path prompt for ~/.claude/ can't be
