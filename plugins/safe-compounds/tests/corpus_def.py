@@ -1512,6 +1512,12 @@ CASES = [
     # --- scripts (deny-by-default; trusted dir vs elsewhere) ----------------
     {"id": "pyfile_tmp", "tool": "Bash", "command": "python .tmp/run.py",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
+    {"id": "pyfile_quoted_pattern_beside_brace_list", "tool": "Bash",
+     "command": "python .tmp/run.py \"USA|remote|, [A-Z]{2}\\b\" .tmp/page-{1,2,3}.json 2>&1 | cut -c1-200",
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
+    {"id": "pyfile_quoted_dollar_beside_brace_list", "tool": "Bash",
+     "command": "python .tmp/run.py \"$HOME\" .tmp/page-{1,2,3}.json",
+     "files": {".tmp/run.py": "print(1)\n"}, "expect": "PROMPT"},
     {"id": "pyfile_tmp_subprocess", "tool": "Bash", "command": "python .tmp/bad.py",
      "files": {".tmp/bad.py": "import subprocess\nsubprocess.run(['ls'])\n"}, "expect": "BLOCK"},
     {"id": "pyfile_tmp_subprocess_wrapped", "tool": "Bash", "command": "timeout 200 python -u .tmp/bad.py",
