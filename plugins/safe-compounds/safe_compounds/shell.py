@@ -417,6 +417,27 @@ def bash_words(segment, wildcards=False, expansions=False):
 _WINDOWS_DRIVE_PATH = re.compile(r'^[A-Za-z]:\\(?!\\)')
 
 
+def literal_words(segment):
+    """The words bash passes for `segment`, or None when it could rewrite one:
+    an unquoted wildcard or `[`, a brace list, or anything `bash_words` is
+    unsure of. A brace pair holding no `,` or `..` stays literal in bash, so it
+    passes."""
+    words = bash_words(segment, expansions=True)
+    if not words:
+        return None
+    marks = {mark: char for char, mark in EXPANSIONS.items()}
+    out = []
+    for word in words:
+        if any(marks.get(c) in ('*', '?', '[') for c in word):
+            return None
+        literal = ''.join(marks.get(c, c) for c in word)
+        if literal != word and (',' in literal or '..' in literal):
+            return None
+        out.append(literal)
+    return out
+
+
+
 def has_unquoted_windows_drive_path(segment):
     """True if `segment` contains a Windows drive-letter path outside of any
     quotes. POSIX word-splitting (both real shells and shlex) only preserves a

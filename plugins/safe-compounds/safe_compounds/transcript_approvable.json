@@ -209,6 +209,34 @@
     "api": {"methods": ["DELETE"], "path": "projects/<repo>/merge_requests/<number>/blocks/<id>"},
     "tier": "strict"
   },
+  "gh api PATCH repos/<repo>/git/refs/heads/<ref>": {
+    "program": "gh",
+    "api": {"methods": ["PATCH"], "path": "repos/<repo>/git/refs/heads/<ref>"},
+    "fields": {"sha": "id"},
+    "tier": "strict"
+  },
+  "gh api POST repos/<repo>/branches/<ref>/rename": {
+    "program": "gh",
+    "api": {"methods": ["POST"], "path": "repos/<repo>/branches/<ref>/rename"},
+    "fields": {"new_name": "name"},
+    "tier": "strict"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/merge": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/merge"},
+    "tier": "standard"
+  },
+  "gh api PUT repos/<repo>/pulls/<number>/update-branch": {
+    "program": "gh",
+    "api": {"methods": ["PUT"], "path": "repos/<repo>/pulls/<number>/update-branch"},
+    "tier": "standard"
+  },
+  "glab api PUT projects/<repo>/merge_requests/<number>/merge": {
+    "program": "glab",
+    "api": {"methods": ["PUT"], "path": "projects/<repo>/merge_requests/<number>/merge"},
+    "fields": {"sha": "text", "squash": "text", "should_remove_source_branch": "text"},
+    "tier": "standard"
+  },
   "curl POST unsubscribe": {
     "program": "curl",
     "post_url_path": "unsubscribe",
