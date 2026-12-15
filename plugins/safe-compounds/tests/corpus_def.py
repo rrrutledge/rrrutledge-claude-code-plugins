@@ -924,12 +924,12 @@ CASES = [
      "command": "timeout 60 tofu plan -state-out=x", "expect": "PROMPT"},
     {"id": "tofu_init_no_color_piped", "tool": "Bash",
      "command": "tofu -chdir=.tmp/schema init -no-color | tail -3", "expect": "ALLOW"},
-    # `test` can apply and create real infrastructure, so it prompts.
+    # `test` passes when every `run` block it loads plans; the two ALLOW cases below load no test file.
     {"id": "tofu_test_chdir_piped", "tool": "Bash",
-     "command": "tofu -chdir=.tmp/check test -no-color 2>&1 | tail -40", "expect": "PROMPT"},
+     "command": "tofu -chdir=.tmp/check test -no-color 2>&1 | tail -40", "expect": "ALLOW"},
     {"id": "terraform_test_flags", "tool": "Bash",
      "command": "terraform test -filter=tests/a.tftest.hcl -test-directory tests -var env=dev -verbose",
-     "expect": "PROMPT"},
+     "expect": "ALLOW"},
     {"id": "tofu_test_chdir_outside_trusted_prompts", "tool": "Bash",
      "command": "tofu -chdir=/etc/infra test", "expect": "PROMPT"},
     {"id": "tofu_test_directory_outside_trusted_prompts", "tool": "Bash",
