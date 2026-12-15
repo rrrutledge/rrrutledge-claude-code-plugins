@@ -246,6 +246,24 @@ def is_inert_python_setting(name, value):
     return bool(pattern and re.fullmatch(pattern, value))
 
 
+SWITCH_OFF_SETTINGS = {
+    'SAFE_COMPOUNDS_DISABLE_AI': '1',
+    'SAFE_COMPOUNDS_NO_LAUNCH': '1',
+    'SAFE_COMPOUNDS_NO_FLAG_LOOKUP': '1',
+    'SAFE_COMPOUNDS_LOG': '/dev/null',
+}
+
+
+def is_switch_off_setting(name, value):
+    """True for one of this plugin's own settings given the one value that only
+    turns something off: no AI calls, no investigation or rule-proposer launch,
+    no flag lookups, no debug log. A script given one does less than the same
+    script given none, and a script given no variables already runs unread. The other SAFE_COMPOUNDS_*
+    names stay in the code-loading set, since they take a path that moves a
+    write or swaps the config the hook trusts. Exact name and value only."""
+    return SWITCH_OFF_SETTINGS.get(name.upper()) == value
+
+
 def only_harmless_exports(segments):
     """True when every segment of `segments` that can set a variable or change
     the folder (shell.sets_variables) is an `export NAME=value ...` that loads
@@ -269,7 +287,8 @@ def only_harmless_exports(segments):
             name, equals, value = token.partition('=')
             if not equals or not re.fullmatch(r'[A-Za-z_]\w*', name):
                 return False
-            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value):
+            if not sets_only_inert_variables([name]) and not is_inert_python_setting(name, value) \
+                    and not is_switch_off_setting(name, value):
                 return False
         return True
 
@@ -285,7 +304,8 @@ def is_run_trusted(run, trusted, words):
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
     no interpreter reads reaches only it. It may also be given a PATH or
-    home folder variable that passes is_checked_folder_assignment.
+    home folder variable that passes is_checked_folder_assignment, or one of
+    the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start
     with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
@@ -312,7 +332,8 @@ def is_run_trusted(run, trusted, words):
         text = wrappers.join(run.tokens)
     if enforce_bash(text):
         return False
-    names = [word.partition('=')[0] for word in run.env_set if not is_checked_folder_assignment(word)]
+    names = [word.partition('=')[0] for word in run.env_set
+             if not is_checked_folder_assignment(word) and not is_switch_off_setting(*word.split('=', 1))]
     if run.env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
