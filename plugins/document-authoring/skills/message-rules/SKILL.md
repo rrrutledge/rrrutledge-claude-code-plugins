@@ -278,6 +278,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Where a narrower rule limits a message's length or leaves this praise out, that rule holds.
 - **Open with warmth** — open on a short thanks or positive reaction to the person or what they sent, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it, apart from the long-gap acknowledgment below.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
+    Admiration for how they live names that specific thing too; when no source shows what it is, leave a `[CONFIRM: …]` per **When unsure**.
   - **Thank event participants separately.** A reply to input from someone who took part in an event Russell's org ran thanks them for taking part, in a line of its own beside the thanks for the input; critical feedback is the exception, and **Answer critical feedback instead of closing warmly** in `declines-setbacks-feedback.md` governs it.
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
