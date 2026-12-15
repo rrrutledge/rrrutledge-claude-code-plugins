@@ -177,10 +177,10 @@ For each tool call the hook produces one of:
   Creating a branch is approved, and so is creating a tag with `gh api`, since neither changes an existing branch.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
   A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
-  A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
+  A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (an entry in `blocks.json`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
-  A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
-  So is the bare `glab mr note <id> -m "text"`, which glab runs as `create`, with a redirect to `glab mr note create` (`detect_glab_mr_note_bare` in `enforce.py`).
+  A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (an entry in `blocks.json`).
+  So is the bare `glab mr note <id> -m "text"`, which glab runs as `create`, with a redirect to `glab mr note create` (an entry in `blocks.json`).
 - **`glab ci retry`** - re-running a job runs whatever the job does, which its name can't show.
   It runs when you asked for it ([Calls you ask for](#calls-you-ask-for)): the call names the job, your current-turn words name the job and any `-R` repo, and the pipeline id (`-p`) need not appear.
   It prompts otherwise.
@@ -190,11 +190,11 @@ For each tool call the hook produces one of:
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
 - **`glab` subcommands judged by flag** - a subcommand in `GLAB_COMMANDS` in `commands.py` is approved in the forms its entry allows, where its `why` says how the call is undone, the comment above its flag sets says why each unlisted flag prompts, and the `GlabCommand` docstring defines the keys.
   A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
-  A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
-  A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
+  A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (an entry in `blocks.json`).
+  A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (an entry in `blocks.json`).
 - **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved (`delete` also takes `--yes` or `-y`, which only skips glab's confirmation), since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
-  A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
+  A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (an entry in `blocks.json`).
 - **`glab api` write parameters** - a parameter is read as the `_glab_params` docstring in `commands.py` states, from the query string and `-f`/`-F` fields alike, and a `GLAB_API_WRITES` rule that takes any field passes each one as `_glab_any_param_ok` allows.
 - **Cloud and database tools** - `gcloud`, `bq`, `gsutil`, `az`, `aws`, `docker`,
   `docker-compose`, `kubectl`, `terraform`, and `tofu` are approved only as the [`cloud.py` docstring](safe_compounds/cloud.py) states, and every `psql` call prompts.
@@ -209,12 +209,13 @@ For each tool call the hook produces one of:
   So is an HTML escape (`&amp;`, `&lt;`, `&gt;`) outside quotes and comments (the `detect_html_escape` docstring in `enforce.py`).
   So is a cloud, container, infrastructure, or database CLI run through its batch file (`gcloud.cmd`, or a full path ending in `az.bat`; a relative path is the project's own script and is left alone), with a request to run the bare name, which the tool's rules then judge (the `detect_cloud_batch_spelling` docstring).
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
-  So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
-  So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
+  So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (entries in `blocks.json`; `tofu state show -json` is covered too).
+  So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (an entry in `blocks.json`).
   So is `tofu test` (or `terraform test`) beside a command that could change the test files it loads, with a request to run the two in separate calls; the test is then approved when every `run` block plans (the `find_test_beside_change_block` docstring in `approve.py`).
   So is `gh pr create` run through `env -C`, with a request to run it from the working directory with `--head` (the `detect_env_chdir_pr_create` docstring).
   So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
-  So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
+  So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (an entry in `blocks.json`).
+  So is `claude agents` without `--json`, which opens the interactive agent view (an entry in `blocks.json`).
   So is `python -m py_spy`, which fails because the py-spy package has no Python module, with a request to run the `py-spy` program (the `detect_py_spy_module` docstring).
   So is a program run by its full path when the bare name, looked up on PATH, runs that same file, with a request to use the bare name (the `detect_full_path_program` docstring).
   So is `$<digit>` outside single quotes, a bare `$0` aside, in a command with no `set --`, and `$[` outside single quotes, which bash reads as arithmetic (the `detect_positional_expansion` docstring).
@@ -381,6 +382,7 @@ One that passes goes where its form belongs:
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
 | A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
+| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -454,7 +456,9 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
-  enforce.py             the BLOCK rules ("rewrite into a validatable form")
+  enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
+  blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
+  blocks.py              reads blocks.json
   approve.py             per-segment trust decision
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification
