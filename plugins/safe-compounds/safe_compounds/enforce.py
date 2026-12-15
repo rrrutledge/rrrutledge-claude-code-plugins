@@ -652,29 +652,40 @@ def detect_positional_expansion(command):
 
 def _blank_quoted_text(command):
     """`command` with every character inside single or double quotes, and every
-    backslash-escaped pair, replaced by a space, so a keyword regex sees only
-    text the shell reads as syntax. Newlines stay, and the quote characters
-    themselves blank out with the text they enclose."""
+    backslash-escaped pair, replaced by `_`, so a keyword regex sees only
+    text the shell reads as syntax. `_` is a word character, so blanked text
+    glued to a keyword (`"a"while`) stays one word, as in bash. Newlines stay,
+    and the quote characters blank out with the text they enclose."""
     chars = list(command)
     tok = ShellTokenizer(command)
     while not tok.at_end():
         start = tok.pos
         if tok.update_quote_state():
             tok.advance()
-            chars[start] = ' '
+            chars[start] = '_'
             continue
         if tok.consume_escape():
             for i in range(start, tok.pos):
-                chars[i] = ' '
+                chars[i] = '_' if chars[i] != '\n' else '\n'
             continue
         if tok.in_quotes() and chars[start] != '\n':
-            chars[start] = ' '
+            chars[start] = '_'
         tok.advance()
     return ''.join(chars)
 
 
+# Commands that run a string argument as shell, so a keyword inside quotes is real.
+_RUNS_A_STRING = re.compile(r'\b(?:eval|sh|bash|zsh|dash|ksh|xargs|watch|ssh|su|source|exec|timeout|nohup|env)\b')
+
+
 def detect_complex_bash(command):
-    """Return (is_complex, reason) for patterns that belong in a Python script."""
+    """Return (is_complex, reason) for patterns that belong in a Python script.
+
+    A loop or conditional keyword inside quoted or backslash-escaped text is
+    plain text, not a loop, so `note "wait until dinner"` passes. The keywords
+    are still read in the raw command when it has an unclosed quote (a comment
+    or heredoc apostrophe throws the quote scan off) or names a command that
+    runs a string as shell (`eval`, `sh -c`, `xargs`, `watch`, ...)."""
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.update_quote_state():
@@ -684,11 +695,13 @@ def detect_complex_bash(command):
             continue
         if not tok.in_single and tok.peek() == '$' and tok.peek(1) == '(':
             return True, "command substitution $()"
-        if not tok.in_quotes() and tok.peek() == '`':
+        if not tok.in_single and tok.peek() == '`':
             return True, "backtick command substitution"
         tok.advance()
 
-    unquoted = _blank_quoted_text(command)
+    unquoted = command
+    if not tok.in_quotes() and not _RUNS_A_STRING.search(command):
+        unquoted = _blank_quoted_text(command)
     if re.search(r'\bfor\s+\w+\s+in\b', unquoted):
         return True, "for loop"
     if re.search(r'\bwhile\s+', unquoted):

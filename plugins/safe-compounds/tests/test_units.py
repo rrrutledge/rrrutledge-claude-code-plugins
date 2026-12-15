@@ -1380,6 +1380,21 @@ class TestComplexBash:
     def test_keyword_escaped(self):
         assert detect_complex_bash(r"echo \until x")[0] is False
 
+    def test_backtick_loop_inside_double_quotes(self):
+        assert detect_complex_bash('echo "`while true; do :; done`"')[0] is True
+
+    def test_loop_after_comment_apostrophe(self):
+        assert detect_complex_bash("# don't wait\nwhile true; do sleep 1; done")[0] is True
+
+    def test_loop_in_eval_string(self):
+        assert detect_complex_bash('eval "for f in *; do rm $f; done"')[0] is True
+
+    def test_loop_in_sh_c_string(self):
+        assert detect_complex_bash("xargs sh -c 'while read l; do :; done'")[0] is True
+
+    def test_keyword_glued_to_quoted_word(self):
+        assert detect_complex_bash('note "a"while x')[0] is False
+
     def test_real_while_loop(self):
         assert detect_complex_bash("while true; do sleep 1; done")[0] is True
 
