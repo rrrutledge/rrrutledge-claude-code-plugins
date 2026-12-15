@@ -153,6 +153,9 @@ _DOUBLE_QUOTE_ESCAPES = '"\\$`\n'
 # bash keeps it as written. Backslash is left out: a line continuation after the
 # `$` would join it to the next line's name.
 _LITERAL_AFTER_DOLLAR = frozenset('"\'/).|,:;^]}=+%&<>~ \t\n')
+# The same outside quotes, where `$'` and `$"` open a quoted string of their own
+# and '' is the end of the segment.
+_LITERAL_AFTER_UNQUOTED_DOLLAR = _LITERAL_AFTER_DOLLAR - set('"\'') | {''}
 # Unquoted, these make bash run something else or expand to other words (globs).
 _UNSURE_UNQUOTED = set(';|&<>(){}`*?[')
 # What bash_words(wildcards=True) puts where an unquoted `*` or `?` stood, so a
@@ -312,7 +315,9 @@ def bash_words(segment, wildcards=False, expansions=False):
     backslash escapes, a leading `~`, and `$NAME` / `${NAME}` from the
     environment.
     Text in single quotes and `%NAME%` stay literal, as they do in bash, and so
-    does a `$` in double quotes before a _LITERAL_AFTER_DOLLAR character.
+    does a `$` that starts no expansion: in double quotes, one before a
+    _LITERAL_AFTER_DOLLAR character, and unquoted, one before a
+    _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment.
     A `$'...'` string is decoded for the escapes in `_ANSI_C_ESCAPES`, and
     leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
@@ -361,7 +366,8 @@ def bash_words(segment, wildcards=False, expansions=False):
             in_word = True
             i = end
             continue
-        if c == '$' and not (quote == '"' and segment[i + 1:i + 2] in _LITERAL_AFTER_DOLLAR):
+        if c == '$' and segment[i + 1:i + 2] not in (
+                _LITERAL_AFTER_DOLLAR if quote else _LITERAL_AFTER_UNQUOTED_DOLLAR):
             match = _BASH_VARIABLE.match(segment, i)
             if not match:
                 return None
