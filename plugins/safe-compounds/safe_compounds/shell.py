@@ -221,7 +221,7 @@ def sets_variables(segment):
     does a bare `cd .`: it stays in the same folder and sets no variable that
     loads code (`.` is never searched through CDPATH; OLDPWD is already
     treated as unknown), so a later python or node segment can still be read.
-    Any other cd, with a flag, another target, or a redirect, still counts."""
+    Only the exact two words `cd .` are exempt."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
