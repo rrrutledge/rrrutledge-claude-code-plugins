@@ -585,6 +585,7 @@ CASES = [
     {"id": "glab_draft_delete", "tool": "Bash", "command": "glab mr note draft delete 7 3", "expect": "ALLOW"},
     {"id": "glab_draft_delete_yes", "tool": "Bash", "command": "glab mr note draft delete 7 3 -R group/repo --yes", "expect": "ALLOW"},
     {"id": "glab_draft_delete_short_yes", "tool": "Bash", "command": "glab mr note draft delete 7 3 -y", "expect": "ALLOW"},
+    {"id": "glab_draft_delete_extra_positional_yes", "tool": "Bash", "command": "glab mr note draft delete 7 3 4 --yes", "expect": "PROMPT"},
     {"id": "glab_draft_create_yes", "tool": "Bash", "command": "glab mr note draft create 3 -m \"Body\" --yes", "expect": "PROMPT"},
     {"id": "glab_draft_list_short_yes", "tool": "Bash", "command": "glab mr note draft list 3 -y", "expect": "PROMPT"},
     {"id": "glab_draft_delete_yes_first", "tool": "Bash", "command": "glab mr note draft delete --yes 7 3", "expect": "ALLOW"},
