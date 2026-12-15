@@ -3361,3 +3361,12 @@ class TestUnknownCommandJudge:
         assert "frobnicate" not in get_trusted()
         self.verdict = (None, None)
         assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
+
+
+@pytest.mark.parametrize('command', [
+    'env GIT_DIR=repo/.git python .tmp/job.py',
+    'GIT_DIR=repo/.git python .tmp/job.py',
+    'export GIT_DIR=repo/.git; python .tmp/job.py',
+])
+def test_git_dir_on_a_script_is_told_to_use_env_chdir(command):
+    assert 'env -C <checkout>' in enforce_bash(command)
