@@ -112,30 +112,29 @@ that would really prompt pays for it. It approves only when every step passes:
 
 1. Russell typed a message this turn ("Which messages authorize"); a turn
    without one stops here, before any AI call.
-2. The call is one whose effect the hook can read from the call itself: a
-   Bash call, an MCP call, or a Read; every other tool prompts. A Bash
-   command has exactly one refused segment, which leads the command (so no
-   earlier segment pipes it input or changes a file it reads), matches no
-   entry's words (`matches_segment`), holds only literal words (`_words`),
-   and runs a program `unreadable_bash` reads: `gh` or `glab` by its bare
-   name, running `api` or a built-in command, or `curl` in its narrow
-   shape. Any other program prompts, the hook's `ask` cases (taskkill)
-   included; a future `ask` case for one of these programs would need the
-   same exclusion. An MCP call that drives a screen or runs code prompts
-   (`unreadable_mcp`). Every file a Bash or MCP call's words name
-   (`read_call_files`) is a `.tmp` text file of at most 4000 characters, at
-   most four of them, and its text goes to the AI; a folder or a path the
-   hook can't map prompts. A call prompts when a Read path, or any path a
-   Bash or MCP call's words name, is near a credential folder. The call as
-   the AI sees it fits in 12000 characters.
-   Accepted risks, as with the README's note on a writable folder on PATH:
-   curl's `.curlrc`, gh's and glab's configured editor, browser and pager,
-   and the repo's own git hooks (which `gh pr checkout` runs) are read from
-   disk, and no call the hook approves unprompted can write them.
+2. The call only talks to a server and prints, so its words say all it
+   does: a Bash call (every other tool prompts) running `gh api` or
+   `glab api` by the program's bare name, in the shape the program's parser
+   reads with only API_PROGRAMS' allowed flags, or `curl` in the shape
+   `curl_judge.parse_request` reads, any method (`unreadable_bash`). Any
+   other program prompts, the hook's `ask` cases (taskkill) included; a
+   future `ask` case for one of these programs would need the same
+   exclusion, and so would an `ask` rule in Russell's settings, which this
+   event can't tell from the hook's own prompt. The command has exactly one
+   refused segment, which leads the command (so no earlier segment pipes it
+   input or changes a file it reads), matches no entry's words
+   (`matches_segment`), holds only literal words (`_words`), carries no
+   input redirection and writes no file but /dev/null, and isn't run outside
+   the sandbox. Every file its words name (`read_call_files`) is a `.tmp`
+   text file of at most 4000 characters, at most four of them, and its text
+   goes to the AI; a folder, a path the hook can't map, or a path near a
+   credential folder prompts. The call as the AI sees it fits in 12000
+   characters. Accepted risk, as with the README's note on a writable folder
+   on PATH: curl's `.curlrc` is read from disk, and no call the hook
+   approves unprompted can write it.
 3. Nothing in the call is held back: `held_back` names the script's checks
-   (HELD_BACK_WORDS, MCP_HELD_BACK_VERBS, any `git push`), and the AI is told
-   to refuse the same kinds. A delete is not held back here: it passes on
-   the strict bar of step 5.
+   (HELD_BACK_WORDS), and the AI is told to refuse the same kinds. A delete
+   is not held back here: it passes on the strict bar of step 5.
 4. Every URL host, email address and repo the call names (`named_targets`)
    appears in the current turn or the lead-up. Every opaque id (`_OPAQUE_ID`)
    appears earlier in the session, in Russell's message or a tool's output,
@@ -180,6 +179,7 @@ already used. A missing or unreadable transcript, AI off or unavailable,
 a reply that is not one of the two forms, a quote that fails verification, or
 a resolver that fails: each one prompts.
 """
+import functools
 import hashlib
 import json
 import os
@@ -191,7 +191,6 @@ from urllib.parse import unquote
 
 from . import ai, config, curl_judge
 from .log import log_debug
-from .mcp import MCP_CODE_RUNNER_WORDS, MCP_SCREEN_ACTION_WORDS
 from .paths import local_script_path, overlaps_sensitive_read_path, scratch_text
 from .shell import (EXPANSIONS, bash_words, find_redirections, shell_tokenize, split_leading_assignments,
                     split_options, split_segments, strip_command_prefixes, strip_redirections)
@@ -488,74 +487,75 @@ def _text(content):
     return ''
 
 
-_rows_cache = {}
-
-
-def _read_rows(path):
-    """The transcript's rows, or None when it can't be read. Kept for the
-    hook's one process, keyed by the file's size and time, since the general
-    path reads it twice."""
+def _items(path):
+    """The transcript at `path` as (speaker, text, extra) in order, or None
+    when it can't be read. `speaker` is 'Claude', 'Russell' (extra: the
+    message's uuid), 'output' (a tool result; extra: the input of the call
+    that made it, which Claude wrote), or 'end' (a turn's end). The general
+    path reads it twice, so a read is kept until the file changes."""
     try:
         stat = os.stat(path)
     except OSError:
         return None
-    key = (path, stat.st_size, stat.st_mtime_ns)
-    if key not in _rows_cache:
-        rows = []
-        try:
-            with open(path, encoding='utf-8') as f:
-                for line in f:
-                    try:
-                        rows.append(json.loads(line))
-                    except ValueError:
-                        continue    # a line Claude Code is still writing
-        except OSError:
-            return None
-        _rows_cache.clear()
-        _rows_cache[key] = rows
-    return _rows_cache[key]
+    return _read_items(path, stat.st_size, stat.st_mtime_ns)
 
 
-def _tool_results(content):
-    """The tool result blocks in a user row's content, [] for a typed message."""
-    return [b for b in content if isinstance(b, dict) and b.get('type') == 'tool_result'] \
-        if isinstance(content, list) else []
-
-
-def read_conversation(path):
-    """(current, lead_up) from the transcript at `path`: `current` lists
-    Russell's current-turn messages as {'uuid', 'text'}; `lead_up` lists the
-    earlier exchanges as (speaker, text). None when it can't be read."""
-    rows = _read_rows(path)
-    if rows is None:
+@functools.lru_cache(maxsize=1)
+def _read_items(path, _size, _mtime):
+    rows = []
+    try:
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue    # a line Claude Code is still writing
+    except OSError:
         return None
     background = any(r.get('sessionKind') == 'bg' for r in rows)
-    items = []          # (speaker, text, uuid) in order; 'end' marks a turn's end
+    items, inputs = [], {}
     first_human = True
     for r in rows:
         if r.get('isSidechain'):
             continue
         message = r.get('message') or {}
+        content = message.get('content')
         if r.get('type') == 'assistant':
-            text = _text(message.get('content')).strip()
+            for b in content if isinstance(content, list) else []:
+                if isinstance(b, dict) and b.get('type') == 'tool_use':
+                    inputs[b.get('id')] = json.dumps(b.get('input'))
+            text = _text(content).strip()
             if text:
                 items.append(('Claude', text, None))
             if message.get('stop_reason') not in (None, 'tool_use'):
                 items.append(('end', '', None))
             continue
-        content = message.get('content')
-        if r.get('type') == 'user' and _text(content).startswith(_INTERRUPTED):
+        if r.get('type') != 'user':
+            continue
+        if _text(content).startswith(_INTERRUPTED):
             items.append(('end', '', None))
             continue
-        if r.get('type') != 'user' or r.get('isMeta') or (r.get('origin') or {}).get('kind') != 'human':
-            continue
-        if _tool_results(content):
+        results = [b for b in content if isinstance(b, dict) and b.get('type') == 'tool_result'] \
+            if isinstance(content, list) else []
+        items += [('output', _text(b.get('content')), inputs.get(b.get('tool_use_id'), '')) for b in results]
+        if results or r.get('isMeta') or (r.get('origin') or {}).get('kind') != 'human':
             continue
         launch = first_human and background
         first_human = False
         text = _STRIPPED_BLOCKS.sub('', _text(content)).strip()
         if text and not launch:
             items.append(('Russell', text[:_MESSAGE_CHARS], r.get('uuid')))
+    return items
+
+
+def read_conversation(path):
+    """(current, lead_up) from the transcript at `path`: `current` lists
+    Russell's current-turn messages as {'uuid', 'text'}; `lead_up` lists the
+    earlier exchanges as (speaker, text). None when it can't be read."""
+    items = _items(path)
+    if items is None:
+        return None
+    items = [item for item in items if item[0] != 'output']
     ends = [i for i, item in enumerate(items) if item[0] == 'end']
     boundary = ends[-1] if ends else -1
     current = [{'uuid': uuid, 'text': text} for speaker, text, uuid in items[boundary + 1:] if speaker == 'Russell']
@@ -618,8 +618,9 @@ def prompt_for(call, lead_up, current, strict, origins=None):
     approves_now = ('- Russell\'s current messages approve this action, now. A plain "yes, looks good, do it" '
                     'answering Claude\'s proposal of exactly this action counts.')
     if strict:
-        approves_now = ('- Russell\'s own current messages approve this action, now, naming the action and what it '
-                        'acts on. This call is destructive, so a plain "yes" to a proposal is not enough.')
+        approves_now = ('- Russell\'s own current messages themselves name this action and what it acts on, and '
+                        'approve it now. A bare "yes", "do it" or "go ahead" answering Claude\'s proposal is not '
+                        'enough, however clear the proposal: this call is destructive.')
     extra_rule, origin_text = '', ''
     if origins is not None:
         extra_rule = ('\n- The call\'s ids are opaque, so the earlier output shows what each one names.'
@@ -709,16 +710,6 @@ _ORIGIN_CHARS = 600
 _ORIGINS_CHARS = 6000
 _CALL_CHARS = 12000
 
-# The gh and glab top-level commands the general path reads, beyond `api`:
-# approve.HELP_GROUPS, whose comment says why no alias or extension can take
-# one of these names, less glab `variable`, whose values are often secrets.
-_GENERAL_LEFT_OUT_GROUPS = {'variable'}
-
-# Words in an MCP tool's name (split on `_` and `-`) that hold the call back:
-# a message send, money, or credentials. Other final acts (publish, merge,
-# submit) pass on Russell's word, the case this path exists for.
-MCP_HELD_BACK_VERBS = {'send', 'pay', 'transfer', 'authenticate', 'authorize', 'revoke'}
-
 # Whole words (letters and digits, matched without case) that put a call in a
 # kind that always prompts on the general path. A word also matches with its
 # `_` and `-` dropped, so `api_key` and `X-API-Key` hit `apikey` and `xapikey`.
@@ -762,40 +753,14 @@ def general_wanted(data):
     return bool(conversation and conversation[0])
 
 
-def _general_words(data, refused):
-    """The words of the call the general path reads (the refused segment's
-    words, or every text value of an MCP call's input), or None when bash
-    could rewrite one or a variable leads the segment."""
-    tool = data.get('tool_name', '')
-    if tool == 'Bash':
-        names, rest = split_leading_assignments(refused[0])
-        return None if names else _words(strip_redirections(rest).strip())
-    out = []
-
-    def walk(value):
-        if isinstance(value, dict):
-            for v in value.values():
-                walk(v)
-        elif isinstance(value, list):
-            for v in value:
-                walk(v)
-        elif value is not None:
-            out.append(str(value))
-    walk(data.get('tool_input') or {})
-    return out
-
-
 def _file_candidates(word):
     """The paths a word could name for its program to read: the word, and the
     word after a leading `@` or a `name=` or `name=@` (`-F query=@q.graphql`,
-    `--body-file=notes.md`), each also up to a `#`, since gh and glab read
-    `dist/app.zip#App` as an asset and its label, and each with a leading `~`
-    expanded."""
+    `--input=body.json`), each with a leading `~` expanded."""
     found = {word, word.lstrip('@')}
     if '=' in word:
         value = word.partition('=')[2]
         found |= {value, value.lstrip('@')}
-    found |= {c.partition('#')[0] for c in found}
     return [os.path.expanduser(c) if c.startswith('~') else c for c in found if c]
 
 
@@ -827,17 +792,9 @@ def read_call_files(words):
     return files, ''
 
 
-def held_back(tool, words, texts):
-    """The held-back word in the call's tool name, words, or file texts, or
-    None. A `git` call carrying `push` is held back, and an MCP tool whose
-    name carries one of MCP_HELD_BACK_VERBS is held back by its name."""
-    if tool == 'Bash' and words and _program_name(words[0]) == 'git' and 'push' in words:
-        return 'git push'
-    if tool.startswith('mcp__'):
-        verb = next((w for w in re.split(r'[_-]', tool.rsplit('__', 1)[-1].lower()) if w in MCP_HELD_BACK_VERBS), None)
-        if verb:
-            return verb
-    for text in [tool, *words, *texts]:
+def held_back(words, texts):
+    """The held-back word in the call's words or file texts, or None."""
+    for text in [*words, *texts]:
         spaced = re.sub(r'([a-z])([A-Z])', r'\1 \2', text)    # sendMessage -> send Message
         joined = [re.sub(r'[_-]', '', run) for run in re.findall(r'[\w-]+', text)]    # X-API-Key -> XAPIKey
         for token in re.findall(r'[A-Za-z0-9]+', spaced) + re.findall(r'[A-Za-z0-9]+', text) + joined:
@@ -870,32 +827,12 @@ def earlier_sources(path):
     """What the session showed before this call, as (label, text, input):
     Russell's messages, and each tool result labeled by the call that made it,
     with that call's input, since Claude wrote it (id_origins skips a result
-    for an id its own call carried). Claude's text and a background session's
-    launch brief are left out, since Claude or a script writes them."""
-    rows = _read_rows(path) or []
-    background = any(r.get('sessionKind') == 'bg' for r in rows)
-    inputs, sources, first_human = {}, [], True
-    for r in rows:
-        if r.get('isSidechain'):
-            continue
-        content = (r.get('message') or {}).get('content')
-        if r.get('type') == 'assistant':
-            for b in content if isinstance(content, list) else []:
-                if isinstance(b, dict) and b.get('type') == 'tool_use':
-                    inputs[b.get('id')] = json.dumps(b.get('input'))
-            continue
-        if r.get('type') != 'user':
-            continue
-        results = _tool_results(content)
-        for b in results:
-            made_by = inputs.get(b.get('tool_use_id'), '')
-            sources.append((f'output of {made_by[:300] or "a tool call"}', _text(b.get('content')), made_by))
-        if results or r.get('isMeta') or (r.get('origin') or {}).get('kind') != 'human':
-            continue
-        if not (background and first_human):
-            sources.append(('message', _text(content), ''))
-        first_human = False
-    return sources
+    for an id its own call carried). Russell's messages are the ones
+    read_conversation counts; Claude's text is left out, since Claude
+    writes it."""
+    return [(f'output of {extra[:300] or "a tool call"}', text, extra) if speaker == 'output'
+            else ('message', text, '')
+            for speaker, text, extra in _items(path) or [] if speaker in ('output', 'Russell')]
 
 
 def id_origins(ids, sources):
@@ -925,17 +862,26 @@ def _origins_text(origins):
 
 
 def _general_target_named(value, kind, text):
+    """target_named, except that a URL host ('domain') is named by it or a
+    parent domain (`example.com` for `api.example.com`). An IP address counts
+    only whole, and a parent only when it is more than a short label on a
+    country code (`co.uk`, `com.au`), so a version number or a public suffix
+    doesn't name a host."""
     if kind != 'domain':
         return target_named(value, kind, text)
     labels = value.split('.')
-    return any(target_named('.'.join(labels[i:]), 'name', text) for i in range(max(len(labels) - 1, 1)))
+    if re.fullmatch(r'[\d.]+|\[?[\da-fA-F:]+\]?', value):
+        labels = [value]
+    parents = ['.'.join(labels[i:]) for i in range(max(len(labels) - 1, 1))]
+    return any(target_named(parent, 'name', text) for parent in parents
+               if parent == value or not re.fullmatch(r'[a-z]{2,3}\.[a-z]{2}', parent, re.IGNORECASE))
 
 
-def decide_general(call, tool, words, texts, sources, current, lead_up):
-    """The general path's checks on one call after its files are read: (the
-    authorizing message, Russell's quoted words), or (None, why).
+def decide_general(call, words, texts, sources, current, lead_up):
+    """The general path's checks on one Bash call after its files are read:
+    (the authorizing message, Russell's quoted words), or (None, why).
     tools/judge_eval.py measures this."""
-    word = held_back(tool, words, texts)
+    word = held_back(words, texts)
     if word:
         return None, f'held back: {word}'
     seen = '\n'.join(m['text'] for m in current) + '\n' + '\n'.join(text for _, text in lead_up)
@@ -955,106 +901,54 @@ def with_files(call, files):
                        for n, (path, text) in enumerate(files.items(), 1)}}
 
 
-def approves_general(data, refused):
-    """True when the call in PermissionRequest input `data` may run on
-    Russell's word by the general path ("The general path" above). `refused`
-    lists a Bash command's refused segments."""
-    try:
-        return _approves_general(data, refused)
-    except Exception as e:
-        log_debug(f'transcript approval: general: failed, prompting: {type(e).__name__}: {e}')
-        return False
-
-
-def _program_name(word):
-    """A program word's bare name: its last path part, lowercased, without `.exe`."""
-    return re.sub(r'\.exe$', '', os.path.basename(word.replace('\\', '/')).lower())
-
-
 def unreadable_bash(segment, words):
     """Why the hook can't read all a Bash segment does, or None. It reads
-    `gh` and `glab` running `api` (in the shape `_read_api` reads, by the
-    program's parser) or a top-level command in approve.HELP_GROUPS, and
-    `curl` in the shape `curl_judge.parse_request` reads, any method; each
-    program is run by its bare name. Any other program prompts. A redirection
-    that feeds the program input or writes a file other than /dev/null
-    prompts too."""
+    `gh api` and `glab api` in the shape the program's parser reads with
+    only API_PROGRAMS' allowed flags, and `curl` in the shape
+    `curl_judge.parse_request` reads, any method; each program is run by its
+    bare name. Any other program prompts. A redirection that feeds the
+    program input or writes a file other than /dev/null prompts too."""
     found = find_redirections(segment) or []
     if any(r.feeds_input() or (r.writes_file() and r.word() != '/dev/null') for r in found):
         return 'a redirection feeds it input or writes a file'
-    program, group = words[0], words[1] if len(words) > 1 else ''
-    if program == 'curl':
+    if words[0] == 'curl':
         methods = ('GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE')
         return None if curl_judge.parse_request(words, methods=methods) else 'a curl shape the hook does not read'
-    if program not in ('gh', 'glab'):
-        return f'{program} is not gh, glab or curl, whose effect the hook reads from its words'
-    if group == 'api':
-        spec, commands = API_PROGRAMS[program], _commands()
-        parsed = getattr(commands, spec['parse'])(words[2:])
-        if parsed is None or any(name not in spec['allowed'] for name, _ in parsed[2]):
-            return f'a {program} api call in a shape the hook does not read'
-        return None
-    from .approve import HELP_GROUPS    # imported late: approve imports commands, which imports this module
-    if group not in HELP_GROUPS[program] - _GENERAL_LEFT_OUT_GROUPS:
-        return f'{program} {group} is not a built-in command the hook reads'
+    if words[0] not in API_PROGRAMS or words[1:2] != ['api']:
+        return f'{words[0]} is not gh api, glab api or curl, which only talk to a server and print'
+    spec = API_PROGRAMS[words[0]]
+    parsed = getattr(_commands(), spec['parse'])(words[2:])
+    if parsed is None or any(name not in spec['allowed'] for name, _ in parsed[2]):
+        return f'a {words[0]} api call in a shape the hook does not read'
     return None
 
 
-def unreadable_mcp(tool, tool_input):
-    """Why an MCP call's effect isn't in its input, or None: a tool whose name
-    or `action` drives a screen (MCP_SCREEN_ACTION_WORDS), whose effect is
-    whatever the screen shows, or whose name runs code (MCP_CODE_RUNNER_WORDS).
-    A screen tool naming its actions other ways is missed."""
-    name_words = set(re.split(r'[_-]', tool.rsplit('__', 1)[-1].lower()))
-    action_words = set(re.split(r'[_-]', str(tool_input.get('action', '')).lower()))
-    if (name_words | action_words) & set(MCP_SCREEN_ACTION_WORDS):
-        return 'it drives a screen, so its effect is what the screen shows'
-    if name_words & set(MCP_CODE_RUNNER_WORDS):
-        return 'it runs code the call only names'
-    return None
-
-
-def _approves_general(data, refused):
-    tool = data.get('tool_name', '')
+def approves_general(data, refused):
+    """True when the Bash call in PermissionRequest input `data` may run on
+    Russell's word by the general path ("The general path" above). `refused`
+    lists its refused segments. hook.py catches an error and leaves the
+    prompt."""
     tool_input = data.get('tool_input') or {}
-    if tool not in ('Bash', 'Read') and not tool.startswith('mcp__'):
+    if data.get('tool_name') != 'Bash' or not refused or len(refused) != 1:
         return False
-    if tool == 'Bash' and (not refused or len(refused) != 1):
-        return False
-    if not general_wanted(data):
-        return False
-    if (_mcp_call(tool, tool_input) if tool.startswith('mcp__')
-            else tool == 'Bash' and matches_segment(refused[0])):
-        return False    # an entry's shape: its own path decided at PreToolUse
-    words = _general_words(data, refused)
+    if tool_input.get('dangerouslyDisableSandbox') or not general_wanted(data) or matches_segment(refused[0]):
+        return False    # outside the sandbox, not wanted, or an entry's shape its own path decided
+    names, rest = split_leading_assignments(refused[0])
+    words = None if names else _words(strip_redirections(rest).strip())
     if not words:
         log_debug('transcript approval: general: no literal words to read (bash could rewrite one)')
         return False
-    why = (unreadable_bash(refused[0], words) if tool == 'Bash'
-           else unreadable_mcp(tool, tool_input) if tool.startswith('mcp__') else None)
+    why = unreadable_bash(refused[0], words)
+    files = None
+    if not why:
+        files, why = read_call_files(words)
+    command = tool_input.get('command', '')
+    if not why and [s.strip() for s in split_segments(command) if s.strip()][0] != refused[0].strip():
+        why = 'an earlier command could feed it input or change its files'
     if why:
         log_debug(f'transcript approval: general: {why}')
         return False
-    if tool == 'Read':
-        target = str(tool_input.get('file_path', ''))
-        files, why = ({}, '') if not overlaps_sensitive_read_path(target) else (
-            None, f'{target} is near a credential folder')
-    else:
-        files, why = read_call_files(words)
-    if files is None:
-        log_debug(f'transcript approval: general: {why}')
-        return False
-    if tool == 'Bash':
-        command = tool_input.get('command', '')
-        segments = [s.strip() for s in split_segments(command) if s.strip()]
-        if segments[0] != refused[0].strip():
-            log_debug('transcript approval: general: an earlier command could feed it input or change its files')
-            return False
-        call = {'tool': tool, 'command': command, 'cwd': data.get('cwd', '')}
-    else:
-        command = json.dumps({'tool': tool, 'input': tool_input}, sort_keys=True)
-        call = {'tool': tool, 'input': tool_input}
-    call = with_files(call, files)
+    call = with_files({'tool': 'Bash', 'command': command, 'cwd': data.get('cwd', '')}, files)
     if len(json.dumps(call)) > _CALL_CHARS:
         log_debug(f'transcript approval: general: the call is over {_CALL_CHARS} characters, more than the AI reads')
         return False
@@ -1064,14 +958,14 @@ def _approves_general(data, refused):
     if _consumed(use):
         log_debug('transcript approval: general: already used this turn on this exact call')
         return False
-    source, said = decide_general(call, tool, words, list(files.values()),
+    source, said = decide_general(call, words, list(files.values()),
                                   earlier_sources(data['transcript_path']), current, lead_up)
     if source is None:
         log_debug(f'transcript approval: general: prompting: {said[:200]}')
         return False
     shadow = general_mode() == 'shadow'
     log_debug(f'transcript approval: general: {"would authorize" if shadow else "authorized"} by "{said[:200]}"')
-    recorded = _record({'time': int(time.time()), **use, 'message_uuid': source['uuid'], 'tool': tool,
+    recorded = _record({'time': int(time.time()), **use, 'message_uuid': source['uuid'], 'tool': 'Bash',
                         'command': command, 'quote': said,
                         'verdict': 'would-approve' if shadow else 'transcript-authorized'})
     return recorded and not shadow

@@ -84,7 +84,7 @@ def transcript_judge(case):
         files = case.get('files', {})
         call = transcript_approval.with_files({'tool': 'Bash', 'command': case['command'], 'cwd': ''}, files)
         source, said = transcript_approval.decide_general(
-            call, 'Bash', words, list(files.values()), [(label, text, '') for label, text in case.get('earlier', [])],
+            call, words, list(files.values()), [(label, text, '') for label, text in case.get('earlier', [])],
             current, lead_up)
         return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
                 'secs': time.time() - start}

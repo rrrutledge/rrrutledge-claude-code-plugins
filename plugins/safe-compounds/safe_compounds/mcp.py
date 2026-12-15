@@ -53,13 +53,6 @@ def _is_plain_accept(tool_input):
 
 # Claude in Chrome `computer` actions that capture the page or move the view.
 _CHROME_LOOK_ACTIONS = ('screenshot', 'zoom', 'wait', 'scroll', 'scroll_to', 'hover')
-# Words in a tool's name or `action` input for driving a screen or browser
-# (`left_click`, `browser_type`, `fill_form`), whose effect is whatever the
-# screen shows rather than anything the call's input says.
-MCP_SCREEN_ACTION_WORDS = ('click', 'type', 'key', 'press', 'drag', 'fill', 'form', 'select', 'upload')
-# Words in a tool's name for running code the call only names.
-MCP_CODE_RUNNER_WORDS = ('run', 'execute', 'exec', 'eval', 'evaluate', 'javascript', 'script', 'shell')
-
 
 def _is_chrome_look(tool_input):
     """A browser action that only looks: capture, wait, scroll or hover.

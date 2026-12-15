@@ -321,8 +321,8 @@ The global `CLAUDE.md` rule that a final act waits for you "unless he says to do
 A shape listed in `safe_compounds/transcript_approvable.json` is checked just before its prompt, with a script that finds each target the entry names in the conversation.
 A shape joins the list by a data entry, which an investigation proposes with the `transcript-rule` verdict ([Investigating prompts](#investigating-prompts)).
 Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
-The general path takes the calls whose effect the hook reads from the call itself: `gh` and `glab` built-in commands, `curl` in a narrow shape, MCP tools that neither drive a screen nor run code, and Read.
-A new program joins by one line in that list, once nothing it runs or reads is hidden from the call's words.
+The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
+Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
 Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, money, any `git push`, messages to people), and that every opaque id in it appeared earlier in the session.
 Then the AI checks that your own words this turn name the action and what it acts on.
 With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.

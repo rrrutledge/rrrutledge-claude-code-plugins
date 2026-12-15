@@ -189,9 +189,8 @@ def on_permission_request(data):
     general transcript path approves it, else start its investigation. Only a
     call that would really prompt pays for the general path's AI call."""
     reset_state(data)
-    if transcript_approval.general_wanted(data):
-        command = (data.get('tool_input') or {}).get('command', '')
-        refused = bash_refused(command) if data.get('tool_name') == 'Bash' else None
+    if data.get('tool_name') == 'Bash' and transcript_approval.general_wanted(data):
+        refused = bash_refused((data.get('tool_input') or {}).get('command', ''))
         if transcript_approval.approves_general(data, refused):
             log_debug("DECISION: Allow at PermissionRequest (Russell asked for this call in the current turn)")
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PermissionRequest',

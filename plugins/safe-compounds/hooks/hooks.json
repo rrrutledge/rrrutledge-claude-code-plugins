@@ -13,7 +13,7 @@
     ],
     "PermissionRequest": [
       {
-        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree|TaskStop|Read",
+        "matcher": "Bash|Write|Edit|PowerShell|mcp__.*|EnterWorktree|ExitWorktree|TaskStop",
         "hooks": [
           {
             "type": "command",
