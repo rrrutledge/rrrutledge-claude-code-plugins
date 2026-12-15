@@ -453,9 +453,6 @@ GH_API_WRITES = compile_api_rules([
                   'label or assignee, a lock or a reaction, which adding back undoes')
       for family in ('pulls', 'issues', 'comments', 'projects')),
 ], GH_API_PLACEHOLDERS)
-# Posting a top-level issue or pull request comment, which `enforce.py` blocks
-# with a redirect to `gh pr comment` / `gh issue comment`.
-GH_ISSUE_COMMENTS_PATTERN = re.compile(r'repos/[^/]+/[^/]+/issues/\d+/comments')
 GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
@@ -482,24 +479,40 @@ _GRAPHQL_READ_START = re.compile(r'\s*(query\b|\{)')
 _GRAPHQL_UNSAFE = re.compile(r'\b(mutation|subscription)\b|\\|`|\$[({\'"]')
 
 
-def _parse_api_call(args, short_names, valued, switches):
+def read_api_call(args, short_names, readable):
     """Read the words after `gh api` or `glab api` the way the CLI does, so
     `-XDELETE`, `--method=DELETE` and `-iXDELETE` all name the method, and a
-    request with a field or --input and no method is a POST. Returns (method,
-    endpoint, flags), where `flags` lists (long name, value) pairs, or None for
-    a flag outside `valued` and `switches`."""
-    options, positionals = split_options(args, valued)
-    if any(name not in valued | switches for name, _ in options):
-        return None
+    request with a field or --input and no method is a POST. `readable` names
+    every flag of the CLI that takes a value, so a value is never read as the
+    endpoint. Returns (method, endpoint, flags, options): `flags` lists (long
+    name, value) pairs and `options` the (name as written, value) pairs. The
+    block table (blocks.py) reads a call this way, and so does the approval
+    check in `_parse_api_call`."""
+    options, positionals = split_options(args, readable)
     flags = [(short_names.get(name, name), value) for name, value in options]
     given = dict(flags)
     default = 'POST' if given.keys() & (_API_FIELD_FLAGS | {'--input'}) else 'GET'
-    return given.get('--method', default).upper(), positionals[0] if positionals else '', flags
+    return given.get('--method', default).upper(), positionals[0] if positionals else '', flags, options
+
+
+def _parse_api_call(args, short_names, valued, switches, readable=None):
+    """`read_api_call`, for approving a call: returns (method, endpoint,
+    flags), or None for a flag outside `valued` and `switches`, the flags the
+    approval tables know how to judge."""
+    method, endpoint, flags, options = read_api_call(args, short_names, readable or valued)
+    if any(name not in valued | switches for name, _ in options):
+        return None
+    return method, endpoint, flags
 
 
 def parse_gh_api(args):
     """_parse_api_call with gh's flags."""
     return _parse_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS, _GH_API_SWITCHES)
+
+
+def read_gh_api(args):
+    """read_api_call with gh's flags."""
+    return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS)
 
 
 def _graphql_reads_only(flags):
@@ -615,6 +628,11 @@ _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--f
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--output'})
 _GLAB_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--help'}
+# Every `glab api` flag that takes a value, the unlisted ones too, so reading a
+# call never takes a flag's value for the endpoint.
+_GLAB_API_READ_SHORT_VALUE_FLAGS = {**_GLAB_API_SHORT_VALUE_FLAGS, '-H': '--header'}
+_GLAB_API_READ_VALUE_FLAGS = (_GLAB_API_VALUE_FLAGS | set(_GLAB_API_READ_SHORT_VALUE_FLAGS)
+                              | {'--header', '--input', '--form', '--hostname', '--placeholder'})
 _GLAB_FIELD_NAME = re.compile(r'[\w\[\]]+')
 # A `glab api` path: <project> and <group> are an id or a percent-encoded path,
 # <label> a label's id or encoded name (a scoped label's `::` included), and
@@ -648,10 +666,14 @@ _GLAB_NEW_ISSUE_FIELDS = {
 # The `glab api` writes approved. Every other write prompts, every DELETE
 # among them, since GitLab deletes are permanent, and so does merging a merge
 # request, since an API call that merges or moves a branch waits for Russell to
-# ask for it (`glab mr merge` and `gh pr merge` are approved); the merge, playing
-# a manual job (which can't be undone once it starts), and the deletes with
+# ask for it (`glab mr merge` and `gh pr merge` are approved).
+# Creating a merge request pipeline also waits for him: it starts the jobs that
+# run on merge request events, a deploy or publish among them, and cancelling
+# can't undo one that already ran.
+# The merge, playing a manual job (which can't be undone once it starts),
+# creating a merge request pipeline, and the deletes with
 # entries in `transcript_approvable.json` run when he asks for them in the
-# turn. The BLOCK redirects in `enforce.py` take notes, discussions, draft
+# turn. The BLOCK redirects in `blocks.json` take notes, discussions, draft
 # notes, and merge request edits before this table is read. A parameter of an ANY_FIELD rule passes
 # `_glab_any_param_ok`.
 GLAB_API_WRITES = compile_api_rules([
@@ -685,7 +707,13 @@ GLAB_API_WRITES = compile_api_rules([
 
 def parse_glab_api(args):
     """_parse_api_call with glab's flags."""
-    return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES)
+    return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES,
+                           _GLAB_API_READ_VALUE_FLAGS)
+
+
+def read_glab_api(args):
+    """read_api_call with glab's flags, the ones approval refuses included."""
+    return read_api_call(args, _GLAB_API_READ_SHORT_VALUE_FLAGS, _GLAB_API_READ_VALUE_FLAGS)
 
 
 def _has_quick_action(text):

@@ -17,6 +17,16 @@
     "resolver": "current_change",
     "tier": "standard"
   },
+  "glab ci retry": {
+    "program": "glab",
+    "words": ["ci", "retry"],
+    "options": {"-R": "value", "--repo": "value", "-p": "value", "--pipeline-id": "value"},
+    "required_positionals": 1,
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "id_options": ["-p", "--pipeline-id"],
+    "tier": "standard"
+  },
   "gh pr comment": {
     "program": "gh",
     "words": ["pr", "comment"],
@@ -240,6 +250,11 @@
   "glab api POST projects/<repo>/jobs/<number>/play": {
     "program": "glab",
     "api": {"methods": ["POST"], "path": "projects/<repo>/jobs/<number>/play"},
+    "tier": "standard"
+  },
+  "glab api POST projects/<repo>/merge_requests/<number>/pipelines": {
+    "program": "glab",
+    "api": {"methods": ["POST"], "path": "projects/<repo>/merge_requests/<number>/pipelines"},
     "tier": "standard"
   },
   "curl POST unsubscribe": {

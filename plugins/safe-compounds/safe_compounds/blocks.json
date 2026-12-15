@@ -1,0 +1,95 @@
+[
+  {
+    "program": ["gh"],
+    "api": [{"methods": ["PUT", "DELETE"], "path": "repos/<owner>/<repo>/contents<rest>"}],
+    "why": "editing a file's bytes through the Contents API is never the right way to change another repo; the git-workflow skill says to clone it and use normal file tools",
+    "message": "BLOCKED: \"gh api\" is writing directly to the GitHub Contents API (repos/.../contents/...) with PUT/DELETE. Per the git-workflow skill (\"Writing files to other repos\"), do the edit in a session rooted in that repo's ~/Dev/ checkout (clone it to ~/Dev/<owner>/<repo> if there is none): branch from main there, edit the file with the Write/Edit tool, then `git commit` and `git push` that branch."
+  },
+  {
+    "program": ["glab"],
+    "api": [{"methods": ["POST", "PUT", "PATCH", "DELETE"], "path": "projects/<project>/merge_requests/<mr>/draft_notes<rest>"}],
+    "why": "`glab mr note draft create` adds the same pending review comment under a name that says what it does, and the hook approves that form",
+    "message": "BLOCKED: \"glab api\" is adding a pending review comment (draft note) by hand. Use the native command instead: `glab mr note draft create <mr-id> -m \"text\"`, or pipe the body from a file with `cat .tmp/body.md | glab mr note draft create <mr-id>` (no -m; it reads stdin). Add `-R group/repo` for another project. The comment stays visible only to you until `glab mr note draft publish`, which still asks for approval."
+  },
+  {
+    "program": ["gh"],
+    "api": [{"methods": ["POST"], "path": "repos/<owner>/<repo>/issues/<n>/comments"}],
+    "why": "`gh pr comment` and `gh issue comment` post the same comment under a name that says what it does, and the transcript check approves them when Russell asked for the comment",
+    "message": "BLOCKED: \"gh api\" is posting a comment on an issue or pull request by hand. Use `gh pr comment <n> --body \"text\"` or `gh issue comment <n> --body \"text\"` instead, or write the body to .tmp/ with the Write tool and pass `--body-file .tmp/<file>.md`. Add `-R owner/repo` for another repo. `gh pr comment` and `gh issue comment` run when Russell asked for the comment in his current message, and ask him otherwise."
+  },
+  {
+    "program": ["glab"],
+    "api": [
+      {"methods": ["POST"], "path": [
+        "projects/<project>/merge_requests/<n>/notes",
+        "projects/<project>/issues/<n>/notes",
+        "projects/<project>/merge_requests/<n>/discussions/<discussion>/notes",
+        "projects/<project>/issues/<n>/discussions/<discussion>/notes",
+        "projects/<project>/merge_requests/<n>/discussions",
+        "projects/<project>/issues/<n>/discussions"]},
+      {"methods": ["PUT"], "path": [
+        "projects/<project>/merge_requests/<n>/notes/<n>",
+        "projects/<project>/issues/<n>/notes/<n>",
+        "projects/<project>/merge_requests/<n>/discussions/<discussion>/notes/<n>",
+        "projects/<project>/issues/<n>/discussions/<discussion>/notes/<n>"]}
+    ],
+    "why": "the transcript check approves `glab mr note create` and `glab issue note` when Russell asked for the comment; a delete, a thread resolve and an emoji reaction have other endpoints, so they prompt",
+    "message": "BLOCKED: \"glab api\" is writing a merge request or issue comment by hand. Use `glab mr note create <mr-id> -m \"text\"` instead: add `--reply <discussion-id>` to answer a thread, or `--file <path> --line <n>` for a diff comment. Edit one with `glab mr note update`, and comment on an issue with `glab issue note <id> -m \"text\"`. Add `-R group/project` for another project. `glab mr note create` and `glab issue note` run when Russell asked for the comment in his current message, and ask him otherwise."
+  },
+  {
+    "program": ["glab"],
+    "words": ["mr", "note"],
+    "flags": ["-m", "--message"],
+    "unless": ["create", "delete", "draft", "list", "reopen", "resolve", "update", "--resolve", "--unresolve"],
+    "why": "glab runs this as `mr note create`, but the check that approves a comment Russell asked for reads only the spelled-out form",
+    "message": "BLOCKED: `glab mr note <mr-id> -m \"text\"` posts a comment without naming the subcommand. Spell it `glab mr note create <mr-id> -m \"text\"`, which runs when Russell asked for the comment in his current message and asks him otherwise. Add `-R group/project` for another project."
+  },
+  {
+    "program": ["glab"],
+    "api": [{"methods": ["PUT", "PATCH"], "path": "projects/<project>/merge_requests/<n>"}],
+    "why": "the request body comes from `--input` or fields the hook can't read as one set of changes, while `glab mr update` names each change as a flag",
+    "message": "BLOCKED: \"glab api\" is sending a PUT/PATCH to a merge request. Edit it with `glab mr update <iid> -R <group/project>` instead: write a new description to .tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use the flag for what you are changing (--title, --assignee, --draft/--ready, ...). To close or reopen it, use `glab mr close` or `glab mr reopen`."
+  },
+  {
+    "program": ["glab"],
+    "words": ["mr", "update"],
+    "flags": ["-d", "--description", "--description-file"],
+    "flag_value": "-",
+    "why": "`-d -` and `--description -` open an editor, and `--description-file -` reads stdin, which the hook can't check for a quick action; a `.tmp` file sends the same text in a form `GLAB_COMMANDS` approves",
+    "message": "BLOCKED: `glab mr update` is taking the description from `-`. `-d -` and `--description -` open an editor, and text piped to `--description-file -` can't be checked. Write the description to .tmp/ with the Write tool (or use the .tmp/ file you were piping) and pass `--description-file .tmp/<file>.md`."
+  },
+  {
+    "program": ["tofu", "terraform"],
+    "words": ["show"],
+    "flags": ["-json"],
+    "why": "the JSON form prints every sensitive value in plaintext into the session, and a prompt asks Russell to judge a plan he can't read for secrets",
+    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py [-chdir=<dir>] <planfile>` (in a checkout of this repo, `python plugins/safe-compounds/tools/tofu_plan_view.py ...`)."
+  },
+  {
+    "program": ["tofu", "terraform"],
+    "words": ["state", "show"],
+    "flags": ["-json"],
+    "why": "same as `show -json`: the state's JSON prints sensitive values in plaintext",
+    "message": "BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. Read the plan through the redacting viewer instead, which prints the same plan with every value the plan marks sensitive replaced by \"(sensitive)\": `python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py [-chdir=<dir>] <planfile>` (in a checkout of this repo, `python plugins/safe-compounds/tools/tofu_plan_view.py ...`)."
+  },
+  {
+    "program": ["tofu", "terraform"],
+    "words": ["plan"],
+    "flags": ["-state-out", "-backup"],
+    "why": "a plan saves no state, so the same call without them shows the same plan; `-state-out` also makes it create and lock a file that an interrupted run can overwrite",
+    "message": "BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes it create and lock a state file at that path. Re-run the same `plan` without them."
+  },
+  {
+    "program": ["claude"],
+    "flags": ["-p", "--print", "--bg", "--background", "--allowedTools", "--allowed-tools", "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"],
+    "why": "a session-mgr handoff is the one way to start a session, a one-off question too",
+    "message": "BLOCKED: `claude` with `{flag}` starts a session by hand. Hand off instead: write a brief in .tmp/ and launch it with the session-mgr plugin's skills/resume-sessions/scripts/ensure-session.py (`--title`, `--cwd`, `--brief`). When you need an answer back, a one-off probe included, add `--keep-open`, have the brief ask the new session to report to you with SendMessage, and send it follow-ups the same way. The session-mgr:resume-sessions skill reopens an existing session. When the session needs Chrome turned on or a tool granted at launch, ask the user to launch it by hand."
+  },
+  {
+    "program": ["claude"],
+    "words": ["agents"],
+    "unless": ["--json", "--help", "-h", "--version", "-V"],
+    "why": "without `--json` the command opens the interactive agent view, which waits for keys and can dispatch sessions, so no rule can approve it",
+    "message": "BLOCKED: `claude agents` without `--json` opens the interactive agent view, which waits for keys and can dispatch sessions. List sessions with `claude agents --json` instead (add `--all` to include completed background sessions, or `--cwd <path>` for sessions started under a folder), and filter the JSON with `jq`, e.g. `claude agents --json | jq -r '.[] | .name'`."
+  }
+]

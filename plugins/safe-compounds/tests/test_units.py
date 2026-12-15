@@ -33,9 +33,11 @@ from safe_compounds import procs  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
-    detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read,detect_gh_api_contents_write, detect_raw_trello_write,
+    detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
+    _launched_runs,
 )
+from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
@@ -45,6 +47,12 @@ from safe_compounds import curl_judge  # noqa: E402
 from safe_compounds import workflow  # noqa: E402
 from safe_compounds.workflow import classify_workflow_tool  # noqa: E402
 from safe_compounds.worktree_tool import classify_enter_worktree, classify_exit_worktree  # noqa: E402
+
+
+def detect_gh_api_contents_write(command):
+    """True when the block table fires on `command` with the Contents API entry."""
+    found = find_block(_launched_runs(command))
+    return bool(found) and any('contents' in str(rule['path']) for rule in found[0].get('api', []))
 
 
 def set_config(**kwargs):
@@ -2421,6 +2429,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     @pytest.mark.parametrize('seg, sets', [
         ('export X=1', True), ('then export NODE_OPTIONS=x', True), ('command export X=1', True),
         ('X=1', True), ('cd sub', True), ('printf -v X hi', True), ('set -a', True),
+        ('cd .', False), ('cd -P .', True), ('cd ./sub', True), ('cd . 2>/dev/null', True),
         ('printf hi', False), ('set -e', False), ('echo export', False), ('python x.py', False),
     ])
     def test_sets_variables(self, seg, sets):

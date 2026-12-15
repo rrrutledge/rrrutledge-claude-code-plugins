@@ -25,10 +25,10 @@ import string
 import subprocess
 
 from .approve import runs_unvetted_copy
-from .cloud import TOFU_STATE_WRITE_FLAGS, _program, cloud_tool_name
+from .blocks import block_message
+from .cloud import _program, cloud_tool_name
 from . import engine
-from .commands import (CWD_FILE_COMMAND_CONFIG, GH_ISSUE_COMMENTS_PATTERN, GLAB_COMMANDS, _dest_allowed,
-                       _gh_find_group, gh_api_path, parse_gh_api, parse_glab_api, sed_has_inplace_flag)
+from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -46,7 +46,7 @@ from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
     has_unquoted_windows_drive_path, process_substitution_bodies, shell_tokenize, split_leading_assignments,
-    split_options, split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
+    split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
 
 POWERSHELL_CMDLETS = {
@@ -1034,130 +1034,6 @@ def detect_unbounded_wide_find(command):
     return False
 
 
-GH_API_CONTENTS_PATTERN = re.compile(r'/?repos/[^\s/]+/[^\s/]+/contents/')
-
-
-def detect_gh_api_contents_write(command):
-    """True if a `gh api` call writes (PUT or DELETE) to the GitHub Contents
-    API (repos/.../contents/...) -- editing a file's bytes directly through
-    the API instead of cloning the repo and using normal file tools. Per
-    the git-workflow skill ("Writing files to other repos"), this is
-    always the wrong mechanism, so it's blocked outright rather than left to
-    the approve-layer's reversibility check -- there's no version of this
-    endpoint call that should go through, only a different way to make the
-    same edit."""
-    return any(method in ('PUT', 'DELETE') and GH_API_CONTENTS_PATTERN.search(endpoint)
-               for method, endpoint in _gh_api_calls(command))
-
-
-def detect_gh_api_comment_post(command):
-    """True if a `gh api` call POSTs a top-level comment on an issue or pull
-    request (repos/.../issues/<n>/comments). `gh pr comment` and `gh issue
-    comment` post the same comment under a name that says what it does, and
-    the transcript check approves them when Russell asked for the comment,
-    so the hand-built call is blocked with a pointer to them."""
-    return any(method == 'POST' and GH_ISSUE_COMMENTS_PATTERN.fullmatch(gh_api_path(endpoint))
-               for method, endpoint in _gh_api_calls(command))
-
-
-def _gh_api_calls(command):
-    """Each `gh api` segment as (its method, its endpoint), read the way gh does."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if len(tokens) < 3 or tokens[0] != 'gh' or tokens[1] != 'api':
-            continue
-        parsed = parse_gh_api(tokens[2:])
-        if parsed:
-            yield parsed[0], parsed[1]
-
-
-GLAB_DRAFT_NOTES_PATTERN = re.compile(r'merge_requests/[^\s/]+/draft_notes\b')
-# The endpoints that post a comment (POST) or edit one (PUT): a merge
-# request's or an issue's notes, and a new discussion or a reply in one.
-_GLAB_NOTE = r'/?projects/[^\s/]+/(?:merge_requests|issues)/\d+/(?:discussions/[^\s/]+/)?notes'
-GLAB_NOTE_WRITES = {
-    'POST': re.compile(rf'{_GLAB_NOTE}|/?projects/[^\s/]+/(?:merge_requests|issues)/\d+/discussions'),
-    'PUT': re.compile(rf'{_GLAB_NOTE}/\d+'),
-}
-_GLAB_WRITE_FLAGS = {'-f', '-F', '--field', '--raw-field', '--input'}
-_GLAB_MR_ENDPOINT = re.compile(r'/?projects/[\w%.:-]+/merge_requests/\d+/?')
-
-
-def _glab_api_calls(command):
-    """Each `glab api` segment as (its words after `glab api`, the method it names or None)."""
-    for seg in command_segments(command):
-        tokens = shell_tokenize(seg.strip())
-        if len(tokens) < 3 or tokens[0] != 'glab' or tokens[1] != 'api':
-            continue
-        method = None
-        for i, t in enumerate(tokens[2:], 2):
-            if t in ('-X', '--method') and i + 1 < len(tokens):
-                method = tokens[i + 1].upper()
-            elif t.startswith('--method='):
-                method = t[9:].upper()
-            elif t.startswith('-X') and len(t) > 2:
-                method = t[2:].upper()
-        yield tokens[2:], method
-
-
-def detect_glab_api_draft_note_write(command):
-    """True if a `glab api` call writes to a merge request's draft_notes
-    endpoint (any method but GET/HEAD, or a field flag that implies POST).
-    `glab mr note draft create` adds the same pending review comment under a
-    name that says what it does, so the hook approves that form and asks for
-    it in place of a hand-built API call."""
-    for args, method in _glab_api_calls(command):
-        if not any(GLAB_DRAFT_NOTES_PATTERN.search(t) for t in args):
-            continue
-        writes = any(t in _GLAB_WRITE_FLAGS for t in args)
-        if method not in ('GET', 'HEAD') and (method is not None or writes):
-            return True
-    return False
-
-
-def detect_glab_api_note_write(command):
-    """True if a `glab api` call posts or edits a comment on a merge request
-    or an issue (GLAB_NOTE_WRITES; a field with no method is a POST). The
-    transcript check approves `glab mr note create` and `glab issue note` when
-    Russell asked for the comment, so the hand-built call is blocked with a
-    pointer to the CLI commands (the message in `enforce_bash`). A delete, a
-    thread resolve, and an emoji reaction have other endpoints, so they
-    prompt."""
-    for args, _ in _glab_api_calls(command):
-        parsed = parse_glab_api(args)
-        pattern = parsed and GLAB_NOTE_WRITES.get(parsed[0])
-        if pattern and pattern.fullmatch(parsed[1].split('?')[0].rstrip('/')):
-            return True
-    return False
-
-
-def detect_glab_api_mr_edit(command):
-    """True if a `glab api` segment sends a PUT or PATCH to one merge request
-    (projects/<id>/merge_requests/<iid>), the call that edits its description,
-    title, assignees, or state. The request body comes from `--input` or fields
-    the hook can't read as one set of changes, while `glab mr update` names
-    each change as a flag, so the edit is blocked with a pointer to it. Other
-    endpoints under the merge request (notes, merge, rebase) are not matched."""
-    return any(method in ('PUT', 'PATCH') and any(_GLAB_MR_ENDPOINT.fullmatch(t) for t in args)
-               for args, method in _glab_api_calls(command))
-
-
-def detect_glab_mr_update_dash_description(command):
-    """True if a `glab mr update` takes its description from `-`. `-d -` and
-    `--description -` open an editor, and `--description-file -` reads stdin,
-    which the hook can't check for a quick action. `--description-file` with a
-    `.tmp` file sends the same text in a form the `glab mr update` entry in
-    `GLAB_COMMANDS` approves, so the call is blocked with a pointer to it."""
-    for words in _runs_of(command, 'glab'):
-        if words[1:3] != ['mr', 'update']:
-            continue
-        options, _ = split_options(words[3:], GLAB_COMMANDS[('mr', 'update')].values)
-        if any(name in ('-d', '--description', '--description-file') and value == '-'
-               for name, value in options):
-            return True
-    return False
-
-
 def detect_tofu_by_path(command):
     """True if a segment runs `tofu` or `terraform` by a path that is neither a
     trusted location nor an admin-only folder. The hook's rules for the tool
@@ -1168,40 +1044,6 @@ def detect_tofu_by_path(command):
         if _program(command_token(seg)) in ('tofu', 'terraform') and runs_unvetted_copy(seg):
             return True
     return False
-
-
-def detect_tofu_show_json(command):
-    """True if a segment runs `tofu` or `terraform` with `show` and `-json`.
-    The JSON form prints every sensitive value in plaintext, so it would put
-    secrets in the session's context, and a prompt asks Russell to judge a plan
-    he can't read for secrets. The call is blocked with a pointer to
-    tools/tofu_plan_view.py, which prints the same plan with each value the plan
-    marks sensitive replaced."""
-    return any('show' in words and '-json' in words for words in _tofu_calls(command))
-
-
-def _tofu_calls(command):
-    """The words of each segment that runs `tofu` or `terraform`."""
-    for seg in command_segments(command):
-        if _program(command_token(seg)) in ('tofu', 'terraform'):
-            yield bash_words(seg) or seg.split()
-
-
-def detect_tofu_plan_state_flags(command):
-    """True if a `tofu` or `terraform` `plan` passes `-state-out` or `-backup`.
-    A plan saves no state, so the same call without them shows the same plan. `-state-out` also makes the plan create and
-    lock a file at that path, which an interrupted run can overwrite. A call with
-    either flag is blocked with a request to drop it."""
-    return any(_tofu_subcommand(words) == 'plan'
-               and any(w.partition('=')[0] in TOFU_STATE_WRITE_FLAGS for w in words)
-               for words in _tofu_calls(command))
-
-
-def _tofu_subcommand(words):
-    """The first non-flag word after `tofu` or `terraform` in `words`."""
-    after = itertools.dropwhile(lambda w: _program(w) not in ('tofu', 'terraform'), words)
-    next(after, None)
-    return next((w for w in after if not w.startswith('-')), None)
 
 
 _GIT_VALUE_GLOBALS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace'}
@@ -1388,12 +1230,6 @@ def detect_env_chdir_rewrite(command):
     return None
 
 
-_CLAUDE_LAUNCH_FLAGS = {
-    '-p', '--print', '--bg', '--background', '--allowedTools', '--allowed-tools',
-    '--dangerously-skip-permissions', '--allow-dangerously-skip-permissions',
-}
-
-
 def _runs_of(command, program):
     """The words of each run of `program` in `command`, wrappers removed."""
     return (words for words in _launched_runs(command) if _program(words[0]) == program)
@@ -1478,36 +1314,6 @@ def detect_full_path_program(command):
     return None
 
 
-def detect_claude_launch(command):
-    """Return the flag if a segment runs `claude` with a flag in
-    `_CLAUDE_LAUNCH_FLAGS` (a print or background session, or a permission
-    grant), else None. A session-mgr handoff is the one way to start a session,
-    a one-off question too."""
-    for words in _runs_of(command, 'claude'):
-        for word in words[1:]:
-            if word == '--':
-                break
-            flag = word.partition('=')[0]
-            if flag in _CLAUDE_LAUNCH_FLAGS:
-                return flag
-    return None
-
-
-def detect_claude_agents_view(command):
-    """True if a segment runs `claude agents` with neither `--json` nor a help
-    or version flag. Without `--json` the command opens the interactive agent view, which
-    waits for keys and can dispatch sessions, so no rule can approve it; the
-    `--json` listing prints and exits, so the block names that form.
-    The approved `--json` forms are `_claude_ok`'s, in `program_forms.py`."""
-    for words in _runs_of(command, 'claude'):
-        args = words[1:words.index('--')] if '--' in words else words[1:]
-        positionals = [w for w in args if not w.startswith('-')]
-        flags = {w.partition('=')[0] for w in args if w.startswith('-')}
-        if positionals[:1] == ['agents'] and not flags & {'--json', '--help', '-h', '--version', '-V'}:
-            return True
-    return False
-
-
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1541,55 +1347,11 @@ def enforce_bash(command, written=None):
                 'quotes. Bash does not decode it. Re-send the command with the plain characters: '
                 '& for &amp;, < for &lt;, > for &gt;. If you meant the literal text, put it in quotes.')
 
-    if detect_gh_api_contents_write(command):
-        return ('BLOCKED: "gh api" is writing directly to the GitHub Contents API '
-                '(repos/.../contents/...) with PUT/DELETE. Per the git-workflow skill ("Writing '
-                'files to other repos"), do the edit in a session rooted in that repo\'s ~/Dev/ '
-                'checkout (clone it to ~/Dev/<owner>/<repo> if there is none): branch from main '
-                'there, edit the file with the Write/Edit tool, then `git commit` and `git push` '
-                'that branch.')
-
-    if detect_glab_api_draft_note_write(command):
-        return ('BLOCKED: "glab api" is adding a pending review comment (draft note) by hand. '
-                'Use the native command instead: `glab mr note draft create <mr-id> -m "text"`, '
-                'or pipe the body from a file with `cat .tmp/body.md | glab mr note draft create '
-                '<mr-id>` (no -m; it reads stdin). Add `-R group/repo` for another project. The '
-                'comment stays visible only to you until `glab mr note draft publish`, which '
-                'still asks for approval.')
-
-    if detect_gh_api_comment_post(command):
-        return ('BLOCKED: "gh api" is posting a comment on an issue or pull request by hand. Use '
-                '`gh pr comment <n> --body "text"` or `gh issue comment <n> --body "text"` instead, or '
-                'write the body to .tmp/ with the Write tool and pass `--body-file .tmp/<file>.md`. '
-                'Add `-R owner/repo` for another repo. `gh pr comment` and `gh issue comment` run when '
-                'Russell asked for the comment in his current message, and ask him otherwise.')
-
     if detect_env_chdir_pr_create(command):
         return ('BLOCKED: `gh pr create` is run through `env -C`. Drop `env -C <folder>` and run '
                 '`gh pr create --head <branch> ...` from your working directory. Add '
                 '`--repo <owner>/<name>` if the folder is a different repo, and point `--body-file` '
                 'at the file from your working directory.')
-
-    if detect_glab_api_note_write(command):
-        return ('BLOCKED: "glab api" is writing a merge request or issue comment by hand. Use '
-                '`glab mr note create <mr-id> -m "text"` instead: add `--reply <discussion-id>` to '
-                'answer a thread, or `--file <path> --line <n>` for a diff comment. Edit one with '
-                '`glab mr note update`, and comment on an issue with `glab issue note <id> -m "text"`. '
-                'Add `-R group/project` for another project. `glab mr note create` and `glab issue note` '
-                'run when Russell asked for the comment in his current message, and ask him otherwise.')
-
-    if detect_glab_api_mr_edit(command):
-        return ('BLOCKED: "glab api" is sending a PUT/PATCH to a merge request. Edit it with '
-                '`glab mr update <iid> -R <group/project>` instead: write a new description to '
-                '.tmp/ with the Write tool and pass `--description-file .tmp/<file>.md`, or use '
-                'the flag for what you are changing (--title, --assignee, --draft/--ready, ...). '
-                'To close or reopen it, use `glab mr close` or `glab mr reopen`.')
-
-    if detect_glab_mr_update_dash_description(command):
-        return ('BLOCKED: `glab mr update` is taking the description from `-`. `-d -` and '
-                '`--description -` open an editor, and text piped to `--description-file -` can\'t be '
-                'checked. Write the description to .tmp/ with the Write tool (or use the .tmp/ file '
-                'you were piping) and pass `--description-file .tmp/<file>.md`.')
 
     if detect_checkout_stage_whole_tree(command):
         return ('BLOCKED: `git checkout --ours/--theirs -- .` overwrites every conflicted file with one '
@@ -1620,17 +1382,9 @@ def enforce_bash(command, written=None):
                 'Call the bare name instead (`tofu -chdir=<dir> init ...`), which resolves through '
                 'PATH to the installed program and which the hook can judge.')
 
-    if detect_tofu_show_json(command):
-        return ('BLOCKED: `tofu show -json` prints sensitive values in plaintext into the session. '
-                'Read the plan through the redacting viewer instead, which prints the same plan '
-                'with every value the plan marks sensitive replaced by "(sensitive)": '
-                '`python ~/.claude/plugins/cache/*/safe-compounds/*/tools/tofu_plan_view.py '
-                '[-chdir=<dir>] <planfile>` (in a checkout of this repo, '
-                '`python plugins/safe-compounds/tools/tofu_plan_view.py ...`).')
-
-    if detect_tofu_plan_state_flags(command):
-        return ('BLOCKED: `-state-out` and `-backup` add nothing to a `plan`, and `-state-out` makes '
-                'it create and lock a state file at that path. Re-run the same `plan` without them.')
+    table_block = block_message(list(_launched_runs(command)))
+    if table_block:
+        return table_block
 
     if detect_py_spy_module(command):
         return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
@@ -1659,24 +1413,6 @@ def enforce_bash(command, written=None):
                 f'PATH is that same program. Re-send the command with the bare name `{full_path[1]}` in '
                 'place of the path: the hook judges the bare name by its own rules, and cannot tell a '
                 'program at a path in a user-writable folder from a planted file.')
-
-    launch_flag = detect_claude_launch(command)
-    if launch_flag:
-        return (f'BLOCKED: `claude` with `{launch_flag}` starts a session by hand. Hand off instead: '
-                'write a brief in .tmp/ and launch it with the session-mgr plugin\'s '
-                'skills/resume-sessions/scripts/ensure-session.py (`--title`, `--cwd`, `--brief`). '
-                'When you need an answer back, a one-off probe included, add `--keep-open`, have the '
-                'brief ask the new session to report to you with SendMessage, and send it follow-ups '
-                'the same way. The session-mgr:resume-sessions skill reopens an existing session. '
-                'When the session needs Chrome turned on or a tool granted at launch, ask the user to '
-                'launch it by hand.')
-
-    if detect_claude_agents_view(command):
-        return ('BLOCKED: `claude agents` without `--json` opens the interactive agent view, which '
-                'waits for keys and can dispatch sessions. List sessions with `claude agents --json` '
-                'instead (add `--all` to include completed background sessions, or `--cwd <path>` for '
-                'sessions started under a folder), and filter the JSON with `jq`, e.g. '
-                '`claude agents --json | jq -r \'.[] | .name\'`.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '

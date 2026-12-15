@@ -152,8 +152,7 @@ TERRAFORM_TRUSTED = {
     'workspace list', 'workspace show', 'init', 'test',
 }
 _OUTPUT_FILE_FLAGS = ('-out', '-generate-config-out', '-json-into', '-junit-xml')
-# Real flags that `-help` leaves out. enforce.py blocks them on `plan`
-# (`detect_tofu_plan_state_flags`).
+# Real flags that `-help` leaves out. blocks.json blocks them on `plan`.
 TOFU_STATE_WRITE_FLAGS = ('-state-out', '-backup')
 _INIT_FLAGS = {
     'init', '-backend=false', '-input=false', '-no-color', '-json', '-compact-warnings',

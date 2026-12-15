@@ -107,6 +107,7 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("glab mr note draft publish 42", "glab mr note draft publish"),
     ("glab mr note draft publish", "glab mr note draft publish"),
     ("glab mr approve 42 -R example/widgets 2>&1", "glab mr approve"),
+    ("glab ci retry group:plan -p 3202657757 -R example/widgets 2>&1", "glab ci retry"),
     ("gh pr comment 12 --body 'Thanks'", "gh pr comment"),
     ("gh pr review 12 --approve", "gh pr review"),
     ("gh issue comment 3 -b done", "gh issue comment"),
@@ -154,6 +155,8 @@ def test_unreadable_transcript_is_none(tmp_path):
      "glab api PUT projects/<repo>/merge_requests/<number>/merge"),
     ("glab api -X POST projects/example%2Fwidgets/jobs/4321/play",
      "glab api POST projects/<repo>/jobs/<number>/play"),
+    ("glab api -X POST projects/example%2Fwidgets/merge_requests/18/pipelines",
+     "glab api POST projects/<repo>/merge_requests/<number>/pipelines"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape
