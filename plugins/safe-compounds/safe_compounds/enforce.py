@@ -1362,9 +1362,10 @@ def detect_git_dir_script(command):
     """True if a python or node script that runs unread is given `GIT_DIR`
     naming a checkout's git folder (`.git`, or a linked worktree's
     `.git/worktrees/<name>`): through `env` behind any wrappers, as a leading
-    assignment, or by an earlier `export`. `env -C <checkout>` does that job in
-    a form the hook approves, while `GIT_DIR` picks the config that every git
-    call the script makes obeys, and that config can name programs to run."""
+    assignment, or by an earlier `export`. `env -C <checkout>` points the script
+    at that checkout in a form the hook approves. Another variable beside it in
+    `env` or before the program leaves the call to prompt, since that rewrite
+    would drop it (a `GIT_WORK_TREE` would change the tree git acts on)."""
     exported = False
     for seg in command_segments(command):
         tokens = shell_tokenize(seg.strip())
@@ -1372,9 +1373,10 @@ def detect_git_dir_script(command):
             exported = exported or any(map(_GIT_DIR_OF_A_CHECKOUT.match, tokens[1:]))
             continue
         assigned = itertools.takewhile(lambda token: re.match(r'\w+=', token), tokens)
-        given = exported or any(map(_GIT_DIR_OF_A_CHECKOUT.match, assigned))
-        for run in _program_runs(seg):
-            if ((given or any(map(_GIT_DIR_OF_A_CHECKOUT.match, run.env_set)))
+        assigned = list(assigned)
+        for run in _program_runs(split_leading_assignments(seg)[1]):
+            given = [*assigned, *run.env_set]
+            if ((given or exported) and all(map(_GIT_DIR_OF_A_CHECKOUT.match, given))
                     and not run.appended and is_unread_script_call(join(run.tokens))):
                 return True
     return False
@@ -1737,12 +1739,12 @@ def enforce_bash(command, written=None):
         return env_chdir
 
     if detect_git_dir_script(command):
-        return ('BLOCKED: `GIT_DIR` points this script at another checkout, and also picks the git config '
-                'every git call in it obeys. Run the script from that checkout instead, with `env` as the '
-                'first word and no `GIT_DIR`: `env -C <checkout> python <script> ...` (or `node`). Give the '
-                'checkout, the script and any file argument as full paths with no `..`; `export` any other '
-                'variable first. <checkout> is the folder holding `.git`; for `.git/worktrees/<name>`, the '
-                '`gitdir` file there names `<checkout>/.git`.')
+        return ('BLOCKED: `GIT_DIR` points this script at another checkout, and the hook approves that as a '
+                'folder, not as a variable. Run the script from that checkout instead, with `env` as the '
+                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node`). Give the '
+                'checkout, the script and any file argument as full paths with no `..`. <checkout> is the '
+                'folder holding `.git`; for `.git/worktrees/<name>`, the `gitdir` file there names '
+                '`<checkout>/.git`.')
 
     inline_flag, inline_alternative = detect_inline_script(command)
     if inline_flag:
