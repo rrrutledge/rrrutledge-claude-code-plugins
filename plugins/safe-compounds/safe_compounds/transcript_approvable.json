@@ -17,6 +17,15 @@
     "resolver": "current_change",
     "tier": "standard"
   },
+  "glab ci retry": {
+    "program": "glab",
+    "words": ["ci", "retry"],
+    "options": {"-R": "value", "--repo": "value", "-p": "value", "--pipeline-id": "value"},
+    "max_positionals": 1,
+    "target_options": ["-R", "--repo"],
+    "id_options": ["-p", "--pipeline-id"],
+    "tier": "standard"
+  },
   "gh pr comment": {
     "program": "gh",
     "words": ["pr", "comment"],
