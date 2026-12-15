@@ -3371,3 +3371,12 @@ def test_env_path_takes_a_folder_only_when_the_session_path_names_it(monkeypatch
     assert is_checked_folder_assignment('PATH=/opt/other') is False
     assert is_checked_folder_assignment(f'PATH={word.upper()}') is (os.name == 'nt')
     assert is_checked_folder_assignment('PATH=relative') is False
+
+
+@pytest.mark.parametrize('command', [
+    'env GIT_DIR=repo/.git python .tmp/job.py',
+    'GIT_DIR=repo/.git python .tmp/job.py',
+    'export GIT_DIR=repo/.git; python .tmp/job.py',
+])
+def test_git_dir_on_a_script_is_told_to_use_env_chdir(command):
+    assert 'env -C <checkout>' in enforce_bash(command)
