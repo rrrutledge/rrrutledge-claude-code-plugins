@@ -100,7 +100,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | `python` and `node` | Approves a call whose code the hook has checked or whose script sits in a trusted folder | `scripts.py` |
 | `go test` and `go vet` | Approves runs on a repo's own code | `go_tests.py` |
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
-| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `enforce.py`; `"on_use": "block"` entries in `specs/` |
+| A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
 | Write and Edit | Approves trusted locations, and redirects stray temp files to `.tmp/` | `writes.py` |
 | MCP tools | Approves read-only and reversible verbs | `mcp.py` |
@@ -229,6 +229,7 @@ One that passes goes where its form belongs:
 | New subcommand of gh/npm/etc. | The tool's `*_TRUSTED_SUBCOMMANDS` set in `commands.py` |
 | A `gh api` or `glab api` write | A rule in that host's `GH_API_WRITES` or `GLAB_API_WRITES` in `commands.py` |
 | A `glab` subcommand safe with some flags | An entry in `GLAB_COMMANDS` in `commands.py` |
+| A block: this program, these subcommand words, this flag (or this `gh api` / `glab api` endpoint), use that form instead | An entry in `safe_compounds/blocks.json` (the `blocks.py` docstring defines each key) and a BLOCK case in the corpus that fires it; a program with a spec keeps its blocks in that spec as `"on_use": "block"`; a shape that reads more than words, flags and an endpoint is code in `enforce.py` |
 | New read-only subcommand of a cloud, container, infrastructure, or database CLI | That tool's group or trusted set in `cloud.py` |
 | Cloud or database subcommand safe only without certain flags | That tool's `guard` in `cloud.py` |
 | Read-only flag on a cloud or database CLI | That tool's `value_flags` or `bare_flags` in `cloud.py` |
@@ -299,7 +300,9 @@ safe_compounds/
   process_prompt.py      names what a refused taskkill would stop, for its prompt
   archives.py            unzip/tar/zip checkers: which options and destinations pass
   program_forms.py       rules in code for programs safe in only some forms
-  enforce.py             the BLOCK rules ("rewrite into a validatable form")
+  enforce.py             the BLOCK rules ("rewrite into a validatable form") that need code
+  blocks.json            the BLOCK rules that are a program, subcommand words, a flag or an API endpoint
+  blocks.py              reads blocks.json
   approve.py             per-segment trust decision
   go_tests.py            go test/vet checker: which folders, options, and packages pass
   mcp.py                 MCP tool classification

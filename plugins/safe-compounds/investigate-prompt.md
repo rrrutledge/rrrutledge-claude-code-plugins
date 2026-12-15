@@ -101,7 +101,7 @@ Talk it through with him in this session and stay open until he decides or says 
 
 When he picks an allow rule, a block rule, or approvable on his word:
 
-1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule, in `enforce.py` for a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
+1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
 3. Commit and push the branch.
    Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.

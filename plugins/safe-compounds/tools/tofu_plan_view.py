@@ -6,7 +6,7 @@ secrets reaching the context.
     python tools/tofu_plan_view.py -chdir=infra users.tfplan [--tofu terraform]
 
 `tofu show -json` prints sensitive values in plaintext, so the hook blocks it
-(`detect_tofu_show_json` in enforce.py) and names this script instead. The
+(the `show -json` entries of `blocks.json`) and names this script instead. The
 script runs `<tofu> [-chdir=DIR] show -json <plan>` itself and prints only:
 
 - `resource_changes`: address, type, name, actions, and the `before` and
