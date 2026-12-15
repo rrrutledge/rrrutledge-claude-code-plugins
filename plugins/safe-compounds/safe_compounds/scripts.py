@@ -896,6 +896,11 @@ def _pin_plugin_cache_glob(seg):
 # expands it into the same word once per item.
 _BRACE_LIST = re.compile(r'\{[\w.-]*(?:,[\w.-]*)+\}')
 _MAX_BRACE_WORDS = 200
+# A word that is one quoted string bash passes on unchanged: single quotes
+# hold anything; double quotes hold no `$` or backtick, and a backslash only
+# before a character other than `"`, `\`, `$`, or a backtick, which bash
+# leaves literal.
+_QUOTED_WORD = re.compile(r"""'[^']*'|"(?:[^"$`\\]|\\[^"$`\\\n])*\"""")
 
 
 def _expand_brace_words(word):
@@ -923,19 +928,34 @@ def _expand_script_args(seg, command):
     expanded command line as its context. Left alone, so the call prompts
     when it holds a brace in any other form (a range, a nested list, a `$`,
     an unclosed brace, a redirect), a brace before the script path, or more than
-    _MAX_BRACE_WORDS words once expanded. A segment with a quote, backslash,
-    `$`, or backtick is left alone too, since bash may read its braces
-    otherwise; a quoted brace is then a literal word, as in any other call."""
-    if '{' not in seg or re.search(r'[\'"\\$`]', seg):
+    _MAX_BRACE_WORDS words once expanded. A word that is wholly quoted
+    (`_QUOTED_WORD`: no `$` or backtick, and no backslash that bash would read)
+    stays one literal word, braces and all, since bash expands nothing inside
+    quotes, and the script receives it as typed; it may not stand before the
+    script path. A word with any other quote, a backslash, `$`, or a backtick
+    leaves the segment alone, since bash may read its braces otherwise."""
+    if '{' not in seg:
         return seg
-    words = seg.split()
-    start = next(i for i, w in enumerate(words) if '{' in w or '}' in w)
-    kind, script = classify_interpreter_call(' '.join(w if i < start else 'x' for i, w in enumerate(words)), command)
+    try:
+        words = shlex.split(seg, posix=False)
+    except ValueError:
+        return seg
+    quoted = [bool(_QUOTED_WORD.fullmatch(w)) for w in words]
+    if any(not q and re.search(r'[\'"\\$`]', w) for q, w in zip(quoted, words)):
+        return seg
+    start = next((i for i, w in enumerate(words) if not quoted[i] and ('{' in w or '}' in w)), None)
+    if start is None:
+        return seg
+    kind, script = classify_interpreter_call(
+        ' '.join('x' if i >= start or quoted[i] else w for i, w in enumerate(words)), command)
     if kind != 'file' or script not in words[:start]:
         return seg
     expanded = []
-    for word in words[start:]:
-        parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
+    for i, word in enumerate(words[start:], start):
+        if quoted[i]:
+            parts = [word]
+        else:
+            parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
         if parts is None:
             return seg
         expanded.extend(parts)

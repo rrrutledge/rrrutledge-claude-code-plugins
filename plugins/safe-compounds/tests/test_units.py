@@ -1802,6 +1802,27 @@ class TestScriptBraceArguments:
     def test_plain_lists_in_arguments_pass(self, args):
         assert check_python_segment(f'python -I .tmp/det.py {args}', 'python') is True
 
+    @pytest.mark.parametrize('args', [
+        '"a|b|c" .tmp/p{1,2,3}.json',
+        '"USA|, [A-Z]{2}\\b|x" .tmp/p-{4,5}-page.json',
+        "'a$b' .tmp/p{1,2}.json",
+        '.tmp/p{1,2}.json "x y"',
+    ])
+    def test_quoted_words_stay_literal_beside_lists(self, args):
+        assert check_python_segment(f'python .tmp/det.py {args}', 'python') is True
+
+    @pytest.mark.parametrize('segment', [
+        'python .tmp/det.py "a$HOME" .tmp/p{1,2}.json',
+        'python .tmp/det.py "a`id`" .tmp/p{1,2}.json',
+        'python .tmp/det.py "a\\"b" .tmp/p{1,2}.json',
+        'python .tmp/det.py a"b" .tmp/p{1,2}.json',
+        'python ".tmp/det.py" .tmp/p{1,2}.json',
+        'python .tmp/det.py "a .tmp/p{1,2}.json',
+        'python .tmp/det.py "a" .tmp/p{1,2}.json 2>x',
+    ])
+    def test_unsafe_quote_forms_still_prompt(self, segment):
+        assert check_python_segment(segment, 'python') is False
+
     def test_node_scripts_expand_the_same_way(self, tmp_path):
         (tmp_path / 'repo' / '.tmp' / 'det.js').write_text('1', encoding='utf-8')
         assert check_node_segment('node .tmp/det.js a{1,2}.json') is True
