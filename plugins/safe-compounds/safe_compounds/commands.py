@@ -648,9 +648,9 @@ _GLAB_NEW_ISSUE_FIELDS = {
 # The `glab api` writes approved. Every other write prompts, every DELETE
 # among them, since GitLab deletes are permanent, and so does merging a merge
 # request, since an API call that merges or moves a branch waits for Russell to
-# ask for it (`glab mr merge` and `gh pr merge` are approved); the merge and
-# the deletes with entries in `transcript_approvable.json` run when he asks for
-# them in the turn. The BLOCK redirects in
+# ask for it (`glab mr merge` and `gh pr merge` are approved); the merge, playing
+# a manual job (which can't be undone once it starts), and the deletes with
+# entries in `transcript_approvable.json` run when he asks for them in the turn. The BLOCK redirects in
 # `enforce.py` take notes, discussions, draft notes, and merge request edits
 # before this table is read. A parameter of an ANY_FIELD rule passes
 # `_glab_any_param_ok`.
