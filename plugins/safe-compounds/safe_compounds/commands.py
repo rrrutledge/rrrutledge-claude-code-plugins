@@ -740,7 +740,9 @@ def _glab_draft_note_safe(words):
     adding, rewording or discarding one changes nothing others see; `publish` prompts.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
     line starts with `/`, which GitLab runs as a quick action once published.
-    `update` takes one more positional (the draft note id) than the others."""
+    `update` takes one more positional (the draft note id) than the others.
+    `delete` also takes `--yes` or `-y`, which only skips glab's confirmation
+    question and leaves what is deleted unchanged."""
     if len(words) < 5 or words[4] not in _GLAB_DRAFT_SUBCOMMANDS:
         return False
     rest = words[5:]
@@ -755,6 +757,8 @@ def _glab_draft_note_safe(words):
             if word in ('-m', '--message') and _has_quick_action(value):
                 return False
             i += 2
+        elif word in ('--yes', '-y') and words[4] == 'delete':
+            i += 1
         elif word.startswith('-'):
             return False
         else:
