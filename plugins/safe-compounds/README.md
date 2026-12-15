@@ -129,9 +129,12 @@ For each tool call the hook produces one of:
   Under `xargs` and `find -exec`, which add arguments the hook can't see, only a command that reads in every form is approved: one that starts with an entry of `READ_ONLY_FOR_UNSEEN_ARGS` (`approve.py`, where its comment gives the standard), run by its name rather than a path into a trusted location.
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it, or a subcommand its spec marks `takes_stdin`, such as `git commit`.
   A command given a variable through `env` prompts, under any wrapper, apart from the `GIT_DIR` BLOCK below and a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
-  `env` may also give that script a `PATH` made only of admin-only folders, since every name looked up on it finds only what an administrator installed (the `is_admin_only_path_assignment` docstring).
+  `env` and `export` may also give it four of this plugin's own settings at the one value that turns something off: `SAFE_COMPOUNDS_DISABLE_AI=1`, `SAFE_COMPOUNDS_NO_LAUNCH=1`, `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` and `SAFE_COMPOUNDS_LOG=/dev/null`, since the script then does less than it would without them (the `is_switch_off_setting` docstring); every other `SAFE_COMPOUNDS_*` setting prompts.
+  `env` may also give that script a `PATH` whose folders are each admin-only, already on the session's `PATH`, or in a [trusted location](#trusted-locations), and may set `HOME`, `USERPROFILE`, `APPDATA` or `LOCALAPPDATA` to one folder in a trusted location (the `is_checked_folder_assignment` docstring gives the forms).
+  A command chooses the order of the `PATH` folders it names, so a program in a folder you can write to can win over a system program of the same name.
   A `python` or `node` script that runs unread and is given a `GIT_DIR` naming a checkout's git folder, with no other variable beside it, is BLOCKed with a request to run it as `env -C <checkout>` (the `detect_git_dir_script` docstring).
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
+  The four switch-off settings above also pass in an `export` (the `is_switch_off_setting` docstring).
   Four `PYTHON*` names also pass in an `export`, since each only changes how python prints or caches: `PYTHONIOENCODING` with a plain encoding name, and `PYTHONUTF8`, `PYTHONUNBUFFERED` and `PYTHONDONTWRITEBYTECODE` set to `0` or `1` (the `is_inert_python_setting` docstring).
   `find`'s own `-delete` and file-writing actions (`-fprint`, `-fprintf`, `-fls`) prompt, by its rule in `program_forms.py`.
   An unquoted `*` or `?` word given to `find` is judged as if quoted when its first character settles that no file it matches could be read as an action.
@@ -190,7 +193,7 @@ For each tool call the hook produces one of:
 - **Enforcement (BLOCK → rewrite)** - heredocs, output/input redirection, inline
   `python -c` / `node -e` / a shell's `-c`, alone or bundled with other flags, run directly or through a wrapper (the `detect_inline_script` docstring), `python` / `py` / `node` reading code from stdin (`-`, or no script at all), PowerShell cmdlets in bash, `cmd /c` in any spelling, run directly or through a wrapper the hook reads (the `detect_cmd_c` docstring), `sed -i`, `$VAR`
   expansion, `VAR=...` assignment, a `cd`/`pushd`/`popd` to another folder with more commands after it, a redundant `cd` to the working directory (`cd . ;`, redirections after the target included) opening a command, and complex bash (loops, `$()`, conditionals,
-  3+-stage pipelines, brace groups), and shell scripts run directly or via
+  3+-stage pipelines, brace groups; a loop or conditional keyword inside quotes or escaped by a backslash is not counted, with exceptions in the `detect_complex_bash` docstring), and shell scripts run directly or via
   `bash`/`sh`, or a batch file (`.cmd`/`.bat`) directly in a `.tmp` folder
   (rewrite as a `.tmp/` Python script).
   Also BLOCKed: `xargs` or `find -exec` choosing the script Python or node runs, with a request to name each script (the `detect_wrapper_picks_script` docstring); `pwsh`/`powershell` from Bash, apart from reading one environment variable (the `is_powershell_safe` docstring); an unbounded `find` from `/`, a drive root, or home, or from a wildcard path that takes everything in one of them or can match one of them or a folder above home (the `_is_wide_find_root` docstring in `enforce.py`); a command naming a saved tool result or chat attachment under `~/.claude`; and the forms of a program with a spec that the spec blocks, such as a force `git push`, `git worktree remove --force` and `git gh` (`"on_use": "block"` entries in `specs/git.json`).
@@ -200,6 +203,7 @@ For each tool call the hook produces one of:
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
   So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
+  So is `tofu test` (or `terraform test`) beside a command that could change the test files it loads, with a request to run the two in separate calls; the test is then approved when every `run` block plans (the `find_test_beside_change_block` docstring in `approve.py`).
   So is `gh pr create` run through `env -C`, with a request to run it from the working directory with `--head` (the `detect_env_chdir_pr_create` docstring).
   So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
@@ -425,6 +429,7 @@ safe_compounds/
   engine.py              the shape engine: judges a program by its spec in specs/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
+  tofu_tests.py          reads the test files a `tofu test` would load
   commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
