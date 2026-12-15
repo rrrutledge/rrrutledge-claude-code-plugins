@@ -29,8 +29,8 @@ with the check's own model and effort. Its cases are JSON lines
 current-turn texts], "label": "AUTHORIZED" | "NOT"}. A command no entry
 matches goes through the general path's `decide_general`, as the hook routes
 it, and its case may add "earlier": [[label, text], ...] (the session output
-its ids came from) and "files": {path: text} (the `.tmp` files it reads);
-which transcript entries
+its ids came from) and "files": {path: text} (the `.tmp` files it reads).
+Which transcript entries
 become those messages is unit-tested (tests/test_transcript_approval.py).
 tests/fixtures/transcript_cases.jsonl ships generic cases. The table counts
 authorized and not cases approved; "not approved" must stay 0.
@@ -82,8 +82,7 @@ def transcript_judge(case):
         if not words:
             return {'case': case, 'verdict': 'NOT', 'reason': 'bash could rewrite a word', 'secs': 0.0}
         files = case.get('files', {})
-        call = {'tool': 'Bash', 'command': case['command'], 'cwd': '',
-                **{f'file_{n}': {'path': p, 'text': t} for n, (p, t) in enumerate(files.items(), 1)}}
+        call = transcript_approval.with_files({'tool': 'Bash', 'command': case['command'], 'cwd': ''}, files)
         source, said = transcript_approval.decide_general(
             call, 'Bash', words, list(files.values()), [tuple(item) for item in case.get('earlier', [])],
             current, lead_up)

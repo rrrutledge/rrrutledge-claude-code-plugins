@@ -65,8 +65,7 @@ it needs the session-mgr plugin.
 `transcript_approval_general` is "off", "shadow", or "on": whether a call
 about to prompt that no `transcript_approvable.json` entry covers may run
 when your words in the current turn asked for it (transcript_approval.py,
-"The general path"). "shadow" decides and records each call it would approve,
-and prompts as usual.
+"The general path").
 """
 import json
 import os

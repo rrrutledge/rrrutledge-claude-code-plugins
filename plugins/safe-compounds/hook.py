@@ -147,8 +147,13 @@ def refused_segments(segments, untrusted, trusted):
     reason is left to prompt."""
     if not transcript_approval.matches_segment(untrusted):
         return None
-    rest = segments[segments.index(untrusted) + 1:]
-    refused = [untrusted] + [seg for seg in rest if not is_segment_trusted(seg, trusted)]
+    rest = untrusted_unless_blocked(segments[segments.index(untrusted) + 1:], trusted)
+    return None if rest is None else [untrusted] + rest
+
+
+def untrusted_unless_blocked(segments, trusted):
+    """The segments the hook refuses, or None when a script check set a block reason."""
+    refused = [seg for seg in segments if not is_segment_trusted(seg, trusted)]
     return None if scripts.get_block_reason() else refused
 
 
@@ -176,9 +181,7 @@ def bash_refused(command):
     judged, unsure, _ = rewrite_for_judging(command)
     if unsure:
         return None
-    non_empty, trusted = prepare_segments(judged)
-    refused = [seg for seg in non_empty if not is_segment_trusted(seg, trusted)]
-    return None if scripts.get_block_reason() else refused
+    return untrusted_unless_blocked(*prepare_segments(judged))
 
 
 def on_permission_request(data):

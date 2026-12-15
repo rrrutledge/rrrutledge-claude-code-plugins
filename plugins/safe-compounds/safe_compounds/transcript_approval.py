@@ -1,14 +1,16 @@
 """Approve a call that would prompt when Russell's own words in the current turn asked for it.
 
-This is the last step before a prompt: `defer()` in hook.py calls `approves()`,
-and a call it approves runs instead of prompting. It matches the rule in the
-global CLAUDE.md that an irreversible final act waits for Russell "unless he
-says to do it in that moment", and reads that moment from the session transcript.
+Two paths come before a prompt: `defer()` in hook.py calls `approves()` for a
+call an entry covers, and the PermissionRequest event calls `approves_general()`
+for any other call ("The general path"). A call either approves runs instead
+of prompting. Both match the rule in the global CLAUDE.md that an irreversible
+final act waits for Russell "unless he says to do it in that moment", and read
+that moment from the session transcript.
 
 Which calls are eligible
 ------------------------
-Only a shape listed in `transcript_approvable.json`. Each entry, keyed by its
-shape, holds:
+For the entry path, a shape listed in `transcript_approvable.json`. Each
+entry, keyed by its shape, holds:
 
     program              a Bash entry: the program, run by its bare name
     words                the subcommand words that follow it, exactly
@@ -94,8 +96,8 @@ docstring says why), so an ineligible form of one prompts.
 A new shape joins by adding an entry; a new tier, resolver, or tool kind is a
 code addition the entries then name.
 
-These shapes prompt, whatever the transcript says, unless Russell explicitly
-decides to add one, as a `strict` entry recording that decision: deletes
+No entry covers these shapes unless Russell explicitly decides to add one, as
+a `strict` entry recording that decision: deletes
 (`rm`, branch and repo deletes, MCP `delete`/`purge`), anything touching
 credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of
 messages to other people (email, Slack, Teams), which the `document-authoring`
@@ -113,17 +115,18 @@ that would really prompt pays for it. It approves only when every step passes:
 2. The call is one the hook can read in full. A Bash command has exactly one
    refused segment, which matches no entry's words (`matches_segment`), holds
    only literal words (`_words`), and runs no program in RUNS_UNSEEN_CODE,
-   shell, wrapper, or program named by a path to a file. Every file a Bash
-   or MCP call's words name (`read_call_files`) is a `.tmp` text file of at
-   most 4000 characters, at most four of them, and its text goes to the AI;
-   a call that reads one must lead the command, and no other segment may
-   name the file. A Write, Edit or Read path, and any path a Bash or MCP
-   call's words name, near a credential folder prompts. The call as the AI sees it fits in 12000
-   characters. ExitPlanMode, AskUserQuestion and PowerShell
-   (GENERAL_EXCLUDED_TOOLS) always prompt.
+   no shell or wrapper, and no program named by a path to a file. Every
+   file a Bash or MCP call's words name (`read_call_files`) is a `.tmp` text
+   file of at most 4000 characters, at most four of them, and its text goes
+   to the AI; a call that reads one must lead the command, and no other
+   segment may name the file. A call prompts when a Write, Edit or Read
+   path, or any path a Bash or MCP call's words name, is near a credential
+   folder. The call as the AI sees it fits in 12000 characters. The tools in
+   GENERAL_EXCLUDED_TOOLS always prompt, for the reason its comment gives.
 3. Nothing in the call is held back: `held_back` names the script's checks
-   (HELD_BACK_WORDS, MCP_HELD_BACK_VERBS, `git push`), and the AI is told
-   to refuse the same kinds.
+   (HELD_BACK_WORDS, MCP_HELD_BACK_VERBS, any `git push`), and the AI is told
+   to refuse the same kinds. A delete is not held back here: it passes on
+   the strict bar of step 5.
 4. Every URL host, email address and repo the call names (`named_targets`)
    appears in the current turn or the lead-up. Every opaque id (`_OPAQUE_ID`)
    appears earlier in the session, in a message or a tool's output, and the
@@ -504,6 +507,12 @@ def _read_rows(path):
     return _rows_cache[key]
 
 
+def _tool_results(content):
+    """The tool result blocks in a user row's content, [] for a typed message."""
+    return [b for b in content if isinstance(b, dict) and b.get('type') == 'tool_result'] \
+        if isinstance(content, list) else []
+
+
 def read_conversation(path):
     """(current, lead_up) from the transcript at `path`: `current` lists
     Russell's current-turn messages as {'uuid', 'text'}; `lead_up` lists the
@@ -531,8 +540,7 @@ def read_conversation(path):
             continue
         if r.get('type') != 'user' or r.get('isMeta') or (r.get('origin') or {}).get('kind') != 'human':
             continue
-        if isinstance(content, list) and any(isinstance(b, dict) and b.get('type') == 'tool_result'
-                                             for b in content):
+        if _tool_results(content):
             continue
         launch = first_human and background
         first_human = False
@@ -691,8 +699,8 @@ _ORIGIN_CHARS = 600
 _ORIGINS_CHARS = 6000
 _CALL_CHARS = 12000
 
-# Tools whose prompt is itself Russell's decision, so his words in the chat
-# never stand in for it.
+# ExitPlanMode and AskUserQuestion, whose prompt is itself Russell's decision,
+# so the prompt takes his answer, and PowerShell, which the hook doesn't parse.
 GENERAL_EXCLUDED_TOOLS = {'ExitPlanMode', 'AskUserQuestion', 'PowerShell'}
 
 # Programs that run a script, task, or command line from somewhere the call
@@ -719,8 +727,8 @@ HELD_BACK_WORDS = {
 }
 
 # An opaque id: a run of letters, digits, `_` and `-`, 10 or more long, holding
-# both a letter and a digit, or a number of 6 or more digits. Nothing in a
-# conversation names one, so it must come from earlier output.
+# both a letter and a digit, or a number of 6 or more digits. Russell doesn't
+# type one, so the check requires it to come from earlier output.
 _OPAQUE_ID = re.compile(r'(?<![\w-])(?:(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{10,}|\d{6,})(?![\w-])')
 _URL_HOST = re.compile(r'\b[a-z][a-z0-9+.-]*://([^/\s:?#@]+)', re.IGNORECASE)
 _EMAIL = re.compile(r'(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+')
@@ -802,10 +810,10 @@ def read_call_files(words):
 
 def held_back(tool, words, texts):
     """The held-back word in the call's tool name, words, or file texts, or
-    None. A `git push` is held back however it is spelled, and an MCP tool
+    None. A `git` call carrying `push` is held back, and an MCP tool
     whose name carries one of mcp.py's irreversible verbs or credential
     verbs (MCP_HELD_BACK_VERBS) is held back by its name."""
-    if tool == 'Bash' and words[:1] == ['git'] and 'push' in words:
+    if tool == 'Bash' and words and _program_name(words[0]) == 'git' and 'push' in words:
         return 'git push'
     if tool.startswith('mcp__'):
         verb = next((w for w in re.split(r'[_-]', tool.rsplit('__', 1)[-1].lower()) if w in MCP_HELD_BACK_VERBS), None)
@@ -822,10 +830,12 @@ def held_back(tool, words, texts):
 def named_targets(words):
     """The targets the call's words name that the conversation must name too:
     URL hosts, email addresses, `-R`/`--repo` values, and the repo or project
-    in an API path. As `(value, kind)` for target_named."""
+    in an API path. As `(value, kind)` for target_named, except that a URL
+    host's kind is 'domain': the host or a parent domain of it (`example.com`
+    for `api.example.com`) appears as a whole word."""
     targets = []
     for i, word in enumerate(words):
-        targets += [(host, 'name') for host in _URL_HOST.findall(word)]
+        targets += [(host, 'domain') for host in _URL_HOST.findall(word)]
         targets += [(email, 'positional') for email in _EMAIL.findall(word)]
         if word in ('-R', '--repo') and i + 1 < len(words):
             targets.append((words[i + 1], 'repo'))
@@ -857,12 +867,10 @@ def earlier_sources(path):
             continue
         if r.get('type') != 'user':
             continue
-        if isinstance(content, list) and any(isinstance(b, dict) and b.get('type') == 'tool_result' for b in content):
-            for b in content:
-                if isinstance(b, dict) and b.get('type') == 'tool_result':
-                    sources.append((f'output of {inputs.get(b.get("tool_use_id"), "a tool call")}',
-                                    _text(b.get('content'))))
-        elif not r.get('isMeta'):
+        results = _tool_results(content)
+        for b in results:
+            sources.append((f'output of {inputs.get(b.get("tool_use_id"), "a tool call")}', _text(b.get('content'))))
+        if not results and not r.get('isMeta'):
             sources.append(('message', _text(content)))
     return sources
 
@@ -888,6 +896,13 @@ def _origins_text(origins):
     return text[:_ORIGINS_CHARS]
 
 
+def _general_target_named(value, kind, text):
+    if kind != 'domain':
+        return target_named(value, kind, text)
+    labels = value.split('.')
+    return any(target_named('.'.join(labels[i:]), 'name', text) for i in range(max(len(labels) - 1, 1)))
+
+
 def decide_general(call, tool, words, texts, sources, current, lead_up):
     """The general path's checks on one call after its files are read: (the
     authorizing message, Russell's quoted words), or (None, why).
@@ -896,7 +911,7 @@ def decide_general(call, tool, words, texts, sources, current, lead_up):
     if word:
         return None, f'held back: {word}'
     seen = '\n'.join(m['text'] for m in current) + '\n' + '\n'.join(text for _, text in lead_up)
-    missing = [value for value, kind in named_targets(words) if not target_named(value, kind, seen)]
+    missing = [value for value, kind in named_targets(words) if not _general_target_named(value, kind, seen)]
     if missing:
         return None, f'target {missing[0]} is not in the conversation'
     ids = list(dict.fromkeys(m.group(0) for text in [*words, *texts] for m in _OPAQUE_ID.finditer(text)))
@@ -906,7 +921,13 @@ def decide_general(call, tool, words, texts, sources, current, lead_up):
     return _ai_verdict(prompt_for(call, lead_up, current, True, origins), current)
 
 
-def approves_general(data, refused=None):
+def with_files(call, files):
+    """The call as the AI sees it, with each file it reads ({path: text})."""
+    return {**call, **{f'file_{n}': {'path': path, 'text': text}
+                       for n, (path, text) in enumerate(files.items(), 1)}}
+
+
+def approves_general(data, refused):
     """True when the call in PermissionRequest input `data` may run on
     Russell's word by the general path ("The general path" above). `refused`
     lists a Bash command's refused segments."""
@@ -917,12 +938,17 @@ def approves_general(data, refused=None):
         return False
 
 
+def _program_name(word):
+    """A program word's bare name: its last path part, lowercased, without `.exe`."""
+    return re.sub(r'\.exe$', '', os.path.basename(word.replace('\\', '/')).lower())
+
+
 def _runs_unseen_code(words):
     """True when a Bash segment runs code or commands the hook can't read in
     full: a program named by a path to a file, an interpreter, shell, wrapper
     or package runner (RUNS_UNSEEN_CODE), whose script or task can open files
     the call never names."""
-    program = re.sub(r'\.exe$', '', os.path.basename(words[0].replace('\\', '/')).lower())
+    program = _program_name(words[0])
     local = local_script_path(words[0]) if re.search(r'[/\\]', words[0]) else None
     return (program in RUNS_UNSEEN_CODE or program in SHELLS or program in WRAPPERS
             or bool(local and os.path.isfile(local)))
@@ -940,7 +966,7 @@ def _approves_general(data, refused):
         return False    # an entry's shape: its own path decided at PreToolUse
     words = _general_words(data, refused)
     if not words:
-        log_debug('transcript approval: general: bash could rewrite a word')
+        log_debug('transcript approval: general: no literal words to read (bash could rewrite one)')
         return False
     if tool == 'Bash' and _runs_unseen_code(words):
         log_debug(f'transcript approval: general: {words[0]} runs code the hook does not read')
@@ -965,8 +991,7 @@ def _approves_general(data, refused):
     else:
         command = json.dumps({'tool': tool, 'input': tool_input}, sort_keys=True)
         call = {'tool': tool, 'input': tool_input}
-    for n, (path, text) in enumerate(files.items(), 1):
-        call[f'file_{n}'] = {'path': path, 'text': text}
+    call = with_files(call, files)
     if len(json.dumps(call)) > _CALL_CHARS:
         log_debug(f'transcript approval: general: the call is over {_CALL_CHARS} characters, more than the AI reads')
         return False

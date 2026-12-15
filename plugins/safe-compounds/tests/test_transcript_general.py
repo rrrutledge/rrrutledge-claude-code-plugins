@@ -178,21 +178,31 @@ def test_a_file_read_after_another_command_prompts(setup):
     ("Read", {"file_path": "~/.ssh/id_rsa"}),
 ])
 def test_tools_and_inputs_held_back(setup, tool, tool_input):
-    assert ta.approves_general(call(setup, tool=tool, tool_input=tool_input)) is False
+    assert ta.approves_general(call(setup, tool=tool, tool_input=tool_input), None) is False
     assert setup["prompts"] == []
 
 
 def test_an_mcp_call_goes_to_the_ai_with_its_input(setup):
     tool_input = {"issue": 12, "edit": EDIT_ID}
-    assert ta.approves_general(call(setup, tool="mcp__tracker__drop_issue_edit", tool_input=tool_input)) is True
+    assert ta.approves_general(call(setup, tool="mcp__tracker__drop_issue_edit", tool_input=tool_input), None) is True
     assert EDIT_ID in setup["prompts"][0]
 
 
-@pytest.mark.parametrize("text, word", [
-    ("chat.postMessage", "post Message"), ("sendMessage", "send"), ("--send", "send"), ("refresh_token", "token"),
-])
-def test_held_back_spellings(text, word):
+@pytest.mark.parametrize("text", ["chat.postMessage", "sendMessage", "--send", "refresh_token"])
+def test_held_back_spellings(text):
     assert ta.held_back("Bash", ["x", text], []) is not None
+
+
+@pytest.mark.parametrize("program", ["git", "/usr/bin/git", "C:/Program Files/Git/cmd/git.exe"])
+def test_git_push_is_held_back_by_any_path(program):
+    assert ta.held_back("Bash", [program, "push", "origin", "main"], []) == "git push"
+
+
+@pytest.mark.parametrize("host, named", [
+    ("api.example.com", True), ("example.com", True), ("example.net", False), ("com", False),
+])
+def test_a_url_host_is_named_by_it_or_a_parent_domain(host, named):
+    assert ta._general_target_named(host, "domain", "Delete the hook on example.com.") is named
 
 
 def test_ordinary_words_are_not_held_back():
