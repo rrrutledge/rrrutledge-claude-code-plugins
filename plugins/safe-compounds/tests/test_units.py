@@ -17,7 +17,7 @@ from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
     has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
 )
-from safe_compounds.approve import is_segment_trusted, runs_unvetted_copy  # noqa: E402
+from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
 from safe_compounds import trust  # noqa: E402
 from safe_compounds import config  # noqa: E402
@@ -3361,3 +3361,13 @@ class TestUnknownCommandJudge:
         assert "frobnicate" not in get_trusted()
         self.verdict = (None, None)
         assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
+
+
+def test_env_path_takes_a_folder_only_when_the_session_path_names_it(monkeypatch):
+    own = 'C:\\opt\\mine' if os.name == 'nt' else '/opt/mine'
+    word = '/c/opt/mine' if os.name == 'nt' else '/opt/mine'
+    monkeypatch.setenv('PATH', own + os.pathsep + 'relative')
+    assert is_checked_folder_assignment(f'PATH={word}:/usr/bin') is True
+    assert is_checked_folder_assignment('PATH=/opt/other') is False
+    assert is_checked_folder_assignment(f'PATH={word.upper()}') is (os.name == 'nt')
+    assert is_checked_folder_assignment('PATH=relative') is False
