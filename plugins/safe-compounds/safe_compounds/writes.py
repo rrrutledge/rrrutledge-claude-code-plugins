@@ -11,7 +11,9 @@ or a .claude config dir is approved *before* the temp-name check, so e.g.
 in a git work tree outside its temp folders is redirected.
 
 The hook's own ~/.claude/safe-compounds-config.json is approved by exact path,
-ahead of the temp-name check; the README's Write/Edit entry says why.
+ahead of the temp-name check, so a session can edit the hook's trusted folders
+and approval settings without a hook prompt. Claude Code may still confirm that
+write itself.
 
 A write that would create a file or folder directly in the home folder or a
 drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
