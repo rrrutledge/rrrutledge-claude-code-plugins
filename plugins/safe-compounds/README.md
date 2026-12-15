@@ -222,7 +222,9 @@ For each tool call the hook produces one of:
   Each returns a message pointing at the validatable alternative.
 - **Nonexistent flags (BLOCK)** - a call headed for a prompt that passes a flag its program doesn't have is blocked with the flag's name, since it would fail however you answered.
   The [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) lists the programs it can ask and how.
-- **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, plus the hook's own `~/.claude/safe-compounds-config.json` (that one file; Claude Code may still confirm the write itself), with the exceptions that section lists.
+- **Write/Edit** - approves files in a [trusted location](#trusted-locations) and in `.claude/{skills,commands,screenshots}`, plus the hook's own `~/.claude/safe-compounds-config.json`, with the exceptions that section lists.
+  The config file is approved by that exact path, so a session can edit the hook's trusted folders and approval settings without a hook prompt.
+  Claude Code may still confirm that write itself.
   A new file directly in a Claude project folder (`~/.claude/projects/<project>/`) is BLOCKed with a redirect to `.tmp/`, from Write/Edit and from the shell writers alike (the `is_new_loose_project_file` docstring in `paths.py`, and `_written_paths` in `enforce.py`).
   A write into a saved tool result folder or `~/.claude/uploads/` is BLOCKed with a redirect to `.tmp/`, since Claude Code confirms it whatever the hook decides (`SAVED_FILE_PATTERN` in `paths.py`).
   The path is judged with `..` resolved, so `.tmp/../x` is judged where it lands; the redirection-target check (`is_output_redirection_safe` in `commands.py`) does the same.
