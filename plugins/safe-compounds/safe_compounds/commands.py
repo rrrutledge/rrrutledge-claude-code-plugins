@@ -19,7 +19,8 @@ from .paths import (
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
-    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
+    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_leading_assignments,
+    split_options, strip_redirections,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -242,11 +243,28 @@ def _extract_subcommand(tokens, global_opts, flag_style):
     return None, []
 
 
+def _names_runner(tokens, runner):
+    """True when `runner` could be the subcommand of `tokens`: only flags, and
+    the word after a flag, which may be its value, stand ahead of it."""
+    for before, word in zip(tokens, tokens[1:]):
+        if word == runner:
+            return True
+        if not word.startswith('-') and not (before.startswith('-')):
+            return False
+    return False
+
+
 def _check_subcommand_tool(seg, spec):
     """Generic evaluator for a subcommand-shaped tool (see SUBCOMMAND_SPECS)."""
     if spec.get('nested'):
         return check_nested_segment(seg, spec)
     tokens = shell_tokenize(seg)
+    runner = spec.get('runner')
+    if runner and _names_runner(tokens, runner):
+        # Only `<tool> <runner> <package> ...` is read, so a flag ahead of the
+        # runner, which could move the folder the package runs in, prompts.
+        words = bash_words(split_leading_assignments(seg)[1])
+        return words is not None and words[1:2] == [runner] and is_runner_package_safe(words[2:])
     sub, args = _extract_subcommand(tokens, spec.get('global_opts', set()), spec.get('flag_style', 'simple'))
     if sub is None:
         return spec.get('allow_empty', False)
@@ -272,7 +290,7 @@ NPM_GLOBAL_OPTS_WITH_ARG = {'--prefix', '-C', '--workspace', '-w', '--userconfig
 NPM_TRUSTED_SUBCOMMANDS = {'audit', 'ci', 'dedupe', 'install', 'list', 'ls', 'outdated', 'prune', 'root', 'run', 'start', 'test', 'update', 'view'}
 YARN_TRUSTED_SUBCOMMANDS = {
     'add', 'audit', 'backstage-cli', 'bin', 'build:all', 'build:backend',
-    'build:frontend', 'check', 'dedupe', 'dev', 'dlx', 'exec', 'explain',
+    'build:frontend', 'check', 'dedupe', 'dev', 'exec', 'explain',
     'husky', 'info', 'install', 'link', 'lint:all', 'lint:fix', 'list',
     'node', 'outdated', 'pack', 'prettier', 'prettier:check', 'prettier:fix',
     'remove', 'run', 'start', 'start-backend', 'test', 'test:all', 'tsc',
@@ -289,6 +307,41 @@ WEVTUTIL_TRUSTED_SUBCOMMANDS = {
     'qe', 'query-events', 'el', 'enum-logs', 'gl', 'get-log',
     'gli', 'get-log-info', 'ep', 'enum-publishers', 'gp', 'get-publisher',
 }
+
+
+# ------------------------------------------------------- package runners ------
+# `npx` and `yarn dlx` download the package named and run it, so only a package
+# listed here passes. Prettier 3 has no dependencies or install scripts.
+_RUNNER_PACKAGE = re.compile(r'prettier(@\d+(\.\d+){0,2})?')
+# Every other Prettier flag prompts: `--config` and `--plugin` load code from
+# the path they name, `--cache-location` writes there, and the rest haven't been
+# judged.
+_PRETTIER_FLAGS = {'--check', '-c', '--list-different', '-l', '--write', '-w'}
+
+
+def is_runner_package_safe(words):
+    """True for `prettier[@<version>]` formatting stdin, checking, or rewriting
+    files, where `words` are what follows the runner. Prettier runs the config
+    files and plugins it finds beside the working directory and beside each file
+    it formats, so those must all be trusted locations. A wildcard prompts, since
+    Prettier expands a quoted one itself and it could reach outside them."""
+    if not words or not _RUNNER_PACKAGE.fullmatch(words[0]):
+        return False
+    paths = [os.environ.get('CLAUDE_CWD', os.getcwd())]
+    args = iter(words[1:])
+    for arg in args:
+        name, joined, value = arg.partition('=')
+        if name == '--stdin-filepath':
+            value = value if joined else next(args, '')
+            if not value or value.startswith('-'):
+                return False
+            paths.append(value)
+        elif arg.startswith('-'):
+            if arg not in _PRETTIER_FLAGS:
+                return False
+        else:
+            paths.append(arg)
+    return all(not re.search(r'[*?\[{(]', path) and is_in_trusted_location(path) for path in paths)
 
 
 # ------------------------------------------------------------ API writes ------
@@ -900,7 +953,8 @@ def is_wmic_safe(seg):
 SUBCOMMAND_SPECS = {
     'npm':  {'command': 'npm',  'trusted': NPM_TRUSTED_SUBCOMMANDS,  'category': 'NPM_TRUSTED_SUBCOMMANDS',  'cache_clean': True, 'allow_empty': True,
              'global_opts': NPM_GLOBAL_OPTS_WITH_ARG},
-    'yarn': {'command': 'yarn', 'trusted': YARN_TRUSTED_SUBCOMMANDS, 'category': 'YARN_TRUSTED_SUBCOMMANDS', 'cache_clean': True, 'flag_style': 'yarn', 'allow_empty': True},
+    'yarn': {'command': 'yarn', 'trusted': YARN_TRUSTED_SUBCOMMANDS, 'category': 'YARN_TRUSTED_SUBCOMMANDS', 'cache_clean': True, 'flag_style': 'yarn', 'allow_empty': True,
+             'runner': 'dlx'},
     'pip':  {'command': 'pip',  'trusted': PIP_TRUSTED_SUBCOMMANDS,  'category': 'PIP_TRUSTED_SUBCOMMANDS',  'allow_empty': True},
     'pnpm': {'command': 'pnpm', 'trusted': PNPM_TRUSTED_SUBCOMMANDS, 'category': 'PNPM_TRUSTED_SUBCOMMANDS', 'allow_empty': True},
     'bun':      {'command': 'bun',      'trusted': BUN_TRUSTED_SUBCOMMANDS,      'category': 'BUN_TRUSTED_SUBCOMMANDS',      'allow_empty': True},

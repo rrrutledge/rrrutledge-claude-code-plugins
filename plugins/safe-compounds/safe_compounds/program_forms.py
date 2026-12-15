@@ -15,7 +15,7 @@ import os
 import re
 
 from . import procs
-from .commands import _dest_allowed
+from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
     is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
@@ -693,6 +693,18 @@ def _claude_ok(args):
     return False
 
 
+# ----------------------------------------------------------------- npx -------
+def _npx_ok(args):
+    """Approve `npx [--yes] <package> ...` for the packages
+    commands.is_runner_package_safe passes, and `npx --version`. Every other
+    package, and every npx option (`-p`, `-c`, `--package`), prompts."""
+    if args in (['--version'], ['-v']):
+        return True
+    while args[:1] in (['--yes'], ['-y']):
+        args = args[1:]
+    return is_runner_package_safe(args)
+
+
 # --------------------------------------------------------- date, hostname -----
 def _date_ok(args):
     """Show the date. `-s`/`--set` and a bare MMDDhhmm argument set the clock,
@@ -726,6 +738,7 @@ CHECKERS = {
     'claude': _claude_ok,
     'date': _date_ok,
     'hostname': _hostname_ok,
+    'npx': _npx_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 
