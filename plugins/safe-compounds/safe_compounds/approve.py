@@ -58,8 +58,8 @@ def takes_unseen_args(seg):
 
 def leaves_test_files_alone(seg):
     """True for a segment that only reads, or runs tofu or terraform, wrapped or
-    not: neither rewrites the test files a `tofu test` beside it would load
-    (`tofu_tests.py`)."""
+    not: neither changes what the `run` blocks do in the test files a `tofu test`
+    beside it would load (`tofu_tests.py`)."""
     runs = wrappers.unwrap(shell_tokenize(seg))
     launched = [wrappers.join(run.tokens) for run in runs] if runs else [seg]
     return all(takes_unseen_args(c) or cloud_tool_name(first_word(c)) in ('terraform', 'tofu')
