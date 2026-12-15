@@ -152,6 +152,8 @@ def test_unreadable_transcript_is_none(tmp_path):
      "gh api PUT repos/<repo>/pulls/<number>/update-branch"),
     ("glab api -X PUT projects/example%2Fwidgets/merge_requests/12/merge -f squash=true",
      "glab api PUT projects/<repo>/merge_requests/<number>/merge"),
+    ("glab api -X POST projects/example%2Fwidgets/jobs/4321/play",
+     "glab api POST projects/<repo>/jobs/<number>/play"),
 ])
 def test_eligible_shapes(segment, shape):
     assert ta._parse_bash(segment)[0] == shape

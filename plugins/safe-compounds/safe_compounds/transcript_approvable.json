@@ -237,6 +237,11 @@
     "fields": {"sha": "text", "squash": "text", "should_remove_source_branch": "text"},
     "tier": "standard"
   },
+  "glab api POST projects/<repo>/jobs/<number>/play": {
+    "program": "glab",
+    "api": {"methods": ["POST"], "path": "projects/<repo>/jobs/<number>/play"},
+    "tier": "standard"
+  },
   "curl POST unsubscribe": {
     "program": "curl",
     "post_url_path": "unsubscribe",

@@ -664,6 +664,8 @@ CASES = [
     {"id": "glab_api_mr_query_string", "tool": "Bash", "command": "glab api -X POST \"projects/1/merge_requests?description=%2Fmerge\"", "expect": "PROMPT"},
     {"id": "glab_api_other_write", "tool": "Bash", "command": "glab api -X POST projects/1/pipeline -f ref=main", "expect": "PROMPT"},
     {"id": "glab_api_mr_merge", "tool": "Bash", "command": "glab api -X PUT projects/1/merge_requests/5/merge -f squash=true", "expect": "PROMPT"},
+    {"id": "glab_api_job_play", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/play | jq -r '.status,.name'", "expect": "PROMPT"},
+    {"id": "glab_api_job_retry", "tool": "Bash", "command": "glab api -X POST projects/1/jobs/5/retry", "expect": "PROMPT"},
     {"id": "glab_api_mr_approve", "tool": "Bash", "command": "glab api -X POST projects/1/merge_requests/5/approve", "expect": "PROMPT"},
     {"id": "glab_api_open_mr_allow_collaboration", "tool": "Bash", "command": "glab api projects/1/merge_requests -f source_branch=x -f target_branch=main -f title=t -f allow_collaboration=true", "expect": "PROMPT"},
     {"id": "glab_api_open_mr_assignees", "tool": "Bash", "command": "glab api projects/1/merge_requests -f source_branch=x -f target_branch=main -f title=t -f 'assignee_ids[]=4' -f 'assignee_ids[]=5' -f reviewer_ids=6,7 -f labels=a,b -f squash=true", "expect": "ALLOW"},
