@@ -130,7 +130,8 @@ For each tool call the hook produces one of:
   Input fed through a redirection is unseen too (the `Redirection.feeds_input` docstring in `shell.py` says which), so only a command that starts with an entry of that set takes it, or a subcommand its spec marks `takes_stdin`, such as `git commit`.
   A command given a variable through `env` prompts, under any wrapper, apart from the `GIT_DIR` BLOCK below and a `python` or `node` script that runs unread from a trusted script folder given only variables outside the code-loading set (`PATH`, `NODE_*`, `LD_*`, `PYTHON*`, `GIT_*` and the other names in `CODE_LOADING_VARIABLES` and `CODE_LOADING_PREFIXES` in `approve.py`), since no interpreter reads such a variable and it reaches only that trusted script (the `is_run_trusted` docstring).
   `env` and `export` may also give it four of this plugin's own settings at the one value that turns something off: `SAFE_COMPOUNDS_DISABLE_AI=1`, `SAFE_COMPOUNDS_NO_LAUNCH=1`, `SAFE_COMPOUNDS_NO_FLAG_LOOKUP=1` and `SAFE_COMPOUNDS_LOG=/dev/null`, since the script then does less than it would without them (the `is_switch_off_setting` docstring); every other `SAFE_COMPOUNDS_*` setting prompts.
-  `env` may also give that script a `PATH` made only of admin-only folders, since every name looked up on it finds only what an administrator installed (the `is_admin_only_path_assignment` docstring).
+  `env` may also give that script a `PATH` whose folders are each admin-only, already on the session's `PATH`, or in a [trusted location](#trusted-locations), and may set `HOME`, `USERPROFILE`, `APPDATA` or `LOCALAPPDATA` to one folder in a trusted location (the `is_checked_folder_assignment` docstring gives the forms).
+  A command chooses the order of the `PATH` folders it names, so a program in a folder you can write to can win over a system program of the same name.
   A `python` or `node` script that runs unread and is given a `GIT_DIR` naming a checkout's git folder, with no other variable beside it, is BLOCKed with a request to run it as `env -C <checkout>` (the `detect_git_dir_script` docstring).
   A later `python` or `node` call stays readable after an `export` in the same command when every name it sets is outside that code-loading set and its value is literal text, or the export is the [`NODE_PATH` form](#trusted-locations); any other way of setting a variable or changing folder leaves the call unread (the `only_harmless_exports` docstring).
   The four switch-off settings above also pass in an `export` (the `is_switch_off_setting` docstring).
@@ -170,12 +171,16 @@ For each tool call the hook produces one of:
   A `glab api` DELETE you didn't ask for always prompts (the comment above `GLAB_API_WRITES` gives the reason).
   A `gh api` DELETE under branches, labels, milestones, `git/refs` or teams prompts; the comment above `GH_API_WRITES` gives the reason.
   A DELETE under pulls, issues, comments or projects is approved where no comment or review rule above it matches, since adding back undoes it (its rule in `GH_API_WRITES`).
+- **API branch moves and merges** - `gh api` moving or renaming a branch, merging a pull request or updating its branch from the base, and `glab api` merging a merge request, run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
+  Moving or renaming a branch needs your own words to name the branch, its new name, and the repo when the call names one.
+  The commit a branch moves to must come from your message or an earlier command's output, and a forced move always prompts.
+  Creating a branch is approved, and so is creating a tag with `gh api`, since neither changes an existing branch.
 - **`gh api` comments and reviews** - a write to a comment or review endpoint is not approved as reversible, though the path sits under a reversible one (the `allow=False` rules in `GH_API_WRITES`); reading them, and an emoji reaction, stay approved.
   A DELETE of one review (`pulls/<n>/reviews/<n>`) with no flag beyond the method and output filters is approved; its rule in `GH_API_WRITES` gives the reason.
   A top-level comment (`issues/<n>/comments`) is BLOCKed with a redirect to `gh pr comment` or `gh issue comment` (`detect_gh_api_comment_post` in `enforce.py`).
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
   A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
-- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason), and so is the API merge, a `glab api` PUT to `merge_requests/<n>/merge` (its rule in `GLAB_API_WRITES` gives the reason).
+- **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
   Any other unquoted wildcard, or a `?` outside the endpoint word, prompts (`_glab_endpoint_question_mark` in `commands.py`).
@@ -183,7 +188,7 @@ For each tool call the hook produces one of:
   A `glab api` POST that opens a merge request or an issue is approved when its fields are among the ones its `glab mr create` or `glab issue create` flags send (the comment above `_GLAB_NEW_ITEM_FIELDS` in `commands.py`); any other field prompts.
   A `glab mr update` description taken from `-` (`-d -`, `--description -`, `--description-file -`) is BLOCKed with a redirect to `--description-file` on a `.tmp` file (`detect_glab_mr_update_dash_description` in `enforce.py`).
   A `glab api` PUT or PATCH to one merge request is BLOCKed with a redirect to `glab mr update` (`detect_glab_api_mr_edit` in `enforce.py`).
-- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved, since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
+- **`glab` draft review comments** - `glab mr note draft create`, `list`, `update` and `delete` are approved (`delete` also takes `--yes` or `-y`, which only skips glab's confirmation), since a pending comment is visible only to its author until `publish`, which prompts, as does `--attach`.
   The body comes from `-m` or piped stdin; an inline `-m` body with a line starting `/` (a GitLab quick action run on publish) prompts.
   A `glab api` write to a merge request's `draft_notes` is BLOCKed with a redirect to that command (`detect_glab_api_draft_note_write` in `enforce.py`).
 - **`glab api` write parameters** - a parameter is read as the `_glab_params` docstring in `commands.py` states, from the query string and `-f`/`-F` fields alike, and a `GLAB_API_WRITES` rule that takes any field passes each one as `_glab_any_param_ok` allows.
@@ -202,6 +207,7 @@ For each tool call the hook produces one of:
   So is `tofu` or `terraform` run by a path into a folder that is neither a trusted location nor admin-only, with a request for the bare name (the `detect_tofu_by_path` docstring).
   So is `tofu show -json` (or `terraform`), since the JSON prints sensitive values in plaintext into the session and a prompt asks Russell to judge a plan he can't read for secrets; the message names `tools/tofu_plan_view.py`, which prints the same plan with every value the plan marks sensitive replaced (the `detect_tofu_show_json` docstring).
   So is `tofu plan` (or `terraform`) with `-state-out` or `-backup`, with a request to re-run it without them (the `detect_tofu_plan_state_flags` docstring).
+  So is `tofu test` (or `terraform test`) beside a command that could change the test files it loads, with a request to run the two in separate calls; the test is then approved when every `run` block plans (the `find_test_beside_change_block` docstring in `approve.py`).
   So is `gh pr create` run through `env -C`, with a request to run it from the working directory with `--head` (the `detect_env_chdir_pr_create` docstring).
   So is `git checkout --ours` or `--theirs` for the whole tree (`-- .`), with or without `-C`, with a request to name each conflicted file (the `detect_checkout_stage_whole_tree` docstring).
   So is a `claude` call that starts a session (`-p` or `--bg`) or grants a session tool permissions, with a pointer to a session-mgr handoff (the `detect_claude_launch` docstring in `enforce.py`).
@@ -327,7 +333,7 @@ A shape joins the list by a data entry, which an investigation proposes with the
 Any other call takes the general path when `transcript_approval_general` in your [config](#configuration) is `on`.
 The general path takes only calls that talk to a server and print, so the call's own words say all it does: `gh api`, `glab api`, and `curl` in a narrow shape.
 Every other call keeps its prompt, since a program that runs code, writes files, or drives a screen can do more than its words say.
-Just before its prompt, the hook checks that the call is outside the kinds that always prompt (credentials, granting access, money, a push, commit or merge made straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
+Just before its prompt, the hook checks that the call is outside the kinds this path never approves (credentials, granting access, money, a push, commit or merge made straight to a branch, messages to people), and that every opaque id in it appeared earlier in the session.
 Then the AI checks that your own words this turn name the action and what it acts on.
 With `shadow`, the general path records each call it would approve and still prompts; `jq -c 'select(.verdict=="would-approve")' ~/.claude/safe-compounds-transcript-approvals.jsonl` lists them.
 On either path only your current-turn words authorize the call, and each approval runs once.
@@ -427,6 +433,7 @@ safe_compounds/
   engine.py              the shape engine: judges a program by its spec in specs/
   specs/                 one JSON spec per program the engine judges (git)
   checks.py              the live-state checks a spec entry names
+  tofu_tests.py          reads the test files a `tofu test` would load
   commands.py            subcommand table (gh/npm/yarn/pip/pnpm/bun via a
                          spec table) + bespoke checkers (curl/sed/start/explorer/file ops/taskkill)
   cloud.py               specs for cloud/container/infrastructure/database CLIs,

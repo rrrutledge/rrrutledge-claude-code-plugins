@@ -93,7 +93,8 @@ def transcript_judge(case):
                 'secs': time.time() - start}
     _, entry, parsed = found
     source, said = transcript_approval.decide({'tool': 'Bash', 'command': case['command']}, entry,
-                                              parsed['targets'], current, lead_up)
+                                              parsed['targets'], current, lead_up, parsed.get('ids', []),
+                                              [(label, text, '') for label, text in case.get('earlier', [])])
     return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
             'secs': time.time() - start}
 

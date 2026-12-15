@@ -19,8 +19,8 @@ from .paths import (
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
 from .shell import (
-    WILDCARDS, bash_words, find_redirections, get_subcommands, shell_tokenize, split_options, strip_redirections,
-    variables_may_change,
+    WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
+    strip_redirections, variables_may_change,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -425,6 +425,7 @@ GH_API_PLACEHOLDERS = {'<owner>': r'[^/%]+', '<repo>': r'[^/%]+', '<team>': r'[^
 _GH_EDITS = frozenset({'POST', 'PUT', 'PATCH'})
 _GH_WRITES = _GH_EDITS | {'DELETE'}
 _GH_COMMENT_WHY = 'posts where others see and act on it, so it reaches the transcript check'
+_GH_BRANCH_WHY = 'moves, renames or merges into a branch, `main` included, so it reaches the transcript check'
 # A DELETE no rule matches prompts. The branches, labels, milestones, git/refs
 # and teams families take no DELETE, since deleting one of those can't be
 # undone: a label or milestone comes off every issue that had it, a deleted
@@ -441,6 +442,8 @@ GH_API_WRITES = compile_api_rules([
         'pulls/<n>/reviews/<n>/dismissals', 'comments/<n>')),
     *(ApiRule(_GH_WRITES, 'orgs/<owner>/teams/<team>/' + path, allow=False, why=_GH_COMMENT_WHY) for path in (
         'discussions', 'discussions/<n>', 'discussions/<n>/comments', 'discussions/<n>/comments/<n>')),
+    *(ApiRule(_GH_EDITS, 'repos/<owner>/<repo>/' + path, allow=False, why=_GH_BRANCH_WHY) for path in (
+        'git/refs/heads<rest>', 'branches<rest>/rename', 'pulls/<n>/merge', 'pulls/<n>/update-branch')),
     ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
@@ -516,11 +519,13 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
-def _gh_api_safe(args):
+def _gh_api_safe(args, seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
     field. GraphQL sends reads and writes alike as a POST, so its query
     document decides. A word that starts with `$` stands for text bash fills
-    in, possibly a flag, so it prompts."""
+    in, possibly a flag, so it prompts, and so does a write holding a
+    word bash could rewrite (`pulls/${N:-12}/merge`), since it could then name
+    a path an `allow=False` rule covers. `seg` is the segment `args` came from."""
     parsed = parse_gh_api(args)
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
@@ -530,6 +535,8 @@ def _gh_api_safe(args):
         return _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
         return True
+    if '$' in endpoint or literal_words(seg) is None:
+        return False
     # Every flag but --method, --jq and --silent counts as a parameter, so a
     # rule that takes none refuses a body, a header, or another host.
     params = [value.partition('=')[::2] if name in _API_FIELD_FLAGS else (name, value)
@@ -578,7 +585,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens[group_idx + 1:])
+        return _gh_api_safe(tokens[group_idx + 1:], seg)
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
@@ -639,17 +646,17 @@ _GLAB_NEW_ISSUE_FIELDS = {
     **_GLAB_NEW_ITEM_FIELDS, 'due_date': _GLAB_TEXT, 'weight': r'\d+', 'confidential': r'true',
 }
 # The `glab api` writes approved. Every other write prompts, every DELETE
-# among them, since GitLab deletes are permanent; the deletes with `strict`
-# entries in `transcript_approvable.json` run when Russell asks for them in
-# the turn. The BLOCK redirects in
+# among them, since GitLab deletes are permanent, and so does merging a merge
+# request, since an API call that merges or moves a branch waits for Russell to
+# ask for it (`glab mr merge` and `gh pr merge` are approved); the merge and
+# the deletes with entries in `transcript_approvable.json` run when he asks for
+# them in the turn. The BLOCK redirects in
 # `enforce.py` take notes, discussions, draft notes, and merge request edits
 # before this table is read. A parameter of an ANY_FIELD rule passes
 # `_glab_any_param_ok`.
 GLAB_API_WRITES = compile_api_rules([
     ApiRule(_POST, 'projects/<project>/merge_requests', fields=_GLAB_NEW_MR_FIELDS,
             why='opens a merge request, which closing undoes'),
-    ApiRule(_PUT, 'projects/<project>/merge_requests/<n>/merge',
-            why='merges a merge request, which a revert undoes, as `glab mr merge` is approved'),
     ApiRule(_POST, 'projects/<project>/issues', fields=_GLAB_NEW_ISSUE_FIELDS,
             why='opens an issue, which closing undoes'),
     ApiRule(_PUT, 'projects/<project>/issues/<n>',
@@ -733,7 +740,9 @@ def _glab_draft_note_safe(words):
     adding, rewording or discarding one changes nothing others see; `publish` prompts.
     The body comes from `-m` or from stdin. An inline `-m` body prompts when a
     line starts with `/`, which GitLab runs as a quick action once published.
-    `update` takes one more positional (the draft note id) than the others."""
+    `update` takes one more positional (the draft note id) than the others.
+    `delete` also takes `--yes` or `-y`, which only skips glab's confirmation
+    question and leaves what is deleted unchanged."""
     if len(words) < 5 or words[4] not in _GLAB_DRAFT_SUBCOMMANDS:
         return False
     rest = words[5:]
@@ -748,6 +757,8 @@ def _glab_draft_note_safe(words):
             if word in ('-m', '--message') and _has_quick_action(value):
                 return False
             i += 2
+        elif word in ('--yes', '-y') and words[4] == 'delete':
+            i += 1
         elif word.startswith('-'):
             return False
         else:
@@ -885,7 +896,7 @@ def is_glab_command_safe(seg):
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
     or its alias `mr accept`, which matches `gh pr merge`: a merge can be
-    reverted.
+    reverted. The comment above `GLAB_API_WRITES` says why the API merge prompts.
 
     The `api` words are read as bash would pass them, so text bash fills in (a
     variable, a brace list) prompts. A wrapper rebuilds the command
