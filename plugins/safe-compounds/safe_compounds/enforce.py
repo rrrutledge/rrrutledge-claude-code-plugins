@@ -1152,15 +1152,15 @@ def detect_glab_mr_note_bare(command):
     quick-action refusal cover only the spelled-out `create`, so the bare form
     would prompt unchecked; it is blocked with a pointer to `create`. A call
     with `--resolve` or `--unresolve` manages a thread and is left alone, as
-    is any call that names a subcommand."""
+    is any call with a subcommand word anywhere after `note`, even behind a
+    leading flag (`glab mr note -R g/p create 42 -m x`)."""
     for words in _runs_of(command, 'glab'):
-        if words[1:3] != ['mr', 'note'] or words[3:4] and words[3] in _GLAB_MR_NOTE_SUBCOMMANDS:
+        if words[1:3] != ['mr', 'note']:
             continue
         rest = words[3:]
-        if any(t in ('--resolve', '--unresolve') for t in rest):
+        if any(t in _GLAB_MR_NOTE_SUBCOMMANDS or t in ('--resolve', '--unresolve') for t in rest):
             continue
-        if any(t == '-m' or t.startswith('--message') or (t.startswith('-m') and not t.startswith('--'))
-               for t in rest):
+        if any(t.startswith(('-m', '--message')) for t in rest):
             return True
     return False
 
