@@ -321,11 +321,11 @@ def find_unquoted_url_block(segments):
 
 
 def find_test_beside_change_block(segments, trusted):
-    """A message asking for two calls when `tofu test` or `terraform test`
-    prompts only because another segment could change the test files after the
-    hook read them, and every other segment is trusted, else None. Run as two
-    calls, the commands that make the files come first and the test is judged
-    on the files that are there."""
+    """Returns a message asking for two calls when the call prompts only because
+    a segment could change the test files after the hook read them (the call
+    would be trusted if the files were fixed), else None. Run as two calls, the
+    commands that make the files come first and the test is judged on the files
+    that are there."""
     if not tofu_tests.test_files_may_change():
         return None
     refused = [s for s in segments if not is_segment_trusted(s, trusted)]

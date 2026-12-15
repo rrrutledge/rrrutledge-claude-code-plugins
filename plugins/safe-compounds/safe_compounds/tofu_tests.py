@@ -6,10 +6,10 @@ is approved only when every `run` block says `command = plan`: it then does what
 prompts: a JSON test file, an unreadable folder or file, an unterminated string
 or comment, unbalanced braces.
 
-The files are read before the command runs, so `test` also prompts beside a
+The files are read before the command runs, so `test` is not approved beside a
 segment that could change them first (`set_test_files_may_change`, set by
-hook.py from `approve.leaves_test_files_alone`). `approve.find_test_beside_change_block`
-then blocks such a call with a request to run the two parts in separate calls.
+hook.py from `approve.leaves_test_files_alone`); `approve.find_test_beside_change_block`
+covers the call that turns into a request for two calls.
 """
 import os
 import re
