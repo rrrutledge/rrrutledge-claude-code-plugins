@@ -181,6 +181,9 @@ For each tool call the hook produces one of:
 - **`glab` merge request and issue comments** - `glab mr note create` and `glab issue note` with an `-m` message run when you asked for them ([Calls you ask for](#calls-you-ask-for)), and prompt otherwise.
   A `glab api` write to a merge request's notes or discussions, or an issue's notes, is BLOCKed with a redirect to those commands (`detect_glab_api_note_write` in `enforce.py`).
   So is the bare `glab mr note <id> -m "text"`, which glab runs as `create`, with a redirect to `glab mr note create` (`detect_glab_mr_note_bare` in `enforce.py`).
+- **`glab ci retry`** - re-running a job runs whatever the job does, which its name can't show.
+  It runs when you asked for it ([Calls you ask for](#calls-you-ask-for)): the call names the job, your current-turn words name the job and any `-R` repo, and the pipeline id (`-p`) need not appear.
+  It prompts otherwise.
 - **`glab` merges** - `glab mr merge` and its alias `glab mr accept` are approved with any flags (the `is_glab_command_safe` docstring in `commands.py` gives the reason).
 - **`glab api` endpoint with an unquoted `?`** - `glab api groups/g/members/all?user_ids=0` is approved like the quoted form, as `gh api` does.
   Bash could swap the `?` for a local file's name, but that only names another endpoint, which the same method check judges.
