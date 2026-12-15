@@ -41,7 +41,7 @@ from .program_forms import WRITER_SPECS, writer_outputs
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (classify_interpreter_call, env_chdir_script, extract_script_filename, has_parent_part,
-                      split_chdir_option)
+                      is_unread_script_call, split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -650,8 +650,47 @@ def detect_positional_expansion(command):
     return None
 
 
+def _blank_quoted_text(command):
+    """`command` with every character inside single or double quotes, and every
+    backslash-escaped pair, replaced by `_`, so a keyword regex sees only
+    text the shell reads as syntax. `_` is a word character, so blanked text
+    glued to a keyword (`"a"while`) stays one word, as in bash. Newlines stay,
+    and the quote characters blank out with the text they enclose."""
+    chars = list(command)
+    tok = ShellTokenizer(command)
+    while not tok.at_end():
+        start = tok.pos
+        if tok.update_quote_state():
+            tok.advance()
+            chars[start] = '_'
+            continue
+        if tok.consume_escape():
+            for i in range(start, tok.pos):
+                chars[i] = '_' if chars[i] != '\n' else '\n'
+            continue
+        if tok.in_quotes() and chars[start] != '\n':
+            chars[start] = '_'
+        tok.advance()
+    return ''.join(chars)
+
+
+# Commands that run a string argument as shell, so a keyword inside quotes is real.
+_RUNS_A_STRING = re.compile(
+    r'(?<![\w.-])(?:eval|sh|bash|zsh|xargs|watch|ssh|su|trap|parallel|tmux|screen|flock|script|runuser|at)(?![\w.-])')
+_COMMENT_START = re.compile(r'(?:^|\s)#')
+
+
 def detect_complex_bash(command):
-    """Return (is_complex, reason) for patterns that belong in a Python script."""
+    """Return (is_complex, reason) for patterns that belong in a Python script.
+
+    A loop or conditional keyword inside quoted or backslash-escaped text is
+    plain text, not a loop, so `note "wait until dinner"` passes. The keywords
+    are still read in the raw command when it has an unclosed quote or a `#`
+    comment (an apostrophe in a comment throws the quote scan off), or names
+    outside quotes a command that runs a string as shell (`eval`, `sh -c`,
+    `xargs`, `trap`, ...). A backtick inside double quotes counts as command
+    substitution, since bash runs it, so a markdown backtick in a quoted commit
+    message blocks."""
     tok = ShellTokenizer(command)
     while not tok.at_end():
         if tok.update_quote_state():
@@ -661,17 +700,22 @@ def detect_complex_bash(command):
             continue
         if not tok.in_single and tok.peek() == '$' and tok.peek(1) == '(':
             return True, "command substitution $()"
-        if not tok.in_quotes() and tok.peek() == '`':
+        if not tok.in_single and tok.peek() == '`':
             return True, "backtick command substitution"
         tok.advance()
 
-    if re.search(r'\bfor\s+\w+\s+in\b', command):
+    unquoted = command
+    if not tok.in_quotes() and not _COMMENT_START.search(command):
+        blanked = _blank_quoted_text(command)
+        if not _RUNS_A_STRING.search(blanked):
+            unquoted = blanked
+    if re.search(r'\bfor\s+\w+\s+in\b', unquoted):
         return True, "for loop"
-    if re.search(r'\bwhile\s+', command):
+    if re.search(r'\bwhile\s+', unquoted):
         return True, "while loop"
-    if re.search(r'\buntil\s+', command):
+    if re.search(r'\buntil\s+', unquoted):
         return True, "until loop"
-    if re.search(r'\bif\s+(\[|\[\[|test\b)', command):
+    if re.search(r'\bif\s+(\[|\[\[|test\b)', unquoted):
         return True, "if conditional"
 
     for segment in split_segments(command):
@@ -1355,6 +1399,33 @@ def _runs_of(command, program):
     return (words for words in _launched_runs(command) if _program(words[0]) == program)
 
 
+_GIT_DIR_OF_A_CHECKOUT = re.compile(r'GIT_DIR=(?:.*[/\\])?\.git(?:[/\\]worktrees[/\\][^/\\]+)?[/\\]?$')
+
+
+def detect_git_dir_script(command):
+    """True if a python or node script that runs unread is given `GIT_DIR`
+    naming a checkout's git folder (`.git`, or a linked worktree's
+    `.git/worktrees/<name>`): through `env` behind any wrappers, as a leading
+    assignment, or by an earlier `export`. `env -C <checkout>` points the script
+    at that checkout in a form the hook approves. Another variable beside it in
+    `env` or before the program leaves the call to prompt, since that rewrite
+    would drop it (a `GIT_WORK_TREE` would change the tree git acts on)."""
+    exported = False
+    for seg in command_segments(command):
+        tokens = shell_tokenize(seg.strip())
+        if tokens[:1] == ['export']:
+            exported = exported or any(map(_GIT_DIR_OF_A_CHECKOUT.match, tokens[1:]))
+            continue
+        assigned = itertools.takewhile(lambda token: re.match(r'\w+=', token), tokens)
+        assigned = list(assigned)
+        for run in _program_runs(split_leading_assignments(seg)[1]):
+            given = [*assigned, *run.env_set]
+            if ((given or exported) and all(map(_GIT_DIR_OF_A_CHECKOUT.match, given))
+                    and not run.appended and is_unread_script_call(join(run.tokens))):
+                return True
+    return False
+
+
 def detect_py_spy_module(command):
     """True if python or py runs `-m py_spy`. The py-spy package installs a
     program and no Python module, so the call fails as written, with any
@@ -1710,6 +1781,14 @@ def enforce_bash(command, written=None):
     env_chdir = detect_env_chdir_rewrite(command)
     if env_chdir:
         return env_chdir
+
+    if detect_git_dir_script(command):
+        return ('BLOCKED: `GIT_DIR` points this script at another checkout, and the hook approves that as a '
+                'folder, not as a variable. Run the script from that checkout instead, with `env` as the '
+                'first word and no variable set: `env -C <checkout> python <script> ...` (or `node`). Give the '
+                'checkout, the script and any file argument as full paths with no `..`. <checkout> is the '
+                'folder holding `.git`; for `.git/worktrees/<name>`, the `gitdir` file there names '
+                '`<checkout>/.git`.')
 
     inline_flag, inline_alternative = detect_inline_script(command)
     if inline_flag:

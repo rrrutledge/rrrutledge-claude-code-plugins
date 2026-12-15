@@ -1371,6 +1371,49 @@ class TestComplexBash:
     def test_plain(self):
         assert detect_complex_bash("grep x file")[0] is False
 
+    def test_keyword_inside_double_quotes(self):
+        assert detect_complex_bash('script.py --note "wait until dinner, while it rains"')[0] is False
+
+    def test_keyword_inside_single_quotes(self):
+        assert detect_complex_bash("echo 'for x in y; if [ a ]; until z'")[0] is False
+
+    def test_keyword_escaped(self):
+        assert detect_complex_bash(r"echo \until x")[0] is False
+
+    def test_backtick_loop_inside_double_quotes(self):
+        assert detect_complex_bash('echo "`while true; do :; done`"')[0] is True
+
+    def test_loop_after_comment_apostrophe(self):
+        assert detect_complex_bash("# don't wait\nwhile true; do sleep 1; done")[0] is True
+
+    def test_loop_in_eval_string(self):
+        assert detect_complex_bash('eval "for f in *; do rm $f; done"')[0] is True
+
+    def test_loop_in_sh_c_string(self):
+        assert detect_complex_bash("xargs sh -c 'while read l; do :; done'")[0] is True
+
+    def test_keyword_glued_to_quoted_word(self):
+        assert detect_complex_bash('note "a"while x')[0] is False
+
+    def test_loop_between_comment_apostrophes(self):
+        assert detect_complex_bash("# what's there\nfor f in *.md; do echo $f; done\n# that's all")[0] is True
+
+    def test_loop_in_trap_string(self):
+        assert detect_complex_bash("trap 'while true; do sleep 1; done' EXIT")[0] is True
+
+    def test_runner_word_inside_quotes_or_filename_does_not_disable_relief(self):
+        assert detect_complex_bash('git commit -m "wait until source is loaded"')[0] is False
+        assert detect_complex_bash('python script.sh --env prod "wait until dinner"')[0] is False
+
+    def test_real_while_loop(self):
+        assert detect_complex_bash("while true; do sleep 1; done")[0] is True
+
+    def test_real_until_after_quoted_text(self):
+        assert detect_complex_bash('echo "a"; until grep -q x f; do break; done') == (True, "until loop")
+
+    def test_real_for_after_quoted_separator(self):
+        assert detect_complex_bash("echo 'a;b' ; for x in 1 2; do echo $x; done")[0] is True
+
 
 class TestSimpleExpansion:
     def test_custom_var(self):
@@ -3361,3 +3404,12 @@ class TestUnknownCommandJudge:
         assert "frobnicate" not in get_trusted()
         self.verdict = (None, None)
         assert is_segment_trusted("frobnicate delete everything", get_trusted()) is False
+
+
+@pytest.mark.parametrize('command', [
+    'env GIT_DIR=repo/.git python .tmp/job.py',
+    'GIT_DIR=repo/.git python .tmp/job.py',
+    'export GIT_DIR=repo/.git; python .tmp/job.py',
+])
+def test_git_dir_on_a_script_is_told_to_use_env_chdir(command):
+    assert 'env -C <checkout>' in enforce_bash(command)
