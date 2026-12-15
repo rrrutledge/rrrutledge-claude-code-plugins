@@ -20,10 +20,10 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 ## Core voice
 
-- Under **Light, genuine appreciation**: **A months-later job-lead check-back** puts its reminder (see **Remind them of long-past context first**) in place of a thanks, says he is still looking with one line on where the search stands (still looking, interviewing, or between offers), and asks whether the lead's teams have roles open now, worded as a "let me know if" request per **Keep asks open and tentative**.
+- Under **Light, genuine appreciation**: **A months-later job-lead check-back** puts its reminder (see **Remind them of long-past context first**) in place of a thanks, says he is still looking with one line that shows traction (he is getting interviews), so a long search reads as a candidate in demand, and asks whether the lead's teams have roles open now, worded as a "let me know if" request per **Keep asks open and tentative**.
   This holds over the reopened-thread thanks under **Let the reply itself acknowledge their stated next step** and, in `follow-ups.md`, over the thanks in the favor bullet and the news-in-place-of-a-question form under **Lead with a genuine fresh reason**.
   The still-looking line may take a 😂, outside the core's emoji palette, to keep it light.
-  **Its warm close is the long-gap check-in, even at year end when a holiday greeting is tempting** (see **Persona modes**, `1on1`).
+  **Its warm close is the long-gap check-in** (see **Persona modes**, `1on1`).
 
 ## Persona mode: `1on1`
 
