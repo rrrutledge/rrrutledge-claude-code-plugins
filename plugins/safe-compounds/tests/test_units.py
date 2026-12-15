@@ -1834,6 +1834,7 @@ class TestScriptBraceArguments:
     def test_node_scripts_expand_the_same_way(self, tmp_path):
         (tmp_path / 'repo' / '.tmp' / 'det.js').write_text('1', encoding='utf-8')
         assert check_node_segment('node .tmp/det.js a{1,2}.json') is True
+        assert check_node_segment('node .tmp/det.js "a|b{2}" a{1,2}.json') is True
         assert check_node_segment('node .tmp/{det,evil}.js a.json') is False
 
     @pytest.mark.parametrize('segment', [
