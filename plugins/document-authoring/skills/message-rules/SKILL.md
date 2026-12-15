@@ -216,7 +216,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Answer an own-side pending decision with "We'll let you know."**
   When the decision or list they're waiting on is still yours and can't be settled before you reply, say "We'll let you know" - it tells them what happens next.
   It promises an update rather than a concrete deliverable, so it sits outside the trigger in the **Offer visibility** bullet above.
-  A first reply says only that an update will come and leaves the outcome to that update.
+  A first reply says only that an update will come and leaves the outcome to that update; a reply to an accepted no that leaves their offer to take part standing also says when (**Close an accepted no on the coming update** in `declines-setbacks-feedback.md`).
   **When the person is checking in after already waiting,** thank them for checking in, give the plain reason it is taking time, and say when they can expect to hear, as a plain span per the decline-an-offer bullet in `declines-setbacks-feedback.md`.
 - **Reporting a gap in what someone else provided: state it as a fact, not their delay.**
   "I don't have photos for X and Y yet" reads as a neutral status; "still waiting on photos for X and Y" casts them as behind schedule, which isn't a fair read absent an actual deadline they've missed.
