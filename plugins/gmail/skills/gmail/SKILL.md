@@ -147,7 +147,8 @@ Under `scripts/` (run with `node`):
     supplies its own quote (the sender's text in styled `<blockquote>`s) with responses spliced between
     their points, instead of a single clean quote at the bottom. Without it, `--reply` always appends
     the full quoted original.
-  - **Images placed in the body (with `--reply` / `--draft-new`)** - write `![alt](photo.jpg)` in the body file where the picture belongs, and it is embedded in the message body at that spot.
+  - **`--subject="<text>"` (with `--reply`)** - set the reply's subject to the given text; the default is `Re: <original subject>`.
+    Use it when the reply starts a related topic that the original subject no longer describes, in the form `--subject="<new topic> (was: <original subject>)"`.  - **Images placed in the body (with `--reply` / `--draft-new`)** - write `![alt](photo.jpg)` in the body file where the picture belongs, and it is embedded in the message body at that spot.
     A relative path resolves against the body file's folder, and a path with spaces goes in angle brackets, `![alt](<my photo.jpg>)`.
     For a set width, write raw HTML instead: `<img src="photo.jpg" width="400" alt="...">`.
   - **`--inline=<img[,img]>` (with `--reply` / `--draft-new`)** - embed image files in the message body via `cid:` references, placed after the body text, so they render inline rather than as a bottom-of-message attachment.

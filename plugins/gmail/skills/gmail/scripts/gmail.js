@@ -80,7 +80,10 @@
 //                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
 //                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
 //                 this way.)
-// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote]
+// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
+//                (--subject replaces the default "Re: <original subject>" with the given text, used
+//                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
+//                 subject)"; the draft still threads on the original message's thread id and headers.)
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
 //                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail, then the
 //                 reply threads off the NEWEST non-draft, non-emoji-reaction message in that message's
@@ -951,7 +954,7 @@ async function reply() {
     `<blockquote style="margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex">` +
     `${orig.html || (orig.text || '').replace(/\n/g, '<br>')}</blockquote>`;
   const refs = [orig.references, orig.messageId].flat().filter(Boolean).join(' ');
-  const subject = /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
+  const subject = args.subject ? String(args.subject) : /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
   const dropped = await dropDraftsInThread(threadId);
   const { to: toFinal, cc: ccFinal } = replyRecipients(orig, acct);
   const raw = await buildMime({
