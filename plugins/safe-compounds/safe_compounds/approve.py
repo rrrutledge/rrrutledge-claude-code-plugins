@@ -223,8 +223,8 @@ SWITCH_OFF_SETTINGS = {
 def is_switch_off_setting(name, value):
     """True for one of this plugin's own settings given the one value that only
     turns something off: no AI calls, no investigation or rule-proposer launch,
-    no flag lookups, no debug log. A script run with one does less than the same
-    script without it, which runs unread already. The other SAFE_COMPOUNDS_*
+    no flag lookups, no debug log. A script given one does less than the same
+    script given none, and a script given no variables already runs unread. The other SAFE_COMPOUNDS_*
     names stay in the code-loading set, since they take a path that moves a
     write or swaps the config the hook trusts. Exact name and value only."""
     return SWITCH_OFF_SETTINGS.get(name.upper()) == value
