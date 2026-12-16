@@ -42,8 +42,8 @@ def _git_read(folder, *git_args, timeout=10):
 def _remote_refs(folder, remote):
     """(default branch ref, {ref: commit}) read live from where `git push
     <remote>` goes, or None when that can't be read. Cached until the hook
-    takes up its next call: one call is judged several times over, and a slow
-    or dead remote costs its wait once."""
+    takes up its next call: one hook run judges a call several times over, and
+    a slow or dead remote costs that run one wait."""
     urls = (_git_read(folder, 'remote', 'get-url', '--push', '--all', remote) or '').splitlines()
     if len(urls) != 1 or urls[0].startswith('-'):
         return None

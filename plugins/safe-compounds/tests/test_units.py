@@ -535,6 +535,7 @@ class TestGitEngine:
             assert git_decision(cmd) != 'allow', cmd
 
     def test_a_remote_is_listed_once_per_call_with_the_longer_limit(self, monkeypatch):
+        import hook
         listings = []
 
         def read(folder, *git_args, timeout=10):
@@ -548,7 +549,7 @@ class TestGitEngine:
         assert checks._remote_refs('repo', 'origin') is None
         assert checks._remote_refs('repo', 'origin') is None
         assert listings == [checks.LISTING_TIMEOUT]
-        checks._remote_refs.cache_clear()
+        hook.reset_state({})
         checks._remote_refs('repo', 'origin')
         assert len(listings) == 2
         checks._remote_refs.cache_clear()
