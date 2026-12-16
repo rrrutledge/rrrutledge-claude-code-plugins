@@ -81,8 +81,9 @@ Present the block as its own section, at the spot step 4 places it, including wh
 Leave out the "Undo commands" lines: they are yours, and Russell never sees or runs one.
 A `[raw context ...]` line holds the message a Slack reaction answered (the thread parent, or the previous DM message).
 Replace it with one plain line on what the reaction answered when the quoted message alone doesn't explain why the reaction fits, in the form "He was replying in your thread praising ..." or "He was answering your ask to ...", and drop it when the quote stands on its own.
-When Russell asks to take back a send, run the undo command for its entry number from the "Undo commands" lines yourself.
+When Russell asks to take back a send, or says a reaction was the wrong answer to the message, run the undo command for its entry number from the "Undo commands" lines yourself.
 For an entry marked as an email that can't be unsent, run its command all the same and tell him the email had already gone.
+When he says only that work the message called for was left undone, keep the reaction and hand that work off per the Hard rules' "Dispatch execution work".
 Once Russell has replied to the digest, run the Sent without you reported command from the runtime facts, when they carry one, so the next digest lists only sends Russell hasn't seen.
 
 ## 2b. Auto-handled - report what Claude already did, split by disposition (no decision needed)
