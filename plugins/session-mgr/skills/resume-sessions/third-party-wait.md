@@ -9,7 +9,7 @@ A third party is anyone or anything other than Russell, a session this one launc
 - **An MR or PR waiting on its reviewers.**
   Russell's merge and every step after it go on the card, since none of them can start until the reviewers act.
 - **A message thread, decided by who started it and the Start test.**
-  A reply to a conversation the other person started leaves the next move with them, so the session finishes without a card.
+  A reply to a conversation the other person started leaves the next move with them, so the session finishes without a card, unless the Start test finds a reminder for Russell to send about work they owe.
   A reply to someone answering an ask Russell started goes on a card when the Start test finds a ping for him to send, since that follow-up is easy to lose track of.
 
 The card carries the deliverable's link and everything Russell comes back to, so a deliverable he hasn't seen yet still closes onto the card.
