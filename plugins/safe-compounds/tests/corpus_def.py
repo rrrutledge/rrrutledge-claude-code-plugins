@@ -1189,8 +1189,7 @@ CASES = [
     {"id": "start_exe", "tool": "Bash", "command": "start evil.exe", "expect": "PROMPT"},
     {"id": "start_claude_prefill", "tool": "Bash", "command": 'start "claude://code/new?q=hello%20world"', "expect": "ALLOW"},
     {"id": "start_claude_other_path", "tool": "Bash", "command": 'start "claude://code/other?q=hello"', "expect": "PROMPT"},
-    # A `wt` tab may attach to a background session or run a python script
-    # (terminal_tab.py); any other tab command prompts, even a trusted program.
+    # `wt` tab cases; terminal_tab.py says which are approved, prompted and blocked.
     {"id": "wt_attach", "tool": "Bash", "command": "wt -w 0 new-tab claude attach 0a1b2c3d", "expect": "ALLOW"},
     {"id": "wt_exe_attach_dir_title_then_sleep", "tool": "Bash",
      "command": "wt.exe -w 0 nt -d '{CWD}' --title \"x\" claude attach 0a1b2c3d; sleep 8", "expect": "ALLOW"},

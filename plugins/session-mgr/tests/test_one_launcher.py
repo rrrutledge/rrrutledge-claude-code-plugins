@@ -22,7 +22,7 @@ TREES = ("plugins", "scripts")
 CODE_EXTS = (".py", ".ps1", ".cmd", ".bat", ".js", ".sh")
 SKIP_DIRS = {"tests", "test", "__pycache__", "node_modules", ".git"}
 
-# Files allowed to start a session, by repo-relative path, each with the reason.
+# Files allowed to match the launch patterns, by repo-relative path, each with the reason.
 LAUNCHER = "plugins/session-mgr/skills/resume-sessions/scripts/bg_session.py"
 ALLOWED = {
     # The launcher itself - every other launch goes through it.
