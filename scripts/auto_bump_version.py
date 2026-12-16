@@ -1,15 +1,16 @@
 #!/usr/bin/env python
-"""Post-merge automation: patch-bump every plugin whose code changed in this push.
+"""Post-merge automation: patch-bump every plugin changed since its last version change.
 
 The failure this prevents: a behavior change lands under plugins/<name>/ while
 plugins/<name>/.claude-plugin/plugin.json keeps the same version, so
 `claude plugin update` (which keys off the version number) never re-pulls the
-new source and the fix silently never ships. Previously a CI guardrail (see git
-history for check_version_bump.py) required every PR to bump the version by
-hand - in practice that step was easy to forget and needed follow-up "bump to
-X" PRs more than once. This script removes the manual step: it runs after a
-push lands on main and bumps the patch version for any plugin that changed but
-didn't already get a version bump in the PR.
+new source and the fix silently never ships. A push-to-main workflow runs this
+so no PR has to bump by hand.
+
+The rule reads main's history alone: a plugin is due when a non-doc file under
+it differs from the last first-parent commit that changed its version. So a run
+that fails, or is replaced while queued, is made up by the next one, and a
+minor/major bump made in a PR is left as it is.
 
 For skill plugins the behavior IS markdown - skills/**/SKILL.md and
 commands/*.md are the payload, not documentation. So a blanket "*.md is docs"
@@ -17,40 +18,37 @@ exemption would skip bumping exactly the changes that most need to ship.
 The exemption is therefore narrow: only genuine meta-docs (README, CHANGELOG,
 CONTRIBUTING, LICENSE) and anything under a docs/ directory are bump-exempt.
 
-A plugin that already got a manual version change in the push (e.g. a
-deliberate minor/major bump made in the PR) is left alone - only plugins whose
-version is unchanged between before/after get an automatic patch bump.
-
-Run after merge, as a push-to-main workflow step. Compares the pushed commits
-against the pre-push state ($BEFORE_SHA, from the push event's `before` field).
-Writes updated plugin.json files in place; the workflow commits and pushes them.
+Without --push, writes the bumped plugin.json files in place and stops there.
+With --push (the workflow), bumps on top of the latest origin/main, commits and
+pushes. A merge that lands in between gets the push rejected, and the bump is
+computed again on the new main, which leaves no version line to conflict on.
 """
 import json
-import os
+import pathlib
 import re
 import subprocess
 import sys
-
-ZERO_SHA = '0' * 40
-
-
-def git(*args):
-    return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout
-
-
-def file_at(ref, path):
-    """Return file contents at a git ref, or None if it doesn't exist there."""
-    try:
-        return subprocess.run(['git', 'show', f'{ref}:{path}'],
-                              capture_output=True, text=True, check=True).stdout
-    except subprocess.CalledProcessError:
-        return None
-
 
 # Genuine meta-docs that don't change plugin behavior - safe to edit without a
 # version bump. Everything else under a plugin (SKILL.md, commands/*.md, scripts,
 # hooks, plugin.json) is treated as behavior and requires a bump.
 DOC_BASENAMES = {'readme.md', 'changelog.md', 'contributing.md', 'license', 'license.md'}
+
+PUSH_ATTEMPTS = 5
+BOT_IDENTITY = ['-c', 'user.name=github-actions[bot]',
+                '-c', 'user.email=github-actions[bot]@users.noreply.github.com']
+
+
+def git(*args):
+    return subprocess.run(['git', *args], capture_output=True, text=True, encoding='utf-8', check=True).stdout
+
+
+def file_at(ref, path):
+    """Return file contents at a git ref, or None if it doesn't exist there."""
+    try:
+        return git('show', f'{ref}:{path}')
+    except subprocess.CalledProcessError:
+        return None
 
 
 def is_doc_only(path):
@@ -60,8 +58,8 @@ def is_doc_only(path):
     return parts[-1] in DOC_BASENAMES
 
 
-def version_of(ref, plugin):
-    raw = file_at(ref, f'plugins/{plugin}/.claude-plugin/plugin.json')
+def version_of(ref, manifest):
+    raw = file_at(ref, manifest)
     if raw is None:
         return None
     try:
@@ -78,62 +76,69 @@ def bump_patch(version):
     return f'{major}.{minor}.{int(patch) + 1}'
 
 
-def resolve_before(before):
-    if before and before != ZERO_SHA:
-        try:
-            git('cat-file', '-e', before)
-            return before
-        except subprocess.CalledProcessError:
-            pass
-    # New branch, force-push, or an unreachable `before` - fall back to the
-    # immediate parent of HEAD so a single bad event doesn't skip bumps entirely.
-    return git('rev-parse', 'HEAD~1').strip()
+def last_version_change(manifest):
+    """The newest first-parent commit that gave the manifest a different version."""
+    for sha in git('log', '--first-parent', '--format=%H', 'HEAD', '--', manifest).split():
+        if version_of(sha, manifest) != version_of(f'{sha}^', manifest):
+            return sha
+    return None
 
 
-def main():
-    before = resolve_before(os.environ.get('BEFORE_SHA', ''))
-    changed = [f for f in git('diff', '--name-only', f'{before}..HEAD').splitlines() if f]
+def is_due(plugin, manifest):
+    since = last_version_change(manifest)
+    if since is None:
+        return False
+    changed = git('diff', '--name-only', '--no-renames', since, 'HEAD', '--', f'plugins/{plugin}')
+    return any(not is_doc_only(f) for f in changed.splitlines())
 
-    touched = {}
-    for f in changed:
-        parts = f.split('/')
-        if len(parts) < 2 or parts[0] != 'plugins':
-            continue
-        plugin = parts[1]
-        touched[plugin] = touched.get(plugin, False) or not is_doc_only(f)
 
-    bumped = []
-    for plugin, has_code_change in sorted(touched.items()):
-        if not has_code_change:
-            continue
-        before_version = version_of(before, plugin)
-        if before_version is None:
-            continue  # new plugin - nothing to bump against
-        head_version = version_of('HEAD', plugin)
-        if head_version != before_version:
-            print(f'{plugin}: already bumped {before_version} -> {head_version} in this push, leaving as-is')
+def apply_bumps():
+    """Patch-bump every due plugin in the working tree; return the manifests written."""
+    written = []
+    for path in sorted(pathlib.Path('plugins').glob('*/.claude-plugin/plugin.json')):
+        manifest = path.as_posix()
+        plugin = path.parts[1]
+        version = version_of('HEAD', manifest)
+        if version is None or not is_due(plugin, manifest):
             continue
 
-        new_version = bump_patch(head_version)
-        manifest_path = f'plugins/{plugin}/.claude-plugin/plugin.json'
-        raw = open(manifest_path, encoding='utf-8').read()
+        new_version = bump_patch(version)
         updated, count = re.subn(
-            r'("version"\s*:\s*")' + re.escape(head_version) + r'(")',
+            r'("version"\s*:\s*")' + re.escape(version) + r'(")',
             r'\g<1>' + new_version + r'\g<2>',
-            raw, count=1,
+            path.read_text(encoding='utf-8'), count=1,
         )
         if count != 1:
-            raise RuntimeError(f'Could not find version string {head_version!r} to replace in {manifest_path}')
-        with open(manifest_path, 'w', encoding='utf-8') as fh:
-            fh.write(updated)
-        print(f'{plugin}: auto-bumped {head_version} -> {new_version}')
-        bumped.append(plugin)
+            raise RuntimeError(f'Could not find version string {version!r} to replace in {manifest}')
+        path.write_text(updated, encoding='utf-8')
+        print(f'{plugin}: auto-bumped {version} -> {new_version}')
+        written.append(manifest)
+    return written
 
-    if bumped:
-        with open(os.environ.get('GITHUB_OUTPUT', os.devnull), 'a', encoding='utf-8') as out:
-            out.write(f'bumped={",".join(bumped)}\n')
+
+def bump_and_push():
+    for attempt in range(1, PUSH_ATTEMPTS + 1):
+        git('fetch', 'origin', 'main')
+        git('checkout', '--detach', 'origin/main')
+        written = apply_bumps()
+        if not written:
+            print('No version bumps needed.')
+            return 0
+        git(*BOT_IDENTITY, 'commit', '-m', 'chore: auto-bump patch version for changed plugins', '--', *written)
+        try:
+            git('push', 'origin', 'HEAD:main')
+            return 0
+        except subprocess.CalledProcessError as rejected:
+            print(f'Push attempt {attempt} of {PUSH_ATTEMPTS} rejected:\n{rejected.stderr}', file=sys.stderr)
+    return 1
+
+
+def main(argv):
+    if '--push' in argv:
+        return bump_and_push()
+    apply_bumps()
     return 0
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))
