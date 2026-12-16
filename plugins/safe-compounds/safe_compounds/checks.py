@@ -10,6 +10,7 @@ folder in the working directory or a trusted location, since git runs the
 programs a repository's own config names (an ssh command, a transport) while
 it reads.
 """
+import functools
 import os
 import subprocess
 
@@ -24,14 +25,6 @@ PROTECTED_BRANCHES = {'main', 'master', 'develop', 'development', 'trunk', 'HEAD
 # repository's pull requests, so it gets longer than a local read.
 LISTING_TIMEOUT = 60
 
-# {(folder, remote): _remote_refs result} for the call being judged. One call is
-# judged several times over, and a slow or dead remote costs its wait once.
-_listings = {}
-
-
-def reset_remote_listings():
-    _listings.clear()
-
 
 def _git_read(folder, *git_args, timeout=10):
     """The stdout of a read-only git call run in `folder`, or None when it fails."""
@@ -45,16 +38,12 @@ def _git_read(folder, *git_args, timeout=10):
     return result.stdout if result.returncode == 0 else None
 
 
+@functools.lru_cache(maxsize=None)
 def _remote_refs(folder, remote):
     """(default branch ref, {ref: commit}) read live from where `git push
-    <remote>` goes, or None when that can't be read. Read once per judged
-    call (reset_remote_listings)."""
-    if (folder, remote) not in _listings:
-        _listings[folder, remote] = _list_remote_refs(folder, remote)
-    return _listings[folder, remote]
-
-
-def _list_remote_refs(folder, remote):
+    <remote>` goes, or None when that can't be read. Cached until the hook
+    takes up its next call: one call is judged several times over, and a slow
+    or dead remote costs its wait once."""
     urls = (_git_read(folder, 'remote', 'get-url', '--push', '--all', remote) or '').splitlines()
     if len(urls) != 1 or urls[0].startswith('-'):
         return None

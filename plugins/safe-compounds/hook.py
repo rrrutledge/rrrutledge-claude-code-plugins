@@ -298,7 +298,7 @@ def reset_state(data):
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
     workflow.reset_unsafe_reason()
-    checks.reset_remote_listings()
+    checks._remote_refs.cache_clear()
 
 
 def dispatch(data):

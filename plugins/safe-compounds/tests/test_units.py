@@ -544,14 +544,14 @@ class TestGitEngine:
             return 'https://example.com/r.git\n'
 
         monkeypatch.setattr(checks, '_git_read', read)
-        checks.reset_remote_listings()
+        checks._remote_refs.cache_clear()
         assert checks._remote_refs('repo', 'origin') is None
         assert checks._remote_refs('repo', 'origin') is None
         assert listings == [checks.LISTING_TIMEOUT]
-        checks.reset_remote_listings()
+        checks._remote_refs.cache_clear()
         checks._remote_refs('repo', 'origin')
         assert len(listings) == 2
-        checks.reset_remote_listings()
+        checks._remote_refs.cache_clear()
 
     def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
         def git(repo, *args):
