@@ -80,6 +80,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
+  **When what you want from the reader is help, say you want their help and what it's for.**
 - **If you have options to resolve, pick the one you'd recommend and ask about that** — let the reader counter if they disagree.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
   **A bulleted checklist of decisions is the same stack.**
@@ -425,6 +426,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
 - **Email greeting**: run it into the first sentence with ` - ` — "Hi [Name] - thanks and totally makes sense.", not "Hi [Name]," on its own line followed by a new paragraph.
   **"Hello" takes the place of "Hi" when "Hi" would alliterate or rhyme with the name,** in email and chat alike.
   **Exception - the short-email terse opener and a follow-up on your own latest message** drop the greeting; see **Core voice**'s "1:1s often open with no greeting" bullet.
+  **A reply you're writing to more than one person takes its greeting from `groups-and-org.md`.**
 - **Email reply flow**: always **Reply All**, never plain Reply, to preserve every CC; a person handing you off moves to BCC per **When someone hands you off to a third party** in `outreach-and-introductions.md`.
   Whether to reply into an existing thread follows `document-authoring`'s Read-step conversation check.
 - **Email sign-off**: `Russ` alone on its own line. The full mechanics - no valediction or fused closing word, the auto-appended-signature-block case, and the family, LDS, and third-party forms - live in **Core voice**'s sign-off rule.
