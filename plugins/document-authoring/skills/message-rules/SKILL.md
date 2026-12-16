@@ -444,6 +444,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **Exception - when Russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close:** it takes the place of the thanks under **Light, genuine appreciation** and ends on an exclamation mark.
   Sponsor and partner closes follow `money-sponsors-partners.md`.
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
+  **In a reply that only looks back warmly on your history together, with no ask or news to carry, keep your memories of them to the broad work you shared:** singling out one incidental thing they did reads as patronizing.
   Respond to the concrete detail they mentioned (where they're job-hunting, what they're building) rather than a generic well-wish, and swap "let me know how it goes" for real forward-looking interest when you care how it turns out — especially in a follow-up, where the latest message may already name the forward path.
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
