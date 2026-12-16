@@ -230,6 +230,7 @@ When a date governs the wait, follow up relative to that date instead of picking
 - **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
   The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
   For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
+  When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
 
 Otherwise, for a reply to an ask with no stated timeframe, pick the tier based on how closely the user works with the contact:

@@ -94,7 +94,7 @@ Emoji name without colons - e.g. `thumbsup`, `tada`, `white_check_mark`.
 Take one off with `node slack.js --unreact --channel=<channel> --ts=<ts> --emoji=<name>` (`reactions.remove`).
 A reaction is reversible, and every one goes through REACTION-PROPOSAL below.
 
-Whether the answer is a reaction or a written reply follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native 👍 reaction**.
+Whether the answer is a reaction or a written reply is decided per `../engine/reaction-proposal.md`.
 A question, a lament, or a "where is everyone?" takes no 👍 in Slack: it reads as tone-deaf, and others see it before it comes off.
 When no reaction fits, propose none and just clear (mark read).
 
