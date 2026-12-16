@@ -4,7 +4,7 @@ passes this check."""
 import re
 import shlex
 
-from . import ai, archives, commands, engine, program_forms, rules, wrappers
+from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
     is_admin_only_program, is_full_local_path, is_on_inherited_path, is_one_trusted_folder,
@@ -521,12 +521,8 @@ def _is_written_segment_trusted(seg, trusted):
         return commands.is_taskkill_safe(seg)
     if word.lower() in commands.HEADLESS_BROWSER_NAMES:
         return commands.is_headless_browser_safe(seg) or commands.is_browser_open_safe(seg)
-    if word == 'wt':
-        # Windows Terminal runs whatever command line follows it in a new tab,
-        # and nothing here validates that inner command's arguments, so it
-        # always goes to a manual prompt. Claude sessions launch in the
-        # background through session-mgr's ensure-session.py, not in a tab.
-        return False
+    if terminal_tab.is_terminal_program(word):
+        return terminal_tab.is_terminal_tab_safe(seg)
 
     program = program_forms.checked_program(word)
     if program:
