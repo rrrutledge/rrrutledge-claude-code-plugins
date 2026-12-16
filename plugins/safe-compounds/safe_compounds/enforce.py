@@ -1306,9 +1306,10 @@ def _default_py():
 def _keeps_default_python(words, name):
     """True when `py` given this python call's arguments would run its default
     python: no virtual environment is active, and the script the call runs has
-    no `#!` line, or one in _DEFAULT_PY_SHEBANG."""
+    no `#!` line, or one in _DEFAULT_PY_SHEBANG. A call that names no code
+    fails, since `xargs` may append a script the hook can't see."""
     kind, script = classify_interpreter_call(join(words), name)
-    if os.environ.get('VIRTUAL_ENV') or kind == 'unknown':
+    if os.environ.get('VIRTUAL_ENV') or kind in ('unknown', 'stdin'):
         return False
     if kind != 'file':
         return True

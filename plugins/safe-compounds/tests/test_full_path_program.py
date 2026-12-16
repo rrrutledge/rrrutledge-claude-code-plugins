@@ -44,6 +44,11 @@ def test_a_shebang_that_may_pick_another_python_is_left_alone(tmp_path, monkeypa
     assert bool(detect_full_path_program(f'{python} {script.as_posix()}')) == blocked
 
 
+def test_a_python_given_its_script_by_xargs_is_left_alone(tmp_path, monkeypatch):
+    python = _py_lists(tmp_path, monkeypatch)
+    assert detect_full_path_program(f'ls *.py | xargs -n1 {python}') is None
+
+
 def test_an_active_virtual_environment_is_left_alone(tmp_path, monkeypatch):
     python = _py_lists(tmp_path, monkeypatch)
     monkeypatch.setenv('VIRTUAL_ENV', str(tmp_path / 'venv'))
