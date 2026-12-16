@@ -789,11 +789,6 @@ def _subprocess_in_tmp_python(command):
     return None
 
 
-# Commands that legitimately run a plugin's own script straight from the
-# cache -- the normal, supported way an installed plugin invokes its tooling.
-# Every other command (ls, cat, grep, find, cp, mv, ...) that merely reads or
-# operates on a cache path is a case where Claude should redirect at the
-# checked-out repo source instead of touching the cache at all.
 def detect_plugin_cache_reference(command):
     """True if a command segment references a path under the installed
     plugin cache (~/.claude/plugins/cache/...) other than running a plugin's
@@ -1280,8 +1275,10 @@ def detect_py_spy_module(command):
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
-# The `#!` lines under which `py` runs its default python. Another line can make
-# it pick a different one (`env python` takes the first `python` on PATH).
+# The `#!` lines treated as running `py`'s default python. `env python3` is one,
+# though `py` searches PATH for `python3` on it, so a different `python3` first
+# on PATH would run. Other lines can pick another python (`env python` takes the
+# first `python` on PATH).
 _DEFAULT_PY_SHEBANG = re.compile(r'#!\s*/usr/(?:bin/env\s+python3|(?:bin|local/bin)/python3?)\s*')
 # The starred line of `py -0p`, which lists the installed pythons.
 _PY_DEFAULT_LINE = re.compile(r'^\s*(?:-\S+)?\s+\*\s+(.+?)\s*$', re.MULTILINE)
