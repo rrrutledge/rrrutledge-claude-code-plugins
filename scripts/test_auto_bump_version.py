@@ -47,7 +47,7 @@ def versions(repo):
 
 @pytest.fixture
 def repos(tmp_path, monkeypatch):
-    """(other, runner): a clone that merges PRs, and the checkout the job runs in."""
+    """The clone that merges PRs; the test runs inside a second one, as the job does."""
     run(tmp_path, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
     other = clone(tmp_path, 'other')
     run(other, 'checkout', '-q', '-b', 'main')
@@ -59,19 +59,18 @@ def repos(tmp_path, monkeypatch):
     run(other, 'commit', '-qm', 'seed')
     run(other, 'push', '-q', 'origin', 'main')
     merge(other, {'plugins/a/skill.md': 'one'})
-    runner = clone(tmp_path, 'runner')
-    monkeypatch.chdir(runner)
-    return other, runner
+    monkeypatch.chdir(clone(tmp_path, 'runner'))
+    return other
 
 
 def merge_before_first_push(monkeypatch, other, files):
     real_git = bump.git
     pending = [files]
 
-    def racing_git(*args):
+    def racing_git(*args, **kwargs):
         if args[0] == 'push' and pending:
             merge(other, pending.pop())
-        return real_git(*args)
+        return real_git(*args, **kwargs)
 
     monkeypatch.setattr(bump, 'git', racing_git)
 
@@ -82,21 +81,21 @@ def merge_before_first_push(monkeypatch, other, files):
     ({'plugins/a/skill.md': 'two', manifest_path('a'): manifest('1.1.0')}, {'a': '1.1.0', 'b': '1.0.0'}),
 ])
 def test_merge_landing_mid_run(repos, monkeypatch, competing, expected):
-    other, _ = repos
+    other = repos
     merge_before_first_push(monkeypatch, other, competing)
     assert bump.main(['--push']) == 0
     assert versions(other) == expected
 
 
 def test_next_run_makes_up_a_missed_one(repos):
-    other, _ = repos
+    other = repos
     merge(other, {'plugins/b/skill.md': 'two'})
     assert bump.main(['--push']) == 0
     assert versions(other) == {'a': '1.0.1', 'b': '1.0.1'}
 
 
 def test_second_run_finds_nothing(repos):
-    other, runner = repos
+    other = repos
     bump.main(['--push'])
     merge(other, {'plugins/a/README.md': 'r', 'plugins/a/docs/d.md': 'd'})
     merge(other, {manifest_path('b'): manifest('1.0.0', 'new words')})
@@ -107,13 +106,13 @@ def test_second_run_finds_nothing(repos):
 
 
 def test_every_push_rejected_fails(repos, monkeypatch):
-    other, _ = repos
+    other = repos
     real_git = bump.git
 
-    def rejecting_git(*args):
+    def rejecting_git(*args, **kwargs):
         if args[0] == 'push':
-            raise subprocess.CalledProcessError(1, 'git push', stderr='rejected')
-        return real_git(*args)
+            raise subprocess.CalledProcessError(1, 'git push')
+        return real_git(*args, **kwargs)
 
     monkeypatch.setattr(bump, 'git', rejecting_git)
     assert bump.main(['--push']) == 1

@@ -29,26 +29,29 @@ import re
 import subprocess
 import sys
 
-# Genuine meta-docs that don't change plugin behavior - safe to edit without a
-# version bump. Everything else under a plugin (SKILL.md, commands/*.md, scripts,
-# hooks, plugin.json) is treated as behavior and requires a bump.
-DOC_BASENAMES = {'readme.md', 'changelog.md', 'contributing.md', 'license', 'license.md'}
-
 PUSH_ATTEMPTS = 5
 BOT_IDENTITY = ['-c', 'user.name=github-actions[bot]',
                 '-c', 'user.email=github-actions[bot]@users.noreply.github.com']
 
 
-def git(*args):
-    return subprocess.run(['git', *args], capture_output=True, text=True, encoding='utf-8', check=True).stdout
+def git(*args, stderr=None):
+    """Return git's stdout; its error text goes to the job log unless `stderr` says otherwise."""
+    return subprocess.run(['git', *args], stdout=subprocess.PIPE, stderr=stderr,
+                          text=True, encoding='utf-8', check=True).stdout
 
 
 def file_at(ref, path):
     """Return file contents at a git ref, or None if it doesn't exist there."""
     try:
-        return git('show', f'{ref}:{path}')
+        return git('show', f'{ref}:{path}', stderr=subprocess.DEVNULL)
     except subprocess.CalledProcessError:
         return None
+
+
+# Genuine meta-docs that don't change plugin behavior - safe to edit without a
+# version bump. Everything else under a plugin (SKILL.md, commands/*.md, scripts,
+# hooks, plugin.json) is treated as behavior and requires a bump.
+DOC_BASENAMES = {'readme.md', 'changelog.md', 'contributing.md', 'license', 'license.md'}
 
 
 def is_doc_only(path):
@@ -77,17 +80,14 @@ def bump_patch(version):
 
 
 def last_version_change(manifest):
-    """The newest first-parent commit that gave the manifest a different version."""
+    """The newest first-parent commit that gave the manifest a different version; adding it counts."""
     for sha in git('log', '--first-parent', '--format=%H', 'HEAD', '--', manifest).split():
         if version_of(sha, manifest) != version_of(f'{sha}^', manifest):
             return sha
-    return None
 
 
 def is_due(plugin, manifest):
     since = last_version_change(manifest)
-    if since is None:
-        return False
     changed = git('diff', '--name-only', '--no-renames', since, 'HEAD', '--', f'plugins/{plugin}')
     return any(not is_doc_only(f) for f in changed.splitlines())
 
@@ -128,8 +128,8 @@ def bump_and_push():
         try:
             git('push', 'origin', 'HEAD:main')
             return 0
-        except subprocess.CalledProcessError as rejected:
-            print(f'Push attempt {attempt} of {PUSH_ATTEMPTS} rejected:\n{rejected.stderr}', file=sys.stderr)
+        except subprocess.CalledProcessError:
+            print(f'Push attempt {attempt} of {PUSH_ATTEMPTS} rejected', file=sys.stderr)
     return 1
 
 
