@@ -242,11 +242,12 @@ The specifics that most often separate a message that reads as Russell's from on
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
 - **Acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all Russell would write.**
   This matters most when they'll review, decide, or get back to him, and he'll want to nudge them if they go quiet.
-  The 👍 shows he saw it, returns any thanks or warmth they showed, and saves his next email for that nudge, so lean toward it.
+  The 👍 shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
   It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
   Use the 👍 too when you've nothing to add and any positive line would be over the top.
   On Gmail, use the emoji-reaction reply: a bare 👍, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
   **Exception - the message asks Russell to act a reaction alone would leave it unanswered, and the act can't be finished before replying:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
+  **Exception - a heartfelt message:** when they share what Russell, the relationship, or the time together has meant to them, it gets a written reply as personal as theirs, even when they ask nothing and the matter is closed.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
   They mentioned it in passing; answering it in kind, or not at all, matches the weight they gave it.
   Bad news still gets its response under **When someone mentions something negative**.

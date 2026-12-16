@@ -64,7 +64,7 @@ The intended action is a new `gmail.js --report-spam=<messageId>` that adds the 
 Build it in the `gmail` skill, then wire it here the same way the outlook-graph provider wires `--report-phish`.
 
 ## REACTION-PROPOSAL
-When `message-rules`' **Acknowledge with the channel's native 👍 reaction** calls for a reaction, propose it with this command, then follow `../engine/reaction-proposal.md`:
+When a reaction fits, as `../engine/reaction-proposal.md` decides, propose it with this command, then follow the rest of that file:
 
 ```
 python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=👍 --permalink=<url> [--exclude=<addr[,addr]>]
