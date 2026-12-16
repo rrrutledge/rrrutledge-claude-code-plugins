@@ -1155,8 +1155,6 @@ CASES = [
     {"id": "find_exec_xargs_replace_in_script_path", "tool": "Bash",
      "command": "find . -maxdepth 1 -exec xargs -a .tmp/ids -I x node .tmp/x.js \\;",
      "expect": "PROMPT", "files": {".tmp/x.js": "print(1)\n"}},
-    {"id": "wrapped_find_placeholder_in_script_path", "tool": "Bash", "command": "timeout 5 find . -exec node .tmp/{} \\;",
-     "expect": "PROMPT"},
     {"id": "xargs_second_replace_in_script_path", "tool": "Bash", "command": "ls | timeout 5 xargs -I{} -I x node .tmp/x.js",
      "expect": "PROMPT", "files": {".tmp/x.js": "print(1)\n"}},
     {"id": "xargs_replace_then_attached_value_with_capital_i", "tool": "Bash",

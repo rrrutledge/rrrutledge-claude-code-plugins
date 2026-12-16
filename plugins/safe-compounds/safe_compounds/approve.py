@@ -76,6 +76,8 @@ def leaves_test_files_alone(seg):
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
 # script dispatch in is_segment_trusted does.
 CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
+# Suffixes that mark the word after an interpreter as a script file.
+SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
 def runs_unvetted_copy(seg):
@@ -320,13 +322,12 @@ def takes_appended_args_unread(run):
     The script must be the word right after the interpreter, so no appended
     word can be an interpreter option or choose the script, and must end in a
     script suffix, so a word such as `node inspect` doesn't count as one. The
-    interpreter must be a bare name. A marked run doesn't count (wrappers.py):
-    `find -execdir` and `-okdir` look up a relative script from each found
-    file's folder, and `xargs -I` can rewrite the script's path."""
+    interpreter must be a bare name. A run marked `'unfixed'` (wrappers.py)
+    doesn't count, since its script may be a different file than the call names."""
     return (run.appended is True
             and len(run.tokens) > 1
             and run.tokens[0] in ('node', 'python', 'python3', 'py')
-            and run.tokens[1].endswith((*CONTENT_CHECKED_SUFFIXES, '.cjs'))
+            and run.tokens[1].endswith(SCRIPT_FILE_SUFFIXES)
             # Only the interpreter and script are read, so a `{}` among the arguments doesn't matter.
             and is_unread_script_call(wrappers.join(run.tokens[:2])))
 

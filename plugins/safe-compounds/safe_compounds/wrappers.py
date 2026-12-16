@@ -14,9 +14,9 @@ from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`; the mark
-is `'execdir'` under `find -execdir` or `-okdir`, which also run the command in
-another folder, and `'rewritten'` when the `xargs -I` replace string sits in
-the word after the program), and
+is `'unfixed'` when the word after the program may also name a different file
+than it says: under `find -execdir` or `-okdir`, which run the command in
+another folder, and when the `xargs -I` replace string sits in that word), and
 `env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
 empty when none), which approve.py judges.
 """
@@ -106,7 +106,7 @@ def _unwrap(tokens, appended, env_set):
         return False
     # In the word after the program it can rewrite which script an interpreter runs.
     if replace and any(replace in t for t in tokens[i + 1:i + 2]):
-        appended = 'rewritten'
+        appended = 'unfixed'
     return _resolve(tokens[i:], appended, env_set)
 
 
@@ -163,7 +163,7 @@ def _unwrap_find(tokens, env_set):
         inner = tokens[i + 1:end]
         if end is None or not inner:
             return False
-        appended = 'execdir' if tokens[i] in ('-execdir', '-okdir') else True
+        appended = 'unfixed' if tokens[i] in ('-execdir', '-okdir') else True
         resolved = _resolve(inner, appended=appended, env_set=env_set)
         if resolved is False:
             return False
