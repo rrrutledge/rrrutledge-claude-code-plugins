@@ -4,13 +4,13 @@
 The failure this prevents: a behavior change lands under plugins/<name>/ while
 plugins/<name>/.claude-plugin/plugin.json keeps the same version, so
 `claude plugin update` (which keys off the version number) never re-pulls the
-new source and the fix silently never ships. A push-to-main workflow runs this
-so no PR has to bump by hand.
+new source and the fix silently never ships. A push-to-main workflow runs this,
+so an ordinary fix needs no version bump in its PR.
 
 The rule reads main's history alone: a plugin is due when a non-doc file under
 it differs from the last first-parent commit that changed its version. So a run
-that fails, or is replaced while queued, is made up by the next one, and a
-minor/major bump made in a PR is left as it is.
+that fails is made up by the next one, and a minor/major bump made in a PR is
+left as it is.
 
 For skill plugins the behavior IS markdown - skills/**/SKILL.md and
 commands/*.md are the payload, not documentation. So a blanket "*.md is docs"
@@ -80,7 +80,7 @@ def bump_patch(version):
 
 
 def last_version_change(manifest):
-    """The newest first-parent commit that gave the manifest a different version; adding it counts."""
+    """The newest first-parent commit that gave the manifest a different version; adding the manifest counts."""
     for sha in git('log', '--first-parent', '--format=%H', 'HEAD', '--', manifest).split():
         if version_of(sha, manifest) != version_of(f'{sha}^', manifest):
             return sha
