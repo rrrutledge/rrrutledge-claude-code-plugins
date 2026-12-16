@@ -13,7 +13,9 @@ check would then misjudge). The `env -C` forms approved, which read paths
 from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
-hook never sees (`xargs` input, the file names `find` puts in `{}`), and
+hook never sees (`xargs` input, the file names `find` puts in `{}`; the mark
+is `'execdir'` under `find -execdir` or `-okdir`, which also run the command in
+another folder), and
 `env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
 empty when none), which approve.py judges.
 """
@@ -154,7 +156,8 @@ def _unwrap_find(tokens, env_set):
         inner = tokens[i + 1:end]
         if end is None or not inner:
             return False
-        resolved = _resolve(inner, appended=True, env_set=env_set)
+        appended = 'execdir' if tokens[i] in ('-execdir', '-okdir') else True
+        resolved = _resolve(inner, appended=appended, env_set=env_set)
         if resolved is False:
             return False
         runs.extend(resolved)

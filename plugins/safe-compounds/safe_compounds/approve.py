@@ -310,6 +310,26 @@ def only_harmless_exports(segments):
     return all(harmless(seg) for seg in segments if sets_variables(seg))
 
 
+def takes_appended_args_unread(run):
+    """True when `run` is a python or node script that
+    takes the arguments a wrapper appends without the hook judging them. The
+    script runs unread from a trusted script folder (is_unread_script_call), so
+    the hook approves it whatever arguments it names, and hidden ones add
+    nothing to that.
+
+    The script must be the word right after the interpreter, so no appended
+    word can be an interpreter option or choose the script, and must end in a
+    script suffix, so a word such as `node inspect` doesn't count as one. The
+    interpreter must be a bare name. `find -execdir` and `-okdir` don't count,
+    since they look up a relative script from each found file's folder."""
+    return (run.appended != 'execdir'
+            and len(run.tokens) > 1
+            and run.tokens[0] in ('node', 'python', 'python3', 'py')
+            and run.tokens[1].endswith((*CONTENT_CHECKED_SUFFIXES, '.cjs'))
+            # Only the interpreter and script are read, so a `{}` among the arguments doesn't matter.
+            and is_unread_script_call(wrappers.join(run.tokens[:2])))
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
@@ -323,7 +343,8 @@ def is_run_trusted(run, trusted, words):
     the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start
-    with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
+    with an entry of READ_ONLY_FOR_UNSEEN_ARGS and isn't a script that takes
+    them unread (takes_appended_args_unread), and so does any program run by
     its path in a trusted location, whatever its name says it reads
     (`find -execdir` also resolves its path in another folder).
 
@@ -352,8 +373,12 @@ def is_run_trusted(run, trusted, words):
     if run.env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
-    if run.appended and (not takes_unseen_args(text) or is_trusted_location_program(text)):
-        return False
+    if run.appended:
+        # Such a script is approved here, not from `text`, whose `{}` the plain script check can't read.
+        if takes_appended_args_unread(run):
+            return True
+        if not takes_unseen_args(text) or is_trusted_location_program(text):
+            return False
     return is_segment_trusted(text, trusted)
 
 
