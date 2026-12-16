@@ -244,5 +244,35 @@
   "tool": "Bash",
   "command": "ffmpeg -y -i in.mp4 ../outside.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_1",
+  "tool": "Bash",
+  "command": "tailscale version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_2",
+  "tool": "Bash",
+  "command": "tailscale status",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_1",
+  "tool": "Bash",
+  "command": "tailscale down",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_2",
+  "tool": "Bash",
+  "command": "tailscale up",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_3",
+  "tool": "Bash",
+  "command": "tailscale logout",
+  "expect": "PROMPT"
  }
 ]

@@ -38,5 +38,14 @@
       "--search-zip",
       "-z"
     ]
+  },
+  "tailscale": {
+    "subcommands": [
+      "ip",
+      "netcheck",
+      "status",
+      "version",
+      "whois"
+    ]
   }
 }
