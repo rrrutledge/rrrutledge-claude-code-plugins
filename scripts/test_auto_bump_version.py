@@ -46,7 +46,7 @@ def versions(repo):
 
 
 @pytest.fixture
-def repos(tmp_path, monkeypatch):
+def other(tmp_path, monkeypatch):
     """The clone that merges PRs; the test runs inside a second one, as the job does."""
     run(tmp_path, 'init', '-q', '--bare', '-b', 'main', 'origin.git')
     other = clone(tmp_path, 'other')
@@ -80,22 +80,19 @@ def merge_before_first_push(monkeypatch, other, files):
     ({'plugins/a/skill.md': 'two'}, {'a': '1.0.1', 'b': '1.0.0'}),
     ({'plugins/a/skill.md': 'two', manifest_path('a'): manifest('1.1.0')}, {'a': '1.1.0', 'b': '1.0.0'}),
 ])
-def test_merge_landing_mid_run(repos, monkeypatch, competing, expected):
-    other = repos
+def test_merge_landing_mid_run(other, monkeypatch, competing, expected):
     merge_before_first_push(monkeypatch, other, competing)
     assert bump.main(['--push']) == 0
     assert versions(other) == expected
 
 
-def test_next_run_makes_up_a_missed_one(repos):
-    other = repos
+def test_next_run_makes_up_a_missed_one(other):
     merge(other, {'plugins/b/skill.md': 'two'})
     assert bump.main(['--push']) == 0
     assert versions(other) == {'a': '1.0.1', 'b': '1.0.1'}
 
 
-def test_second_run_finds_nothing(repos):
-    other = repos
+def test_second_run_finds_nothing(other):
     bump.main(['--push'])
     merge(other, {'plugins/a/README.md': 'r', 'plugins/a/docs/d.md': 'd'})
     merge(other, {manifest_path('b'): manifest('1.0.0', 'new words')})
@@ -105,8 +102,7 @@ def test_second_run_finds_nothing(repos):
     assert versions(other) == {'a': '1.0.1', 'b': '1.0.1'}
 
 
-def test_every_push_rejected_fails(repos, monkeypatch):
-    other = repos
+def test_every_push_rejected_fails(other, monkeypatch):
     real_git = bump.git
 
     def rejecting_git(*args, **kwargs):
