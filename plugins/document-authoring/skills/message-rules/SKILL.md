@@ -80,6 +80,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
+  **When what you want from the reader is help, say you want their help and what it's for.**
 - **If you have options to resolve, pick the one you'd recommend and ask about that** — let the reader counter if they disagree.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
   **A bulleted checklist of decisions is the same stack.**
@@ -242,11 +243,12 @@ The specifics that most often separate a message that reads as Russell's from on
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
 - **Acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all Russell would write.**
   This matters most when they'll review, decide, or get back to him, and he'll want to nudge them if they go quiet.
-  The 👍 shows he saw it, returns any thanks or warmth they showed, and saves his next email for that nudge, so lean toward it.
+  The 👍 shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
   It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
   Use the 👍 too when you've nothing to add and any positive line would be over the top.
   On Gmail, use the emoji-reaction reply: a bare 👍, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
   **Exception - the message asks Russell to act a reaction alone would leave it unanswered, and the act can't be finished before replying:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
+  **Exception - a heartfelt message:** when they share what Russell, the relationship, or the time together has meant to them, it gets a written reply as personal as theirs, even when they ask nothing and the matter is closed.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
   They mentioned it in passing; answering it in kind, or not at all, matches the weight they gave it.
   Bad news still gets its response under **When someone mentions something negative**.
@@ -424,6 +426,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
 - **Email greeting**: run it into the first sentence with ` - ` — "Hi [Name] - thanks and totally makes sense.", not "Hi [Name]," on its own line followed by a new paragraph.
   **"Hello" takes the place of "Hi" when "Hi" would alliterate or rhyme with the name,** in email and chat alike.
   **Exception - the short-email terse opener and a follow-up on your own latest message** drop the greeting; see **Core voice**'s "1:1s often open with no greeting" bullet.
+  **A reply you're writing to more than one person takes its greeting from `groups-and-org.md`.**
 - **Email reply flow**: always **Reply All**, never plain Reply, to preserve every CC; a person handing you off moves to BCC per **When someone hands you off to a third party** in `outreach-and-introductions.md`.
   Whether to reply into an existing thread follows `document-authoring`'s Read-step conversation check.
 - **Email sign-off**: `Russ` alone on its own line. The full mechanics - no valediction or fused closing word, the auto-appended-signature-block case, and the family, LDS, and third-party forms - live in **Core voice**'s sign-off rule.
@@ -443,6 +446,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **Exception - when Russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close:** it takes the place of the thanks under **Light, genuine appreciation** and ends on an exclamation mark.
   Sponsor and partner closes follow `money-sponsors-partners.md`.
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
+  **In a reply that only looks back warmly on your history together, with no ask or news to carry, keep your memories of them to the broad work you shared:** singling out one incidental thing they did reads as patronizing.
   Respond to the concrete detail they mentioned (where they're job-hunting, what they're building) rather than a generic well-wish, and swap "let me know how it goes" for real forward-looking interest when you care how it turns out — especially in a follow-up, where the latest message may already name the forward path.
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.

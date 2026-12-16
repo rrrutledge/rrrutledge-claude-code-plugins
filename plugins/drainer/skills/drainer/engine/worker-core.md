@@ -357,6 +357,13 @@ When the answer is yes, the item changes a plan, however small or casual its wor
 Its follow-through is to make his calendar match the new plan: before anything agrees to the change on his behalf, check his calendars for a conflict at the new time, then move the event where he owns it, or confirm the organizer's update reached his calendar where he doesn't.
 The item ends in §6's presentation, with a briefing that leads with the change (old plan → new plan) and says what you did to his calendar or what's left for him to do there.
 
+**Work Russell asked for or is counting on is checked, then tracked until it's done.**
+When a message says someone did such work, or will do it, find out whether it is done, per §2's "Check before you ask":
+- **Done:** finish the card that was waiting on it, or advance it when it holds a later step, per the trello provider's CLEAR.
+- **Not done yet, or nothing you can read shows it done:** make sure a Trello card tracks it, the one §2's "A tracked card is the item's record" finds or a new one, with its Start set by the trello provider's "Nudge cadence".
+
+This work is accounted for (§2d) once it is confirmed or its card is in place; any reaction or reply alongside it follows step 4 and "Sending".
+
 Opening the PR this item is about?
 You open it.
 Filing its ticket?
@@ -406,7 +413,7 @@ If the current topic does call for a reply, reply on that topic alone - starting
 An ask of ours that a contact's reply passes over while asking for something, a money ask above all, waits for the next touch, even when a tracker or report suggests sending the two together.
 
 **Deeply personal messages: don't draft - surface them for the user to write.**
-When the message is genuinely personal - a friend venting about their job or boss, a hard life update, grief, family or relationship matters, anything where the right words depend on shared history you don't have - a staged draft just gets in the way, because there's no way to know exactly what to say.
+When the message is genuinely personal - a friend venting about their job or boss, a hard life update, grief, family or relationship matters, a heartfelt note about what Russell or the time together has meant to them, anything where the right words depend on shared history you don't have - a staged draft just gets in the way, because there's no way to know exactly what to say.
 Skip step 4's draft: present the item with a tight briefing (who, what they said, any question), do any factual legwork they'd need (look up the answer to a concrete question they asked), and hand it to the user to compose.
 You can ask the user what they'd like to say and offer your read if it helps, but the user writes the message.
 Logistical or transactional personal notes (scheduling, a quick info request, a thanks) still get a draft as usual.
@@ -490,6 +497,7 @@ Self-close here only when ALL of these are unambiguously true:
 - nothing outbound-to-others or irreversible is pending his OK
 - no next step waits on Russell himself (per the trello provider's DUE-CARD outcome 3)
 - the item leaves nothing undone on his side and changes no plan he acts on, per step 3's "Do the work a message implies first" and "A change to a plan Russell acts on"
+- any work Russell asked for or is counting on is confirmed or on a card, per step 3's "Work Russell asked for or is counting on is checked, then tracked until it's done"
 
 **A briefing for Russell to read is not, by itself, something waiting on him.**
 Put the summary in the digest and close when all three hold:

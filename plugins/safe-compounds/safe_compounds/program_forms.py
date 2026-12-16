@@ -625,12 +625,16 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn'}
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
+#                                           (the exact `daemon stop --help|-h` is approved, below)
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
 # only `claude <page> --help`, with nothing between the page and the flag, is trusted to just print.
 # `plugin enable` and the nested aliases are listed as sharing their group's help handling, unrun.
+# `daemon stop --help` is trusted to just print, unrun, by Russell's decision. It is matched as the exact
+# call, flag last: the page match below ignores where the flag sits.
+_CLAUDE_EXACT_HELP = (['daemon', 'stop', '--help'], ['daemon', 'stop', '-h'])
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
         'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
@@ -672,7 +676,7 @@ def _claude_ok(args):
             return False
         if name == '--permission-mode' and value not in ('default', 'plan'):
             return False
-    if not positionals:
+    if not positionals or args in _CLAUDE_EXACT_HELP:
         return True
     words = tuple('plugin' if p == 'plugins' else p for p in positionals[:1]) + tuple(positionals[1:])
     if len(opts) == 1 and names <= {'--help', '-h'} and words in _CLAUDE_HELP_PAGES:
