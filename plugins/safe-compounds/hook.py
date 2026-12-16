@@ -58,7 +58,7 @@ import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from safe_compounds import ai, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
+from safe_compounds import ai, checks, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
     find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
     only_harmless_exports,
@@ -298,6 +298,7 @@ def reset_state(data):
     paths.reset_allowed_edit_dirs()
     scripts.reset_block_reason()
     workflow.reset_unsafe_reason()
+    checks.reset_remote_listings()
 
 
 def dispatch(data):
