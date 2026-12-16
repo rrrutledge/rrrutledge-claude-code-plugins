@@ -327,9 +327,9 @@ def detect_wrapper_picks_script(command):
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
-            # With an option before the script, the placeholder anywhere in the arguments counts: a valued
-            # option (`-W ignore`) can hide the script, as can a word with no script suffix (`node inspect`).
-            # A script file right after the interpreter is certain.
+            # A script file right after the interpreter is certain, so only it is checked for the placeholder.
+            # Otherwise the placeholder anywhere in the arguments counts: a valued option (`-W ignore`) or a
+            # word with no script suffix (`node inspect`) can hide the script.
             certain = not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES)
             if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
                 return True

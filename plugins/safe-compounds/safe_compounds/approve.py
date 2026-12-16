@@ -328,7 +328,8 @@ def takes_appended_args_unread(run):
             and len(run.tokens) > 1
             and run.tokens[0] in ('node', 'python', 'python3', 'py')
             and run.tokens[1].endswith(SCRIPT_FILE_SUFFIXES)
-            # Only the interpreter and script are read, so a `{}` among the arguments doesn't matter.
+            # Only the interpreter and script are read: the plain script check can't read a `{}` among
+            # the arguments.
             and is_unread_script_call(wrappers.join(run.tokens[:2])))
 
 
@@ -376,7 +377,6 @@ def is_run_trusted(run, trusted, words):
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
     if run.appended:
-        # Such a script is approved here, not from `text`, whose `{}` the plain script check can't read.
         if takes_appended_args_unread(run):
             return True
         if not takes_unseen_args(text) or is_trusted_location_program(text):
