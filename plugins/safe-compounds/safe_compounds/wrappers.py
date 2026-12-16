@@ -13,12 +13,12 @@ check would then misjudge). The `env -C` forms approved, which read paths
 from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 
 A launched command is marked `appended` when the wrapper adds arguments the
-hook never sees (`xargs` input, the file names `find` puts in `{}`; the mark
-is `'unfixed'` when the word after the program may also name a different file
-than it says: under `find -execdir` or `-okdir`, which run the command in
-another folder, and when the `xargs -I` replace string sits in that word), and
+hook never sees (`xargs` input, the file names `find` puts in `{}`), and
 `env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
-empty when none), which approve.py judges.
+empty when none), which approve.py judges. The `appended` mark is `'unfixed'`
+when the word after the program may run a different file than the one it names:
+under `find -execdir` or `-okdir`, which run the command in another folder, and
+when the `xargs -I` replace string sits in that word.
 """
 import collections
 import itertools

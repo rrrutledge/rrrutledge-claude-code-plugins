@@ -328,8 +328,8 @@ def takes_appended_args_unread(run):
             and len(run.tokens) > 1
             and run.tokens[0] in ('node', 'python', 'python3', 'py')
             and run.tokens[1].endswith(SCRIPT_FILE_SUFFIXES)
-            # Only the interpreter and script are read: the plain script check can't read a `{}` among
-            # the arguments.
+            # Only the interpreter and script go to is_unread_script_call, which can't parse a `{}`
+            # among the arguments.
             and is_unread_script_call(wrappers.join(run.tokens[:2])))
 
 
