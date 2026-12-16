@@ -15,7 +15,8 @@ from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`; the mark
 is `'execdir'` under `find -execdir` or `-okdir`, which also run the command in
-another folder), and
+another folder, and `'rewritten'` when the `xargs -I` replace string sits in
+the word after the program), and
 `env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
 empty when none), which approve.py judges.
 """
@@ -103,6 +104,9 @@ def _unwrap(tokens, appended, env_set):
     # level down, it lets the input choose the program.
     if replace and (replace in tokens[i] or _unwrap(tokens[i:], appended, env_set) is not None):
         return False
+    # In the word after the program it can rewrite which script an interpreter runs.
+    if replace and any(replace in t for t in tokens[i + 1:i + 2]):
+        appended = 'rewritten'
     return _resolve(tokens[i:], appended, env_set)
 
 

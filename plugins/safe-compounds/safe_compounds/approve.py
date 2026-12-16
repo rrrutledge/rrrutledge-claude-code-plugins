@@ -320,9 +320,10 @@ def takes_appended_args_unread(run):
     The script must be the word right after the interpreter, so no appended
     word can be an interpreter option or choose the script, and must end in a
     script suffix, so a word such as `node inspect` doesn't count as one. The
-    interpreter must be a bare name. `find -execdir` and `-okdir` don't count,
-    since they look up a relative script from each found file's folder."""
-    return (run.appended != 'execdir'
+    interpreter must be a bare name. A marked run doesn't count (wrappers.py):
+    `find -execdir` and `-okdir` look up a relative script from each found
+    file's folder, and `xargs -I` can rewrite the script's path."""
+    return (run.appended is True
             and len(run.tokens) > 1
             and run.tokens[0] in ('node', 'python', 'python3', 'py')
             and run.tokens[1].endswith((*CONTENT_CHECKED_SUFFIXES, '.cjs'))

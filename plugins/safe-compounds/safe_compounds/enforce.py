@@ -331,8 +331,10 @@ def detect_wrapper_picks_script(command):
                                    for f in flags):
                 continue
             # With an option before the script, the placeholder anywhere in the arguments counts: a valued
-            # option (`-W ignore`) can hide the script. A script right after the interpreter is certain.
-            if script is None or (replace and any(replace in arg for arg in (args if flags else [script]))):
+            # option (`-W ignore`) can hide the script, as can a word with no script suffix (`node inspect`).
+            # A script file right after the interpreter is certain.
+            certain = not flags and script is not None and script.endswith(('.py', '.js', '.mjs', '.cjs', '.ts'))
+            if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
                 return True
     return False
 
