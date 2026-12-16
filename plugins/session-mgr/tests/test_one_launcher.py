@@ -26,6 +26,8 @@ SKIP_DIRS = {"tests", "test", "__pycache__", "node_modules", ".git"}
 ALLOWED = {
     # The launcher itself - every other launch goes through it.
     "plugins/session-mgr/skills/resume-sessions/scripts/bg_session.py",
+    # Launches nothing: it judges `wt` calls and names the approved tab forms in a block message.
+    "plugins/safe-compounds/safe_compounds/terminal_tab.py",
 }
 
 # A claude argv's first argument that makes it something other than a session launch: a one-shot

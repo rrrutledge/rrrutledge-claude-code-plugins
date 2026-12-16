@@ -1189,9 +1189,28 @@ CASES = [
     {"id": "start_exe", "tool": "Bash", "command": "start evil.exe", "expect": "PROMPT"},
     {"id": "start_claude_prefill", "tool": "Bash", "command": 'start "claude://code/new?q=hello%20world"', "expect": "ALLOW"},
     {"id": "start_claude_other_path", "tool": "Bash", "command": 'start "claude://code/other?q=hello"', "expect": "PROMPT"},
-    # Windows Terminal runs an arbitrary inner command line in a new tab, so
-    # every `wt` form prompts - even one whose inner program is trusted, since
-    # the inner program's arguments go unchecked (`wt new-tab rm -rf ~`).
+    # A `wt` tab may attach to a background session or run a python script
+    # (terminal_tab.py); any other tab command prompts, even a trusted program.
+    {"id": "wt_attach", "tool": "Bash", "command": "wt -w 0 new-tab claude attach 0a1b2c3d", "expect": "ALLOW"},
+    {"id": "wt_exe_attach_dir_title_then_sleep", "tool": "Bash",
+     "command": "wt.exe -w 0 nt -d '{CWD}' --title \"x\" claude attach 0a1b2c3d; sleep 8", "expect": "ALLOW"},
+    {"id": "wt_python_tmp_script", "tool": "Bash",
+     "command": 'wt -w 0 new-tab --title "Keep tabs" python "C:/work/.tmp/keep_tabs.py"', "expect": "ALLOW"},
+    {"id": "wt_python_relative_script", "tool": "Bash",
+     "command": "wt new-tab python .tmp/keep_tabs.py", "expect": "PROMPT"},
+    {"id": "wt_python_inline", "tool": "Bash",
+     "command": "wt new-tab python -c 'print(1)'", "expect": "PROMPT"},
+    {"id": "wt_attach_quoted_separator", "tool": "Bash",
+     "command": "wt new-tab claude attach 0a1b2c3d ';' new-tab cmd", "expect": "PROMPT"},
+    {"id": "wt_attach_separator_in_title", "tool": "Bash",
+     "command": "wt new-tab --title 'a;cmd' claude attach 0a1b2c3d", "expect": "PROMPT"},
+    {"id": "wt_attach_extra_argument", "tool": "Bash",
+     "command": "wt new-tab claude attach 0a1b2c3d --dangerously-skip-permissions", "expect": "PROMPT"},
+    {"id": "wt_powershell", "tool": "Bash",
+     "command": "wt.exe -w 0 new-tab powershell.exe -NoExit -File '{CWD}/.tmp/attach.ps1'", "expect": "BLOCK"},
+    {"id": "wt_powershell_profile", "tool": "Bash", "command": "wt new-tab -p PowerShell", "expect": "BLOCK"},
+    {"id": "wt_powershell_after_separator", "tool": "Bash",
+     "command": "wt new-tab claude attach 0a1b2c3d ';' new-tab pwsh", "expect": "BLOCK"},
     {"id": "wt_claude", "tool": "Bash", "command": "wt new-tab claude --version", "expect": "PROMPT"},
     {"id": "wt_trusted_program_destructive_args", "tool": "Bash",
      "command": "wt new-tab rm -rf x", "expect": "PROMPT"},
@@ -1202,9 +1221,12 @@ CASES = [
                  '--title "x" powershell -NoExit -NoProfile -File '
                  '"{HOME}/Dev/rrrutledge/rrrutledge-claude-code-plugins/scripts/launch-session.ps1" '
                  '-Model "claude-sonnet-4-6" -SeedFile "{CWD}/.tmp/handoff-seed.txt"'),
-     "expect": "PROMPT"},
+     "expect": "BLOCK"},
     {"id": "wt_exe_fullpath_untrusted", "tool": "Bash",
      "command": '"{HOME}/AppData/Local/Microsoft/WindowsApps/wt.exe" -w 0 new-tab powershell -NoExit -Command x',
+     "expect": "BLOCK"},
+    {"id": "wt_exe_fullpath_attach", "tool": "Bash",
+     "command": '"{HOME}/AppData/Local/Microsoft/WindowsApps/wt.exe" new-tab claude attach 0a1b2c3d',
      "expect": "PROMPT"},
 
     # --- background session launcher ----------------------------------------
