@@ -626,6 +626,7 @@ _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
+#                                           (the exact `daemon stop --help|-h` is approved, below)
 #   import, purge, plugin tag without --dry-run   write or delete
 #   ultrareview                             a billed cloud review the user starts deliberately
 # `--help` is approved only for these pages, besides the read-only subcommands above: several
