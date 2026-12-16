@@ -27,7 +27,7 @@ import subprocess
 from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine
+from . import engine, terminal_tab
 from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
@@ -1498,6 +1498,9 @@ def enforce_bash(command, written=None):
                 return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
                         'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
                         'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
+        if terminal_tab.is_terminal_program(word) and terminal_tab.is_refused_powershell(seg):
+            return ('BLOCKED: PowerShell run in a Windows Terminal tab (wt). The hook can\'t check what a '
+                    f'PowerShell command does. Use {terminal_tab.ALLOWED_FORMS}.')
         if sed_has_inplace_flag(seg):
             return ('BLOCKED: sed in-place edit (-i, -i<suffix>, --in-place) rewrites the file with no '
                     'undo, and on Windows/MSYS it mangles files and symlinks. Use the Edit tool for a '
