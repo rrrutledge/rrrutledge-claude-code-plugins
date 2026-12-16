@@ -312,14 +312,11 @@ def detect_wrapper_picks_script(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
         if not words or _program(words[0]) not in ('xargs', 'find'):
             continue
-        replace = '{}' if _program(words[0]) == 'find' else None
-        for i, word in enumerate(words):
-            # An interpreter's own `-I` comes after it, and isn't xargs's.
-            if _program(word) in interpreters:
-                break
-            if replace is None and word.startswith('-') and not word.startswith('--') and 'I' in word:
-                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
-                break
+        if _program(words[0]) == 'find':
+            replace = '{}'
+        else:
+            options = wrapper_options('xargs', words)
+            replace = options[2] if options else None
         for run in unwrap(words) or []:
             if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue

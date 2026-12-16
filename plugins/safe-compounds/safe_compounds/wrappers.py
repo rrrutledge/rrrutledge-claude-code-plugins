@@ -127,9 +127,12 @@ def wrapper_options(program, tokens):
             span = _flag_span(token, 'value', value_flags, bare_flags)
             if span is None:
                 return None
-            # -I may come last in a bundle (-rI{}), its value attached or next.
-            if program == 'xargs' and not token.startswith('--') and 'I' in token:
-                replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
+            # -I may come last in a bundle (-rI{}), its value attached or next. An `I` after
+            # another value flag (-aIDs) is that flag's value.
+            if program == 'xargs' and not token.startswith('--'):
+                flag = next((j for j in range(1, len(token)) if f'-{token[j]}' in value_flags), None)
+                if flag and token[flag] == 'I':
+                    replace = token[flag + 1:] or ''.join(tokens[i + 1:i + 2])
             i += span
         elif program == 'env' and (token == '-' or '=' in token):
             if token != '-':
