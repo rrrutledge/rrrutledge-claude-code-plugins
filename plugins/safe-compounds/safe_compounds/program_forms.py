@@ -632,6 +632,9 @@ _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
 # subcommands parse their own arguments, so `claude rm <id> --help` could remove the session, and
 # only `claude <page> --help`, with nothing between the page and the flag, is trusted to just print.
 # `plugin enable` and the nested aliases are listed as sharing their group's help handling, unrun.
+# `daemon stop --help` is trusted to just print, unrun, by Russell's decision. It is matched as the exact
+# call, flag last: the page match below ignores where the flag sits.
+_CLAUDE_EXACT_HELP = (['daemon', 'stop', '--help'], ['daemon', 'stop', '-h'])
 _CLAUDE_HELP_PAGES = (
     {(name,) for name in (
         'agents', 'attach', 'auth', 'auto-mode', 'daemon', 'gateway', 'import', 'install',
@@ -673,7 +676,7 @@ def _claude_ok(args):
             return False
         if name == '--permission-mode' and value not in ('default', 'plan'):
             return False
-    if not positionals:
+    if not positionals or args in _CLAUDE_EXACT_HELP:
         return True
     words = tuple('plugin' if p == 'plugins' else p for p in positionals[:1]) + tuple(positionals[1:])
     if len(opts) == 1 and names <= {'--help', '-h'} and words in _CLAUDE_HELP_PAGES:
