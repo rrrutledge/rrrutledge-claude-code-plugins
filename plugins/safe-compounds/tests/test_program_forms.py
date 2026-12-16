@@ -96,6 +96,7 @@ PROMPTED = [
     'claude attach 6d173417', 'claude rm 6d173417', 'claude rm 6d173417 --help', 'claude stop',
     'claude stop 6d173417 --force', 'claude kill 6d173417 4242', 'claude respawn --all', 'claude respawn 6d173417 --help',
     'claude respawn', 'claude respawn 6d173417 4242', 'claude respawn 6d173417 --all',
+    'claude respawn -- --all',
     'claude auth login', 'claude auth logout', 'claude setup-token', 'claude auto-mode reset',
     'claude auto-mode reset --yes', 'claude install', 'claude install latest --force', 'claude upgrade',
     'claude mcp add x http://localhost:1', 'claude mcp remove x', 'claude mcp login x', 'claude mcp logout x',

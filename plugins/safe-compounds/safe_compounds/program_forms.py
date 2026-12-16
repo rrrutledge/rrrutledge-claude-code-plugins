@@ -611,12 +611,9 @@ _CLAUDE_FLAG_GATED = {
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
-# Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
-# recover when it starts again:
-_CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
-# `respawn` is approved the same way: it restarts that one session with its conversation kept. `--all`
-# restarts every running session, so blocks.json blocks it.
-_CLAUDE_RESTART_COMMANDS = {'respawn'}
+# Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
+# mid-task can recover. `respawn --all` restarts every running session, so blocks.json blocks it:
+_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
 #   rm                                      removes a session and deletes its worktree
@@ -682,8 +679,9 @@ def _claude_ok(args):
         return True
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
-    if words[0] in _CLAUDE_STOP_COMMANDS | _CLAUDE_RESTART_COMMANDS:
-        return len(words) == 2 and not opts
+    if words[0] in _CLAUDE_ONE_ID_COMMANDS:
+        # A word after `--` lands in `words`, so `respawn -- --all` must not pass as an id.
+        return len(words) == 2 and not opts and not words[1].startswith('-')
     gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
     if gated:
         required, allowed = gated

@@ -1497,7 +1497,7 @@ CASES = [
      "command": "cat ids.txt | xargs claude respawn", "expect": "PROMPT"},
     {"id": "claude_respawn_xargs_appended_prompts", "tool": "Bash",
      "command": "cat ids.txt | xargs claude respawn 6d173417", "expect": "PROMPT"},
-    {"id": "claude_purge_dry_run_ok","tool": "Bash", "command": "claude purge --dry-run", "expect": "ALLOW"},
+    {"id": "claude_purge_dry_run_ok", "tool": "Bash", "command": "claude purge --dry-run", "expect": "ALLOW"},
     {"id": "claude_purge_prompts", "tool": "Bash", "command": "claude purge --all --yes", "expect": "PROMPT"},
     {"id": "claude_plugin_update_help_ok", "tool": "Bash",
      "command": "claude plugin update --help; claude plugin marketplace update --help", "expect": "ALLOW"},
