@@ -614,10 +614,12 @@ _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # Approved with one session id and no flag. The conversation is kept, and a session stopped mid-task can
 # recover when it starts again:
 _CLAUDE_STOP_COMMANDS = {'stop', 'kill'}
+# `respawn` is approved the same way: it restarts that one session with its conversation kept. `--all`
+# restarts every running session, so blocks.json blocks it.
+_CLAUDE_RESTART_COMMANDS = {'respawn'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
 #   rm                                      removes a session and deletes its worktree
-#   respawn                                 restarts one live session, or all of them, mid-turn
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
@@ -680,7 +682,7 @@ def _claude_ok(args):
         return True
     if any(words[:n] in _CLAUDE_READ_COMMANDS for n in (1, 2, 3)):
         return True
-    if words[0] in _CLAUDE_STOP_COMMANDS:
+    if words[0] in _CLAUDE_STOP_COMMANDS | _CLAUDE_RESTART_COMMANDS:
         return len(words) == 2 and not opts
     gated = next((_CLAUDE_FLAG_GATED[words[:n]] for n in (1, 2) if words[:n] in _CLAUDE_FLAG_GATED), None)
     if gated:
