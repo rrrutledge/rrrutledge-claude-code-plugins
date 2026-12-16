@@ -1498,7 +1498,7 @@ def enforce_bash(command, written=None):
                 return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
                         'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
                         'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
-        if terminal_tab.is_terminal_program(word) and terminal_tab.names_powershell(seg):
+        if terminal_tab.is_terminal_program(word) and terminal_tab.is_refused_powershell(seg):
             return ('BLOCKED: PowerShell run in a Windows Terminal tab (wt). The hook can\'t check what a '
                     f'PowerShell command does. Use {terminal_tab.ALLOWED_FORMS}.')
         if sed_has_inplace_flag(seg):

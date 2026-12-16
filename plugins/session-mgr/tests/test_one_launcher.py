@@ -23,9 +23,10 @@ CODE_EXTS = (".py", ".ps1", ".cmd", ".bat", ".js", ".sh")
 SKIP_DIRS = {"tests", "test", "__pycache__", "node_modules", ".git"}
 
 # Files allowed to start a session, by repo-relative path, each with the reason.
+LAUNCHER = "plugins/session-mgr/skills/resume-sessions/scripts/bg_session.py"
 ALLOWED = {
     # The launcher itself - every other launch goes through it.
-    "plugins/session-mgr/skills/resume-sessions/scripts/bg_session.py",
+    LAUNCHER,
     # Launches nothing: it judges `wt` calls and names the approved tab forms in a block message.
     "plugins/safe-compounds/safe_compounds/terminal_tab.py",
 }
@@ -160,7 +161,7 @@ def test_only_bg_session_launches():
 
 def test_launcher_still_launches():
     print("test: bg_session.py still holds the launch (the guard isn't vacuous)")
-    rel = next(iter(ALLOWED))
+    rel = LAUNCHER
     check("bg_session.py has the --bg argv", bool(session_launch_hits(rel, read(os.path.join(REPO, rel)))))
 
 
