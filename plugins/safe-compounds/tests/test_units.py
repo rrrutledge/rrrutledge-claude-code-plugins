@@ -2415,8 +2415,8 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         assert is_segment_trusted(f'python {call}', set()) is False
         assert is_segment_trusted(f'python -I {call}', set()) is True
 
-    @pytest.mark.parametrize('planted', ['sitecustomize.py', 'usercustomize/__init__.py'])
-    def test_site_prompts_when_cwd_holds_a_customize_module(self, cwd, planted):
+    @pytest.mark.parametrize('planted', ['sitecustomize.py', 'usercustomize/__init__.py', 'pth_named_module.py'])
+    def test_site_prompts_when_cwd_holds_any_module(self, cwd, planted):
         (cwd / planted).parent.mkdir(exist_ok=True)
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m site --user-site', set()) is False

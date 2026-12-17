@@ -991,10 +991,8 @@ def _expand_script_args(seg, command):
 
 
 # Standard library modules whose command line only prints, whatever its
-# arguments, as {module: other names CWD must not hold}. `-m site` runs site's
-# setup a second time, with CWD on the search path, and that imports the two
-# customize modules. sysconfig is left out: --generate-posix-vars writes files.
-_PRINT_ONLY_MODULES = {'platform': (), 'site': ('sitecustomize', 'usercustomize')}
+# arguments. sysconfig is left out: --generate-posix-vars writes files.
+_PRINT_ONLY_MODULES = {'platform', 'site'}
 
 
 def _check_segment(seg, command, language):
@@ -1015,7 +1013,12 @@ def _check_segment(seg, command, language):
         if name == 'json.tool':
             return _json_tool_writes_only_scratch(seg, args)
         if name in _PRINT_ONLY_MODULES:
-            return _runs_installed_module(seg, args, *_PRINT_ONLY_MODULES[name])
+            # `-m site` runs site's setup a second time, with CWD on the search
+            # path. That imports sitecustomize, usercustomize, and whatever the
+            # installed .pth files name, so CWD may hold no module at all.
+            cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+            unwanted = [m.name for m in pkgutil.iter_modules([cwd])] if name == 'site' else []
+            return _runs_installed_module(seg, args, *unwanted)
         if name == 'venv':
             return _venv_writes_only_allowed(seg, args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
