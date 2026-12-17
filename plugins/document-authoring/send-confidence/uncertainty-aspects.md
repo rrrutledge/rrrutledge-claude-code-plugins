@@ -12,7 +12,7 @@ Nothing here names a person, an organization, or quotes a real message.
 ## Rule coverage
 
 How completely and unambiguously the writing rules settle the wording, tone, and structure choices this text makes.
-The writing reviewer rates it from the text alone, after reviewing the text against those rules.
+The writing reviewer rates it after reviewing the text against those rules.
 Rate what the rules settle, not whether the text complies: a choice the rules clearly settle counts as settled even when the text got it wrong, because that is a finding.
 
 - 5 - every choice the text makes is settled by a clear rule.
