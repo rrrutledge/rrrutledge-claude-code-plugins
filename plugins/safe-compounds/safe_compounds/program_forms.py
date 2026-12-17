@@ -644,11 +644,13 @@ _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
-# mid-task can recover. `respawn --all` restarts every running session, so blocks.json blocks it:
-_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn'}
+# mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
+# holding unpushed or uncommitted work unless a flag says to.
+# Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
+# `respawn --all` restarts every running session, so blocks.json blocks it:
+_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm                                      removes a session and deletes its worktree
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
