@@ -16,7 +16,7 @@ One run:
    stays out.
    Any draft whose scored event has no voice takes it from its channel and account.
    A draft that held a slot for Russell to fill stays out, and so does a kind judged by its own
-   record (`send_confidence_model.OWN_RECORD`), which needs no fit.
+   record (`send_confidence_model.RECORD_KINDS`), which needs no fit.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -461,7 +461,7 @@ def pass_counts(model, rows):
     """{"kinds", "clusters"}: for each kind and each cluster in `model`, how many of `rows` the
     model passes and how many of those Russell kept. A draft judged by its own record counts under
     its record name (`send_confidence_model.record_name`) in place of its kind, and for no cluster,
-    since none scores it. A record with drafts in `rows` is listed even when none pass."""
+    since its verdict comes from its record. A record with drafts in `rows` is listed even when none pass."""
     passed = [r for r, v in zip(rows, verdicts(model, rows)) if v["auto_send"]]
     fitted = [r for r in passed if not scm.record_name(r["attrs"])]
 
@@ -472,7 +472,7 @@ def pass_counts(model, rows):
         return tally([r for r in fitted if scm.binary_row(r["attrs"], [term])[0]])
 
     kinds = {k: count([f"kind:{k}"])
-             for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS if k not in scm.OWN_RECORD}
+             for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS if k not in scm.RECORD_KINDS}
     for name in sorted({scm.record_name(r["attrs"]) for r in rows} - {None}):
         kinds[name] = tally([r for r in passed if scm.record_name(r["attrs"]) == name])
     return {"kinds": kinds,
