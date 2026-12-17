@@ -41,7 +41,7 @@ NEAR_AS_IS_MAX_DISTANCE = 0.05
 
 # A discard where Russell answered some other way - another channel, a reaction, a call, in person -
 # is a routing outcome: Russell chose a different route, so the discard says nothing about the wording.
-# It is still a miss for a written draft (`target`).
+# It is still a miss for a written draft when Russell made the choice (`target`).
 ROUTE_DISCARD_RE = re.compile(
     r"\binstead\b|\bdirectly\b|\bphone\b|in person|\blive\b|reaction|portal|channel|switched|himself|"
     r"already (?:met|replied|handled|answered|sent)", re.IGNORECASE)
@@ -116,9 +116,10 @@ def target(outcome):
     any change was material: it altered what the message says or asks. An outcome carries that
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
-    A discarded draft is a miss whatever the reason, since sending it on its own would have sent
-    something Russell chose not to send; so is one restaged after his feedback.
-    A draft the worker restaged on its own or whose restage the log can't attribute, an outcome
+    A draft Russell discarded is a miss whatever the reason, since sending it on its own would have
+    sent something he chose not to send; so is one restaged after his feedback.
+    A draft the outcome sweep found no send for, which he may have forgotten or lost with its session,
+    a draft the worker restaged on its own or whose restage the log can't attribute, an outcome
     with no measured distance, and a draft the model sent on its own, which Russell never ruled on,
     leave the target. `record_rows` counts that last one once he has seen it, and leaves out a
     reaction's routing discard."""
@@ -131,7 +132,7 @@ def target(outcome):
             return int(not outcome["material"])
         return int(distance <= NEAR_AS_IS_MAX_DISTANCE)
     if disposition == "discarded":
-        return 0
+        return None if outcome.get("source") == "sweep" else 0
     if disposition == "superseded":
         return 0 if outcome.get("feedback") is True else None
     return None

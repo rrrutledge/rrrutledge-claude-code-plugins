@@ -71,7 +71,7 @@ EDITED = {"disposition": "edited", "edit_distance": 0.3}
     ({"disposition": "discarded", "reason": "Russell replied by phone instead"}, 0),
     ({"disposition": "discarded", "reason": None, "moot": True}, 0),
     ({"disposition": "discarded", "reason": "rewrote it himself, too formal", "moot": False}, 0),
-    ({"disposition": "discarded", "reason": None, "source": "sweep"}, 0),
+    ({"disposition": "discarded", "reason": None, "source": "sweep"}, None),
     ({"disposition": "superseded"}, None),
     ({"disposition": "superseded", "feedback": None}, None),
     ({"disposition": "superseded", "feedback": False}, None),
