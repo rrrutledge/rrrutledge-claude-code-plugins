@@ -109,7 +109,7 @@ def xargs_find(words):
     start = next((j for j, w in enumerate(find) if w.startswith('-')), len(find))
     paths, tests = find[1:start], find[start::2]
     depths = [value for test, value in zip(tests, find[start + 1::2]) if test.endswith('depth')]
-    if(find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
+    if (find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
             or {'(', ')', '!', ','}.intersection(paths)
             or any(replace in w for w in ['find', *paths, *tests, *depths])):
         return None

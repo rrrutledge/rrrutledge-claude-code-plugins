@@ -526,7 +526,7 @@ CASES = [
     {"id": "xargs_find_name", "tool": "Bash", "command": "cat ids.txt | xargs -I{} find logs archive -maxdepth 2 -name \"{}.jsonl\" | xargs grep -h error", "expect": "ALLOW"},
     {"id": "xargs_find_bare_value", "tool": "Bash", "command": "cat ids.txt | xargs -r -I {} find . -maxdepth 1 -type f -name {}", "expect": "ALLOW"},
     {"id": "xargs_find_mark_as_depth", "tool": "Bash", "command": "cat ids.txt | xargs -I{} find . -maxdepth {} -name x.log", "expect": "PROMPT"},
-    {"id": "xargs_find_delete","tool": "Bash", "command": "cat ids.txt | xargs -I{} find . -maxdepth 1 -name \"{}.log\" -delete", "expect": "PROMPT"},
+    {"id": "xargs_find_delete", "tool": "Bash", "command": "cat ids.txt | xargs -I{} find . -maxdepth 1 -name \"{}.log\" -delete", "expect": "PROMPT"},
     {"id": "xargs_find_exec", "tool": "Bash", "command": "cat ids.txt | xargs -I{} find . -maxdepth 1 -exec cat \"{}.log\" ';'", "expect": "PROMPT"},
     {"id": "xargs_find_replace_then_max_args", "tool": "Bash", "command": "cat ids.txt | xargs -I{} -n1 find . -maxdepth 1 -name \"{}.log\"", "expect": "PROMPT"},
     {"id": "xargs_find_replace_then_max_lines", "tool": "Bash", "command": "cat ids.txt | xargs -I{} -L1 find . -maxdepth 1 -name \"{}.log\"", "expect": "PROMPT"},
