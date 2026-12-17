@@ -378,9 +378,10 @@ def _blank_awk_literals(program):
     code, and line continuations joined, so one statement stays on one line.
     A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
     division. None where that reading could hide code: a literal with no
-    clear end, or a "division" whose span to the next `/` holds `"` or `#`,
-    as it would if it were a regex (`print /"/`)."""
-    if re.search(r'\w\\\n\w', program):
+    clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
+    `{` or `}`, since as a regex (`print /;/`) it would hide or split code."""
+    # A backslash joins two halves of a word, but never extends a comment.
+    if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
         return None
     program = program.replace('\\\n', ' ')
     out = []
@@ -400,7 +401,7 @@ def _blank_awk_literals(program):
             prev = char
             i = literal.end()
             continue
-        if char == '/' and re.match(r'/[^/\n]*["#][^/\n]*/', program[i:]):
+        if char == '/' and re.match(r'/[^/\n]*["#;{}][^/\n]*/', program[i:]):
             return None
         out.append(char)
         if char == '\n' or not char.isspace():
@@ -421,9 +422,9 @@ def _awk_ok(args):
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
     does every option besides -F and -v (-f program files, -i inplace). gawk
-    opens a network connection for a `/inet/...` file name, so that text, a
-    `getline <` whose name may be built at run time, and ARGV or SYMTAB, which
-    change the files read, prompt too. A
+    opens a network connection for a `/inet/...` file name, so such an input
+    file, every `getline <` (its name can be built at run time), and ARGV or
+    SYMTAB, which change the files read, prompt too. A
     wildcard may sit in an input file (_input_wildcard_ok); in an option or
     the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
@@ -434,7 +435,7 @@ def _awk_ok(args):
     if not all(map(_input_wildcard_ok, positionals[1:])):
         return False
     code = _blank_awk_literals(positionals[0])
-    if code is None or any('/inet' in arg for arg in args):
+    if code is None or any(re.match(r'/inet[46]?/', operand) for operand in positionals[1:]):
         return False
     # A line ending in one of these carries its statement on to the next.
     code = re.sub(r'([,&|?:(])\s*\n', r'\1 ', code)
