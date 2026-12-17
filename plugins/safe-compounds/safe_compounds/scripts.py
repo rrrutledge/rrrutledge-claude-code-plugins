@@ -158,7 +158,15 @@ _INTERPRETER_OPTIONS = {
             '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
             # Snapshot updates rewrite files for tests whose code can already write them.
             '--test-only', '--test-force-exit', '--test-update-snapshots',
+            # Which certificates and TLS versions a connection accepts: the
+            # script's own code can set the same.
+            '--use-system-ca', '--use-bundled-ca', '--use-openssl-ca',
+            '--tls-min-v1.0', '--tls-min-v1.1', '--tls-min-v1.2', '--tls-min-v1.3',
+            '--tls-max-v1.2', '--tls-max-v1.3',
         },
+        # Options that load code or write a file, such as --env-file (it can set
+        # NODE_OPTIONS), --redirect-warnings, --tls-keylog and --heap-prof, are
+        # in neither table, so they prompt.
         # Two test runner options are left out, so they prompt:
         #   --test-global-setup runs the file it names.
         #   --test-rerun-failures writes its state to the path it names.
@@ -167,12 +175,15 @@ _INTERPRETER_OPTIONS = {
                 '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
                 '--test-coverage-include', '--test-coverage-exclude',
                 '--input-type', '--title', '--max-old-space-size', '--stack-size',
+                '--disable-warning', '--dns-result-order',
             }),
-            # A whole number only: a time limit, worker count, or coverage
-            # minimum changes how the run goes, never what code loads.
+            # A whole number only: a time or size limit, worker count, or
+            # coverage minimum changes how the run goes, never what code loads.
             **dict.fromkeys({
                 '--test-timeout', '--test-concurrency', '--test-coverage-branches',
                 '--test-coverage-functions', '--test-coverage-lines',
+                '--max-http-header-size', '--max-semi-space-size', '--max-old-space-size-percentage',
+                '--network-family-autoselection-attempt-timeout',
             }, _is_whole_number),
             '--test-shard': lambda v: re.fullmatch(r'[0-9]+/[0-9]+', v) is not None,
             **dict.fromkeys({'--test-isolation', '--experimental-test-isolation'},
