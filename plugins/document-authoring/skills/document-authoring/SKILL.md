@@ -89,7 +89,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    - **GitLab MR comment:** `glab mr note draft list <iid> -R <group/repo>`.
    - **Teams:** the composer, per `message-draft`'s composer invariants.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
-   The learning session it spawns does the rest, filling any gap in the rules in one PR.
+   The learning session it spawns does the rest, folding any lesson into the rules in one PR.
 
 A draft that reaches Russell should already read as his, because you verified it against the specific rules — not because you intended to.
 

@@ -165,6 +165,13 @@ WILDCARDS = {'*': '', '?': ''}
 # brace stood, so a caller can tell a word bash may rewrite from a quoted one.
 EXPANSIONS = {**WILDCARDS, '[': '', '{': '', '}': ''}
 
+def unmark_wildcards(word):
+    """`word` with each WILDCARDS mark turned back into its `*` or `?`."""
+    for char, mark in WILDCARDS.items():
+        word = word.replace(mark, char)
+    return word
+
+
 # Commands that change the working directory.
 CD_WORDS = frozenset({'cd', 'pushd', 'popd'})
 

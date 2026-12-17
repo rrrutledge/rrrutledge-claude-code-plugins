@@ -529,6 +529,11 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of unwrap, whose env options leave out the ones that change folder.
     if program == 'env' and is_env_chdir_safe(seg):
         return True
+    find = wrappers.xargs_find(literal_words(seg))
+    if find:
+        from .enforce import enforce_bash
+        text = shlex.join(find)
+        return not enforce_bash(text) and is_segment_trusted(text, trusted)
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False:
