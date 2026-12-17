@@ -445,6 +445,9 @@ GH_API_WRITES = compile_api_rules([
     *(ApiRule(_GH_EDITS, 'repos/<owner>/<repo>/' + path, allow=False, why=_GH_BRANCH_WHY) for path in (
         'git/refs/heads<rest>', 'branches<rest>/rename', 'pulls/<n>/merge', 'pulls/<n>/update-branch')),
     ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    *(ApiRule(frozenset({'PUT'}), f'repos/<owner>/<repo>/{switch}', fields={},
+              why='turns a security feature on, which a DELETE turns off; that DELETE drops a protection, so it prompts')
+      for switch in ('private-vulnerability-reporting', 'vulnerability-alerts', 'automated-security-fixes')),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
