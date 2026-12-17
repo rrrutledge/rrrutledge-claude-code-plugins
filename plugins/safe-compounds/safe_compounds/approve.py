@@ -63,19 +63,20 @@ def takes_unseen_args(seg):
 
 
 # A file name that means the same to bash and to Python: relative, with no
-# drive letter, `~`, variable or wildcard.
-_PLAIN_RELATIVE_FILE = re.compile(r'[\w.][\w./-]*')
+# drive letter, `~`, variable or wildcard, and no `..`, which Python drops as
+# text where bash first follows a link before it.
+_PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
 
 
 def files_written_by(segments):
     """The files `segments` may write, or None when one of them could write
-    anything. A READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    anything. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval."""
     written = []
     for seg in segments:
         words = literal_words(strip_redirections(seg) or '')
-        if not words or words[0] != command_token(seg):
+        if not words:
             return None
         if words[0] == 'tee':
             _, outputs = program_forms.writer_outputs('tee', words[1:])
@@ -83,7 +84,7 @@ def files_written_by(segments):
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
-        elif not takes_unseen_args(seg):
+        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
             return None
     return written
 

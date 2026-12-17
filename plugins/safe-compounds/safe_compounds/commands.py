@@ -526,8 +526,9 @@ def set_written_beside(files):
 
 
 # A query file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out.
-_PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
+# with each word quoted, so the name itself has to rule that out. It holds no
+# `..`, which the hook's read drops as text where bash follows a link first.
+_PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
 
 
 def _left_unwritten(path):
