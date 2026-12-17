@@ -221,18 +221,39 @@ def _is_node_path_in_trusted_location(words):
     return is_one_trusted_folder(value[0])
 
 
+def _is_cd_to_cwd(segment):
+    """True for `cd <folder>` where the folder, as bash passes it, is the one the
+    command already runs in. It must be written as an absolute path or start
+    with `.`, since bash searches CDPATH for any other relative name, and hold
+    no `..`, which bash resolves differently from the OS through a link."""
+    words = strip_command_prefixes(bash_words(segment) or [])
+    if len(words) != 2 or words[0] != 'cd':
+        return False
+    from .paths import convert_msys_path_to_windows
+    target = convert_msys_path_to_windows(words[1]) if os.name == 'nt' else words[1]
+    parts = re.split(r'[/\\]', target)
+    if '..' in parts or not (parts[0] == '.' or os.path.isabs(target)):
+        return False
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    try:
+        # The folder itself is compared, so case counts where the filesystem counts it.
+        return os.path.samefile(os.path.join(cwd, target), cwd)
+    except (OSError, ValueError):
+        return False
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
     for the segments after it. `export NODE_PATH=<folder in a trusted
     location>` doesn't count (_is_node_path_in_trusted_location), and neither
-    does a bare `cd .`: it stays in the same folder and sets no variable that
-    loads code (`.` is never searched through CDPATH; OLDPWD is already
-    treated as unknown), so a later python or node segment can still be read.
-    Only the exact two words `cd .` are exempt."""
+    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    no variable that loads code (OLDPWD is already treated as unknown), so a
+    later python or node segment can still be read. A `cd` with a flag or a
+    redirection counts."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
-    if words == ['cd', '.']:
+    if _is_cd_to_cwd(segment):
         return False
     if _is_node_path_in_trusted_location(words):
         return False

@@ -2493,6 +2493,23 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
 
+    def test_cd_into_the_current_folder_does_not_set_variables(self, tmp_path, monkeypatch):
+        from safe_compounds.shell import sets_variables
+        folder = tmp_path / 'Repo'
+        (folder / 'sub').mkdir(parents=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(folder))
+        monkeypatch.setenv('SC_DIR', folder.as_posix())
+        here = folder.as_posix()
+        for seg in (f'cd {here}', f'cd "{here}/"', f"cd '{folder}'", 'cd ./', 'cd ./.', 'cd "$SC_DIR"',
+                    'then cd ./'):
+            assert sets_variables(seg) is False, seg
+        for seg in (f'cd {here}/sub', f'cd {here}/sub/..', f'cd {tmp_path.as_posix()}', 'cd sub', 'cd ""',
+                    f'cd -P {here}', f'cd {here} 2>/dev/null', f'pushd {here}', 'cd "$SC_UNSET"'):
+            assert sets_variables(seg) is True, seg
+        if os.name == 'nt':
+            drive, tail = os.path.splitdrive(here)
+            assert sets_variables(f'cd /{drive[0].lower()}{tail}') is False
+
     def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
