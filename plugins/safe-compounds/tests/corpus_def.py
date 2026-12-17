@@ -269,6 +269,10 @@ CASES = [
     {"id": "git_commit_message_with_leading_dash", "tool": "Bash", "command": "git commit -m \"-fix the thing\"", "expect": "ALLOW"},
     {"id": "git_commit_ansi_c_message_newline", "tool": "Bash", "command": "git commit -m $'Add notes\\nCo-Authored-By: A <a@example.com>'", "expect": "ALLOW"},
     {"id": "git_commit_ansi_c_message_hex_escape_prompts", "tool": "Bash", "command": "git commit -m $'Add\\x20notes'", "expect": "PROMPT"},
+    # The $'...' escapes bash_words decodes (see _ANSI_C_ESCAPES in shell.py).
+    {"id": "node_tmp_script_ansi_c_control_key", "tool": "Bash", "command": "node .tmp/attach.js key:$'\\x1b[C' key:$'\\e[D' enter", "files": {".tmp/attach.js": ""}, "expect": "ALLOW"},
+    {"id": "node_tmp_script_ansi_c_visible_hex_prompts", "tool": "Bash", "command": "node .tmp/attach.js key:$'\\x41'", "files": {".tmp/attach.js": ""}, "expect": "PROMPT"},
+    {"id": "glab_update_ansi_hex_newline_quick_action", "tool": "Bash", "command": "timeout 60 glab mr update 10 -d $'Body\\x0a/merge'", "expect": "PROMPT"},
     {"id": "git_commit_fixup_amend", "tool": "Bash", "command": "git commit --fixup=amend:HEAD", "expect": "ALLOW"},
     # Standard spellings: an abbreviated option and a `:branch` delete block with the full form.
     {"id": "git_push_abbreviated_receive_pack_blocks", "tool": "Bash", "command": "git push --recei=x origin main", "expect": "BLOCK"},
