@@ -37,5 +37,6 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    A **design that misses the goal** gets its fix in the design too, once Russell's words or his answer settle the goal; while they leave it open, the question in step 1's **The person and their goal** goes to him first.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
-   Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself.   A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
+   Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself.
+   A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.
