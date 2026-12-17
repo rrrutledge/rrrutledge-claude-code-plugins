@@ -293,6 +293,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **Thank event participants separately.** A reply to input from someone who took part in an event Russell's org ran thanks them for taking part, in a line of its own beside the thanks for the input; critical feedback is the exception, and **Answer critical feedback instead of closing warmly** in `declines-setbacks-feedback.md` governs it.
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
+    **Where Register calls for warmth, pair the acknowledgment with a positive wish for them in the same opening** ("Hope you've been doing well.").
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
     Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
