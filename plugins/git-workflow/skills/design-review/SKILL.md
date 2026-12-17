@@ -32,5 +32,6 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    Take the smaller design, or keep the note's design and add the reason to the note.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
+   The fix for **A rule written for one named instance** (`design-reviewer-prompt.md`'s Step 2) goes ahead without a question too, inside the change itself.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.

@@ -32,6 +32,9 @@ When the new code decides whether two records are the same thing, an exact ident
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+A rule that singles out one named company, person, repo, or other instance, for a trait others could share, is written for the trait.
+The instances that have the trait sit in one list, in the rule's home, that every place applying the rule reads, so the next instance is one added line.
+The sketch does this even when Russell's words name only the one instance, and the list starts with that one entry.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
@@ -54,6 +57,8 @@ Read the note, then report each of these:
   Name the copies and the one function they become.
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
   Name the values and the place in that caller they move to.
+- **A rule written for one named instance.** The design writes an instance's name into a rule, prompt, or condition, against Step 1's rule that a trait others could share carries the rule.
+  Name the trait, the list's home, and each place that reads it.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
@@ -66,9 +71,9 @@ Read the note, then report each of these:
 
 Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
 
-When your sketch turns out bigger than the note's design, the note's design wins; say so.
+When your sketch turns out bigger than the note's design, the note's design wins on size; say so, and report every other finding as usual.
 
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, lets each exact identifier decide wherever both records carry it, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, writes each rule for the trait it turns on, lets each exact identifier decide wherever both records carry it, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
