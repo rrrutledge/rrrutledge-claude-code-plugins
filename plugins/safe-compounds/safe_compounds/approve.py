@@ -19,7 +19,7 @@ from .scripts import (
 from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
+    find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
 
@@ -60,6 +60,32 @@ def _read_only_entry(seg):
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
     return _read_only_entry(seg) is not None
+
+
+# A file name that means the same to bash and to Python: relative, with no
+# drive letter, `~`, variable or wildcard.
+_PLAIN_RELATIVE_FILE = re.compile(r'[\w.][\w./-]*')
+
+
+def files_written_by(segments):
+    """The files `segments` may write, or None when one of them could write
+    anything. A READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    `tee` writes the files it names. Redirections aren't counted: enforce.py
+    blocks every one that writes a file before any approval."""
+    written = []
+    for seg in segments:
+        words = literal_words(strip_redirections(seg) or '')
+        if not words or words[0] != command_token(seg):
+            return None
+        if words[0] == 'tee':
+            _, outputs = program_forms.writer_outputs('tee', words[1:])
+            outputs = [path for path in outputs if path != '/dev/null']
+            if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
+                return None
+            written += outputs
+        elif not takes_unseen_args(seg):
+            return None
+    return written
 
 
 def leaves_test_files_alone(seg):
