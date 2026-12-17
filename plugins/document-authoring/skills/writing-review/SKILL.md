@@ -104,7 +104,8 @@ A rejection you cannot put in those terms is avoidance, so revise instead.
 A rejected finding says the rule is tighter than practice or its condition is too narrow.
 Both are worth folding back into the rule, but the two sources carry different weight.
 
-**Russell rejects one** - strong signal, act on it. Distil which of the two it was and fold it into the rule as a PR against this repo.
+**Russell rejects one** - strong signal, act on it.
+Distil which of the two it was and revise the rule per `writing-flow`'s Draft step, as a PR against this repo.
 
 **The writer rejects one** - weak signal on its own, because the writer is the party being criticized and has an interest in the finding being wrong. Worth acting on when the same rejection recurs across independent sessions, which no single session can see. Note it in the PR that carries the work, so the pattern is visible later.
 

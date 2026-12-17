@@ -19,7 +19,7 @@ from .scripts import (
 from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
+    find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
 
@@ -60,6 +60,39 @@ def _read_only_entry(seg):
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
     return _read_only_entry(seg) is not None
+
+
+# A file name that means the same to bash and to Python: relative, with no
+# drive letter, `~`, variable or wildcard, and no `..`, which Python drops as
+# text where bash first follows a link before it.
+_PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
+
+
+def files_written_by(segments):
+    """The files that `segments` are treated as writing, or None when what one of
+    them writes is unknown. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    `tee` writes the files it names. Redirections aren't counted: enforce.py
+    blocks every one that writes a file before any approval.
+
+    A python or node script that runs unread counts as writing none. It may
+    write anything, but it is already approved to do whatever a rewritten file
+    could make an earlier call do."""
+    written = []
+    for seg in segments:
+        if is_unread_script_call(strip_redirections(seg) or ''):
+            continue
+        words = literal_words(strip_redirections(seg) or '')
+        if not words:
+            return None
+        if words[0] == 'tee':
+            _, outputs = program_forms.writer_outputs('tee', words[1:])
+            outputs = [path for path in outputs if path != '/dev/null']
+            if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
+                return None
+            written += outputs
+        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
+            return None
+    return written
 
 
 def leaves_test_files_alone(seg):
@@ -496,6 +529,11 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of unwrap, whose env options leave out the ones that change folder.
     if program == 'env' and is_env_chdir_safe(seg):
         return True
+    find = wrappers.xargs_find(literal_words(seg))
+    if find:
+        from .enforce import enforce_bash
+        text = shlex.join(find)
+        return not enforce_bash(text) and is_segment_trusted(text, trusted)
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False:

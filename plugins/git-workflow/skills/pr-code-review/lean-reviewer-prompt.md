@@ -25,7 +25,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the copies Check 1 merges, nor the caller values Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the rules its existing-rules item rewords, the copies Check 1 merges, nor the caller values Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
 What handles a pattern the note names or Check 1 asks for is needed by the job, even while the pattern has one case.
 
 ## Check 4 - a wait ends on its event
