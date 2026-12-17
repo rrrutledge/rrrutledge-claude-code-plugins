@@ -524,18 +524,22 @@ def set_runs_alone(value):
     _runs_alone = value
 
 
-def _graphql_reads_only(flags, words):
+# A query file's name that bash can't rewrite. A wrapper's command is rebuilt
+# with each word quoted, so the name itself has to rule that out.
+_PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
+
+
+def _graphql_reads_only(flags):
     """True when every query document is a read, written out in the command or
     in a `.tmp` file a `--field` names (`query=@.tmp/q.graphql`). A document
     from any other file, a variable, or --input is unseen here, so it prompts.
 
     A file is read before the command runs, so its form passes only when the
-    command is that one segment (no earlier one can rewrite the file) and bash
-    passes the file's name as written. `words` are the words bash passes, or
-    None when it could rewrite one."""
+    command is that one segment (no earlier one can rewrite the file) and the
+    file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
-            if not _runs_alone or words is None or not any(word.endswith(value) for word in words):
+            if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
                 return False
     queries = [text for name, text in _api_params('', flags) if name == 'query']
     if not queries or any(name == '--input' for name, _ in flags):
@@ -564,7 +568,7 @@ def _gh_api_safe(args, seg):
     method, endpoint, flags = parsed
     path = gh_api_path(endpoint)
     if path == 'graphql':
-        return _graphql_reads_only(flags, literal_words(seg))
+        return _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
         return True
     if '$' in endpoint or literal_words(seg) is None:
@@ -981,7 +985,7 @@ def is_glab_command_safe(seg):
         return False
     method, endpoint, flags = parsed
     if endpoint.strip('/') == 'graphql' or method in ('GET', 'HEAD'):
-        return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags, words))
+        return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
                 and all(_glab_any_param_ok(name, text) for name, text in _api_params('', flags)))
     path, _, query = endpoint.partition('?')
     params = _api_params(query, flags)
