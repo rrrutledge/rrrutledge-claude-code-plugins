@@ -23,6 +23,11 @@ entry, keyed by its shape, holds:
                          carry, each naming what it acts on (default 0)
     required_positionals how many positionals the call must carry (default 0)
     target_options       the options whose value names what the call acts on
+    target_kind          how the conversation must name those values:
+                         "repo" (the default) or "name" (a whole name, as
+                         for a branch); a "repo" value is not recorded as
+                         what the call acted on, a "name" value is
+    required_options     options the call must carry, or it is ineligible
     tool                 an MCP entry instead: the tool's full name
     target_fields        an MCP entry's input fields that name what it acts on
     body_file_options    options whose value is a file the call posts; only a
@@ -291,7 +296,7 @@ def _read_args(args, entry):
     """{'targets': [(value, kind)], 'positionals': [...]} for args the entry
     allows, or None; `kind` is 'positional' or 'repo' (a target option's value)."""
     options = entry.get('options', {})
-    targets, positionals, body_files, bodies = [], [], [], []
+    targets, positionals, body_files, bodies, seen = [], [], [], [], set()
     i = 0
     while i < len(args):
         arg = args[i]
@@ -309,8 +314,9 @@ def _read_args(args, entry):
                     return None
                 value = args[i]
                 i += 1
+            seen.add(name)
             if name in entry.get('target_options', []):
-                targets.append((value, 'repo'))
+                targets.append((value, entry.get('target_kind', 'repo')))
             if name in entry.get('body_file_options', []):
                 body_files.append(value)
             if name in entry.get('body_options', []):
@@ -320,6 +326,8 @@ def _read_args(args, entry):
             continue
         positionals.append(arg)
     if not entry.get('required_positionals', 0) <= len(positionals) <= entry.get('max_positionals', 0):
+        return None
+    if not set(entry.get('required_options', [])) <= seen:
         return None
     if entry.get('body_options') and not bodies:
         return None

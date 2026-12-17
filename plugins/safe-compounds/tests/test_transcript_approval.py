@@ -165,6 +165,7 @@ def test_eligible_shapes(segment, shape):
 
 
 @pytest.mark.parametrize("segment, targets", [
+    ("winget install --id Example.Widget --exact --silent", [("Example.Widget", "name")]),
     ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
      [("example/widgets", "repo"), ("release/2.x", "name")]),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
@@ -178,6 +179,8 @@ def test_delete_targets(segment, targets):
 
 
 @pytest.mark.parametrize("segment", [
+    "winget install --silent",                 # no package id
+    "winget install --id Example --silent",    # no --exact, so winget matches a substring
     "winget install Example.Widget",           # a package named by search, not by id
     "winget install --id Example.Widget --source other",   # an option outside the entry's list
     "winget install --id Example.Widget --custom '/x'",    # extra installer arguments

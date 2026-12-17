@@ -264,6 +264,8 @@
                 "--accept-package-agreements": "switch", "--accept-source-agreements": "switch",
                 "--disable-interactivity": "switch"},
     "target_options": ["--id"],
+    "target_kind": "name",
+    "required_options": ["--id", "--exact"],
     "tier": "standard"
   },
   "curl POST unsubscribe": {
