@@ -16,8 +16,10 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.util
 import itertools
 import os
+import pkgutil
 import re
 import shlex
 import shutil
@@ -1256,9 +1258,27 @@ def detect_git_dir_script(command):
     return False
 
 
-def detect_py_spy_module(command):
-    """True if python or py runs `-m py_spy`. The py-spy package installs a
-    program and no Python module, so the call fails as written, with any
+# Programs run as `python -m <module>` by mistake, as {module: program}.
+_PROGRAMS_RUN_AS_MODULES = {
+    'py_spy': 'py-spy',
+    **{name: name for name in (
+        'awk', 'cat', 'cut', 'find', 'grep', 'head', 'sed', 'sort', 'tail', 'tee', 'tr', 'uniq', 'wc', 'xargs')},
+}
+
+
+def _has_module(name):
+    """True when `python -m name` could find code: a module this Python has
+    installed, or a module or folder of that name in the working directory."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (importlib.util.find_spec(name) is not None
+            or os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
+def detect_program_run_as_module(command):
+    """Return `(module, program)` when python or py runs `-m <module>` for a
+    program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
+    (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
     (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
     it."""
@@ -1269,9 +1289,9 @@ def detect_py_spy_module(command):
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
         kind, value = classify_interpreter_call(join(words), program)
-        if kind == 'module' and value[0] == 'py_spy':
-            return True
-    return False
+        if kind == 'module' and value[0] in _PROGRAMS_RUN_AS_MODULES and not _has_module(value[0]):
+            return value[0], _PROGRAMS_RUN_AS_MODULES[value[0]]
+    return None
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1439,10 +1459,13 @@ def enforce_bash(command, written=None):
     if table_block:
         return table_block
 
-    if detect_py_spy_module(command):
-        return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
-                'module. Run the program with the same arguments: `py-spy <args>`. If it is not on PATH, '
-                '`pip show -f py-spy` lists where it was installed.')
+    as_module = detect_program_run_as_module(command)
+    if as_module:
+        module, program = as_module
+        hint = (' If it is not on PATH, `pip show -f py-spy` lists where it was installed.'
+                if module == 'py_spy' else '')
+        return (f'BLOCKED: `python -m {module}` fails: `{program}` is a program and no Python module. '
+                f'Run the program with the same arguments: `{program} <args>`.' + hint)
 
     spec_block = detect_spec_block(command)
     if spec_block:
