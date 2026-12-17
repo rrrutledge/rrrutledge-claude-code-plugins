@@ -38,8 +38,8 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, EXPANSIONS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
-    variables_may_change,
+    ASSIGNMENT_ONLY, EXPANSIONS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, literal_words,
+    split_options, strip_redirections, variables_may_change,
 )
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
@@ -771,6 +771,16 @@ def extract_script_filename(segment, command):
     """Return the script file a node/python call runs, as bash passes it, or None."""
     kind, value = classify_interpreter_call(segment, command)
     return value if kind == 'file' else None
+
+
+def is_unread_script_run(segment):
+    """True for `python`, `python3` or `node`, named bare, running a script file
+    that is approved by where it sits, without a look at its contents."""
+    words = literal_words(strip_redirections(segment) or '')
+    if not words or words[0] not in ('python', 'python3', 'node'):
+        return False
+    script = extract_script_filename(segment, words[0])
+    return script is not None and _runs_unread(script)
 
 
 def _trusted_domains_phrase():

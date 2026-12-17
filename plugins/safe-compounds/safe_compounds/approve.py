@@ -15,6 +15,7 @@ from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
     is_env_chdir_safe,
     is_unread_script_call,
+    is_unread_script_run,
 )
 from . import tofu_tests
 from .shell import (
@@ -72,7 +73,12 @@ def files_written_by(segments):
     """The files `segments` may write, or None when one of them could write
     anything. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
     `tee` writes the files it names. Redirections aren't counted: enforce.py
-    blocks every one that writes a file before any approval."""
+    blocks every one that writes a file before any approval.
+
+    A python or node script that runs unread counts as writing none. It may
+    write anything, but it is already approved to do whatever a rewritten file
+    could make an earlier call do, such as sending the write itself, so refusing
+    the file it sits beside would protect nothing."""
     written = []
     for seg in segments:
         words = literal_words(strip_redirections(seg) or '')
@@ -84,7 +90,7 @@ def files_written_by(segments):
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
-        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
+        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS and not is_unread_script_run(seg):
             return None
     return written
 

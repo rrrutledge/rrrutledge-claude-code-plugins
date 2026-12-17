@@ -549,9 +549,9 @@ def _graphql_reads_only(flags):
     and so does any other field that sends a file from outside `.tmp`.
 
     The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the call leads the command, no later
-    segment can rewrite the file (a pipeline runs them all at once), and the
-    file's name is plain."""
+    `query=@<file>` passes only when the call leads the command, every later
+    segment is one `approve.files_written_by` accepts as leaving the file alone
+    (a pipeline runs them all at once), and the file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
             if not _PLAIN_QUERY_FILE.fullmatch(value):
