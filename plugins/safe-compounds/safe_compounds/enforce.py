@@ -23,8 +23,9 @@ import shlex
 import shutil
 import string
 import subprocess
+import tempfile
 
-from .approve import runs_unvetted_copy
+from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, terminal_tab
@@ -38,10 +39,11 @@ from .paths import (
     stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
+from .unknown_flags import _find, _run
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
-from .scripts import (classify_interpreter_call, env_chdir_script, extract_script_filename, has_parent_part,
-                      is_unread_script_call, split_chdir_option)
+from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
+                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -312,14 +314,11 @@ def detect_wrapper_picks_script(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
         if not words or _program(words[0]) not in ('xargs', 'find'):
             continue
-        replace = '{}' if _program(words[0]) == 'find' else None
-        for i, word in enumerate(words):
-            # An interpreter's own `-I` comes after it, and isn't xargs's.
-            if _program(word) in interpreters:
-                break
-            if replace is None and word.startswith('-') and not word.startswith('--') and 'I' in word:
-                replace = word.split('I', 1)[1] or ''.join(words[i + 1:i + 2])
-                break
+        if _program(words[0]) == 'find':
+            replace = '{}'
+        else:
+            options = wrapper_options('xargs', words)
+            replace = options[2] if options else None
         for run in unwrap(words) or []:
             if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue
@@ -330,8 +329,11 @@ def detect_wrapper_picks_script(command):
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
-            # The placeholder anywhere in the arguments counts: a valued option (`-W ignore`) can hide the script.
-            if script is None or (replace and any(replace in arg for arg in args)):
+            # A script file right after the interpreter is certainly the script, so only that word is checked.
+            # Otherwise the placeholder anywhere in the arguments counts: a valued option (`-W ignore`) or a
+            # word with no script suffix (`node inspect`) can hide the script.
+            certain = not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES)
+            if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
                 return True
     return False
 
@@ -787,18 +789,10 @@ def _subprocess_in_tmp_python(command):
     return None
 
 
-# Commands that legitimately run a plugin's own script straight from the
-# cache -- the normal, supported way an installed plugin invokes its tooling.
-# Every other command (ls, cat, grep, find, cp, mv, ...) that merely reads or
-# operates on a cache path is a case where Claude should redirect at the
-# checked-out repo source instead of touching the cache at all.
-_PLUGIN_CACHE_INTERPRETER_EXEMPT = {'python', 'python3', 'node'}
-
-
 def detect_plugin_cache_reference(command):
     """True if a command segment references a path under the installed
     plugin cache (~/.claude/plugins/cache/...) other than running a plugin's
-    own script through its interpreter (python/node) -- that's the normal,
+    own script through its interpreter (PLUGIN_CACHE_INTERPRETERS) -- that's the normal,
     supported way plugins invoke their own tooling and isn't included.
     Everything else (ls, cat, grep, find, cp, mv, ln, touch, chmod, ...)
     against a cache path either hits Claude Code's own "sensitive file"
@@ -809,7 +803,7 @@ def detect_plugin_cache_reference(command):
     installed plugin."""
     for seg in split_segments(command):
         word = first_word(seg.strip())
-        if word and word not in _PLUGIN_CACHE_INTERPRETER_EXEMPT and PLUGIN_CACHE_PATTERN.search(seg):
+        if word and word not in PLUGIN_CACHE_INTERPRETERS and PLUGIN_CACHE_PATTERN.search(seg):
             return True
     return False
 
@@ -1281,34 +1275,93 @@ def detect_py_spy_module(command):
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
+# The `#!` lines treated as running `py`'s default python. `env python3` is one,
+# though `py` searches PATH for `python3` on it, so a different `python3` first
+# on PATH would run. Other lines can pick another python (`env python` takes the
+# first `python` on PATH).
+_DEFAULT_PY_SHEBANG = re.compile(r'#!\s*/usr/(?:bin/env\s+python3|(?:bin|local/bin)/python3?)\s*')
+# The starred line of `py -0p`, which lists the installed pythons.
+_PY_DEFAULT_LINE = re.compile(r'^\s*(?:-\S+)?\s+\*\s+(.+?)\s*$', re.MULTILINE)
+
+
+def _default_py():
+    """The python `py` runs by default, as `py -0p` lists it, else None. Listing
+    starts no interpreter, and `py` is found as `unknown_flags.py` finds a
+    program, never in the working directory."""
+    py = _find('py')
+    if not py:
+        return None
+    try:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            result = _run([py, '-0p'], folder, dict(os.environ))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = _PY_DEFAULT_LINE.search(result.stdout)
+    return found[1] if found else None
+
+
+def _keeps_default_python(words, name):
+    """True when `py` given this python call's arguments would run its default
+    python: no virtual environment is active, and the script the call runs has
+    no `#!` line, or one in _DEFAULT_PY_SHEBANG. A call that names no code
+    fails, since `xargs` may append a script the hook can't see."""
+    kind, script = classify_interpreter_call(join(words), name)
+    if os.environ.get('VIRTUAL_ENV') or kind in ('unknown', 'stdin'):
+        return False
+    if kind != 'file':
+        return True
+    try:
+        with open(local_script_path(script) or '', encoding='utf-8-sig', errors='replace') as handle:
+            first = handle.readline(200).rstrip('\r\n')
+    except OSError:
+        return False
+    return not first.startswith('#!') or bool(_DEFAULT_PY_SHEBANG.fullmatch(first))
+
+
+def _program_words(command):
+    """The words of each program `command` names: every segment's own command,
+    a wrapper included, and what a wrapper launches. Redirections are left out."""
+    for seg in command_segments(command):
+        text = (strip_redirections(seg) or seg).strip()
+        if text:
+            yield [command_token(text), *shell_tokenize(split_leading_assignments(text)[1])[1:]]
+            yield from _launched_runs(text)
 
 
 def detect_full_path_program(command):
-    """Return `(path, name)` for the first segment that runs a program by a path
-    when its bare name, looked up on PATH, runs that same file, else None.
+    """Return `(path, name)` for the first program `command` runs by a path,
+    wrapped or not, when `name` runs that same file, else None. `name` is the
+    path's bare name looked up on PATH, or `py` for a python that is `py`'s
+    default and that `py` would run for this call.
 
     The bare name is judged by its own rules, while a path into a folder any
     program running as the user can write can't be told from a planted file
     (`is_admin_only_program` in `paths.py`), so the path prompts, or runs
-    unjudged where the rules trust the folder. Asking for the bare name sends
-    the same program through the rules built for it, with nothing lost.
+    unjudged where the rules trust the folder. Asking for the name sends the
+    same program through the rules built for it, with nothing lost.
     Only a program with no extension or `.exe` counts (a script or batch file
     has its own rules), and PATH is searched without the working directory,
     as bash does."""
     search = os.environ.get('PATH', '')
-    for seg in command_segments(command):
-        token = command_token(seg.strip())
-        if not token or token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
+    for words in _program_words(command):
+        token = words[0]
+        if token == ASSIGNMENT_ONLY or not re.search(r'[/\\]', token):
             continue
         base = re.split(r'[/\\]', token)[-1]
         name = base[:-4] if base.lower().endswith('.exe') else base
         if '.' in name or not _BARE_PROGRAM_NAME.match(name):
             continue
-        found = shutil.which(name, path=search)
         local = local_script_path(token)
+        if not local or not os.path.isfile(local):
+            continue
         try:
-            if found and local and os.path.samefile(found, local):
+            found = shutil.which(name, path=search)
+            if found and os.path.samefile(found, local):
                 return token, name
+            if name in ('python', 'python3') and _keeps_default_python(words, name):
+                default = _default_py()
+                if default and os.path.samefile(default, local):
+                    return token, 'py'
         except OSError:
             continue
     return None
@@ -1409,10 +1462,10 @@ def enforce_bash(command, written=None):
 
     full_path = detect_full_path_program(command)
     if full_path:
-        return (f'BLOCKED: `{full_path[0]}` runs `{full_path[1]}` by its full path, and `{full_path[1]}` on '
-                f'PATH is that same program. Re-send the command with the bare name `{full_path[1]}` in '
-                'place of the path: the hook judges the bare name by its own rules, and cannot tell a '
-                'program at a path in a user-writable folder from a planted file.')
+        return (f'BLOCKED: `{full_path[0]}` is a program given by its full path, and `{full_path[1]}` on '
+                f'PATH runs that same file. Re-send the command with `{full_path[1]}` in place of the path: '
+                'the hook judges that name by its own rules, and cannot tell a program at a path in a '
+                'user-writable folder from a planted file.')
 
     if detect_plugin_cache_reference(command):
         return ('BLOCKED: Command references a path under the installed plugin cache '

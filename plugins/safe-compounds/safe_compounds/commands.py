@@ -515,12 +515,36 @@ def read_gh_api(args):
     return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS)
 
 
+_runs_alone = False
+
+
+def set_runs_alone(value):
+    """Record whether the command being judged is a single segment."""
+    global _runs_alone
+    _runs_alone = value
+
+
+# A query file's name that bash can't rewrite. A wrapper's command is rebuilt
+# with each word quoted, so the name itself has to rule that out.
+_PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
+
+
 def _graphql_reads_only(flags):
-    """True when every query document is written out in the command as a read. A
-    document from a file, a variable, or --input is unseen here, so it prompts."""
-    queries = [value.partition('=')[2] for name, value in flags
-               if name in _API_FIELD_FLAGS and value.startswith('query=')]
-    if not queries or any(name == '--input' for name, _ in flags):
+    """True when every query document is a read, written out in the command or
+    in a `.tmp` file a `--field` names (`query=@.tmp/q.graphql`). A document
+    from any other file, a variable, or --input is unseen here, so it prompts,
+    and so does any other field that sends a file from outside `.tmp`.
+
+    The hook reads a query file before bash runs the command, so
+    `query=@<file>` passes only when the command is a single segment (no earlier
+    one can rewrite the file) and the file's name is plain."""
+    for name, value in flags:
+        if name == '--field' and value.startswith('query=@'):
+            if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
+                return False
+    params = _api_params('', flags)
+    queries = [text for name, text in params if name == 'query']
+    if not queries or any(text is None for _, text in params) or any(name == '--input' for name, _ in flags):
         return False
     return all(_GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query) for query in queries)
 
@@ -534,18 +558,19 @@ def gh_api_path(endpoint):
 
 def _gh_api_safe(args, seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
-    field. GraphQL sends reads and writes alike as a POST, so its query
-    document decides. A word that starts with `$` stands for text bash fills
-    in, possibly a flag, so it prompts, and so does a write holding a
-    word bash could rewrite (`pulls/${N:-12}/merge`), since it could then name
-    a path an `allow=False` rule covers. `seg` is the segment `args` came from."""
+    field. GraphQL sends reads and writes alike as a POST, so
+    `_graphql_reads_only` judges its fields. A word that starts with `$` stands
+    for text bash fills in, possibly a flag, so it prompts, and so does a
+    GraphQL call or a write holding a word bash could rewrite
+    (`pulls/${N:-12}/merge`), since that word could add a field or name a path
+    an `allow=False` rule covers. `seg` is the segment `args` came from."""
     parsed = parse_gh_api(args)
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
     method, endpoint, flags = parsed
     path = gh_api_path(endpoint)
     if path == 'graphql':
-        return _graphql_reads_only(flags)
+        return literal_words(seg) is not None and _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
         return True
     if '$' in endpoint or literal_words(seg) is None:
@@ -722,7 +747,7 @@ def _has_quick_action(text):
     return any(line.lstrip().startswith('/') for line in text.splitlines())
 
 
-def _glab_params(query, flags):
+def _api_params(query, flags):
     """The request's parameters as (name, text) pairs: the query string's,
     decoded as GitLab decodes them, then each field's. A `--field` value
     `@file` sends that file's content, so its text is the content of a `.tmp`
@@ -963,9 +988,9 @@ def is_glab_command_safe(seg):
     method, endpoint, flags = parsed
     if endpoint.strip('/') == 'graphql' or method in ('GET', 'HEAD'):
         return ((endpoint.strip('/') != 'graphql' or _graphql_reads_only(flags))
-                and all(_glab_any_param_ok(name, text) for name, text in _glab_params('', flags)))
+                and all(_glab_any_param_ok(name, text) for name, text in _api_params('', flags)))
     path, _, query = endpoint.partition('?')
-    params = _glab_params(query, flags)
+    params = _api_params(query, flags)
     return params is not None and api_write_ok(GLAB_API_WRITES, method, path.strip('/'), params, _glab_any_param_ok)
 
 
