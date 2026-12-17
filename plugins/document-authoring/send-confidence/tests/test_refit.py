@@ -125,8 +125,8 @@ def test_binary_row_evaluates_conjunctions_negations_and_kind():
 
 def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
-    assert len(terms) == 10 + 45 + 6 + 1
-    assert ["kind:reaction"] in terms
+    assert len(terms) == 10 + 45 + 6
+    assert ["kind:reaction"] not in terms
     assert not any("few_claims" in t or "slack" in t for t in terms)
     assert ["personal"] in terms
 
@@ -458,65 +458,110 @@ def _reaction_attrs():
             "rule_coverage_missing": True, "word_count": None, "channel": "slack"}
 
 
-def test_a_reaction_reads_as_its_kind_and_never_as_a_short_draft():
+def test_a_reaction_never_reads_as_a_short_draft():
     f = scm.flags(_reaction_attrs())
     assert f["short"] == 0 and f["few_claims"] == 0 and f["rule_coverage_missing"] == 1
-    assert scm.binary_row(_reaction_attrs(), [["kind:reaction"], ["kind:thanks-ack"]]) == [1, 0]
-    specs = refit.value_specs([{"attrs": _attrs(word_count=40)}, {"attrs": _attrs(word_count=90)},
-                               {"attrs": _reaction_attrs()}])
-    assert specs["word_count"]["n"] == 2
 
 
-def _v4_reaction_model():
-    """model-v4 cut down to the terms a logged Slack reaction touches. v4 learned a strong
-    negative claims_total effect, so drawing a reaction's missing claim counts from the
-    population spread its probabilities and held its floor under the bar."""
-    with open(os.path.join(HERE, "fixtures", "model-v4-reaction.json"), "r", encoding="utf-8") as fh:
-        return json.load(fh)
+# --- a kind judged by its own record ---
+
+AUTO_SENT = {"disposition": "auto-sent"}
+UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent reaction", "moot": False}
 
 
-def test_a_reaction_clears_the_bar_under_the_v4_coefficients():
-    model = _v4_reaction_model()
-    result = scm.score(model["reaction_attributes"], model)
-    assert result["floor"] >= scm.AUTO_SEND_FLOOR and result["auto_send"] is True
+def _records():
+    return scm.records(scm.record_rows(sc.fold_drafts()))
 
 
-def test_a_reaction_enters_its_judged_attributes_at_the_center():
-    model = _v4_reaction_model()
-    attrs = model["reaction_attributes"]
-    undrawn = {**model, "latent": {}}
-    assert scm.set_probabilities(attrs, model) == scm.set_probabilities(attrs, undrawn)
+def _record_score(kept, missed, channel="slack"):
+    return scm.score({**_reaction_attrs(), "channel": channel}, {"records": {"reaction on slack": (kept, missed)}})
 
 
-def test_a_reaction_ignores_any_judged_reading_it_carries():
-    stray = {**_reaction_attrs(), "claims_total": [1], "stakes": [1]}
-    assert scm.flags(stray) == scm.flags(_reaction_attrs())
-    assert scm.observed_value(stray, "stakes") == (None, 0)
+def test_a_reaction_is_scored_from_its_record():
+    # The 5th percentile of Beta(85, 4) is 0.9142, and of Beta(55, 4) 0.8717.
+    passing = _record_score(84, 3)
+    assert passing["floor"] == pytest.approx(0.9142, abs=0.001) and passing["support"] == 87
+    assert passing["auto_send"] is True
+    failing = _record_score(54, 3)
+    assert failing["floor"] == pytest.approx(0.8717, abs=0.001) and failing["auto_send"] is False
 
 
-def test_a_written_draft_with_failed_readings_still_draws_from_the_population():
-    model = _v4_reaction_model()
-    attrs = {**model["reaction_attributes"], "kind": {"label": "thanks-ack", "agreement": 3}}
-    undrawn = {**model, "latent": {}}
-    assert scm.set_probabilities(attrs, model) != scm.set_probabilities(attrs, undrawn)
+def test_a_reaction_with_no_record_on_its_channel_goes_to_russell():
+    result = _record_score(84, 0, channel="email")
+    assert result["support"] == 0 and result["floor"] < 0.1 and result["auto_send"] is False
 
 
-def test_run_fits_a_corpus_holding_reactions():
+def test_every_reaction_on_a_record_gets_the_same_verdict():
+    model = {"records": {"reaction on slack": (60, 2)}}
+    assert scm.score(_reaction_attrs(), model, seed="a") == scm.score(_reaction_attrs(), model, seed="b")
+
+
+def test_an_auto_sent_reaction_counts_as_kept_once_seen_and_a_later_undo_as_a_miss():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-auto", ts, _reaction_attrs(), AUTO_SENT)
+    assert _records() == {}
+    sc.record_seen(["r-auto"])
+    assert _records() == {"reaction on slack": (1, 0)}
+    sc._append_event({"event": "outcome", "draft_id": "r-auto",
+                      "ts": (ts + datetime.timedelta(days=30)).isoformat(), **UNDONE})
+    assert _records() == {"reaction on slack": (0, 1)}
+
+
+def test_an_undo_of_an_older_draft_outranks_a_newer_draft_of_the_same_reaction():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-first", ts, _reaction_attrs(), AUTO_SENT, sha256="same")
+    _seed("r-second", ts + datetime.timedelta(days=1), _reaction_attrs(), AUTO_SENT, sha256="same")
+    sc.record_seen(["r-first", "r-second"])
+    sc._append_event({"event": "outcome", "draft_id": "r-first",
+                      "ts": (ts + datetime.timedelta(days=2)).isoformat(), **UNDONE})
+    assert _records() == {"reaction on slack": (0, 1)}
+
+
+def test_records_split_by_channel_take_any_judge_and_leave_written_drafts_out():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-slack", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
+    _seed("r-changed", ts, _reaction_attrs(), {"disposition": "edited", "edit_distance": 1.0})
+    _seed("r-mail", ts, {**_reaction_attrs(), "channel": "email"}, SENT)
+    _seed("r-moot", ts, _reaction_attrs(), {"disposition": "discarded", "reason": None, "moot": True})
+    _seed("w-1", ts, _attrs(), SENT)
+    assert _records() == {"reaction on slack": (1, 1), "reaction on email": (1, 0)}
+
+
+def test_a_reaction_undone_then_approved_counts_once_by_its_newest_answer():
+    ts = NOW - datetime.timedelta(days=40)
+    _seed("r-first", ts, _reaction_attrs(), UNDONE, sha256="same")
+    _seed("r-second", ts + datetime.timedelta(days=1), _reaction_attrs(), SENT, sha256="same")
+    assert _records() == {"reaction on slack": (1, 0)}
+
+
+def test_a_written_kind_joins_by_one_table_entry(monkeypatch):
+    monkeypatch.setitem(scm.OWN_RECORD, "thanks-ack", lambda attrs: "short" if attrs["word_count"] <= 10 else "long")
+    _seed("t-short", NOW - datetime.timedelta(days=40), _attrs(word_count=6), SENT)
+    _seed("t-long", NOW - datetime.timedelta(days=40), _attrs(word_count=60), EDITED)
+    assert _records() == {"thanks-ack on short": (1, 0), "thanks-ack on long": (0, 1)}
+    assert ["kind:thanks-ack"] not in scm.default_binary_terms()
+    assert refit.gather(sc.fold_drafts()) == []
+
+
+def test_a_held_back_refit_counts_reactions_apart_and_leaves_the_live_model_alone():
     _seed_history()
-    for i in range(12):
-        _seed(f"r-{i:02d}", NOW - datetime.timedelta(days=59 - i * 5), _reaction_attrs(), SENT)
-    stub = StubFit(0.4)
-    record = refit.run(now=NOW, fit_fn=stub, dry_run=True)
-    assert record["n"] == 42 and "skipped" not in record and record["candidate_loss"] is not None
-    assert stub.calls and all(n in (record["n_train"], 42) for n, _ in stub.calls)
+    for i in range(45):
+        _seed(f"r-{i:02d}", NOW - datetime.timedelta(days=59 - i), _reaction_attrs(), AUTO_SENT if i % 2 else SENT)
+    sc.record_seen([f"r-{i:02d}" for i in range(45)])
+    live = _passing_model(version=3)
+    _write(sc.model_path(), live)
+    record = refit.run(now=NOW, fit_fn=StubFit(0.25))
+    assert record["n"] == 30 and record["backtest"]["n"] == 30
+    assert record["shipped"] is False and "reaction" not in record["backtest"]["kinds"]
+    assert record["passes"]["kinds"]["reaction"] == {"passed": 45, "kept": 45}
+    with open(sc.model_path(), encoding="utf-8") as fh:
+        assert json.load(fh) == live
 
 
 # --- the back-test ---
 
 HELD_BACK = ("in the back-test the new fit passes fewer kept drafts than the live model for "
              "thanks-ack 0 against 8")
-AUTO_SENT = {"disposition": "auto-sent"}
-UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent reaction", "moot": False}
 
 
 def _passing_model(**overrides):
@@ -525,42 +570,19 @@ def _passing_model(**overrides):
             "effects": [], "divergences": 0, **overrides}
 
 
-def test_backtest_covers_reactions_from_any_judge_and_the_current_judges_written_drafts():
-    ts = NOW - datetime.timedelta(days=40)
-    _seed("r-auto", ts, _reaction_attrs(), AUTO_SENT)
-    _seed("r-old-judge", ts, _reaction_attrs(), SENT, judge="claude-older-judge")
-    _seed("r-undone", ts, _reaction_attrs(), AUTO_SENT)
-    sc._append_event({"event": "outcome", "draft_id": "r-undone",
-                      "ts": (ts + datetime.timedelta(days=1)).isoformat(), **UNDONE})
-    _seed("w-now", ts, _attrs(), EDITED)
-    _seed("w-old-judge", ts, _attrs(), SENT, judge="claude-older-judge")
-    _seed("w-route", ts, _attrs(), {"disposition": "discarded", "reason": "answered by phone"})
-    drafts = sc.fold_drafts()
-    rows = {r["draft_id"]: r["y"] for r in refit.backtest_rows(drafts)}
-    assert rows == {"r-auto": None, "r-old-judge": 1, "r-undone": 0, "w-now": 0}
-    assert "r-auto" not in [r["draft_id"] for r in refit.gather(drafts)]
-
-
-def test_backtest_takes_the_ruled_on_row_of_a_body():
-    ts = NOW - datetime.timedelta(days=40)
-    _seed("r-first", ts, _reaction_attrs(), AUTO_SENT, sha256="same")
-    _seed("r-second", ts + datetime.timedelta(days=1), _reaction_attrs(), UNDONE, sha256="same")
-    assert [r["draft_id"] for r in refit.backtest_rows(sc.fold_drafts())] == ["r-second"]
-
-
 def _tested(*rows):
     return [{"draft_id": draft_id, "attrs": attrs, "y": y, "sha256": draft_id} for draft_id, attrs, y in rows]
 
 
 def test_backtest_counts_the_kept_drafts_each_model_passes_per_kind():
-    rows = _tested(("sent", _attrs(), 1), ("auto", _reaction_attrs(), None), ("miss", _attrs(), 0),
+    rows = _tested(("sent", _attrs(), 1), ("nudge", _attrs(kind={"label": "nudge"}), 1), ("miss", _attrs(), 0),
                    ("unpassed", _attrs(channel="email", word_count=300), 1))
     candidate = _passing_model(intercept=[0.0])
     result = refit.backtest(_passing_model(), candidate, rows)
     assert result["n"] == 4 and result["protected"] == 2
-    assert result["kinds"] == {"thanks-ack": {"live": 1, "new": 0}, "reaction": {"live": 1, "new": 0}}
-    assert [d["draft_id"] for d in result["lost"]] == ["sent", "auto"]
-    assert result["lost"][1]["kind"] == "reaction"
+    assert result["kinds"] == {"thanks-ack": {"live": 1, "new": 0}, "nudge": {"live": 1, "new": 0}}
+    assert [d["draft_id"] for d in result["lost"]] == ["sent", "nudge"]
+    assert result["lost"][1]["kind"] == "nudge"
     assert result["lost"][0]["old"]["floor"] > 0.9 and result["lost"][0]["new"] == {"floor": 0.5, "support": 25}
     assert refit.backtest(None, candidate, rows) == {"n": 4, "kinds": {}, "protected": 0, "lost": []}
 
@@ -581,9 +603,11 @@ def test_drafts_with_no_kind_label_count_together():
 
 def test_pass_counts_split_by_kind_and_cluster():
     cluster = ["personal", "short", "low_stakes"]
-    model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]])
+    model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]],
+                           records={"reaction on slack": (60, 1)})
     rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
-            {"attrs": _reaction_attrs(), "y": None, "sha256": "c"}]
+            # A reaction carrying every flag the cluster reads still isn't the cluster's.
+            {"attrs": _attrs(kind={"label": "reaction"}), "y": 1, "sha256": "c"}]
     counts = refit.pass_counts(model, rows)
     assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
     assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
@@ -715,24 +739,3 @@ def test_real_fit_produces_a_scoreable_model():
     short_p = scm.score(_attrs(word_count=30), model)["probability"]
     long_p = scm.score(_attrs(word_count=200), model)["probability"]
     assert short_p > long_p
-
-
-@pytest.mark.skipif(importlib.util.find_spec("pymc") is None, reason="PyMC not installed")
-def test_real_fit_learns_a_reaction_kind_from_its_approvals():
-    import random
-    rng = random.Random(5)
-    rows = []
-    for i in range(40):
-        attrs = _attrs(word_count=rng.choice([30, 200]), stakes=[rng.randint(1, 5)] * 3)
-        rows.append({"draft_id": f"d-{i}", "attrs": attrs, "y": int(rng.random() < 0.3)})
-    for i in range(25):
-        rows.append({"draft_id": f"r-{i}", "attrs": _reaction_attrs(), "y": int(i != 7)})
-    noise = {"claims_total": None, "claims_unsupported": None, "content_latitude": None, "stakes": 0.5}
-    terms = [["short"], ["kind:reaction"], ["kind:thanks-ack"]]
-    model = refit.fit(rows, terms, noise, sampler={"draws": 100, "tune": 200, "chains": 2})
-    assert ["kind:reaction"] in model["binary_terms"] and "stakes" in model["latent"]
-    reaction_p = scm.score(_reaction_attrs(), model)["probability"]
-    words_p = scm.score(_attrs(), model)["probability"]
-    assert reaction_p > 0.7 > words_p
-    assert scm.set_probabilities(_reaction_attrs(), model) == scm.set_probabilities(
-        _reaction_attrs(), {**model, "latent": {}})
