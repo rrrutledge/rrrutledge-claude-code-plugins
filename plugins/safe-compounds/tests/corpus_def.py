@@ -1481,7 +1481,7 @@ CASES = [
     {"id": "rm_system_temp_root_prompts", "tool": "Bash", "command": "rm -rf \"{SYSTMP}\"", "expect": "PROMPT"},
     {"id": "rm_word_lock_file_ok", "tool": "Bash", "command": "rm -f '../other/docs/~$port (v2).docx'",
      "files": {"../other/.git/HEAD": "x", "../other/docs/~$port (v2).docx": "x"}, "expect": "ALLOW"},
-    {"id": "rm_word_lock_file_outside_prompts", "tool": "Bash", "command": "rm -f '~/~$port.docx'", "expect": "PROMPT"},
+    {"id": "rm_word_lock_file_outside_prompts", "tool": "Bash", "command": "rm -f ~/'~$port.docx'", "expect": "PROMPT"},
     {"id": "rm_word_lock_file_in_git_dir_prompts", "tool": "Bash", "command": "rm -f '../other/.git/~$port.docx'",
      "files": {"../other/.git/HEAD": "x"}, "expect": "PROMPT"},
     {"id": "rm_word_lock_file_recursive_prompts", "tool": "Bash", "command": "rm -rf '../other/~$port.docx'",
