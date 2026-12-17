@@ -36,6 +36,23 @@ def check(name, got, want):
 calls = []
 reaction.slack = lambda verb, channel, ts, emoji: calls.append((verb, channel, ts, emoji))
 sc = reaction.send_confidence()
+AUTHORS = {}
+
+
+def fake_slack_json(verb, *argv):
+    """Each message's author from AUTHORS by its ts, a DM for everyone but U0NEW, and C0GROUP as a group DM."""
+    if verb == "--show":
+        ts = next(a for a in argv if a.startswith("--ts=")).split("=")[1]
+        if AUTHORS.get(ts) == "down":
+            raise RuntimeError("slack down")
+        return {"fromId": AUTHORS.get(ts, "U0PAT")}
+    asked = verb.split("=")[1]
+    if verb.startswith("--resolve-name="):
+        return {"kind": "mpim" if asked == "C0GROUP" else "channel"}
+    return {"userId": asked, "channel": "" if asked == "U0NEW" else f"D0{asked}"}
+
+
+reaction.slack_json = fake_slack_json
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
 
 
@@ -105,6 +122,34 @@ except RuntimeError as e:
 reaction.slack = working
 check("an undo Slack refuses still records his no and says to run it again",
       (outcome(p["draft_id"])["disposition"], "run the same undo again" in error), ("discarded", True))
+
+print("a Slack reaction is familiar by its channel or its author, and in a group DM by its author alone")
+AUTHORS.update({"1761700020.000100": "U0SAM", "1761700021.000100": "U0NEW", "1761700022.000100": "down"})
+
+
+def filed(ts, **kw):
+    draft_id = run("propose", ts=ts, emoji="eyes", **kw)["draft_id"]
+    scored = sc.fold_drafts()[draft_id]["scored"]
+    return scored["recipient"], scored["attributes"]["familiarity"]
+
+
+def stage_sessions(recipient, n):
+    for i in range(n):
+        sc._append_event({"event": "staged", "recipient": recipient, "session_id": f"{recipient}-{i}", "ts": "2026-10-01"})
+
+
+stage_sessions("D0U0SAM", 6)
+stage_sessions("C0BUSY", 9)
+stage_sessions("C0GROUP", 9)
+check("someone he messages often is familiar in a quiet channel",
+      filed("1761700020.000100", channel="C0QUIET"), ("C0QUIET", 6))
+check("someone new is familiar in a busy channel", filed("1761700021.000100", channel="C0BUSY"), ("C0BUSY", 9))
+check("and new in a quiet one", filed("1761700021.000100", channel="C0QUIET"), ("C0QUIET", 0))
+check("a busy group DM doesn't make someone familiar", filed("1761700021.000100", channel="C0GROUP"), ("C0GROUP", 0))
+check("a person he messages often does", filed("1761700020.000100", channel="C0GROUP"), ("C0GROUP", 6))
+check("a DM counts itself", filed("1761700023.000100", channel="D0U0SAM"), ("D0U0SAM", 6))
+p = run("propose", ts="1761700022.000100", emoji="eyes")
+check("when Slack can't say who wrote it, Russell is asked", (p["auto_sent"], p["draft_id"]), (False, None))
 
 print("a Gmail reaction is staged as a draft and sent only on his say-so or the model's")
 mail, drafts = [], []
