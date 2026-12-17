@@ -289,6 +289,8 @@ the draft made on his behalf that he changed.
 stayed intact.
 - structural-rewrite: sentences reordered, reshaped, merged, split, or cut.
 Ignore pure whitespace and formatting.
+A bracketed slot in the draft is Russell's to fill: what he put there, and the punctuation \
+just before it, is no change.
 
 Mark each change material or cosmetic. A change is material when it alters what the message \
 says or asks: a fact, a commitment, a request, a decision, who or what it names, or a point \
@@ -387,13 +389,14 @@ _STRAIGHT_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "
 
 def only_slots_filled(draft_text, sent_text):
     """True when the sent text differs from the draft only where the draft left a slot: whatever
-    stands there, however long or nothing at all, is the fill. Spacing, line breaks, and curly
-    quotes are ignored."""
+    stands there, however long or nothing at all, is the fill, the punctuation leading into it
+    included. Spacing, line breaks, and curly quotes are ignored."""
     def flat(text):
         return " ".join((text or "").translate(_STRAIGHT_QUOTES).split())
 
-    literals = [re.escape(part.strip()) for part in PLACEHOLDER_RE.split(flat(draft_text))]
-    return re.fullmatch(".*?".join(literals), flat(sent_text)) is not None
+    parts = [part.strip() for part in PLACEHOLDER_RE.split(flat(draft_text))]
+    parts[:-1] = [part.rstrip(" .,;:!?-\u2013\u2014\u2026") for part in parts[:-1]]
+    return re.fullmatch(".*?".join(map(re.escape, parts)), flat(sent_text)) is not None
 
 
 def left_a_slot(scored):
