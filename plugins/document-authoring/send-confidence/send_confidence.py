@@ -25,7 +25,7 @@ code and are exact.
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
 for a draft with a slot left to fill, and until a first model ships. A kind judged by its own
-record (`send_confidence_model.OWN_RECORD`) is scored from this log instead, as it stands at that
+record (`send_confidence_model.RECORD_KINDS`) is scored from this log instead, as it stands at that
 moment.
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
@@ -108,7 +108,7 @@ REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
 # outside this table is "other". A model fitted with the `slack` flag reads `channel`, and so does a
-# reaction's record (`send_confidence_model.OWN_RECORD`).
+# reaction's record (`send_confidence_model.record_name`).
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
@@ -289,6 +289,8 @@ the draft made on his behalf that he changed.
 stayed intact.
 - structural-rewrite: sentences reordered, reshaped, merged, split, or cut.
 Ignore pure whitespace and formatting.
+A bracketed slot in the draft is Russell's to fill: what he put there, and the punctuation \
+just before it, is no change.
 
 Mark each change material or cosmetic. A change is material when it alters what the message \
 says or asks: a fact, a commitment, a request, a decision, who or what it names, or a point \
@@ -387,13 +389,14 @@ _STRAIGHT_QUOTES = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "
 
 def only_slots_filled(draft_text, sent_text):
     """True when the sent text differs from the draft only where the draft left a slot: whatever
-    stands there, however long or nothing at all, is the fill. Spacing, line breaks, and curly
-    quotes are ignored."""
+    stands there, however long or nothing at all, is the fill, the punctuation leading into it
+    included. Spacing, line breaks, and curly quotes are ignored."""
     def flat(text):
         return " ".join((text or "").translate(_STRAIGHT_QUOTES).split())
 
-    literals = [re.escape(part.strip()) for part in PLACEHOLDER_RE.split(flat(draft_text))]
-    return re.fullmatch(".*?".join(literals), flat(sent_text)) is not None
+    parts = [part.strip() for part in PLACEHOLDER_RE.split(flat(draft_text))]
+    parts[:-1] = [part.rstrip(" .,;:!?-\u2013\u2014\u2026") for part in parts[:-1]]
+    return re.fullmatch(".*?".join(map(re.escape, parts)), flat(sent_text)) is not None
 
 
 def left_a_slot(scored):
@@ -577,11 +580,12 @@ def _normalize_factors(factors):
 def fold_drafts(events=None):
     """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool}}, each draft's scored
     event folded with its newest outcome event, its factors under their current names, and whether
-    Russell has seen it listed as sent without him (`record_seen`)."""
+    Russell has seen it listed as sent without him (`record_seen`). An id is read without the
+    whitespace around it, since a seen mark's id can carry a trailing carriage return."""
     events = events if events is not None else load_events()
     drafts = {}
     for e in events:
-        did = e.get("draft_id")
+        did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
         if not did or kind not in ("scored", "outcome", "seen"):
             continue
@@ -995,11 +999,12 @@ def reaction_text(emoji, on):
     return f":{emoji.strip().strip(':')}: on {on}"
 
 
-def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, session_id=None,
-                   session_kind=None):
+def stage_reaction(emoji, channel, target, *, on, recipient, familiar_by=None, thread_ref=None,
+                   session_id=None, session_kind=None):
     """Stage and score a proposed reaction; returns its scored event, whose `model` block
     carries the auto-send verdict. `target` is what the proposer needs to add the reaction later,
     logged with the emoji as the event's `reaction`; `on` names the message in the snapshot.
+    Familiarity is the highest count among the `familiar_by` recipients, `recipient` alone by default.
     A still-pending row for the same emoji on the same message is returned with a fresh verdict, so
     proposing it twice stages it once."""
     emoji = emoji.strip().strip(":")
@@ -1012,9 +1017,10 @@ def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, se
             "script": "reaction.py", "verb": "propose", "session_id": session_id,
             "session_kind": session_kind}
     _append_staged(sha256, meta)
+    counts = [prior_session_count(r, session_id) for r in ([recipient] if familiar_by is None else familiar_by)]
     ctx = {**meta, "account": None, "iid": None, "message_type": REACTION,
            "reaction": {"emoji": emoji, **target},
-           "sent_count": prior_session_count(recipient, session_id)}
+           "sent_count": max((c for c in counts if c is not None), default=None)}
     draft_id = score_and_log(text, sha256, ctx)
     return fold_drafts()[draft_id]["scored"]
 

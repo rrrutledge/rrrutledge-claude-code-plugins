@@ -11,8 +11,9 @@ if he chose one) or `discard`.
 `undo` records an auto-sent reaction as discarded, a miss on the reaction's record, then takes it off.
 A Gmail reaction is an email, so `undo` can only record the discard.
 
-What differs by channel (where the reaction goes, how it is added and taken off) is that channel's class
-below; everything else is shared.
+What differs by channel (where the reaction goes, whose past drafts make it
+familiar, how it is added and taken off) is that channel's class below;
+everything else is shared.
 Whether a reaction fits the message, and which emoji, stays with the worker
 (engine/reaction-proposal.md).
 Every send-confidence step is fail-open: with document-authoring missing, `propose` reports nothing
@@ -37,6 +38,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import run_skill_script  # noqa: E402
 from ack_sweep import send_confidence  # noqa: E402
+from auto_sent import slack_json  # noqa: E402
 
 
 def slack(verb, channel, ts, emoji):
@@ -76,6 +78,18 @@ class Slack:
     def prepare(self, target, emoji):
         return target
 
+    def familiar_by(self, r):
+        """The ids whose past drafts make this reaction familiar: the channel, and the DM with whoever wrote the
+        message, so a person Russell messages often is familiar anywhere. A group DM counts the person alone,
+        and so does a conversation Slack can't identify."""
+        if r["channel"].startswith("D"):
+            return [r["channel"]]
+        thread = [f"--thread-ts={r['thread_ts']}"] if r["thread_ts"] else []
+        author = slack_json("--show", f"--channel={r['channel']}", f"--ts={r['ts']}", *thread).get("fromId")
+        person = slack_json(f"--open-dm={author}", "--existing")["channel"] or author if author else None
+        kind = slack_json(f"--resolve-name={r['channel']}")["kind"]
+        return [i for i in (r["channel"] if kind == "channel" else None, person) if i]
+
     def release(self, r):
         pass
 
@@ -83,8 +97,8 @@ class Slack:
         return f"{r['channel']}/{r['ts']}"
 
     def staging(self, r):
-        """Who and which thread send-confidence files the reaction under."""
-        return {"recipient": r["channel"], "thread_ref": r["thread_ts"]}
+        """Who and which thread send-confidence files the reaction under, and what makes it familiar."""
+        return {"recipient": r["channel"], "familiar_by": self.familiar_by(r), "thread_ref": r["thread_ts"]}
 
     def add(self, r, emoji):
         slack("--react", r["channel"], r["ts"], emoji)

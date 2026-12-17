@@ -445,6 +445,9 @@ GH_API_WRITES = compile_api_rules([
     *(ApiRule(_GH_EDITS, 'repos/<owner>/<repo>/' + path, allow=False, why=_GH_BRANCH_WHY) for path in (
         'git/refs/heads<rest>', 'branches<rest>/rename', 'pulls/<n>/merge', 'pulls/<n>/update-branch')),
     ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    *(ApiRule(frozenset({'PUT'}), f'repos/<owner>/<repo>/{switch}', fields={},
+              why='turns a security feature on, which a DELETE turns off; that DELETE drops a protection, so it prompts')
+      for switch in ('private-vulnerability-reporting', 'vulnerability-alerts', 'automated-security-fixes')),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -532,7 +535,8 @@ _PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
 
 
 def _left_unwritten(path):
-    """True when no segment after the first can write `path`. A GraphQL call
+    """True when no segment after the first counts as writing `path`
+    (`approve.files_written_by` says what counts). A GraphQL call
     that isn't first fails too, since it is then one of those segments and
     `files_written_by` can't vouch for it."""
     if _written_beside is None:
@@ -549,9 +553,9 @@ def _graphql_reads_only(flags):
     and so does any other field that sends a file from outside `.tmp`.
 
     The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the call leads the command, no later
-    segment can rewrite the file (a pipeline runs them all at once), and the
-    file's name is plain."""
+    `query=@<file>` passes only when the call leads the command, every later
+    segment is one `approve.files_written_by` accepts as leaving the file alone
+    (a pipeline runs them all at once), and the file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
             if not _PLAIN_QUERY_FILE.fullmatch(value):

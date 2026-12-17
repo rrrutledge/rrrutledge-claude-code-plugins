@@ -25,7 +25,9 @@ Where the data supports none, the feature reports empty or unknown.
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
-The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop, so the problem he names is gone from each one.
+The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
+When the problem he names is a failure whose cause is known, the sketch removes that cause on every one of those paths and has the code confirm that the operation that was failing produced its result; otherwise the problem itself is gone from each one.
+The same symptom from any other cause is a separate problem: the sketch names it in one sentence and leaves it open, and a guard against it joins only when Russell's own words, told apart from a brief's by **A constraint Russell never stated** in Step 2, ask for one.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
 That refactor is part of the job.
 When the change needs the same edit in several places that each hold their own copy of one job, the sketch merges those copies into one function every place calls and makes the edit once, inside it; that merge is part of the job too.
@@ -42,6 +44,7 @@ Ask whether the case Russell names is one of a broader pattern: can other simila
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
 A rule that singles out one named company, person, repo, or other instance, for a trait others can reasonably be foreseen to share, is such a pattern: the rule is written for the trait, and the instances sit in one list, in the rule's home, that every place applying the rule reads.
+For a failure whose cause is known, the pattern is the other places that same cause reaches.
 A default is the outcome the project gives a case that no rule decides.
 Treat each existing rule or default as an earlier version of the design you are sketching, open to revision.
 When what Russell asks for goes against one, the sketch rewords the original so that a single statement gives the right result for his case and for the cases it still gets right, and removes the exceptions that wording absorbs.
@@ -53,10 +56,10 @@ A report, digest, or review list of what the automation did on its own, for Russ
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, or adds stored state, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size, or adds stored state, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
-- **A constraint Russell never stated.** A requirement the note marks as coming from the brief or from inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
-  A requirement the note sources to a plan or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
+- **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
+  A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
   Quote the constraint and the code it drives.
 - **An exception where the original should change.** The design works around an existing rule or default, with an exception, an override, or a sentence that switches it off, where Step 1 rewords the original; or it changes one, or adds a separate exception to one, and the note has no answer from Russell on it.
   A fix you propose for another finding is held to this too: when the fix goes against an existing rule, report that rule here.
@@ -76,7 +79,7 @@ Read the note, then report each of these:
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
 - **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
-  A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
+  A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change; when Step 1 removes a known cause, this means a path where that cause still produces the problem.
   Name the path.
 - **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
   Name the person, the goal, the task, the problem, the case, and what would serve the person there.
