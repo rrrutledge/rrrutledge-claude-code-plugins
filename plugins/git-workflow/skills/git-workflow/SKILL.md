@@ -28,6 +28,10 @@ A claim that something was tested names the test in the diff, or says the run wa
 A stated result names every condition it depends on.
 A reply to a review comment takes the same check.
 
+## Try it before Russell reviews it
+Run what you built for real before handing it to Russell for review, a script that drives a live site included, and report what that run showed.
+Irreversible actions, gates only Russell can clear, and standing bans still hold: take the trial as far as they allow, and say what is left untried.
+
 ## Everything in the diff is reviewed before the PR opens
 A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.
 A PR exists for Russell to read as a human, so every review runs on the branch's committed work before `gh pr create`.
