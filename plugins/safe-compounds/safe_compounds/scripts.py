@@ -39,7 +39,7 @@ from .paths import (
 )
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path,
-    split_options, variables_may_change,
+    split_options, unmark_wildcards, variables_may_change,
 )
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
@@ -858,9 +858,9 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-# An interpreter followed directly by a path under the plugin cache. No part
-# below the cache folder may start with a dot, so a wildcard can't reach `..`
-# and leave that folder.
+# A script path under the plugin cache, from `/.claude` on. No part below the
+# cache folder may start with a dot, so a wildcard can't reach `..` and leave
+# that folder.
 _PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)'
 # The interpreters a plugin's own script may be run from the cache with.
 PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
@@ -882,9 +882,7 @@ def _plugin_cache_script_match(seg, home):
     words = bash_words(seg[span[0]:span[1]], wildcards=True) if span else None
     if not words or len(words) != 1 or any(c in words[0] for c in WILDCARDS):
         return None
-    path = words[0].replace('\\', '/')
-    for char, mark in WILDCARDS.items():
-        path = path.replace(mark, char)
+    path = unmark_wildcards(words[0].replace('\\', '/'))
     home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
     match = re.fullmatch(home_prefix + _PLUGIN_CACHE_TAIL, path, re.IGNORECASE)
     return (interpreter[0], match[1], span[1]) if match else None

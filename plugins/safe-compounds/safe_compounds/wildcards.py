@@ -7,7 +7,7 @@ import os
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
-from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize
+from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
 # how bash reads a word. _written_out leaves a word holding any of these alone,
@@ -118,9 +118,7 @@ def quote_fixed_start_wildcards(segment):
             read = bash_words(word, wildcards=True)
             if not read or len(read) != 1:
                 return None
-            text = read[0]
-            for char, mark in WILDCARDS.items():
-                text = text.replace(mark, char)
+            text = unmark_wildcards(read[0])
             if text == read[0]:  # its wildcards are all quoted
                 return None
         if text.startswith(('-', '+', '#', '*', '?', '\\')):
