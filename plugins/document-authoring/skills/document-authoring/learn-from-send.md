@@ -63,7 +63,7 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
 
 1. **Read the brief, the draft, and the sent text.**
 2. **Diagnose each change by asking which rule governed that choice.**
-   What Russell wrote into a slot the draft left for him is his to write and teaches nothing.
+   What Russell wrote into a slot the draft left for him, and the punctuation he put before it, is his to write and teaches nothing.
    - **A clear rule the draft broke** - the reviewer missed it, so the lesson is sharper rule wording a reviewer can't read past.
      A removed sentence the brief's claims list marks UNSUPPORTED is this case exactly: the drafter invented it, against the Write step's evidence rule, and the estimate had already flagged it.
    - **The rules were silent or ambiguous on it** - a rule gap to fill.

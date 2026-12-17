@@ -76,7 +76,27 @@ _GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
 # `show` and `log` say the first, `diff` the second, `status` and `commit` the third.
 _GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
                           r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
-_GIT_SUBCOMMANDS = {'commit', 'diff', 'log', 'show', 'status'}
+# Nested subcommands are spelled with their parent; the module docstring says
+# which subcommands belong. `archive` is left out: it opens its
+# `-o<path>` file before it rejects a flag, so asking would empty that file.
+_GIT_SUBCOMMANDS = frozenset("""
+    add apply bisect blame branch cat-file check-attr check-ignore
+    check-mailmap checkout cherry clean clone commit commit-tree config
+    count-objects describe diff fetch for-each-ref format-patch fsck grep
+    hash-object help init interpret-trailers log ls-files ls-remote ls-tree
+    merge merge-base merge-tree mktag mktree mv name-rev patch-id pull push
+    range-diff read-tree rebase reflog remote reset restore rm shortlog show
+    show-branch show-ref sparse-checkout stash status switch symbolic-ref tag
+    update-ref verify-commit verify-pack verify-tag version whatchanged
+    worktree write-tree
+""".split()) | frozenset(f'{parent} {child}' for parent, children in {
+    'config': 'edit get list remove-section rename-section set unset',
+    'reflog': 'delete drop exists expire list show write',
+    'remote': 'add get-url prune remove rename set-branches set-head set-url show update',
+    'sparse-checkout': 'check-rules disable init set',
+    'stash': 'apply branch clear drop export import pop push save',
+    'worktree': 'add list lock move prune remove repair unlock',
+}.items() for child in children.split())
 # Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
 # and `log` and `show` know the others only with `=value` attached.
 _GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
@@ -198,20 +218,35 @@ def _check_go_flags(program, args):
 
 
 def _check_git(program, args):
-    """Global options go unchecked."""
-    start = engine.read_global_options(engine.load(program), [program, *args]) - 1
-    if start >= len(args) or args[start] not in _GIT_SUBCOMMANDS:
+    """Global options go unchecked. A nested subcommand is read as one only
+    right after its parent. A nested subcommand's name anywhere later could be
+    a flag's value, so that word and every word after it go unchecked."""
+    spec = engine.load(program)
+    start = engine.read_global_options(spec, [program, *args]) - 1
+    if start >= len(args):
         return None
-    return _ask_each_flag(program, [args[start]], args[start + 1:], _GIT_UNKNOWN, '--', flags_first=False)
+    words, rest = [args[start]], args[start + 1:]
+    nested = spec['subcommands'].get(args[start], {}).get('subcommands', {})
+    if rest and rest[0] in nested:
+        words, rest = [*words, rest[0]], rest[1:]
+    else:
+        rest = list(itertools.takewhile(lambda arg: arg not in nested, rest))
+    if ' '.join(words) not in _GIT_SUBCOMMANDS:
+        return None
+    # `git config` reads no flags after its first other word: a later `-1` is a value.
+    return _ask_each_flag(program, words, rest, _GIT_UNKNOWN, '--', flags_first=False,
+                          stops_at_word=words[0] == 'config')
 
 
-def _ask_each_flag(program, words, args, unknown, dashes, flags_first):
+def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_word=False):
     """Ask `program words` about each flag in `args`, followed by two made-up
     flags that stop it from acting. `unknown` finds the flag its answer
     rejects: the one asked about, or a made-up one when that flag exists, the
     second when it took the first as its value. `dashes` starts a made-up flag.
     `flags_first` is for a parser that reads no flags after the first other
-    word; without it, a short flag may be a cluster or carry its value."""
+    word; without it, a short flag may be a cluster or carry its value.
+    `stops_at_word` also ends the flags at the first other word, and a short flag may
+    still be a cluster or carry its value."""
     sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
     is_value = False
     answers = {}  # one lookup per flag, however often the call repeats it
@@ -222,7 +257,7 @@ def _ask_each_flag(program, words, args, unknown, dashes, flags_first):
             is_value = False
             continue
         if not word.startswith('-') or word == '-':
-            if flags_first:
+            if flags_first or stops_at_word:
                 break
             continue
         is_short = not flags_first and not word.startswith('--')
