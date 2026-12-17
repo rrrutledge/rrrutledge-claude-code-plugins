@@ -534,9 +534,10 @@ _JSON_TOOL_FLAGS = {
 }
 
 
-def _json_tool_writes_only_scratch(args):
+def _json_tool_writes_only_scratch(seg, args):
     """True when `python -m json.tool args` uses only the options above and
-    `--indent N`, nothing in CWD shadows the standard library, and it either
+    `--indent N`, nothing in CWD can load in place of the standard library
+    (_runs_installed_module), and it either
     prints its result or writes it to an output file in a `.tmp` folder. Any
     other output file prompts, since json.tool overwrites it (the input file
     itself included). An input that could be a credential file may be printed,
@@ -545,7 +546,7 @@ def _json_tool_writes_only_scratch(args):
     if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
            for name, value in opts):
         return False
-    if len(files) > 2 or _cwd_shadows():
+    if len(files) > 2 or not _runs_installed_module(seg, args):
         return False
     if len(files) < 2:
         return True
@@ -659,23 +660,31 @@ def check_pytest_segment(seg):
     return bool(words) and _pytest_stays_in_repo(words[1:])
 
 
-def _py_compile_stays_in_repo(args):
+def _py_compile_stays_in_repo(seg, args):
     """True when `python -m py_compile args` names only .py files under CWD or
     in a trusted location, with -q or --quiet the only options, and nothing in
-    CWD shadows the standard library (_cwd_shadows). py_compile compiles each
+    CWD can load in place of the standard library (_runs_installed_module).
+    py_compile compiles each
     file without running it and writes the file's __pycache__ entry."""
-    if _cwd_shadows():
+    if not _runs_installed_module(seg, args):
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
         p is not None and p.endswith('.py') and (is_path_within_cwd(p) or is_in_trusted_location(p)) for p in paths)
 
 
+# The `py` launcher's options that only list the installed Pythons. Each is
+# approved alone: the launcher's other words pick a Python and run it, or with
+# the Python install manager add and remove Pythons.
+_PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
+
+
 def classify_interpreter_call(segment, command):
     """Read a python or node call the way bash and the interpreter do.
 
     Returns (kind, value):
-      ('no-code', None)       help, version, or a syntax check: nothing runs.
+      ('no-code', None)       help, version, a syntax check, or the `py`
+                              launcher listing Pythons: nothing runs.
       ('inline', code)        code given on the command line.
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
@@ -698,6 +707,8 @@ def classify_interpreter_call(segment, command):
     syntax_only = False
     test_runner = False
     rest = words[1:]
+    if command == 'py' and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
+        return 'no-code', None
     i = 0
     while i < len(rest):
         word = rest[i]
@@ -979,6 +990,11 @@ def _expand_script_args(seg, command):
     return ' '.join([*words[:start], *expanded])
 
 
+# Standard library modules whose command line only prints, whatever its
+# arguments. sysconfig is left out: --generate-posix-vars writes files.
+_PRINT_ONLY_MODULES = {'platform', 'site'}
+
+
 def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
@@ -993,9 +1009,11 @@ def _check_segment(seg, command, language):
     if kind == 'module':
         name, args = value
         if name == 'py_compile':
-            return _py_compile_stays_in_repo(args)
+            return _py_compile_stays_in_repo(seg, args)
         if name == 'json.tool':
-            return _json_tool_writes_only_scratch(args)
+            return _json_tool_writes_only_scratch(seg, args)
+        if name in _PRINT_ONLY_MODULES:
+            return _runs_installed_module(seg, args)
         if name == 'venv':
             return _venv_writes_only_allowed(seg, args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
