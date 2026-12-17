@@ -1583,7 +1583,7 @@ CASES = [
      "expect": "BLOCK"},
     {"id": "python_m_grep_xargs_blocked", "tool": "Bash",
      "command": "cat files.txt | xargs python -m grep -n x", "expect": "BLOCK"},
-    {"id": "claude_rm_session_ok","tool": "Bash", "command": "claude rm 6d173417", "expect": "ALLOW"},
+    {"id": "claude_rm_session_ok", "tool": "Bash", "command": "claude rm 6d173417", "expect": "ALLOW"},
     {"id": "claude_stop_session_ok", "tool": "Bash", "command": "claude stop 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_session_ok", "tool": "Bash", "command": "claude respawn 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_all_blocked", "tool": "Bash", "command": "claude respawn --all", "expect": "BLOCK"},
