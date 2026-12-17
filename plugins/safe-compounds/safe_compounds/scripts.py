@@ -7,7 +7,7 @@ through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
-runs, or the call runs none (help, version, a syntax check). Code it can't read
+runs, or the call runs none (see classify_interpreter_call's 'no-code'). Code it can't read
 prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
@@ -534,9 +534,10 @@ _JSON_TOOL_FLAGS = {
 }
 
 
-def _json_tool_writes_only_scratch(args):
+def _json_tool_writes_only_scratch(seg, args):
     """True when `python -m json.tool args` uses only the options above and
-    `--indent N`, nothing in CWD shadows the standard library, and it either
+    `--indent N`, nothing in CWD can load in place of the standard library
+    (_runs_installed_module), and it either
     prints its result or writes it to an output file in a `.tmp` folder. Any
     other output file prompts, since json.tool overwrites it (the input file
     itself included). An input that could be a credential file may be printed,
@@ -545,7 +546,7 @@ def _json_tool_writes_only_scratch(args):
     if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
            for name, value in opts):
         return False
-    if len(files) > 2 or _cwd_shadows():
+    if len(files) > 2 or not _runs_installed_module(seg, args):
         return False
     if len(files) < 2:
         return True
@@ -587,6 +588,13 @@ def _runs_isolated(seg, args):
                for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
 
 
+def _runs_installed_module(seg, args, *names):
+    """True when `python <options> -m module args` can't load code from CWD in
+    place of the standard library, or of a module in `names`: -P or -I keeps CWD
+    off the search path, or CWD holds nothing with such a name (_cwd_shadows)."""
+    return _runs_isolated(seg, args) or not _cwd_shadows(*names)
+
+
 # venv options that only shape the environment built in the named folders.
 # --upgrade-deps installs the newest pip into it, a package install like any
 # other. --clear is left out: it first deletes everything in the folder,
@@ -616,13 +624,13 @@ def _venv_writes_only_allowed(seg, args):
     """True when `python -m venv args` uses only the options above and
     `--prompt NAME`, every folder it names passes _venv_can_fill, is one a
     command may write to (commands._dest_allowed), and adds nothing new
-    directly in home or a drive root, and, without -P or -I, nothing in CWD
-    shadows the standard library."""
+    directly in home or a drive root, and nothing in CWD can load in place of
+    the standard library (_runs_installed_module)."""
     from .commands import _dest_allowed
     opts, folders = split_options(args, {'--prompt'})
     if any(name != '--prompt' and name not in _VENV_FLAGS for name, _ in opts):
         return False
-    if not _runs_isolated(seg, args) and _cwd_shadows():
+    if not _runs_installed_module(seg, args):
         return False
     return all(
         path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
@@ -631,17 +639,17 @@ def _venv_writes_only_allowed(seg, args):
 
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
-    _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
-    search path. Without them, CWD must hold nothing that would load in place of
-    the module or the standard library (_cwd_shadows), and a module in
-    _THIRD_PARTY_IMPORTERS needs CWD to be a trusted script folder. pytest skips
-    both checks in such a folder, since it runs that folder's code unread
-    anyway."""
+    _MODULE_COMMANDS run directly with `args`. CWD must hold nothing that can
+    load in place of the module or the standard library
+    (_runs_installed_module), and a module in _THIRD_PARTY_IMPORTERS needs -P,
+    -I, or CWD to be a trusted script folder. pytest skips both checks in such a
+    folder, since it runs that folder's code unread anyway."""
     from .approve import is_segment_trusted
-    if not _runs_isolated(seg, args):
-        trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
-        if not (module == 'pytest' and trusted_cwd) and (
-                _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
+    trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not (module == 'pytest' and trusted_cwd):
+        if not _runs_installed_module(seg, args, module):
+            return False
+        if module in _THIRD_PARTY_IMPORTERS and not (trusted_cwd or _runs_isolated(seg, args)):
             return False
     return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
 
@@ -652,23 +660,31 @@ def check_pytest_segment(seg):
     return bool(words) and _pytest_stays_in_repo(words[1:])
 
 
-def _py_compile_stays_in_repo(args):
+def _py_compile_stays_in_repo(seg, args):
     """True when `python -m py_compile args` names only .py files under CWD or
     in a trusted location, with -q or --quiet the only options, and nothing in
-    CWD shadows the standard library (_cwd_shadows). py_compile compiles each
+    CWD can load in place of the standard library (_runs_installed_module).
+    py_compile compiles each
     file without running it and writes the file's __pycache__ entry."""
-    if _cwd_shadows():
+    if not _runs_installed_module(seg, args):
         return False
     paths = [local_script_path(a) for a in args if a not in ('-q', '--quiet')]
     return bool(paths) and all(
         p is not None and p.endswith('.py') and (is_path_within_cwd(p) or is_in_trusted_location(p)) for p in paths)
 
 
+# The `py` launcher's options that only list the installed Pythons. Each is
+# approved alone: the launcher's other words pick a Python and run it, or with
+# the Python install manager add and remove Pythons.
+_PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
+
+
 def classify_interpreter_call(segment, command):
     """Read a python or node call the way bash and the interpreter do.
 
     Returns (kind, value):
-      ('no-code', None)       help, version, or a syntax check: nothing runs.
+      ('no-code', None)       help, version, a syntax check, or the `py`
+                              launcher listing Pythons: nothing runs.
       ('inline', code)        code given on the command line.
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
@@ -691,6 +707,8 @@ def classify_interpreter_call(segment, command):
     syntax_only = False
     test_runner = False
     rest = words[1:]
+    if command == 'py' and len(rest) == 1 and rest[0] in _PY_LIST_OPTIONS:
+        return 'no-code', None
     i = 0
     while i < len(rest):
         word = rest[i]
@@ -972,6 +990,11 @@ def _expand_script_args(seg, command):
     return ' '.join([*words[:start], *expanded])
 
 
+# Standard library modules whose command line only prints, whatever its
+# arguments. sysconfig is left out: --generate-posix-vars writes files.
+_PRINT_ONLY_MODULES = {'platform', 'site'}
+
+
 def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
@@ -986,9 +1009,16 @@ def _check_segment(seg, command, language):
     if kind == 'module':
         name, args = value
         if name == 'py_compile':
-            return _py_compile_stays_in_repo(args)
+            return _py_compile_stays_in_repo(seg, args)
         if name == 'json.tool':
-            return _json_tool_writes_only_scratch(args)
+            return _json_tool_writes_only_scratch(seg, args)
+        if name in _PRINT_ONLY_MODULES:
+            # `-m site` runs site's setup a second time, with CWD on the search
+            # path. That imports sitecustomize, usercustomize, and whatever the
+            # installed .pth files name, so without -P or -I CWD must hold no module.
+            cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+            unwanted = [m.name for m in pkgutil.iter_modules([cwd])] if name == 'site' else []
+            return _runs_installed_module(seg, args, *unwanted)
         if name == 'venv':
             return _venv_writes_only_allowed(seg, args)
         return name in _MODULE_COMMANDS and _module_command_ok(seg, name, args)
