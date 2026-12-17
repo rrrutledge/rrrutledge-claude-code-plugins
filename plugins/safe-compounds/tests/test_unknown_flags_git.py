@@ -87,7 +87,7 @@ _SHARED_ONLY = {
 def _spec_flags(subcommand):
     """Each flag the git spec lists for `subcommand`, written with a value when
     it requires one. A subcommand in a nested family is left out, since the
-    family shares its option lists, except `reflog show`, whose `-h` lists none."""
+    family shares its option lists, except `reflog show`, whose `-h` lists no flags."""
     spec = engine.load('git')
     entry = spec['subcommands'].get(subcommand)
     if subcommand == 'reflog show':
@@ -114,7 +114,8 @@ def _help_flags(subcommand):
             yield from {name.replace('[no-]', ''), name.replace('[no-]', 'no-')}
 
 
-# Subcommands with no flag in either place, so only the made-up one is asked.
+# Subcommands for which `_spec_flags` and `_help_flags` yield nothing, so only
+# a made-up flag is asked.
 _NO_FLAGS = {
     'bisect', 'config', 'reflog', 'reflog exists', 'reflog list', 'reflog write', 'remote remove',
     'sparse-checkout', 'sparse-checkout disable', 'stash', 'stash branch', 'stash clear', 'stash import',

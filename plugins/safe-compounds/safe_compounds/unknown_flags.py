@@ -76,8 +76,8 @@ _GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
 # `show` and `log` say the first, `diff` the second, `status` and `commit` the third.
 _GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
                           r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
-# Each git subcommand, nested ones spelled with their parent, that rejects a
-# made-up flag asked alone in an empty repo. `archive` is left out: it opens its
+# Nested subcommands are spelled with their parent; the module docstring says
+# which subcommands belong. `archive` is left out: it opens its
 # `-o<path>` file before it rejects a flag, so asking would empty that file.
 _GIT_SUBCOMMANDS = frozenset("""
     add apply bisect blame branch cat-file check-attr check-ignore
@@ -219,8 +219,8 @@ def _check_go_flags(program, args):
 
 def _check_git(program, args):
     """Global options go unchecked. A nested subcommand is read as one only
-    right after its parent; named later, the words from it on go unchecked,
-    since it could be a flag's value."""
+    right after its parent. A nested subcommand's name anywhere later could be
+    a flag's value, so that word and every word after it go unchecked."""
     spec = engine.load(program)
     start = engine.read_global_options(spec, [program, *args]) - 1
     if start >= len(args):
@@ -245,7 +245,8 @@ def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_
     second when it took the first as its value. `dashes` starts a made-up flag.
     `flags_first` is for a parser that reads no flags after the first other
     word; without it, a short flag may be a cluster or carry its value.
-    `stops_at_word` also ends the flags there, keeping that reading of one."""
+    `stops_at_word` also ends the flags at the first other word, and a short flag may
+    still be a cluster or carry its value."""
     sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
     is_value = False
     answers = {}  # one lookup per flag, however often the call repeats it
