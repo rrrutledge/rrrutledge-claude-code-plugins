@@ -2510,6 +2510,14 @@ class TestInterpreterRunsOnlyCheckedCode(object):
             drive, tail = os.path.splitdrive(here)
             assert sets_variables(f'cd /{drive[0].lower()}{tail}') is False
 
+    def test_cd_to_a_variable_an_earlier_segment_can_change_sets_variables(self, tmp_path, monkeypatch):
+        from safe_compounds import shell
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SC_DIR', tmp_path.as_posix())
+        assert shell.sets_variables('cd "$SC_DIR"') is False
+        monkeypatch.setattr(shell, '_variables_may_change', True)
+        assert shell.sets_variables('cd "$SC_DIR"') is True
+
     def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))

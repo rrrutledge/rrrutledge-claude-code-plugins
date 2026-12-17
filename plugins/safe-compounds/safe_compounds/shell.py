@@ -229,17 +229,12 @@ def _is_cd_to_cwd(segment):
     words = strip_command_prefixes(bash_words(segment) or [])
     if len(words) != 2 or words[0] != 'cd':
         return False
-    from .paths import convert_msys_path_to_windows
+    from .paths import convert_msys_path_to_windows, is_same_folder
     target = convert_msys_path_to_windows(words[1]) if os.name == 'nt' else words[1]
     parts = re.split(r'[/\\]', target)
     if '..' in parts or not (parts[0] == '.' or os.path.isabs(target)):
         return False
-    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
-    try:
-        # The folder itself is compared, so case counts where the filesystem counts it.
-        return os.path.samefile(os.path.join(cwd, target), cwd)
-    except (OSError, ValueError):
-        return False
+    return is_same_folder(target, os.environ.get('CLAUDE_CWD', os.getcwd()))
 
 
 def sets_variables(segment):

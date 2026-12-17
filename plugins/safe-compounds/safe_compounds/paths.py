@@ -256,6 +256,16 @@ def _on_disk(path):
     return convert_msys_path_to_windows(path) if os.name == 'nt' else path
 
 
+def is_same_folder(target, folder):
+    """True when the text of `target` names `folder`, in any spelling. Links are
+    not followed, since an earlier command can repoint one. Case counts on a
+    filesystem where os.path.normcase keeps it."""
+    def spelled(path):
+        return os.path.normcase(os.path.normpath(_on_disk(path)))
+
+    return spelled(target) == spelled(folder)
+
+
 def file_exists(path):
     return os.path.exists(_on_disk(path))
 
