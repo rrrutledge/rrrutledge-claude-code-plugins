@@ -69,15 +69,14 @@ _PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
 
 
 def files_written_by(segments):
-    """The files `segments` may write, or None when one of them could write
-    anything. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    """The files that `segments` are treated as writing, or None when what one of
+    them writes is unknown. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
     `tee` writes the files it names. Redirections aren't counted: enforce.py
     blocks every one that writes a file before any approval.
 
     A python or node script that runs unread counts as writing none. It may
     write anything, but it is already approved to do whatever a rewritten file
-    could make an earlier call do, such as sending the write itself, so refusing
-    the file it sits beside would protect nothing."""
+    could make an earlier call do."""
     written = []
     for seg in segments:
         if is_unread_script_call(strip_redirections(seg) or ''):
