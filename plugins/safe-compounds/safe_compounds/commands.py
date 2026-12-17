@@ -535,9 +535,9 @@ def _graphql_reads_only(flags):
     from any other file, a variable, or --input is unseen here, so it prompts,
     and so does any other field that sends a file from outside `.tmp`.
 
-    A file is read before the command runs, so its form passes only when the
-    command is that one segment (no earlier one can rewrite the file) and the
-    file's name is plain."""
+    The hook reads a query file before bash runs the command, so
+    `query=@<file>` passes only when the command is a single segment (no earlier
+    one can rewrite the file) and the file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
             if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
@@ -558,11 +558,12 @@ def gh_api_path(endpoint):
 
 def _gh_api_safe(args, seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
-    field. GraphQL sends reads and writes alike as a POST, so its query
-    document decides. A word that starts with `$` stands for text bash fills
-    in, possibly a flag, so it prompts, and so does a write holding a
-    word bash could rewrite (`pulls/${N:-12}/merge`), since it could then name
-    a path an `allow=False` rule covers. `seg` is the segment `args` came from."""
+    field. GraphQL sends reads and writes alike as a POST, so
+    `_graphql_reads_only` judges its fields. A word that starts with `$` stands
+    for text bash fills in, possibly a flag, so it prompts, and so does a
+    GraphQL call or a write holding a word bash could rewrite
+    (`pulls/${N:-12}/merge`), since that word could add a field or name a path
+    an `allow=False` rule covers. `seg` is the segment `args` came from."""
     parsed = parse_gh_api(args)
     if parsed is None or any(arg.startswith('$') for arg in args):
         return False
