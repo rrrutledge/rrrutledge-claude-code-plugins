@@ -279,17 +279,24 @@ def _variable_value(name):
     return value
 
 
-# The backslash escapes of a `$'...'` string that bash_words decodes.
-# Any other escape can build a character the hook can't see in the text, so it
-# leaves the word unsure.
-_ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"'}
+# The backslash escapes of a `$'...'` string that bash_words decodes, along with
+# the _ANSI_C_NUMERIC forms that name a control character (1-31 or 127). A
+# control character can't spell a flag, a subcommand or an ordinary file name.
+# Any other escape can build a character that matters and that the hook can't see
+# in the text, so it leaves the word unsure, as does NUL, where bash cuts the
+# string short.
+_ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"',
+                   'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'v': '\v'}
+_ANSI_C_NUMERIC = re.compile(r'\\(?:x([0-9A-Fa-f]{1,2})|([0-7]{1,3}))')
+_CONTROL_CODES = frozenset(range(1, 32)) | {127}
 
 
 def _ansi_c_string(segment, start):
     """Decode the body of a `$'...'` string that opens just before `start`.
 
     Returns (text, index just past the closing quote), or (None, None) when the
-    quote never closes or the body holds an escape outside `_ANSI_C_ESCAPES`.
+    quote never closes or the body holds an escape the `_ANSI_C_ESCAPES` comment
+    leaves unread.
     Inside `$'...'` bash reads only backslash escapes; a `$`, backtick or
     wildcard is literal text, so a commit message with newlines can be written
     on one line this way.
@@ -300,6 +307,15 @@ def _ansi_c_string(segment, start):
         if c == "'":
             return ''.join(out), i + 1
         if c == '\\':
+            numeric = _ANSI_C_NUMERIC.match(segment, i)
+            if numeric:
+                hex_digits, octal_digits = numeric.groups()
+                code = int(hex_digits, 16) if hex_digits else int(octal_digits, 8)
+                if code not in _CONTROL_CODES:
+                    return None, None
+                out.append(chr(code))
+                i = numeric.end()
+                continue
             if i + 1 >= n or segment[i + 1] not in _ANSI_C_ESCAPES:
                 return None, None
             out.append(_ANSI_C_ESCAPES[segment[i + 1]])
@@ -320,8 +336,8 @@ def bash_words(segment, wildcards=False, expansions=False):
     does a `$` that starts no expansion: in double quotes, one before a
     _LITERAL_AFTER_DOLLAR character, and unquoted, one before a
     _LITERAL_AFTER_UNQUOTED_DOLLAR character or at the end of the segment.
-    A `$'...'` string is decoded for the escapes in `_ANSI_C_ESCAPES`, and
-    leaves the word unsure when it holds any other escape.
+    A `$'...'` string is decoded for the escapes the `_ANSI_C_ESCAPES` comment
+    names, and leaves the word unsure when it holds any other escape.
     `$PWD` is CLAUDE_CWD, the folder the command runs in.
     Unsure means bash could read it otherwise: an unset variable, `$OLDPWD`, a
     variable or `~` after set_variables_may_change(True), an unquoted value that
