@@ -532,7 +532,8 @@ _PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
 def _graphql_reads_only(flags):
     """True when every query document is a read, written out in the command or
     in a `.tmp` file a `--field` names (`query=@.tmp/q.graphql`). A document
-    from any other file, a variable, or --input is unseen here, so it prompts.
+    from any other file, a variable, or --input is unseen here, so it prompts,
+    and so does any other field that sends a file from outside `.tmp`.
 
     A file is read before the command runs, so its form passes only when the
     command is that one segment (no earlier one can rewrite the file) and the
@@ -541,11 +542,11 @@ def _graphql_reads_only(flags):
         if name == '--field' and value.startswith('query=@'):
             if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
                 return False
-    queries = [text for name, text in _api_params('', flags) if name == 'query']
-    if not queries or any(name == '--input' for name, _ in flags):
+    params = _api_params('', flags)
+    queries = [text for name, text in params if name == 'query']
+    if not queries or any(text is None for _, text in params) or any(name == '--input' for name, _ in flags):
         return False
-    return all(query is not None and _GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query)
-               for query in queries)
+    return all(_GRAPHQL_READ_START.match(query) and not _GRAPHQL_UNSAFE.search(query) for query in queries)
 
 
 def gh_api_path(endpoint):
@@ -568,7 +569,7 @@ def _gh_api_safe(args, seg):
     method, endpoint, flags = parsed
     path = gh_api_path(endpoint)
     if path == 'graphql':
-        return _graphql_reads_only(flags)
+        return literal_words(seg) is not None and _graphql_reads_only(flags)
     if method in ('GET', 'HEAD'):
         return True
     if '$' in endpoint or literal_words(seg) is None:

@@ -347,6 +347,8 @@ CASES = [
     {"id": "gh_api_graphql_scratch_file_wrapped_elsewhere", "tool": "Bash", "command": "env -C sub gh api graphql -F query=@.tmp/q.graphql", "files": {".tmp/q.graphql": "query { viewer { login } }"}, "expect": "PROMPT"},
     {"id": "glab_api_graphql_scratch_file_query", "tool": "Bash", "command": "glab api graphql -F query=@.tmp/q.graphql", "files": {".tmp/q.graphql": "query { viewer { login } }"}, "expect": "ALLOW"},
     {"id": "glab_api_graphql_scratch_file_mutation", "tool": "Bash", "command": "glab api graphql -F query=@.tmp/q.graphql", "files": {".tmp/q.graphql": "mutation { deleteRef(input: {refId: 1}) { clientMutationId } }"}, "expect": "PROMPT"},
+    {"id": "gh_api_graphql_field_sends_file_outside_tmp", "tool": "Bash", "command": "gh api graphql -f query='{ viewer { login } }' -F x=@notes.md", "files": {"notes.md": "x"}, "expect": "PROMPT"},
+    {"id": "gh_api_graphql_brace_adds_mutation", "tool": "Bash", "command": "gh api graphql -f query='{ viewer { login } }' {-f,query='mutation { x }'}", "expect": "PROMPT"},
     {"id": "gh_api_graphql_input", "tool": "Bash", "command": "gh api graphql --input body.json", "expect": "PROMPT"},
     {"id": "gh_api_graphql_ansi_quoted_mutation", "tool": "Bash", "command": "gh api graphql -f query=$'\\nmutation { deleteRef(input:{refId:1}){clientMutationId} }'", "expect": "PROMPT"},
     {"id": "gh_api_graphql_variable_query", "tool": "Bash", "command": "gh api graphql -f query=\"${Q}\"", "expect": "PROMPT"},
