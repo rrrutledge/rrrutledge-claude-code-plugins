@@ -868,11 +868,18 @@ PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
 
 def _plugin_cache_script_match(seg, home):
     """Match an interpreter followed by a cache path written from `~` or from
-    the home folder itself (forward slashes, as a Windows session spells it)."""
+    the home folder itself (forward slashes, as a Windows session spells it).
+
+    The start of the path may be in quotes when it is written from the home
+    folder itself and holds no wildcard: bash reads `"<home>/x"/*/y` as
+    `<home>/x/*/y`. The match is then made on the segment with those quotes
+    removed (`match.string`). A quoted `~` or `*` is literal to bash, so it is
+    left as written."""
     home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
-    interpreters = '|'.join(PLUGIN_CACHE_INTERPRETERS)
-    return re.match(r'^(\s*(?:' + interpreters + r')\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
-                    seg, re.IGNORECASE)
+    start = r'^(\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+)'
+    seg = re.sub(start + r'''(["'])(''' + home_prefix + r'[\w./-]*)\2', r'\1\3', seg,
+                 flags=re.IGNORECASE)
+    return re.match(start + '(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL, seg, re.IGNORECASE)
 
 
 def _newest_copy(paths):
@@ -908,7 +915,7 @@ def _pin_plugin_cache_glob(seg):
     found = glob.glob(glob.escape(base) + match[2]) if base else []
     found = [path.replace('\\', '/') for path in found]
     if len(found) == 1:
-        return match[1] + shlex.quote(found[0]) + seg[match.end():]
+        return match[1] + shlex.quote(found[0]) + match.string[match.end():]
     if not found and base:
         _record_unmatched_script(f'~{match[2]}')
         return seg

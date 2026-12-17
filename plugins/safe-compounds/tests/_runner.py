@@ -73,7 +73,9 @@ def setup_case(root, case):
             f.write(content)
 
     def resolve(value):
-        return value.replace("{CWD}", cwd_path).replace("{HOME}", home_dir).replace("{SYSTMP}", systmp_dir)
+        return (value.replace("{CWD}", cwd_path).replace("{HOME}", home_dir)
+                .replace("{HOME_POSIX}", home_dir.replace("\\", "/"))
+                .replace("{SYSTMP}", systmp_dir))
 
     payload = {"tool_name": case["tool"], "tool_input": dict(case.get("tool_input") or {})}
     if "command" in case:
