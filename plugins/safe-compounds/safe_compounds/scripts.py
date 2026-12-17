@@ -587,6 +587,13 @@ def _runs_isolated(seg, args):
                for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
 
 
+def _runs_installed_module(seg, args, *names):
+    """True when `python <options> -m module args` can't load code from CWD in
+    place of the standard library, or of a module in `names`: -P or -I keeps CWD
+    off the search path, or CWD holds nothing with such a name (_cwd_shadows)."""
+    return _runs_isolated(seg, args) or not _cwd_shadows(*names)
+
+
 # venv options that only shape the environment built in the named folders.
 # --upgrade-deps installs the newest pip into it, a package install like any
 # other. --clear is left out: it first deletes everything in the folder,
@@ -616,13 +623,13 @@ def _venv_writes_only_allowed(seg, args):
     """True when `python -m venv args` uses only the options above and
     `--prompt NAME`, every folder it names passes _venv_can_fill, is one a
     command may write to (commands._dest_allowed), and adds nothing new
-    directly in home or a drive root, and, without -P or -I, nothing in CWD
-    shadows the standard library."""
+    directly in home or a drive root, and nothing in CWD can load in place of
+    the standard library (_runs_installed_module)."""
     from .commands import _dest_allowed
     opts, folders = split_options(args, {'--prompt'})
     if any(name != '--prompt' and name not in _VENV_FLAGS for name, _ in opts):
         return False
-    if not _runs_isolated(seg, args) and _cwd_shadows():
+    if not _runs_installed_module(seg, args):
         return False
     return all(
         path is not None and _dest_allowed(path) and not stray_root_entry(path) and _venv_can_fill(path)
@@ -631,17 +638,17 @@ def _venv_writes_only_allowed(seg, args):
 
 def _module_command_ok(seg, module, args):
     """After the CWD check, judge `python -m module args` as the command in
-    _MODULE_COMMANDS run directly with `args`. -P or -I keeps CWD off the module
-    search path. Without them, CWD must hold nothing that would load in place of
-    the module or the standard library (_cwd_shadows), and a module in
-    _THIRD_PARTY_IMPORTERS needs CWD to be a trusted script folder. pytest skips
-    both checks in such a folder, since it runs that folder's code unread
-    anyway."""
+    _MODULE_COMMANDS run directly with `args`. CWD must hold nothing that can
+    load in place of the module or the standard library
+    (_runs_installed_module), and a module in _THIRD_PARTY_IMPORTERS needs -P,
+    -I, or CWD to be a trusted script folder. pytest skips both checks in such a
+    folder, since it runs that folder's code unread anyway."""
     from .approve import is_segment_trusted
-    if not _runs_isolated(seg, args):
-        trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
-        if not (module == 'pytest' and trusted_cwd) and (
-                _cwd_shadows(module) or module in _THIRD_PARTY_IMPORTERS and not trusted_cwd):
+    trusted_cwd = is_in_trusted_script_dir(os.environ.get('CLAUDE_CWD', os.getcwd()))
+    if not (module == 'pytest' and trusted_cwd):
+        if not _runs_installed_module(seg, args, module):
+            return False
+        if module in _THIRD_PARTY_IMPORTERS and not (trusted_cwd or _runs_isolated(seg, args)):
             return False
     return is_segment_trusted(shlex.join([_MODULE_COMMANDS[module], *args]), get_trusted())
 
