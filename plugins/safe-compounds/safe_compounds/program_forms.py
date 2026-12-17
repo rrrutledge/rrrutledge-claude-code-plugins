@@ -101,6 +101,9 @@ def _holds_protected_root(target):
 
 _RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
 _WILDCARD_MARKS = ''.join(WILDCARDS.values())
+# The owner file Word keeps beside an open document, named `~$` plus the tail
+# of the document's name.
+_WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -145,7 +148,11 @@ def _rm_ok(args):
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
-    (is_program_form_safe)."""
+    (is_program_form_safe).
+
+    A Word lock file (_WORD_LOCK_FILE), with those flags, is judged as a plain
+    file in its folder: the `~` and `$` in its name are literal, since a
+    variable bash would expand has already been expanded or has prompted."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -158,6 +165,9 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
+        lock = _WORD_LOCK_FILE.fullmatch(target)
+        if lock and no_recurse:
+            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
         if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
