@@ -20,8 +20,8 @@ when the word after the program may run a different file than the one it names:
 under `find -execdir` or `-okdir`, which run the command in another folder, and
 when the `xargs -I` replace string sits in that word.
 
-A `find` run by `xargs -I` is judged as a typed call, not an appended one,
-when input can only be the value of a test (`xargs_find`).
+A `find` run by `xargs -I` is judged as a typed call when input can only be
+the value of a test (`xargs_find`).
 """
 import collections
 import itertools
