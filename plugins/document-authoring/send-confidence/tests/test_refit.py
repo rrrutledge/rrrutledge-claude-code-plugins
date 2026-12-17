@@ -553,7 +553,8 @@ def test_a_held_back_refit_counts_reactions_apart_and_leaves_the_live_model_alon
     record = refit.run(now=NOW, fit_fn=StubFit(0.25))
     assert record["n"] == 30 and record["backtest"]["n"] == 30
     assert record["shipped"] is False and "reaction" not in record["backtest"]["kinds"]
-    assert record["passes"]["kinds"]["reaction"] == {"passed": 45, "kept": 45}
+    assert record["passes"]["kinds"]["reaction on slack"] == {"passed": 45, "kept": 45}
+    assert "reaction" not in record["passes"]["kinds"]
     with open(sc.model_path(), encoding="utf-8") as fh:
         assert json.load(fh) == live
 
@@ -607,10 +608,14 @@ def test_pass_counts_split_by_kind_and_cluster():
                            records={"reaction on slack": (60, 1)})
     rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
             # A reaction carrying every flag the cluster reads still isn't the cluster's.
-            {"attrs": _attrs(kind={"label": "reaction"}), "y": 1, "sha256": "c"}]
+            {"attrs": _attrs(kind={"label": "reaction"}), "y": 1, "sha256": "c"},
+            # No record behind reactions on email, so none pass.
+            {"attrs": _attrs(channel="email", kind={"label": "reaction"}), "y": 1, "sha256": "d"}]
     counts = refit.pass_counts(model, rows)
     assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
-    assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
+    assert counts["kinds"]["reaction on slack"] == {"passed": 1, "kept": 1}
+    assert counts["kinds"]["reaction on email"] == {"passed": 0, "kept": 0}
+    assert "reaction" not in counts["kinds"]
     assert counts["kinds"]["decline"] == {"passed": 0, "kept": 0}
     assert counts["clusters"] == {"personal & short & low_stakes": {"passed": 1, "kept": 1}}
 
