@@ -468,15 +468,15 @@ def pass_counts(model, rows):
     def tally(members):
         return {"passed": len(members), "kept": sum(r["y"] for r in members)}
 
-    def count(drafts, term):
-        return tally([r for r in drafts if scm.binary_row(r["attrs"], [term])[0]])
+    def count(term):
+        return tally([r for r in fitted if scm.binary_row(r["attrs"], [term])[0]])
 
-    kinds = {k: count(fitted, [f"kind:{k}"])
+    kinds = {k: count([f"kind:{k}"])
              for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS if k not in scm.OWN_RECORD}
     for name in sorted({scm.record_name(r["attrs"]) for r in rows} - {None}):
         kinds[name] = tally([r for r in passed if scm.record_name(r["attrs"]) == name])
     return {"kinds": kinds,
-            "clusters": {scm.term_name(t): count(fitted, t) for t in model["binary_terms"] if _is_cluster(t)}}
+            "clusters": {scm.term_name(t): count(t) for t in model["binary_terms"] if _is_cluster(t)}}
 
 
 def next_version(live):
