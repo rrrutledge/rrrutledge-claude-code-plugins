@@ -91,9 +91,10 @@ def xargs_find(words):
     since a shlex token can differ from them (a line continuation).
 
     The call is `find <start paths> (<test> <value>)*`, every test one of
-    FIND_VALUE_TESTS, with the replace string in values alone. Input then stays
-    one value `find` consumes, so it can't become an action such as `-delete`
-    or name the folder to search. A word that opens an expression (`(`, `!`)
+    FIND_VALUE_TESTS, with the replace string in values alone, and not in a
+    depth. Input then stays one value `find` consumes, so it can't become an
+    action such as `-delete`, name the folder to search, or set how deep the
+    search goes. A word that opens an expression (`(`, `!`)
     is not a start path, since what follows it would pair up differently."""
     if not words or words[0] != 'xargs':
         return None
@@ -107,9 +108,10 @@ def xargs_find(words):
     find = words[i:]
     start = next((j for j, w in enumerate(find) if w.startswith('-')), len(find))
     paths, tests = find[1:start], find[start::2]
-    if (find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
+    depths = [value for test, value in zip(tests, find[start + 1::2]) if test.endswith('depth')]
+    if(find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
             or {'(', ')', '!', ','}.intersection(paths)
-            or any(replace in w for w in ['find', *paths, *tests])):
+            or any(replace in w for w in ['find', *paths, *tests, *depths])):
         return None
     return find
 
