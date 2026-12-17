@@ -367,7 +367,7 @@ def _ytdlp_ok(args):
 # --------------------------------------------------------------- awk ----------
 _AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
 _REGEX_OPENERS = set('(,~!{};&|=?:\n')
-# A `/` inside brackets matches neither, since awks differ on whether it ends the regex.
+# The regex pattern fails on an unescaped `/` inside brackets, since awks differ on whether it ends the regex.
 _AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
                  '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
 
@@ -377,8 +377,8 @@ def _blank_awk_literals(program):
     contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
     code, and line continuations joined, so one statement stays on one line.
     A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
-    division. None where that reading could hide code: a literal with no
-    clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
+    division. None where that reading could hide code: a backslash-newline
+    that splits a word or ends a comment, a literal with no clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
     `{` or `}`, since as a regex (`print /;/`) it would hide or split code."""
     # A backslash joins two halves of a word, but never extends a comment.
     if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
@@ -423,7 +423,7 @@ def _awk_ok(args):
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
     does every option besides -F and -v (-f program files, -i inplace). gawk
     opens a network connection for a `/inet/...` file name, so such an input
-    file, every `getline <` (its name can be built at run time), and ARGV or
+    file, every `getline <` (the file name can be built at run time), and ARGV or
     SYMTAB, which change the files read, prompt too. A
     wildcard may sit in an input file (_input_wildcard_ok); in an option or
     the program it prompts, since the matched names would shift what awk runs."""
