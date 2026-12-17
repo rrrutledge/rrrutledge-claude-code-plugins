@@ -41,6 +41,7 @@ NEAR_AS_IS_MAX_DISTANCE = 0.05
 
 # A discard where Russell answered some other way - another channel, a reaction, a call, in person -
 # is a routing outcome: Russell chose a different route, so the discard says nothing about the wording.
+# It is still a miss for a written draft (`target`).
 ROUTE_DISCARD_RE = re.compile(
     r"\binstead\b|\bdirectly\b|\bphone\b|in person|\blive\b|reaction|portal|channel|switched|himself|"
     r"already (?:met|replied|handled|answered|sent)", re.IGNORECASE)
@@ -115,10 +116,12 @@ def target(outcome):
     any change was material: it altered what the message says or asks. An outcome carries that
     judgment as `material`; one without it (logged before the judgment, or whose judging call
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
-    A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
-    Routing discards, a draft the worker restaged on its own or whose restage the log can't
-    attribute, an outcome with no measured distance, and a draft the model sent on its own,
-    which Russell never ruled on, leave the target; `record_rows` counts that last one once he has seen it."""
+    A discarded draft is a miss whatever the reason, since sending it on its own would have sent
+    something Russell chose not to send; so is one restaged after his feedback.
+    A draft the worker restaged on its own or whose restage the log can't attribute, an outcome
+    with no measured distance, and a draft the model sent on its own, which Russell never ruled on,
+    leave the target. `record_rows` counts that last one once he has seen it, and leaves out a
+    reaction's routing discard."""
     disposition = (outcome or {}).get("disposition")
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
@@ -128,7 +131,7 @@ def target(outcome):
             return int(not outcome["material"])
         return int(distance <= NEAR_AS_IS_MAX_DISTANCE)
     if disposition == "discarded":
-        return None if is_routing_discard(outcome) else 0
+        return 0
     if disposition == "superseded":
         return 0 if outcome.get("feedback") is True else None
     return None
@@ -309,13 +312,16 @@ def one_per_body(rows):
 def record_rows(drafts):
     """[{"ts", "attrs", "y", "sha256"}] for every draft in `drafts` (a send_confidence.fold_drafts result) judged
     by its own record that counts toward it: one with a target, or one the model sent on its own that
-    Russell has seen in a digest and left standing. A body counts once, by its newest outcome, so a
+    Russell has seen in a digest and left standing. A reaction he passed over to answer some other way
+    is left out. A body counts once, by its newest outcome, so a
     reaction undone and later approved is kept."""
     rows = []
     for d in drafts.values():
         scored, outcome = d["scored"], d["outcome"]
         attrs = (scored or {}).get("attributes") or {}
         if not outcome or not record_name(attrs):
+            continue
+        if _kind_label(attrs) in STAGER_KINDS and is_routing_discard(outcome):
             continue
         y = 1 if outcome.get("disposition") == "auto-sent" and d["seen"] else target(outcome)
         if y is not None:

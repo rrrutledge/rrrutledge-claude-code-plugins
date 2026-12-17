@@ -68,10 +68,10 @@ EDITED = {"disposition": "edited", "edit_distance": 0.3}
     ({"disposition": "sent-as-is", "edit_distance": 0.0, "material": True}, 1),
     ({"disposition": "edited", "edit_distance": None, "material": False}, None),
     ({"disposition": "discarded", "reason": "the tone was off"}, 0),
-    ({"disposition": "discarded", "reason": "Russell replied by phone instead"}, None),
-    ({"disposition": "discarded", "reason": None, "moot": True}, None),
+    ({"disposition": "discarded", "reason": "Russell replied by phone instead"}, 0),
+    ({"disposition": "discarded", "reason": None, "moot": True}, 0),
     ({"disposition": "discarded", "reason": "rewrote it himself, too formal", "moot": False}, 0),
-    ({"disposition": "discarded", "reason": None, "source": "sweep"}, None),
+    ({"disposition": "discarded", "reason": None, "source": "sweep"}, 0),
     ({"disposition": "superseded"}, None),
     ({"disposition": "superseded", "feedback": None}, None),
     ({"disposition": "superseded", "feedback": False}, None),
@@ -222,7 +222,7 @@ def test_legacy_attributes_take_single_readings_and_word_count_from_the_snapshot
     assert attrs["word_count"] == 3 and attrs["channel"] == "email" and attrs["kind"] is None
 
 
-def test_gather_skips_v1_routing_discards_and_unattributed_supersessions():
+def test_gather_counts_an_unsent_draft_and_skips_v1_and_unattributed_supersessions():
     ts = NOW - datetime.timedelta(days=40)
     _seed("d-ok", ts, _attrs(), SENT)
     _seed("d-route", ts, _attrs(), {"disposition": "discarded", "reason": "answered directly in person"})
@@ -231,7 +231,7 @@ def test_gather_skips_v1_routing_discards_and_unattributed_supersessions():
     _seed("d-super-fb", ts, _attrs(), {"disposition": "superseded", "feedback": True})
     sc._append_event({"event": "scored", "v": 1, "draft_id": "d-v1", "ts": ts.isoformat(), "features": {}})
     sc._append_event({"event": "outcome", "draft_id": "d-v1", "ts": ts.isoformat(), **SENT})
-    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-ok", "d-super-fb"]
+    assert [r["draft_id"] for r in refit.gather(sc.fold_drafts())] == ["d-ok", "d-route", "d-super-fb"]
 
 
 def test_gather_keeps_only_the_current_judges_drafts():
@@ -532,6 +532,15 @@ def test_a_reaction_undone_then_approved_counts_once_by_its_newest_answer():
     _seed("r-first", ts, _reaction_attrs(), UNDONE, sha256="same")
     _seed("r-second", ts + datetime.timedelta(days=1), _reaction_attrs(), SENT, sha256="same")
     assert _records() == {"reaction on slack": (1, 0)}
+
+
+def test_a_written_kind_on_its_own_record_counts_an_unsent_draft(monkeypatch):
+    monkeypatch.setitem(scm.OWN_RECORD, "thanks-ack", lambda attrs: attrs["channel"])
+    ts = NOW - datetime.timedelta(days=40)
+    thanks = {**_attrs(), "kind": {"label": "thanks-ack"}, "channel": "email"}
+    _seed("w-sent", ts, thanks, SENT)
+    _seed("w-unsent", ts, thanks, {"disposition": "discarded", "reason": None, "moot": True})
+    assert _records() == {"thanks-ack on email": (1, 1)}
 
 
 def test_a_written_kind_joins_by_one_table_entry(monkeypatch):
