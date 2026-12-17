@@ -2589,6 +2589,24 @@ class TestBashWords(object):
     def test_escapes(self):
         assert bash_words(r'a\ b "c\$d" "e\f"') == ['a b', 'c$d', 'e\\f']
 
+    @pytest.mark.parametrize('body, text', [
+        (r'\a\b\e\E\f\v', '\a\b\x1b\x1b\f\v'),
+        (r'\x1b[C', '\x1b[C'),
+        (r'\x1B\x7f\x1', '\x1b\x7f\x01'),
+        (r'\033\33\1\177', '\x1b\x1b\x01\x7f'),
+        (r'\x011', '\x011'),
+        (r'\0331', '\x1b1'),
+    ])
+    def test_ansi_c_control_characters_are_read(self, body, text):
+        assert bash_words(f"x $'{body}'") == ['x', text]
+
+    @pytest.mark.parametrize('body', [
+        r'\x20', r'\x2d', r'\x41', r'\x80', r'\x9b', r'\x', r'\xg', r'\040', r'\55', r'\200', r'\401',
+        r'\0', r'\x00', r'\000', r'\cA', r'\u001b', r'\U0000001b', r'\?',
+    ])
+    def test_other_ansi_c_escapes_stay_unsure(self, body):
+        assert bash_words(f"x $'{body}'") is None
+
     def test_line_continuation_disappears(self):
         assert bash_words('python \\\n  .tmp/x.py "a\\\nb"') == ['python', '.tmp/x.py', 'ab']
 

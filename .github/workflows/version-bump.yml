@@ -12,6 +12,8 @@ permissions:
 concurrency:
   group: version-bump-main
   cancel-in-progress: false
+  # Keeps every waiting run; by default a newer one cancels it, and ship.py reads that as a failed bump.
+  queue: max
 
 jobs:
   auto-bump:
@@ -25,17 +27,4 @@ jobs:
         with:
           python-version: '3.12'
       - name: Auto-bump patch version for changed plugins
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-        run: python scripts/auto_bump_version.py
-      - name: Commit and push version bump
-        run: |
-          if git diff --quiet; then
-            echo "No version bumps needed."
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "chore: auto-bump patch version for changed plugins"
-          git push origin HEAD:main
+        run: python scripts/auto_bump_version.py --push
