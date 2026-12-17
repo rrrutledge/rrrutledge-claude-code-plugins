@@ -222,10 +222,10 @@ def _is_node_path_in_trusted_location(words):
 
 
 def _is_cd_to_cwd(segment):
-    """True for `cd <folder>` where the folder, as bash passes it, is the one the
-    command already runs in. It must be written as an absolute path or start
-    with `.`, since bash searches CDPATH for any other relative name, and hold
-    no `..`, which bash resolves differently from the OS through a link."""
+    """True for `cd <folder>`, with no flag or redirection, where the folder, as
+    bash passes it, is the one the command already runs in. After expansion it must be an absolute path or
+    start with `.`, since bash searches CDPATH for any other relative name, and
+    hold no `..`, which bash resolves differently from the OS through a link."""
     words = strip_command_prefixes(bash_words(segment) or [])
     if len(words) != 2 or words[0] != 'cd':
         return False
@@ -243,8 +243,7 @@ def sets_variables(segment):
     location>` doesn't count (_is_node_path_in_trusted_location), and neither
     does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
-    later python or node segment can still be read. A `cd` with a flag or a
-    redirection counts."""
+    later python or node segment can still be read."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
