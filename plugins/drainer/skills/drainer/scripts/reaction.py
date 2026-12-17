@@ -37,6 +37,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import run_skill_script  # noqa: E402
 from ack_sweep import send_confidence  # noqa: E402
+from auto_sent import slack_json  # noqa: E402
 
 
 def slack(verb, channel, ts, emoji):
@@ -76,6 +77,17 @@ class Slack:
     def prepare(self, target, emoji):
         return target
 
+    def person(self, r):
+        """Who wrote the message, as the DM with them, the id a written message to them is filed under, so
+        familiarity counts the person rather than the channel. Someone with no DM is their own user id."""
+        if r["channel"].startswith("D"):
+            return r["channel"]
+        thread = [f"--thread-ts={r['thread_ts']}"] if r["thread_ts"] else []
+        author = slack_json("--show", f"--channel={r['channel']}", f"--ts={r['ts']}", *thread).get("fromId")
+        if not author:
+            raise RuntimeError("no person wrote this message")
+        return slack_json(f"--open-dm={author}", "--existing")["channel"] or author
+
     def release(self, r):
         pass
 
@@ -84,7 +96,7 @@ class Slack:
 
     def staging(self, r):
         """Who and which thread send-confidence files the reaction under."""
-        return {"recipient": r["channel"], "thread_ref": r["thread_ts"]}
+        return {"recipient": self.person(r), "thread_ref": r["thread_ts"]}
 
     def add(self, r, emoji):
         slack("--react", r["channel"], r["ts"], emoji)

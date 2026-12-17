@@ -115,7 +115,7 @@
 //                 1:1 DM channel id — conversations.open only opens/returns the existing DM, it never
 //                 sends anything; use the returned channel id with --history to read a named contact's
 //                 DM before --list-unread would show anything, e.g. a reply Russell already read)
-// Open DM:       node slack.js --open-dm=<user ID> [--json]
+// Open DM:       node slack.js --open-dm=<user ID> [--existing] [--json]   (--existing only looks one up)
 //                (conversations.open for a Slack user ID directly, for when you already have the ID and
 //                 --find-dm's name-substring search would be the wrong tool — e.g. resolving 47 known
 //                 member IDs from a roster rather than searching by name one at a time)
@@ -1199,6 +1199,19 @@ async function findDm() {
   for (const o of out) console.log(`${o.name} (${o.userId}) -> DM channel ${o.channel}`);
 }
 
+// The id of the DM already open with a user, or '' when there is none. It reads the DM list because
+// conversations.open creates a missing DM even when passed prevent_creation.
+async function existingDm(userId) {
+  let cursor = '';
+  do {
+    const r = await call('conversations.list', { types: 'im', limit: '1000', cursor });
+    const dm = (r.channels || []).find(c => c.user === userId);
+    if (dm) return dm.id;
+    cursor = (r.response_metadata && r.response_metadata.next_cursor) || '';
+  } while (cursor);
+  return '';
+}
+
 // Open (or find the existing) 1:1 DM with a known Slack user ID — the ID-based counterpart to --find-dm's
 // name-substring search, for when a batch of member IDs is already in hand (e.g. from a roster) and
 // searching users.list by name one at a time would be the wrong tool.
@@ -1207,8 +1220,8 @@ async function openDm() {
   if (!userId || userId === true) {
     throw new Error('--open-dm requires a Slack user ID, e.g. --open-dm=U0123456');
   }
-  const r = await call('conversations.open', { users: userId });
-  const channel = (r.channel && r.channel.id) || '';
+  const channel = args.existing ? await existingDm(userId)
+    : ((await call('conversations.open', { users: userId })).channel || {}).id || '';
   if (args.json) { console.log(JSON.stringify({ userId, channel }, null, 2)); return; }
   console.log(`DM channel with ${userId}: ${channel}`);
 }

@@ -25,8 +25,8 @@ code and are exact.
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
 for a draft with a slot left to fill, and until a first model ships. A kind judged by its own
-record (`send_confidence_model.OWN_RECORD`) is scored from this log instead, as it stands at that
-moment.
+record (`send_confidence_model.RECORD_KINDS`) is scored from this log as it stands at that moment,
+together with the coefficient file (that module's docstring says how).
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
 each judged factor taken from the low median of its readings: rule coverage, content latitude, stakes, fact support,
@@ -108,7 +108,7 @@ REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
 # outside this table is "other". A model fitted with the `slack` flag reads `channel`, and so does a
-# reaction's record (`send_confidence_model.OWN_RECORD`).
+# reaction's record (`send_confidence_model.record_name`).
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
@@ -577,11 +577,12 @@ def _normalize_factors(factors):
 def fold_drafts(events=None):
     """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool}}, each draft's scored
     event folded with its newest outcome event, its factors under their current names, and whether
-    Russell has seen it listed as sent without him (`record_seen`)."""
+    Russell has seen it listed as sent without him (`record_seen`). An id is read without the
+    whitespace around it, since some seen marks were logged with a carriage return on the end."""
     events = events if events is not None else load_events()
     drafts = {}
     for e in events:
-        did = e.get("draft_id")
+        did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
         if not did or kind not in ("scored", "outcome", "seen"):
             continue
@@ -706,8 +707,8 @@ def model_path():
 
 
 def model_score(attributes, seed):
-    """The draft's score under the live coefficient file, or for a kind judged by its own record, under
-    that record as the log has it now - see send_confidence_model.score - or
+    """The draft's score under the live coefficient file, and for a kind judged by its own record, under
+    that record too, as the log has it now - see send_confidence_model.score - or
     None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
     try:
         with open(model_path(), "r", encoding="utf-8") as fh:
@@ -721,7 +722,7 @@ def model_score(attributes, seed):
     try:
         import send_confidence_model as scm
         if scm.record_name(attributes):
-            model["records"] = scm.records(scm.record_rows(fold_drafts()))
+            model["records"] = scm.records(scm.record_rows(fold_drafts()), model)
         return scm.score(attributes, model, seed=seed)
     except Exception as e:
         return {"version": model.get("version"), "error": f"model scoring failed: {e}"}
@@ -1007,7 +1008,9 @@ def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, se
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     for d in fold_drafts().values():
         if d["scored"] and d["scored"].get("sha256") == sha256 and d["outcome"] is None:
-            return {**d["scored"], "model": model_score(d["scored"]["attributes"], seed=sha256)}
+            count = prior_session_count(recipient, session_id)
+            attributes = {**d["scored"]["attributes"], "familiarity": count, "familiarity_missing": count is None}
+            return {**d["scored"], "model": model_score(attributes, seed=sha256)}
     meta = {"channel": channel, "recipient": recipient, "thread_ref": thread_ref, "stage_kind": "draft",
             "script": "reaction.py", "verb": "propose", "session_id": session_id,
             "session_kind": session_kind}

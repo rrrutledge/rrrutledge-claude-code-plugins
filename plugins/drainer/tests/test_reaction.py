@@ -36,6 +36,21 @@ def check(name, got, want):
 calls = []
 reaction.slack = lambda verb, channel, ts, emoji: calls.append((verb, channel, ts, emoji))
 sc = reaction.send_confidence()
+AUTHORS = {}
+
+
+def fake_slack_json(verb, *argv):
+    """Each message's author from AUTHORS by its ts, and a DM for everyone but U0NEW."""
+    if verb == "--show":
+        ts = next(a for a in argv if a.startswith("--ts=")).split("=")[1]
+        if AUTHORS.get(ts) == "down":
+            raise RuntimeError("slack down")
+        return {"fromId": AUTHORS.get(ts, "U0PAT")}
+    user = verb.split("=")[1]
+    return {"userId": user, "channel": "" if user == "U0NEW" else f"D0{user}"}
+
+
+reaction.slack_json = fake_slack_json
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
 
 
@@ -105,6 +120,25 @@ except RuntimeError as e:
 reaction.slack = working
 check("an undo Slack refuses still records his no and says to run it again",
       (outcome(p["draft_id"])["disposition"], "run the same undo again" in error), ("discarded", True))
+
+print("a Slack reaction is filed under the person, whatever channel the message is in")
+AUTHORS.update({"1761700020.000100": "U0SAM", "1761700021.000100": "U0NEW", "1761700022.000100": "down"})
+
+
+def filed(ts, **kw):
+    draft_id = run("propose", ts=ts, emoji="eyes", **kw)["draft_id"]
+    scored = sc.fold_drafts()[draft_id]["scored"]
+    return scored["recipient"], scored["attributes"]["familiarity"]
+
+
+for i in range(6):
+    sc._append_event({"event": "staged", "recipient": "D0U0SAM", "session_id": f"s-{i}", "ts": "2026-10-01"})
+    sc._append_event({"event": "staged", "recipient": "C0123ABCD", "session_id": f"c-{i}", "ts": "2026-10-01"})
+check("someone he messages often is familiar in a channel", filed("1761700020.000100"), ("D0U0SAM", 6))
+check("someone with no DM is new, however busy the channel", filed("1761700021.000100"), ("U0NEW", 0))
+p = run("propose", ts="1761700022.000100", emoji="eyes")
+check("when Slack can't say who wrote it, Russell is asked", (p["auto_sent"], p["draft_id"]), (False, None))
+check("in a DM the DM is the person", filed("1761700023.000100", channel="D0U0SAM"), ("D0U0SAM", 6))
 
 print("a Gmail reaction is staged as a draft and sent only on his say-so or the model's")
 mail, drafts = [], []
