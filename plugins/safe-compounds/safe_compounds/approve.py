@@ -15,7 +15,6 @@ from .scripts import (
     check_direct_script_segment, check_node_segment, check_pytest_segment, check_python_segment,
     is_env_chdir_safe,
     is_unread_script_call,
-    is_unread_script_run,
 )
 from . import tofu_tests
 from .shell import (
@@ -81,6 +80,8 @@ def files_written_by(segments):
     the file it sits beside would protect nothing."""
     written = []
     for seg in segments:
+        if is_unread_script_call(strip_redirections(seg) or ''):
+            continue
         words = literal_words(strip_redirections(seg) or '')
         if not words:
             return None
@@ -90,7 +91,7 @@ def files_written_by(segments):
             if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
                 return None
             written += outputs
-        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS and not is_unread_script_run(seg):
+        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
             return None
     return written
 

@@ -532,7 +532,8 @@ _PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
 
 
 def _left_unwritten(path):
-    """True when no segment after the first can write `path`. A GraphQL call
+    """True when no segment after the first counts as writing `path`
+    (`approve.files_written_by` says what counts). A GraphQL call
     that isn't first fails too, since it is then one of those segments and
     `files_written_by` can't vouch for it."""
     if _written_beside is None:
