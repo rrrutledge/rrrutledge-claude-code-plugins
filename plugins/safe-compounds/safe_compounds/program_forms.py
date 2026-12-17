@@ -366,13 +366,22 @@ def _ytdlp_ok(args):
 
 # --------------------------------------------------------------- awk ----------
 _AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
-_REGEX_OPENERS = set('(,~!{};&|\n')
+_REGEX_OPENERS = set('(,~!{};&|=?:\n')
+# A `/` inside brackets matches neither, since awks differ on whether it ends the regex.
+_AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
+                 '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
 
 
 def _blank_awk_literals(program):
     """Return the awk program with comments and string and regex literal
     contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
-    code, and line continuations joined, so one statement stays on one line."""
+    code, and line continuations joined, so one statement stays on one line.
+    A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
+    division. None where that reading could hide code: a literal with no
+    clear end, or a "division" whose span to the next `/` holds `"` or `#`,
+    as it would if it were a regex (`print /"/`)."""
+    if re.search(r'\w\\\n\w', program):
+        return None
     program = program.replace('\\\n', ' ')
     out = []
     prev = ''
@@ -384,14 +393,15 @@ def _blank_awk_literals(program):
             i = len(program) if end < 0 else end
             continue
         if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
-            stops = '"' if char == '"' else '/\n'
-            j = i + 1
-            while j < len(program) and program[j] not in stops:
-                j += 2 if program[j] == '\\' else 1
+            literal = _AWK_LITERALS[char].match(program, i)
+            if not literal:
+                return None
             out.append(char * 2)
             prev = char
-            i = j + 1
+            i = literal.end()
             continue
+        if char == '/' and re.match(r'/[^/\n]*["#][^/\n]*/', program[i:]):
+            return None
         out.append(char)
         if char == '\n' or not char.isspace():
             prev = char
@@ -410,7 +420,10 @@ def _awk_ok(args):
     """Approve an awk program given on the command line that only reads input
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
-    does every option besides -F and -v (-f program files, -i inplace). A
+    does every option besides -F and -v (-f program files, -i inplace). gawk
+    opens a network connection for a `/inet/...` file name, so that text, a
+    `getline <` whose name may be built at run time, and ARGV or SYMTAB, which
+    change the files read, prompt too. A
     wildcard may sit in an input file (_input_wildcard_ok); in an option or
     the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
@@ -421,8 +434,13 @@ def _awk_ok(args):
     if not all(map(_input_wildcard_ok, positionals[1:])):
         return False
     code = _blank_awk_literals(positionals[0])
+    if code is None or any('/inet' in arg for arg in args):
+        return False
+    # A line ending in one of these carries its statement on to the next.
+    code = re.sub(r'([,&|?:(])\s*\n', r'\1 ', code)
     return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
-                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or '@' in code)
+                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or re.search(r'\bgetline\b[^;{}\n]*<', code)
+                or re.search(r'\b(ARGV|SYMTAB)\b', code) or '@' in code)
 
 
 # --------------------------------------------------------------- find ---------
