@@ -76,7 +76,26 @@ _GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
 # `show` and `log` say the first, `diff` the second, `status` and `commit` the third.
 _GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
                           r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
-_GIT_SUBCOMMANDS = {'commit', 'diff', 'log', 'show', 'status'}
+# Each git subcommand, nested ones spelled with their parent, that rejects a
+# made-up flag asked alone in an empty repo.
+_GIT_SUBCOMMANDS = frozenset("""
+    add apply archive bisect blame branch cat-file check-attr check-ignore
+    check-mailmap checkout cherry clean clone commit commit-tree config
+    count-objects describe diff fetch for-each-ref format-patch fsck grep
+    hash-object help init interpret-trailers log ls-files ls-remote ls-tree
+    merge merge-base merge-tree mktag mktree mv name-rev patch-id pull push
+    range-diff read-tree rebase reflog remote reset restore rm shortlog show
+    show-branch show-ref sparse-checkout stash status switch symbolic-ref tag
+    update-ref verify-commit verify-pack verify-tag version whatchanged
+    worktree write-tree
+""".split()) | frozenset(f'{parent} {child}' for parent, children in {
+    'config': 'edit get list remove-section rename-section set unset',
+    'reflog': 'delete drop exists expire list show write',
+    'remote': 'add get-url prune remove rename set-branches set-head set-url show update',
+    'sparse-checkout': 'check-rules disable init set',
+    'stash': 'apply branch clear drop export import pop push save',
+    'worktree': 'add list lock move prune remove repair unlock',
+}.items() for child in children.split())
 # Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
 # and `log` and `show` know the others only with `=value` attached.
 _GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
@@ -198,11 +217,22 @@ def _check_go_flags(program, args):
 
 
 def _check_git(program, args):
-    """Global options go unchecked."""
-    start = engine.read_global_options(engine.load(program), [program, *args]) - 1
-    if start >= len(args) or args[start] not in _GIT_SUBCOMMANDS:
+    """Global options go unchecked. A nested subcommand is read as one only
+    right after its parent; named later, the words from it on go unchecked,
+    since it could be a flag's value."""
+    spec = engine.load(program)
+    start = engine.read_global_options(spec, [program, *args]) - 1
+    if start >= len(args):
         return None
-    return _ask_each_flag(program, [args[start]], args[start + 1:], _GIT_UNKNOWN, '--', flags_first=False)
+    words, rest = [args[start]], args[start + 1:]
+    nested = spec['subcommands'].get(args[start], {}).get('subcommands', {})
+    if rest and rest[0] in nested:
+        words, rest = [*words, rest[0]], rest[1:]
+    else:
+        rest = list(itertools.takewhile(lambda arg: arg not in nested, rest))
+    if ' '.join(words) not in _GIT_SUBCOMMANDS:
+        return None
+    return _ask_each_flag(program, words, rest, _GIT_UNKNOWN, '--', flags_first=False)
 
 
 def _ask_each_flag(program, words, args, unknown, dashes, flags_first):

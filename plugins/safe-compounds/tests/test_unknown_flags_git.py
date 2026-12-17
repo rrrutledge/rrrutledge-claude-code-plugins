@@ -29,6 +29,11 @@ def block(command):
     ('git status --short --nosuchflag', '--nosuchflag'),
     ('git commit -m "a message" --nosuchflag', '--nosuchflag'),
     ('git commit -aQ -m x', '-Q'),
+    ('git -C ../other branch -a --sort=-committerdate --format="%(refname:short)" --count=8', '--count'),
+    ('git tag --nosuchflag', '--nosuchflag'),
+    ('git remote -v --nosuchflag', '--nosuchflag'),
+    ('git remote add --nosuchflag origin url', '--nosuchflag'),
+    ('git stash push --nosuchflag', '--nosuchflag'),
 ])
 def test_blocks_a_flag_git_lacks(command, flag):
     reason = block(command)
@@ -48,20 +53,41 @@ def test_blocks_a_flag_git_lacks(command, flag):
     'git commit -F message.txt',
     'git show --help',
     'git log -h',
-    'git push --nosuchflag',
+    'git rev-parse --nosuchflag',
+    'git stash list --oneline',
+    'git reflog -p -1',
+    'git reflog --all --date=iso -1',
+    'git config --global --list --show-origin',
+    'git stash -k -m x',
+    'git worktree list --porcelain',
+    'git stash -m list',
+    'git remote -v show origin',
+    'git branch -a --sort=-committerdate --format="%(refname:short)"',
     'git --nosuchflag log',
 ])
 def test_leaves_other_git_calls_alone(command):
     assert block(command) is None
 
 
+# Flags the spec lists for a subcommand through a set it shares with others, and
+# git rejects for this one.
+_SHARED_ONLY = {
+    'pull': {'--atomic', '--negotiate-only', '--porcelain', '--prefetch', '-e'},
+    'shortlog': {'--single-worktree', '--stdin'},
+}
+
+
 def _spec_flags(subcommand):
     """Each flag the git spec lists for `subcommand`, written with a value when
-    it requires one."""
+    it requires one. A subcommand in a nested family is left out, since the
+    family shares its option lists."""
     spec = engine.load('git')
-    options = engine._Table(spec, spec['subcommands'][subcommand]).options
+    entry = spec['subcommands'].get(subcommand)
+    if entry is None or entry.get('subcommands'):
+        return
+    options = engine._Table(spec, entry).options
     for name, option in options.items():
-        if not re.fullmatch(r'--?[A-Za-z0-9][\w-]*', name):
+        if not re.fullmatch(r'--?[A-Za-z0-9][\w-]*', name) or name in _SHARED_ONLY.get(subcommand, ()):
             continue
         if option.get('value') == 'required':
             yield f'{name}=1' if name.startswith('--') else f'{name}1'
@@ -70,17 +96,19 @@ def _spec_flags(subcommand):
 
 
 def _help_flags(subcommand):
-    """Each flag `git <subcommand> -h` lists, for one the spec takes whole."""
-    text = unknown_flags._ask('git', [subcommand, '-h'])
-    names = re.findall(r'(?<![\w-])(--(?:\[no-\])?[A-Za-z][\w-]*|-[A-Za-z])(?![\w-])', text)
-    for name in names:
-        yield from {name.replace('[no-]', ''), name.replace('[no-]', 'no-')}
+    """Each flag in the option table of `git <subcommand> -h`, for one the spec
+    takes whole. The usage lines above the table also name flags of nested
+    subcommands, so only lines that start with a flag are read."""
+    text = unknown_flags._ask('git', [*subcommand.split(), '-h'])
+    for line in re.findall(r'^ {4}(-.*?)(?:  |$)', text, re.M):
+        for name in re.findall(r'(?<![\w-])(--(?:\[no-\])?[A-Za-z][\w-]*|-[A-Za-z])(?![\w-])', line):
+            yield from {name.replace('[no-]', ''), name.replace('[no-]', 'no-')}
 
 
 @pytest.mark.parametrize('subcommand', sorted(unknown_flags._GIT_SUBCOMMANDS))
 def test_no_real_flag_is_called_unknown(subcommand):
+    assert block(f'git {subcommand} --nosuchflag')
     flags = set(_spec_flags(subcommand)) | set(_help_flags(subcommand))
-    assert len(flags) > 10
     blocked = sorted(flag for flag in flags if block(f'git {subcommand} {flag}'))
     assert not blocked
 
