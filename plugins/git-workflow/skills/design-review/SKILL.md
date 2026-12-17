@@ -22,6 +22,7 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
    - **The project's existing way.** How the project already does each technical job the change does, as the **Implementation** bullet in Step 1 of `design-reviewer-prompt.md` defines it, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.
    - **The broader pattern.** The answer to the broader-pattern question in Step 1 of `design-reviewer-prompt.md`: the other cases foreseen and where the next one is added, or why none can be.
+   - **The reader's use.** For output a person reads, the answer to the question about the reader in Step 1 of `design-reviewer-prompt.md`: what they do with it, and the kinds of answer that serve that.
    - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it, and what a later reader still has to work from once any cleanup the change schedules has run.
      Each is covered in the change or ruled out with a reason.
    - **The proof.** How the change is shown to work, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
@@ -33,6 +34,6 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    Take the smaller design, or keep the note's design and add the reason to the note.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
-   Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself.
+   Handling a broader pattern, or accepting another kind of answer that serves the reader's use, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
    When the note changed, log it again.

@@ -37,6 +37,9 @@ When they can, the sketch handles the pattern, with his case as its first member
 When none can, the sketch handles his case alone.
 A rule that singles out one named company, person, repo, or other instance, for a trait others can reasonably be foreseen to share, is such a pattern: the rule is written for the trait, and the instances sit in one list, in the rule's home, that every place applying the rule reads.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
+When the change produces a value or text for a person to read, ask what that reader does with it, at the time they read it.
+Within the plain-signal rule above, the sketch accepts every kind of answer that serves that use and prefers the one that serves it best, even when Russell's words name a narrower kind.
+The output says "unknown" only when the evidence supports no answer that serves the use.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
 ## Step 2 - compare the note to your sketch
@@ -65,6 +68,8 @@ Read the note, then report each of these:
 - **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
+- **An output narrower than its use.** The design leaves out a kind of answer that serves the reader's use, as Step 1's question about the reader finds it.
+  Name the reader's use, the kinds of answer that serve it, and the cases the design gets wrong or reports as unknown.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that doesn't ship.** The design falls short of what **The proof** in the same step asks, or plans a test the tool can't run.
@@ -77,4 +82,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, accepts every kind of answer that serves the reader's use, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
