@@ -3035,8 +3035,8 @@ class TestPluginCacheBlocking:
         assert detect_plugin_cache_reference(cmd) is False
 
     def test_does_not_flag_interpreter_running_a_plugin_script(self):
-        # Running a plugin's own script straight from the cache (python/node
-        # as the interpreter) is the normal, supported way plugins invoke
+        # Running a plugin's own script straight from the cache (through one of
+        # PLUGIN_CACHE_INTERPRETERS) is the normal, supported way plugins invoke
         # their own tooling -- only cp/mv/ln/touch/chmod-style file ops on a
         # cache path trip Claude Code's sensitive-file confirmation.
         cmd = 'python "C:/Users/x/.claude/plugins/cache/repo/drainer/1.39.0/skills/drainer/scripts/close-session.py"'

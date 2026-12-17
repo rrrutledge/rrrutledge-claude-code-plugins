@@ -1,12 +1,82 @@
 """A program run by a full path its bare name would also reach is BLOCKed
-(`detect_full_path_program` in enforce.py)."""
+(`detect_full_path_program` in enforce.py). The python `py` runs by default is
+asked for as `py`."""
 import os
 import stat
 import sys
+import types
+
+import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 
+from safe_compounds import enforce  # noqa: E402
 from safe_compounds.enforce import detect_full_path_program, enforce_bash  # noqa: E402
+
+
+def _py_lists(tmp_path, monkeypatch):
+    """A python outside PATH that `py -0p` lists as its default."""
+    python = _tool(tmp_path / 'install', 'python')
+    monkeypatch.setenv('PATH', str(tmp_path / 'empty'))
+    monkeypatch.delenv('VIRTUAL_ENV', raising=False)
+    listing = f' -V:3.13          C:\\other\\python.exe\n -V:3.14 *        {python}\n'
+    monkeypatch.setattr(enforce, '_find', lambda name: 'py')
+    monkeypatch.setattr(enforce, '_run', lambda *args: types.SimpleNamespace(stdout=listing))
+    return python.as_posix()
+
+
+@pytest.mark.parametrize('command', [
+    '{} -m pytest', 'timeout 60 {} -m pytest', 'env X=1 {} -m pytest', '2>&1 {} -m pytest'])
+def test_the_python_py_runs_is_blocked_naming_py(tmp_path, monkeypatch, command):
+    python = _py_lists(tmp_path, monkeypatch)
+    command = command.format(python)
+    assert detect_full_path_program(command) == (python, 'py')
+    assert '`py`' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('first_line, blocked', [
+    ('import os', True), ('#!/usr/bin/env python3', True), ('#!/usr/bin/python', True),
+    ('#!/usr/bin/env python', False), ('#!/usr/bin/env python3.9', False), ('#!C:/tools/other.exe', False)])
+def test_a_shebang_that_may_pick_another_python_is_left_alone(tmp_path, monkeypatch, first_line, blocked):
+    python = _py_lists(tmp_path, monkeypatch)
+    script = tmp_path / 'run.py'
+    script.write_text(first_line + '\n')
+    assert bool(detect_full_path_program(f'{python} {script.as_posix()}')) == blocked
+
+
+def test_a_python_given_its_script_by_xargs_is_left_alone(tmp_path, monkeypatch):
+    python = _py_lists(tmp_path, monkeypatch)
+    assert detect_full_path_program(f'ls *.py | xargs -n1 {python}') is None
+
+
+def test_an_active_virtual_environment_is_left_alone(tmp_path, monkeypatch):
+    python = _py_lists(tmp_path, monkeypatch)
+    monkeypatch.setenv('VIRTUAL_ENV', str(tmp_path / 'venv'))
+    assert detect_full_path_program(f'{python} -m pytest') is None
+
+
+def test_a_python_py_does_not_run_is_not_blocked(tmp_path, monkeypatch):
+    _py_lists(tmp_path, monkeypatch)
+    other = _tool(tmp_path / 'other', 'python')
+    assert detect_full_path_program(f'{other.as_posix()} -m pytest') is None
+
+
+def test_py_in_the_working_directory_is_never_run(tmp_path, monkeypatch):
+    _tool(tmp_path, 'py')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv('PATH', os.pathsep.join(['.', str(tmp_path)]))
+    monkeypatch.setattr(enforce, '_run', lambda *args: pytest.fail('ran a planted py'))
+    assert enforce._default_py() is None
+
+
+def test_full_path_wrapper_is_blocked(tmp_path, monkeypatch):
+    path = _tool(tmp_path / 'bin', 'timeout')
+    monkeypatch.setenv('PATH', str(path.parent))
+    assert detect_full_path_program(f'{path.as_posix()} 5 ls') == (path.as_posix(), 'timeout')
+
+
+def test_py_may_run_a_plugin_cache_script():
+    assert enforce_bash('py ~/.claude/plugins/cache/market/plugin/1.0.0/run.py') is None
 
 
 def _tool(folder, name='mytool'):
