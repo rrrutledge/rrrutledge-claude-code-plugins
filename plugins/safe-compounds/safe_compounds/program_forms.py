@@ -150,8 +150,8 @@ def _rm_ok(args):
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
     (is_program_form_safe).
 
-    A Word lock file (_WORD_LOCK_FILE), with those flags, is judged as a plain
-    file in its folder: the `~` and `$` in its name are literal, since a
+    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
+    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
     variable bash would expand has already been expanded or has prompted."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
