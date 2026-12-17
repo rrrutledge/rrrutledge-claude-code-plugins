@@ -44,4 +44,6 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
    Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
+   For an **overridden default** (`design-reviewer-prompt.md`'s Step 2), in the note or in a fix the reviewer proposes, take the override out of the design.
+   When the override looks right anyway, ask Russell one short question naming the case and its result with and without the override; the work goes ahead on the default until he answers.
    When the note changed, log it again.

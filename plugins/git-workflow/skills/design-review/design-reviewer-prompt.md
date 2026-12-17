@@ -42,6 +42,9 @@ Ask whether the case Russell names is one of a broader pattern: can other simila
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
 A rule that singles out one named company, person, repo, or other instance, for a trait others can reasonably be foreseen to share, is such a pattern: the rule is written for the trait, and the instances sit in one list, in the rule's home, that every place applying the rule reads.
+A default, the outcome the project gives a case when none of its rules decide it, stays in force in every case Russell's words leave open.
+His words settle the case he names and the foreseen cases of its broader pattern, those that fully share its trait; a case that shares the trait only in part is open.
+When that default would undo what he asked for, the sketch adds or sharpens a project rule that decides the settled cases outright, and the open ones still take the default.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
@@ -54,6 +57,10 @@ Read the note, then report each of these:
 - **A constraint Russell never stated.** A requirement the note marks as coming from the brief or from inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a plan or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
   Quote the constraint and the code it drives.
+- **An overridden default.** The design reverses or switches off a default in a case Russell's words leave open, against Step 1's rule that the default stays in force there.
+  An exception the project already makes for other cases leaves this one open; Step 1 says which cases his words settle.
+  Hold each fix you propose for another finding to the same rule: propose one that keeps the default, or, when none does, report here the override the fix needs.
+  Name the default, the case, and the case's result with and without the override.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
@@ -85,4 +92,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, keeps each default in force wherever Russell's words leave the case open, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
