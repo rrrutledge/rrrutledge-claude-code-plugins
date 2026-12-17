@@ -63,12 +63,15 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 **Represent every person, channel, event, document, or call a message references — never leave it as bare text.**
 - **A person on a platform with @-mentions (Slack, Teams)** - reference them by a real @-mention (Teams: the mention picker; Slack: a `<@U...>` token carrying that person's own id, sourced by the `slack` skill's **Mentions** rule under Send), never their plain name and never a typed `@Name` (which doesn't notify them).
   This is the default for every reference to them on that platform, the opening address or greeting included ("Hi @dana", not "Hi Dana") - not only when notifying them is the point, and a recipient's own coworkers included.
-- **A person not reachable by an @-mention** — someone off that platform, or in a medium with no mentions — link their name to their profile on whatever platform they are on, otherwise to their LinkedIn profile.
+- **A person not reachable by an @-mention** - someone off that platform, or in a medium with no mentions - link their name to their profile on whatever platform they are on, otherwise to LinkedIn.
+  The LinkedIn link is their profile URL when one is already on hand.
+  Otherwise it is a people search whose top result is very likely that person: `https://www.linkedin.com/search/results/people/?keywords=<full name and company, URL-encoded>`, with another identifying detail in place of a company that doesn't fit.
+  Compose that URL from what you know and put it in the draft unopened, link checks included: `document-authoring`'s **LinkedIn is the standing case** rules out automating LinkedIn.
 - **A channel on a platform with channel mentions (Slack, Teams)** — reference it by a real channel mention, never typed text.
 - **An event** — link its name to the event's own page URL, the one on the organizer's site.
 - **A document** — link its title to the document itself.
 - **A meeting or call you're offering to set up** — the booking-link rules are in `scheduling.md`.
-- **Exception - a colleague with full, established context on the specific person, document, or event referenced** (they run it, coordinate it, or work with it directly - for a person, this is the recipient's own coworker, and applies to the profile-link case above): name the concrete detail in plain text and skip the link. They already know it inside and out, so citing it over-formalizes what's otherwise a plain internal exchange.
+- **Exception - a colleague with full, established context on the specific person, document, or event referenced** (they run it, coordinate it, or work with it directly - for a person, this is the recipient's own coworker, and applies to the person-link case above): name the concrete detail in plain text and skip the link. They already know it inside and out, so citing it over-formalizes what's otherwise a plain internal exchange.
   A person the message asks the reader to introduce is linked, each one, however well the reader knows them.
 - **Exception - the recipient likely has no context on the specific individuals named** (they wouldn't recognize the names, and the ask doesn't turn on which specific people they are): name their shared role or function instead; when the person must still be named, lead with the role and put the name in parentheses.
 
