@@ -18,9 +18,11 @@ Before opening the note, search the whole project at two levels:
   The search covers the skills and plugins installed for the session as well as the repo, since one of them may already own a fact or a job the change needs.
   Text or code the change moves or ports from elsewhere is searched the same way, job by job, as if newly written.
 
-Then settle **The person and their goal**, as the skill file's step 1 defines it, from Russell's words and what the project shows.
-That goal settles how to read his words: where they name one form of a result and another form serves the goal in some case, the sketch takes, in each case, the form that serves it best among those its data supports, within the rules at the end of this step, and reports empty or unknown once the data supports none that serves the goal.
-The goal chooses among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
+Then settle **The goal, the task, and the problem**, as step 1 of the `SKILL.md` beside this file defines them, from Russell's words and what the project shows.
+Easing the task is usually the best way to the goal, so the sketch overcomes the problem directly, and checks whether easing the task that way could leave the person no closer to the goal or further from it.
+The three settle how to read his words: where they name one form of a result and another form serves the goal better in some case, the sketched feature gives, in each case, the form that best serves the goal among those the feature's data supports, within the rules at the end of this step.
+Where the data supports none, the feature reports empty or unknown.
+The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
 
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop, so the problem he names is gone from each one.
@@ -66,11 +68,11 @@ Read the note, then report each of these:
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
-- **A missed requirement.** Something Russell's words, read by the goal as Step 1 settles it, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
+- **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
-- **A design that misses the goal.** The note names a different person or goal than Step 1 finds, or its design does what Russell's words literally say and leaves the person short of their goal in a case your sketch covers.
-  Name the person, their goal, the case, and what would serve them there.
+- **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
+  Name the person, the goal, the task, the problem, the case, and what would serve the person there.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that doesn't ship.** The design falls short of what **The proof** in the same step asks, or plans a test the tool can't run.
@@ -83,4 +85,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, names the person and goal Step 1 finds and gets that person there in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
