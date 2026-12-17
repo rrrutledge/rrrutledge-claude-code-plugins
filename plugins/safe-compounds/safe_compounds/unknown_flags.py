@@ -77,9 +77,10 @@ _GIT_FLAG = re.compile(r'--[A-Za-z][\w-]*|-[A-Za-z0-9].*')
 _GIT_UNKNOWN = re.compile(r"^(?:fatal: unrecognized argument: |error: invalid option: "
                           r"|error: unknown (?:option|switch) `)-*([^'\s=]+)", re.M)
 # Each git subcommand, nested ones spelled with their parent, that rejects a
-# made-up flag asked alone in an empty repo.
+# made-up flag asked alone in an empty repo. `archive` is left out: it opens its
+# `-o<path>` file before it rejects a flag, so asking would empty that file.
 _GIT_SUBCOMMANDS = frozenset("""
-    add apply archive bisect blame branch cat-file check-attr check-ignore
+    add apply bisect blame branch cat-file check-attr check-ignore
     check-mailmap checkout cherry clean clone commit commit-tree config
     count-objects describe diff fetch for-each-ref format-patch fsck grep
     hash-object help init interpret-trailers log ls-files ls-remote ls-tree
@@ -232,16 +233,19 @@ def _check_git(program, args):
         rest = list(itertools.takewhile(lambda arg: arg not in nested, rest))
     if ' '.join(words) not in _GIT_SUBCOMMANDS:
         return None
-    return _ask_each_flag(program, words, rest, _GIT_UNKNOWN, '--', flags_first=False)
+    # `git config` reads no flags after its first other word: a later `-1` is a value.
+    return _ask_each_flag(program, words, rest, _GIT_UNKNOWN, '--', flags_first=False,
+                          stops_at_word=words[0] == 'config')
 
 
-def _ask_each_flag(program, words, args, unknown, dashes, flags_first):
+def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_word=False):
     """Ask `program words` about each flag in `args`, followed by two made-up
     flags that stop it from acting. `unknown` finds the flag its answer
     rejects: the one asked about, or a made-up one when that flag exists, the
     second when it took the first as its value. `dashes` starts a made-up flag.
     `flags_first` is for a parser that reads no flags after the first other
-    word; without it, a short flag may be a cluster or carry its value."""
+    word; without it, a short flag may be a cluster or carry its value.
+    `stops_at_word` also ends the flags there, keeping that reading of one."""
     sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
     is_value = False
     answers = {}  # one lookup per flag, however often the call repeats it
@@ -252,7 +256,7 @@ def _ask_each_flag(program, words, args, unknown, dashes, flags_first):
             is_value = False
             continue
         if not word.startswith('-') or word == '-':
-            if flags_first:
+            if flags_first or stops_at_word:
                 break
             continue
         is_short = not flags_first and not word.startswith('--')

@@ -59,6 +59,13 @@ def test_blocks_a_flag_git_lacks(command, flag):
     'git reflog --all --date=iso -1',
     'git config --global --list --show-origin',
     'git stash -k -m x',
+    'git stash -u',
+    'git config --get user.name',
+    'git config --global --unset-all user.name',
+    'git config core.compression -1',
+    'git config set core.compression -1',
+    'git config --type int core.compression -1',
+    'git archive -oout.tar HEAD',
     'git worktree list --porcelain',
     'git stash -m list',
     'git remote -v show origin',
@@ -80,10 +87,12 @@ _SHARED_ONLY = {
 def _spec_flags(subcommand):
     """Each flag the git spec lists for `subcommand`, written with a value when
     it requires one. A subcommand in a nested family is left out, since the
-    family shares its option lists."""
+    family shares its option lists, except `reflog show`, whose `-h` lists none."""
     spec = engine.load('git')
     entry = spec['subcommands'].get(subcommand)
-    if entry is None or entry.get('subcommands'):
+    if subcommand == 'reflog show':
+        entry = spec['subcommands']['reflog']['subcommands']['show']
+    elif entry is None or entry.get('subcommands'):
         return
     options = engine._Table(spec, entry).options
     for name, option in options.items():
@@ -105,10 +114,19 @@ def _help_flags(subcommand):
             yield from {name.replace('[no-]', ''), name.replace('[no-]', 'no-')}
 
 
+# Subcommands with no flag in either place, so only the made-up one is asked.
+_NO_FLAGS = {
+    'bisect', 'config', 'reflog', 'reflog exists', 'reflog list', 'reflog write', 'remote remove',
+    'sparse-checkout', 'sparse-checkout disable', 'stash', 'stash branch', 'stash clear', 'stash import',
+    'worktree', 'worktree unlock',
+}
+
+
 @pytest.mark.parametrize('subcommand', sorted(unknown_flags._GIT_SUBCOMMANDS))
 def test_no_real_flag_is_called_unknown(subcommand):
     assert block(f'git {subcommand} --nosuchflag')
     flags = set(_spec_flags(subcommand)) | set(_help_flags(subcommand))
+    assert flags or subcommand in _NO_FLAGS
     blocked = sorted(flag for flag in flags if block(f'git {subcommand} {flag}'))
     assert not blocked
 
