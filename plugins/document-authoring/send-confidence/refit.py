@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The weekly send-confidence refit - plain code, no AI judgment.
 
-It fits a Bayesian logistic regression (PyMC, regularized horseshoe prior, non-centered) on every
-resolved draft in the log, gates the new fit on held-out drafts and a back-test, and when it
+It fits a Bayesian logistic regression (PyMC, regularized horseshoe prior, non-centered) on the
+resolved drafts step 1 gathers, gates the new fit on held-out drafts and a back-test, and when it
 passes both writes the coefficient file the scorer reads (`send_confidence_model.py` holds the
 terms and the scoring arithmetic both sides share).
 
@@ -15,7 +15,8 @@ One run:
    Event v1 rated phrasing complexity and task ambiguity rather than stakes and latitude, so it
    stays out.
    Any draft whose scored event has no voice takes it from its channel and account.
-   A draft that held a slot for Russell to fill stays out.
+   A draft that held a slot for Russell to fill stays out, and so does a kind judged by its own
+   record (`send_confidence_model.OWN_RECORD`), which needs no fit.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -35,10 +36,8 @@ One run:
    the fit without them. A passing cluster joins the model when the fit ships, and stays proposed
    until then; a failing one is never proposed again.
 5. **Back-test.** A fit that passed the gate is refit on all resolved drafts, and both it and the
-   live model re-score every resolved reaction and every resolved written draft the current judge
-   scored, auto-sent reactions included, each draft body once. A draft is kept when it went out
-   with no material change, or a model sent it on its own and Russell left it in place. The new
-   fit ships only when, for each kind of message, it passes at least as many kept drafts as the
+   live model re-score those drafts. A draft is kept when it went out with no material change. The
+   new fit ships only when, for each kind of message, it passes at least as many kept drafts as the
    live model does; drafts with no kind label count together as one kind. The two models may
    pass different drafts within a kind.
 6. **Ship.** The fit on all resolved drafts is written as the model one version above the highest
@@ -51,8 +50,9 @@ One run:
 Every run builds a record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
 held back, the back-test (fields in `backtest`'s docstring), passing and kept counts per kind
-and cluster under the model live after the run (in a dry run, the one that would be), each
-cluster's verdict, the noise figures, and the new fit's clearly nonzero effects.
+and cluster under the model live after the run (in a dry run, the one that would be), each kind
+judged by its own record counted under that record, each cluster's verdict, the noise figures, and
+the new fit's clearly nonzero effects.
 
 CLI:
     python refit.py [--dry-run] [--json]
@@ -161,51 +161,26 @@ def judge_model(scored):
     return scored.get("judge_model") or sc.LEGACY_JUDGE_MODEL
 
 
-def resolved_rows(drafts):
-    """[{"draft_id", "ts", "attrs", "y", "sha256", "current_judge"}] for every resolved draft,
-    oldest first: each one with a target, plus each one whose newest outcome is auto-sent, which
-    Russell hasn't ruled on, so it has no target (`y` is None)."""
+def gather(drafts):
+    """[{"draft_id", "ts", "attrs", "y", "sha256"}], oldest first: the rows the model fits on and the
+    back-test scores. Every resolved draft the current judge scored that has a target, keeping the
+    earliest scored row of each draft body."""
     rows = []
     for draft_id, d in drafts.items():
-        scored, outcome = d["scored"], d["outcome"]
-        if not scored or (scored.get("v") or 1) < 2:
+        scored = d["scored"]
+        if not scored or (scored.get("v") or 1) < 2 or judge_model(scored) != sc.JUDGE_MODEL:
             continue
-        y = scm.target(outcome)
+        y = scm.target(d["outcome"])
         ts = sc._parse_ts(scored.get("ts"))
-        if ts is None or (y is None and (outcome or {}).get("disposition") != "auto-sent"):
+        if ts is None or y is None:
             continue
         attrs = scored.get("attributes") or legacy_attributes(scored, _draft_text(draft_id))
-        if sc.left_a_slot(scored):
+        if sc.left_a_slot(scored) or scm.record_name(attrs):
             continue
         if "voice" not in attrs:
             attrs = {**attrs, "voice": sc.voice(scored.get("channel"), scored.get("account"))}
-        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256"),
-                     "current_judge": judge_model(scored) == sc.JUDGE_MODEL})
-    return sorted(rows, key=lambda r: r["ts"])
-
-
-def one_per_body(rows):
-    """The first of `rows` for each draft body."""
-    seen, out = set(), []
-    for r in rows:
-        if r["sha256"] and r["sha256"] in seen:
-            continue
-        seen.add(r["sha256"])
-        out.append(r)
-    return out
-
-
-def gather(drafts):
-    """The rows the model fits on: every resolved draft the current judge scored that has a
-    target, oldest first, keeping the earliest scored row of each draft body."""
-    return one_per_body([r for r in resolved_rows(drafts) if r["current_judge"] and r["y"] is not None])
-
-
-def backtest_rows(drafts):
-    """The rows the back-test (module docstring, step 5) scores. A body takes its earliest row
-    that has a target, and its earliest auto-sent row when none has one."""
-    rows = [r for r in resolved_rows(drafts) if r["current_judge"] or scm.textless(r["attrs"])]
-    return one_per_body(sorted(rows, key=lambda r: r["y"] is None))
+        rows.append({"draft_id": draft_id, "ts": ts, "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
+    return scm.one_per_body(sorted(rows, key=lambda r: r["ts"]))
 
 
 # --- 2. noise ---
@@ -283,8 +258,7 @@ def fit(rows, binary_terms, noise, *, sampler=None, seed=1):
                     k = np.array([obs[i][1] for i in idx], dtype=float)
                     pm.Normal(f"obs_{name}", mu=x[idx], sigma=noise[name] / np.sqrt(k),
                               observed=np.array([obs[i][0] for i in idx]))
-                applies = np.array([not scm.textless(r["attrs"]) for r in rows])
-                columns.append(pm.math.switch(applies, (x - spec["center"]) / spec["scale"], 0.0))
+                columns.append((x - spec["center"]) / spec["scale"])
             else:
                 columns.append(np.array([0.0 if x is None else (x - spec["center"]) / spec["scale"]
                                          for x, _ in obs]))
@@ -485,15 +459,17 @@ def backtest(live, candidate, rows):
 
 def pass_counts(model, rows):
     """{"kinds", "clusters"}: for each kind and each cluster in `model`, how many of `rows` the
-    model passes and how many of those Russell kept."""
+    model passes and how many of those Russell kept. A draft judged by its own record counts for its
+    kind alone, since no cluster scores it."""
     passed = [r for r, v in zip(rows, verdicts(model, rows)) if v["auto_send"]]
+    fitted = [r for r in passed if not scm.record_name(r["attrs"])]
 
-    def count(term):
-        members = [r for r in passed if scm.binary_row(r["attrs"], [term])[0]]
-        return {"passed": len(members), "kept": sum(r["y"] != 0 for r in members)}
+    def count(drafts, term):
+        members = [r for r in drafts if scm.binary_row(r["attrs"], [term])[0]]
+        return {"passed": len(members), "kept": sum(r["y"] for r in members)}
 
-    return {"kinds": {k: count([f"kind:{k}"]) for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS},
-            "clusters": {scm.term_name(t): count(t) for t in model["binary_terms"] if _is_cluster(t)}}
+    return {"kinds": {k: count(passed, [f"kind:{k}"]) for k in scm.MESSAGE_KINDS + scm.STAGER_KINDS},
+            "clusters": {scm.term_name(t): count(fitted, t) for t in model["binary_terms"] if _is_cluster(t)}}
 
 
 def next_version(live):
@@ -511,7 +487,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     fit_fn = fit_fn or fit
     now = now or datetime.datetime.now().astimezone()
     drafts = sc.fold_drafts()
-    rows, tested = gather(drafts), backtest_rows(drafts)
+    rows, own = gather(drafts), scm.record_rows(drafts)
     noise = pooled_noise()
     # A model file that exists but can't be read fails the run, so no fit replaces a model it
     # wasn't back-tested against.
@@ -588,7 +564,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
                                    f"worse than {record['live_loss']}")
         else:
             model = fit_fn(rows, candidate_terms, noise, sampler=sampler)
-            record["backtest"] = backtest(live, model, tested)
+            record["backtest"] = backtest(live, model, rows)
             short = [f"{kind} {c['new']} against {c['live']}"
                      for kind, c in sorted(record["backtest"]["kinds"].items()) if c["new"] < c["live"]]
             if short:
@@ -612,7 +588,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
             live = model
 
     if live:
-        record["passes"] = pass_counts(live, tested)
+        record["passes"] = pass_counts({**live, "records": scm.records(own)}, rows + own)
     screen_rows = train or rows
     if screen_rows:
         ps = (predict(live, screen_rows) if live

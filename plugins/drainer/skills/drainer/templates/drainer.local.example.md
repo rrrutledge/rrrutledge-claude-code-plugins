@@ -45,11 +45,11 @@ runtime_dir: .tmp/drainer
 worker_model: sonnet              # simple items (quick replies, trivial actions)
 worker_model_complex: opus        # complex items (multi-step work, code, delicate messages)
 triage_model: sonnet              # the per-item triage call(s) (runs through `claude -p`, so an alias works)
-
-# The daily digest (run-digest.py) - the once-a-day interactive review.
-digest_model: opus              # the digest session (summarize fyi, group junk)
 orphan_grace_minutes: 15        # reconcile's launch grace (engine/poller-core.md, "Reconcile"): how long a
                                 # just-spawned worker may go without a session before it reads as dead.
+
+# The daily run (run-digest.py) - the once-a-day interactive reviews.
+digest_model: sonnet            # the digest session (summarize fyi, group junk) and the ack review
 digest_time: "17:00"            # wall-clock time (HH:MM, 24h) the daily digest task fires (used by the installer).
 show_backlog_depth: true        # lead the digest with the per-source "N pending" backlog barometer. Set false
                                 # once the queues are under control - the launcher then skips measuring it and

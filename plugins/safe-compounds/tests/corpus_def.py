@@ -1583,7 +1583,7 @@ CASES = [
      "command": "py -3 -m py_spy dump --pid 1234", "expect": "BLOCK"},
     {"id": "py_spy_module_xargs_blocked", "tool": "Bash",
      "command": "cat pids.txt | xargs -n1 python -m py_spy dump --pid", "expect": "BLOCK"},
-    {"id": "claude_rm_session_prompts", "tool": "Bash", "command": "claude rm 6d173417", "expect": "PROMPT"},
+    {"id": "claude_rm_session_ok", "tool": "Bash", "command": "claude rm 6d173417", "expect": "ALLOW"},
     {"id": "claude_stop_session_ok", "tool": "Bash", "command": "claude stop 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_session_ok", "tool": "Bash", "command": "claude respawn 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_all_blocked", "tool": "Bash", "command": "claude respawn --all", "expect": "BLOCK"},

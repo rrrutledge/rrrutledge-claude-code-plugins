@@ -20,6 +20,7 @@ os.environ["SEND_CONFIDENCE_DIR"] = tempfile.mkdtemp()
 os.environ["SEND_CONFIDENCE_JUDGE"] = "off"
 
 import reaction  # noqa: E402
+from reaction_record import keep_reactions, ship_model  # noqa: E402
 
 failures = []
 
@@ -76,21 +77,34 @@ a = run("approve", ts="1761700009.000100", emoji="eyes")
 check("approving an unstaged proposal just adds it", (calls[-1], a["disposition"]),
       (("--react", "C0123ABCD", "1761700009.000100", "eyes"), None))
 
-print("with a model that passes reactions, a proposal goes out on its own")
-model = {"version": 3, "fitted_at": "2026-10-28T22:15:00-05:00", "binary_terms": [["kind:reaction"]],
-         "value_terms": [], "values": {}, "latent": {}, "intercept": [0.0] * 4, "beta": [[5.0]] * 4,
-         "clear_binary": [0], "support_rows": [[0]] * 25}
-os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
-with open(sc.model_path(), "w", encoding="utf-8") as f:
-    json.dump(model, f)
+print("with a record that passes, a proposal goes out on its own")
+ship_model(sc)
+keep_reactions(sc, "slack", 70)
 p = run("propose", ts="1761700003.000100", emoji="white_check_mark")
 check("auto-sent", p["auto_sent"], True)
 check("the reaction went out", calls[-1], ("--react", "C0123ABCD", "1761700003.000100", "white_check_mark"))
 check("the undo names the draft", p["draft_id"] in p["undo"], True)
-check("logged as auto-sent, outside the target", outcome(p["draft_id"])["disposition"], "auto-sent")
+check("logged as auto-sent", outcome(p["draft_id"])["disposition"], "auto-sent")
 u = run("undo", draft_id=p["draft_id"])
 check("undo takes the reaction off", calls[-1], ("--unreact", "C0123ABCD", "1761700003.000100", "white_check_mark"))
 check("and records a discard", (u["disposition"], outcome(p["draft_id"])["disposition"]), ("discarded", "discarded"))
+
+p = run("propose", ts="1761700004.000100", emoji="eyes")
+
+
+def no_slack(*a):
+    raise RuntimeError("slack down")
+
+
+reaction.slack, working = no_slack, reaction.slack
+try:
+    run("undo", draft_id=p["draft_id"])
+    error = None
+except RuntimeError as e:
+    error = str(e)
+reaction.slack = working
+check("an undo Slack refuses still records his no and says to run it again",
+      (outcome(p["draft_id"])["disposition"], "run the same undo again" in error), ("discarded", True))
 
 print("a Gmail reaction is staged as a draft and sent only on his say-so or the model's")
 mail, drafts = [], []
@@ -160,10 +174,12 @@ p = gm("propose", message_id="three@mail.example.com", emoji="👍")
 d = gm("discard", draft_id=p["draft_id"], reason="a written reply fits better")
 check("a discard deletes the draft", (d["disposition"], mail[-1]), ("discarded", (f"--delete-draft={drafts[-1]}",)))
 
-with open(sc.model_path(), "w", encoding="utf-8") as f:
-    json.dump(model, f)
+ship_model(sc)
+p = gm("propose", message_id="six@mail.example.com", emoji="👍")
+check("Slack's record doesn't carry a Gmail reaction", p["auto_sent"], False)
+keep_reactions(sc, "gmail", 100)
 p = gm("propose", message_id="four@mail.example.com", emoji="👍")
-check("a passing model sends it", (p["auto_sent"], sends()[-1]), (True, f"--draft-id={drafts[-1]}"))
+check("a passing record sends it", (p["auto_sent"], sends()[-1]), (True, f"--draft-id={drafts[-1]}"))
 before = len(mail)
 u = gm("undo", draft_id=p["draft_id"])
 check("undo records a discard and sends nothing",
