@@ -282,8 +282,8 @@ def _variable_value(name):
 # The backslash escapes of a `$'...'` string that bash_words decodes, along with
 # the _ANSI_C_NUMERIC forms that name a control character (1-31 or 127). A
 # control character can't spell a flag, a subcommand or an ordinary file name.
-# Any other escape can build a character that matters and that the hook can't see
-# in the text, so it leaves the word unsure, as does NUL, where bash cuts the
+# Any other escape can build a visible character or a space that the hook can't
+# see in the text, so it leaves the word unsure, as does NUL, where bash cuts the
 # string short.
 _ANSI_C_ESCAPES = {'n': '\n', 't': '\t', 'r': '\r', '\\': '\\', "'": "'", '"': '"',
                    'a': '\a', 'b': '\b', 'e': '\x1b', 'E': '\x1b', 'f': '\f', 'v': '\v'}
