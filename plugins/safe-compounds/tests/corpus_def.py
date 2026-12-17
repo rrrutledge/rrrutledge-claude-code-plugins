@@ -3,7 +3,7 @@
 Each case is the hook's input plus the decision it is expected to produce:
   id      - stable identifier
   tool    - tool_name (Bash, Write, Edit, PowerShell, or an mcp__ name)
-  command / file_path - tool input; placeholders {CWD}, {HOME} and {HOME_POSIX} (forward slashes) are resolved
+  command / file_path - tool input; placeholders {CWD} and {HOME} are resolved
             against per-run fixture dirs
   cwd     - "git" (dir with .git) or "plain"; default "git"
   files   - optional {relpath: content} created under the working dir first
@@ -907,16 +907,16 @@ CASES = [
      "command": "python ~/.claude/plugins/cache/*/document-authoring/*/hooks/verify_gate.py mint SKILL.md",
      "expect": "BLOCK"},
     {"id": "plugin_cache_glob_quoted_start_one_match", "tool": "Bash",
-     "command": "python \"{HOME_POSIX}/.claude/plugins/cache/mp/document-authoring\"/*/hooks/verify_gate.py pending --base origin/main --head topic",
+     "command": "python \"{HOME}/.claude/plugins/cache/mp/document-authoring\"/*/hooks/verify_gate.py pending --base origin/main --head topic",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n"},
      "expect": "ALLOW"},
     {"id": "plugin_cache_glob_quoted_start_two_versions", "tool": "Bash",
-     "command": "python '{HOME_POSIX}/.claude/plugins/cache/mp/document-authoring'/*/hooks/verify_gate.py pending",
+     "command": "python '{HOME}/.claude/plugins/cache/mp/document-authoring'/*/hooks/verify_gate.py pending",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n",
                     ".claude/plugins/cache/mp/document-authoring/1.0.1/hooks/verify_gate.py": "print('hi')\n"},
      "expect": "BLOCK"},
     {"id": "plugin_cache_glob_quoted_start_no_match", "tool": "Bash",
-     "command": "ls; python \"{HOME_POSIX}/.claude/plugins/cache/mp/document-authoring\"/*/skills/writing-review/scripts/*gate*.py pending --base origin/main --head topic",
+     "command": "ls; python \"{HOME}/.claude/plugins/cache/mp/document-authoring\"/*/skills/writing-review/scripts/*gate*.py pending --base origin/main --head topic",
      "home_files": {".claude/plugins/cache/mp/document-authoring/1.0.0/hooks/verify_gate.py": "print('hi')\n"},
      "expect": "BLOCK"},
     {"id": "plugin_cache_glob_quoted_tilde_is_literal", "tool": "Bash",

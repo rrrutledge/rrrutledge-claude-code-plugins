@@ -47,7 +47,7 @@ def trusted_matches(pattern, recursive=False):
     return found
 
 
-def _raw_words(segment):
+def raw_words(segment):
     """(start, end) of each word of `segment` as written."""
     tok = ShellTokenizer(segment)
     start = None
@@ -94,7 +94,7 @@ def _written_out(word, deletes):
 def _rewrite_words(segment, rewrite):
     """`segment` with each word replaced by `rewrite(word)`, where that isn't None."""
     pieces, last = [], 0
-    for start, end in _raw_words(segment):
+    for start, end in raw_words(segment):
         new = rewrite(segment[start:end])
         if new is not None:
             pieces += [segment[last:start], new]
@@ -136,5 +136,5 @@ def write_out_wildcards(segment):
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
     # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
     deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
-                  for start, end in _raw_words(segment) for word in shell_tokenize(segment[start:end]))
+                  for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end]))
     return _rewrite_words(segment, lambda word: _written_out(word, deletes))
