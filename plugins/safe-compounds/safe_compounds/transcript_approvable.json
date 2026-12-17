@@ -257,6 +257,15 @@
     "api": {"methods": ["POST"], "path": "projects/<repo>/merge_requests/<number>/pipelines"},
     "tier": "standard"
   },
+  "winget install": {
+    "program": "winget",
+    "words": ["install"],
+    "options": {"--id": "value", "--exact": "switch", "--silent": "switch",
+                "--accept-package-agreements": "switch", "--accept-source-agreements": "switch",
+                "--disable-interactivity": "switch"},
+    "target_options": ["--id"],
+    "tier": "standard"
+  },
   "curl POST unsubscribe": {
     "program": "curl",
     "post_url_path": "unsubscribe",
