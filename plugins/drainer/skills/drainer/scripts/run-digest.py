@@ -225,6 +225,7 @@ def print_brief(runtime_dir, cfg, repo):
         t = (e.get("item") or {}).get("triage")
         counts[t if t in ("fyi", "junk") else "other"] += 1
     print(f"DRY-RUN digest brief for {runtime_dir}")
+    print(f"  Model for the digest and ack review sessions: {cfg['digest_model']}")
     try:
         with open(os.path.join(runtime_dir, "provider-health.json"), encoding="utf-8") as f:
             health = json.load(f) or {}
