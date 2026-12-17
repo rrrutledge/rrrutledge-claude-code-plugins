@@ -4,7 +4,7 @@ passes this check."""
 import re
 import shlex
 
-from . import ai, archives, commands, engine, program_forms, rules, wrappers
+from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
     is_admin_only_program, is_full_local_path, is_on_inherited_path, is_one_trusted_folder,
@@ -76,6 +76,8 @@ def leaves_test_files_alone(seg):
 # file sits doesn't decide whether it's safe. Matched case-sensitively, as the
 # script dispatch in is_segment_trusted does.
 CONTENT_CHECKED_SUFFIXES = ('.py', '.js', '.mjs', '.ts')
+# Suffixes that mark the word after an interpreter as a script file.
+SCRIPT_FILE_SUFFIXES = (*CONTENT_CHECKED_SUFFIXES, '.cjs')
 
 
 def runs_unvetted_copy(seg):
@@ -310,6 +312,27 @@ def only_harmless_exports(segments):
     return all(harmless(seg) for seg in segments if sets_variables(seg))
 
 
+def takes_appended_args_unread(run):
+    """True when `run` is a python or node script that
+    takes the arguments a wrapper appends without the hook judging them. The
+    script runs unread from a trusted script folder (is_unread_script_call), so
+    the hook approves it whatever arguments it names, and hidden ones add
+    nothing to that.
+
+    The script must be the word right after the interpreter, so no appended
+    word can be an interpreter option or choose the script, and must end in a
+    script suffix, so a word such as `node inspect` doesn't count as one. The
+    interpreter must be a bare name. A run marked `'unfixed'` (wrappers.py)
+    doesn't count, since its script may be a different file than the call names."""
+    return (run.appended is True
+            and len(run.tokens) > 1
+            and run.tokens[0] in ('node', 'python', 'python3', 'py')
+            and run.tokens[1].endswith(SCRIPT_FILE_SUFFIXES)
+            # Only the interpreter and script go to is_unread_script_call, which can't parse a `{}`
+            # among the arguments.
+            and is_unread_script_call(wrappers.join(run.tokens[:2])))
+
+
 def is_run_trusted(run, trusted, words):
     """Judge one command a wrapper launches as its own segment, after the
     whole-command block checks. A command given a variable prompts, as a
@@ -323,7 +346,8 @@ def is_run_trusted(run, trusted, words):
     the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start
-    with an entry of READ_ONLY_FOR_UNSEEN_ARGS, and so does any program run by
+    with an entry of READ_ONLY_FOR_UNSEEN_ARGS and isn't a script that takes
+    them unread (takes_appended_args_unread), and so does any program run by
     its path in a trusted location, whatever its name says it reads
     (`find -execdir` also resolves its path in another folder).
 
@@ -352,8 +376,11 @@ def is_run_trusted(run, trusted, words):
     if run.env_set and not (
             sets_only_inert_variables(names) and not run.appended and is_unread_script_call(text)):
         return False
-    if run.appended and (not takes_unseen_args(text) or is_trusted_location_program(text)):
-        return False
+    if run.appended:
+        if takes_appended_args_unread(run):
+            return True
+        if not takes_unseen_args(text) or is_trusted_location_program(text):
+            return False
     return is_segment_trusted(text, trusted)
 
 
@@ -521,12 +548,8 @@ def _is_written_segment_trusted(seg, trusted):
         return commands.is_taskkill_safe(seg)
     if word.lower() in commands.HEADLESS_BROWSER_NAMES:
         return commands.is_headless_browser_safe(seg) or commands.is_browser_open_safe(seg)
-    if word == 'wt':
-        # Windows Terminal runs whatever command line follows it in a new tab,
-        # and nothing here validates that inner command's arguments, so it
-        # always goes to a manual prompt. Claude sessions launch in the
-        # background through session-mgr's ensure-session.py, not in a tab.
-        return False
+    if terminal_tab.is_terminal_program(word):
+        return terminal_tab.is_terminal_tab_safe(seg)
 
     program = program_forms.checked_program(word)
     if program:

@@ -10,6 +10,7 @@ folder in the working directory or a trusted location, since git runs the
 programs a repository's own config names (an ssh command, a transport) while
 it reads.
 """
+import functools
 import os
 import subprocess
 
@@ -20,10 +21,15 @@ from .paths import is_in_git_work_tree, is_in_temp_location, is_in_trusted_locat
 PROTECTED_BRANCHES = {'main', 'master', 'develop', 'development', 'trunk', 'HEAD'}
 
 
-def _git_read(folder, *git_args):
+# A listing of a remote's refs waits on the network and grows with the
+# repository's pull requests, so it gets longer than a local read.
+LISTING_TIMEOUT = 60
+
+
+def _git_read(folder, *git_args, timeout=10):
     """The stdout of a read-only git call run in `folder`, or None when it fails."""
     try:
-        result = subprocess.run(['git', *git_args], cwd=folder, capture_output=True, text=True, timeout=10,
+        result = subprocess.run(['git', *git_args], cwd=folder, capture_output=True, text=True, timeout=timeout,
                                 stdin=subprocess.DEVNULL,
                                 env={**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GCM_INTERACTIVE': 'never',
                                      'SSH_ASKPASS_REQUIRE': 'never'})
@@ -32,13 +38,16 @@ def _git_read(folder, *git_args):
     return result.stdout if result.returncode == 0 else None
 
 
+@functools.lru_cache(maxsize=None)
 def _remote_refs(folder, remote):
     """(default branch ref, {ref: commit}) read live from where `git push
-    <remote>` goes, or None when that can't be read."""
+    <remote>` goes, or None when that can't be read. Cached until the hook
+    takes up its next call: one hook run judges a call several times over, and
+    a slow or dead remote costs that run one wait."""
     urls = (_git_read(folder, 'remote', 'get-url', '--push', '--all', remote) or '').splitlines()
     if len(urls) != 1 or urls[0].startswith('-'):
         return None
-    listing = _git_read(folder, 'ls-remote', '--symref', urls[0])
+    listing = _git_read(folder, 'ls-remote', '--symref', urls[0], timeout=LISTING_TIMEOUT)
     if listing is None:
         return None
     default, refs = None, {}

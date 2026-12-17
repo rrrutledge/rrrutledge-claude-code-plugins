@@ -534,6 +534,26 @@ class TestGitEngine:
         for cmd in ("git apply --unsafe-paths p.diff", "git apply --build-fake-ancestor=/etc/x p.diff"):
             assert git_decision(cmd) != 'allow', cmd
 
+    def test_a_remote_is_listed_once_per_call_with_the_longer_limit(self, monkeypatch):
+        import hook
+        listings = []
+
+        def read(folder, *git_args, timeout=10):
+            if git_args[0] == 'ls-remote':
+                listings.append(timeout)
+                return None
+            return 'https://example.com/r.git\n'
+
+        monkeypatch.setattr(checks, '_git_read', read)
+        checks._remote_refs.cache_clear()
+        assert checks._remote_refs('repo', 'origin') is None
+        assert checks._remote_refs('repo', 'origin') is None
+        assert listings == [checks.LISTING_TIMEOUT]
+        hook.reset_state({})
+        checks._remote_refs('repo', 'origin')
+        assert len(listings) == 2
+        checks._remote_refs.cache_clear()
+
     def test_push_delete_needs_commits_held_locally_or_on_main(self, tmp_path, monkeypatch):
         def git(repo, *args):
             subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -3015,8 +3035,8 @@ class TestPluginCacheBlocking:
         assert detect_plugin_cache_reference(cmd) is False
 
     def test_does_not_flag_interpreter_running_a_plugin_script(self):
-        # Running a plugin's own script straight from the cache (python/node
-        # as the interpreter) is the normal, supported way plugins invoke
+        # Running a plugin's own script straight from the cache (through one of
+        # PLUGIN_CACHE_INTERPRETERS) is the normal, supported way plugins invoke
         # their own tooling -- only cp/mv/ln/touch/chmod-style file ops on a
         # cache path trip Claude Code's sensitive-file confirmation.
         cmd = 'python "C:/Users/x/.claude/plugins/cache/repo/drainer/1.39.0/skills/drainer/scripts/close-session.py"'
