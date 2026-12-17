@@ -470,29 +470,60 @@ UNDONE = {"disposition": "discarded", "reason": "Russell undid the auto-sent rea
 
 
 def _records():
-    return scm.records(scm.record_rows(sc.fold_drafts()))
+    return {name: (kept, missed) for name, (kept, missed, *_)
+            in scm.records(scm.record_rows(sc.fold_drafts())).items()}
 
 
-def _record_score(kept, missed, channel="slack"):
-    return scm.score({**_reaction_attrs(), "channel": channel}, {"records": {"reaction on slack": (kept, missed)}})
+def _past(kept, missed, **attrs):
+    """Past reactions with `attrs`, as `scm.records` reads them."""
+    return [{"attrs": {**_reaction_attrs(), **attrs}, "y": y} for y in [1] * kept + [0] * missed]
+
+
+def _record_score(past, **attrs):
+    return scm.score({**_reaction_attrs(), **attrs}, {"records": scm.records(past)})
 
 
 def test_a_reaction_is_scored_from_its_record():
     # The 5th percentile of Beta(85, 4) is 0.9142, and of Beta(55, 4) 0.8717.
-    passing = _record_score(84, 3)
+    passing = _record_score(_past(84, 3))
     assert passing["floor"] == pytest.approx(0.9142, abs=0.001) and passing["support"] == 87
     assert passing["auto_send"] is True
-    failing = _record_score(54, 3)
+    failing = _record_score(_past(54, 3))
     assert failing["floor"] == pytest.approx(0.8717, abs=0.001) and failing["auto_send"] is False
 
 
 def test_a_reaction_with_no_record_on_its_channel_goes_to_russell():
-    result = _record_score(84, 0, channel="email")
+    result = _record_score(_past(84, 0), channel="email")
     assert result["support"] == 0 and result["floor"] < 0.1 and result["auto_send"] is False
 
 
-def test_every_reaction_on_a_record_gets_the_same_verdict():
-    model = {"records": {"reaction on slack": (60, 2)}}
+def test_a_reaction_to_someone_new_waits_though_every_past_one_was_kept():
+    past = _past(40, 0, familiarity=9) + _past(10, 0, familiarity=1)
+    familiar, new = _record_score(past, familiarity=12), _record_score(past, familiarity=0)
+    assert (familiar["auto_send"], familiar["support"]) == (True, 50)
+    assert (new["auto_send"], new["support"]) == (False, 10)
+
+
+def test_a_no_about_someone_new_leaves_familiar_people_alone():
+    past = _past(40, 0, familiarity=9) + _past(10, 5, familiarity=1)
+    assert _record_score(past, familiarity=9)["auto_send"] is True
+    assert _record_score(past, familiarity=1)["support"] == 15
+
+
+def test_an_unmeasured_past_draft_vouches_only_for_one_that_has_the_advantage():
+    past = _past(30, 0, familiarity=None) + _past(5, 0, familiarity=1)
+    assert _record_score(past, familiarity=1)["support"] == 5
+    assert _record_score(past, familiarity=9)["support"] == 35
+
+
+def test_a_seen_mark_logged_with_a_carriage_return_still_counts():
+    _seed("r-auto", NOW, _reaction_attrs(), AUTO_SENT)
+    sc.record_seen(["r-auto\r"])
+    assert _records() == {"reaction on slack": (1, 0)}
+
+
+def test_every_reaction_judged_by_the_same_drafts_gets_the_same_verdict():
+    model = {"records": scm.records(_past(60, 2))}
     assert scm.score(_reaction_attrs(), model, seed="a") == scm.score(_reaction_attrs(), model, seed="b")
 
 
@@ -535,10 +566,12 @@ def test_a_reaction_undone_then_approved_counts_once_by_its_newest_answer():
 
 
 def test_a_written_kind_joins_by_one_table_entry(monkeypatch):
-    monkeypatch.setitem(scm.OWN_RECORD, "thanks-ack", lambda attrs: "short" if attrs["word_count"] <= 10 else "long")
+    monkeypatch.setattr(scm, "RECORD_KINDS", ("reaction", "thanks-ack"))
     _seed("t-short", NOW - datetime.timedelta(days=40), _attrs(word_count=6), SENT)
-    _seed("t-long", NOW - datetime.timedelta(days=40), _attrs(word_count=60), EDITED)
-    assert _records() == {"thanks-ack on short": (1, 0), "thanks-ack on long": (0, 1)}
+    _seed("t-long", NOW - datetime.timedelta(days=40), _attrs(word_count=200), EDITED)
+    assert _records() == {"thanks-ack on slack": (1, 1)}
+    model = {"records": scm.records(scm.record_rows(sc.fold_drafts()))}
+    assert scm.support(_attrs(word_count=300), model) == 1
     assert ["kind:thanks-ack"] not in scm.default_binary_terms()
     assert refit.gather(sc.fold_drafts()) == []
 
@@ -553,7 +586,8 @@ def test_a_held_back_refit_counts_reactions_apart_and_leaves_the_live_model_alon
     record = refit.run(now=NOW, fit_fn=StubFit(0.25))
     assert record["n"] == 30 and record["backtest"]["n"] == 30
     assert record["shipped"] is False and "reaction" not in record["backtest"]["kinds"]
-    assert record["passes"]["kinds"]["reaction"] == {"passed": 45, "kept": 45}
+    assert record["passes"]["kinds"]["reaction on slack"] == {"passed": 45, "kept": 45}
+    assert "reaction" not in record["passes"]["kinds"]
     with open(sc.model_path(), encoding="utf-8") as fh:
         assert json.load(fh) == live
 
@@ -604,13 +638,17 @@ def test_drafts_with_no_kind_label_count_together():
 def test_pass_counts_split_by_kind_and_cluster():
     cluster = ["personal", "short", "low_stakes"]
     model = _passing_model(binary_terms=[["slack"], cluster], beta=[[0.0, 0.0]],
-                           records={"reaction on slack": (60, 1)})
+                           records=scm.records(_past(60, 1)))
     rows = [{"attrs": _attrs(), "y": 1, "sha256": "a"}, {"attrs": _attrs(word_count=300), "y": 0, "sha256": "b"},
             # A reaction carrying every flag the cluster reads still isn't the cluster's.
-            {"attrs": _attrs(kind={"label": "reaction"}), "y": 1, "sha256": "c"}]
+            {"attrs": _attrs(kind={"label": "reaction"}), "y": 1, "sha256": "c"},
+            # No record behind reactions on email, so none pass.
+            {"attrs": _attrs(channel="email", kind={"label": "reaction"}), "y": 1, "sha256": "d"}]
     counts = refit.pass_counts(model, rows)
     assert counts["kinds"]["thanks-ack"] == {"passed": 2, "kept": 1}
-    assert counts["kinds"]["reaction"] == {"passed": 1, "kept": 1}
+    assert counts["kinds"]["reaction on slack"] == {"passed": 1, "kept": 1}
+    assert counts["kinds"]["reaction on email"] == {"passed": 0, "kept": 0}
+    assert "reaction" not in counts["kinds"]
     assert counts["kinds"]["decline"] == {"passed": 0, "kept": 0}
     assert counts["clusters"] == {"personal & short & low_stakes": {"passed": 1, "kept": 1}}
 

@@ -20,10 +20,12 @@ judge rates on; a missing attribute leaves its flag at 0 and the "no value" mark
 The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
-Those terms are the pooled regression. A kind in OWN_RECORD is judged
-on its own record instead: how many of its past drafts Russell kept and how many he didn't. The
-regression neither trains on such a kind nor scores it. A reaction (an emoji added to a message, on any
-channel) is one, since it has no text for the judged attributes to read.
+Those terms are the pooled regression. A kind in RECORD_KINDS is judged on its record instead, its past
+drafts on the same channel. One Russell kept counts when no attribute stood better for it than for this
+draft (`standing`), since a harder draft he kept is evidence for an easier one. One he didn't keep counts
+unless it was harder than this draft. A new attribute joins by a row in NUMERIC_FLAGS. The regression
+neither trains on such a kind nor scores it. Reactions are such a kind: a reaction (an emoji added to a
+message, on any channel) has no text for the judged attributes to read.
 
 A written draft with a judged attribute missing went unmeasured (a failed reading, or no ask to measure
 claims against), so the fit and the scorer draw that attribute from the population.
@@ -82,12 +84,10 @@ FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
 STAGER_KINDS = ("reaction",)
 
-# The kinds judged on their own record, each with the group whose record a draft is judged by. To judge
-# another kind this way, add it here, grouped by whatever separates the drafts Russell keeps from the
-# ones he doesn't.
-# Reactions go by channel because a Gmail reaction is an email: it can't be taken back, and Russell turns
-# it down more often than a Slack one.
-OWN_RECORD = {"reaction": lambda attrs: attrs["channel"]}
+# The kinds judged on their record; add a kind here to judge it this way.
+# Each channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and Russell
+# turns it down more often than a Slack one.
+RECORD_KINDS = STAGER_KINDS
 # Enough draws that the sampled floor lands within 0.001 of the exact one.
 RECORD_DRAWS = 40000
 
@@ -263,7 +263,7 @@ def binary_row(attrs, terms):
 def default_binary_terms():
     singles = [[f] for f in FLAG_NAMES]
     pairs = [list(p) for p in itertools.combinations(FLAG_NAMES, 2)]
-    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS if k not in OWN_RECORD]
+    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS if k not in RECORD_KINDS]
     return singles + pairs + kinds
 
 
@@ -290,9 +290,17 @@ def observed_value(attrs, name):
 # --- a kind's own record ---
 
 def record_name(attrs):
-    """The record a draft is judged by, such as "reaction on slack", or None for one the regression judges."""
+    """The record a draft is judged from, such as "reaction on slack", or None for one the regression judges."""
     kind = _kind_label(attrs)
-    return f"{kind} on {OWN_RECORD[kind](attrs)}" if kind in OWN_RECORD else None
+    return f"{kind} on {attrs['channel']}" if kind in RECORD_KINDS else None
+
+
+def standing(attrs):
+    """How well a draft stands on each attribute: 2 with the flag that favors going out as written, 1
+    unmeasured, 0 without it."""
+    on = flags(attrs)
+    return [2 if on[flag] else int(flag_value(attrs, name) is None)
+            for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS]
 
 
 def one_per_body(rows):
@@ -324,17 +332,27 @@ def record_rows(drafts):
 
 
 def records(rows):
-    """{record name: (kept, missed)} over `record_rows`."""
+    """{record name: (kept, missed, drafts)} over `record_rows`, with `drafts` a (standing, y) for each."""
     out = {}
     for r in rows:
         name = record_name(r["attrs"])
-        kept, missed = out.get(name, (0, 0))
-        out[name] = (kept + r["y"], missed + 1 - r["y"])
+        kept, missed, members = out.get(name, (0, 0, []))
+        out[name] = (kept + r["y"], missed + 1 - r["y"], members + [(standing(r["attrs"]), r["y"])])
     return out
 
 
 def _record(attrs, model):
-    return model["records"].get(record_name(attrs), (0, 0))
+    """(kept, missed) on this draft's record: the kept drafts that stand no better than it on anything, and
+    the missed ones except those that also stand worse on something. A draft never passes where one that
+    stands better would fail."""
+    _, _, members = model["records"].get(record_name(attrs), (0, 0, []))
+    own = standing(attrs)
+    kept = missed = 0
+    for other, y in members:
+        no_better = all(theirs <= mine for theirs, mine in zip(other, own))
+        kept += y and no_better
+        missed += not y and not (no_better and other != own)
+    return kept, missed
 
 
 # --- stage-time scoring from the coefficient file ---
@@ -359,8 +377,9 @@ def quantile(values, q):
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
-    A draft judged by its own record takes draws of that record's kept rate instead, from a flat prior,
-    with one fixed seed so every draft on a record gets the same verdict.
+    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
+    instead, from a flat prior,
+    with one fixed seed so drafts judged by the same past drafts get the same verdict.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
@@ -403,7 +422,8 @@ def support(attrs, model):
     """How many resolved drafts the model was fitted on share every clearly nonzero binary term
     this draft has; with none behind its prediction, how many share every one of its flags.
     The flags compared are the ones the model's drafts carry, so a flag added after the model
-    was fitted leaves its support alone. A draft judged by its own record has that record's count."""
+    was fitted leaves its support alone. A draft judged by its own record has the number of past drafts
+    `_record` counts."""
     if record_name(attrs):
         return sum(_record(attrs, model))
     xb = binary_row(attrs, model["binary_terms"])

@@ -7,7 +7,7 @@ import os
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
-from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize
+from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
 # how bash reads a word. _written_out leaves a word holding any of these alone,
@@ -47,7 +47,7 @@ def trusted_matches(pattern, recursive=False):
     return found
 
 
-def _raw_words(segment):
+def raw_words(segment):
     """(start, end) of each word of `segment` as written."""
     tok = ShellTokenizer(segment)
     start = None
@@ -94,7 +94,7 @@ def _written_out(word, deletes):
 def _rewrite_words(segment, rewrite):
     """`segment` with each word replaced by `rewrite(word)`, where that isn't None."""
     pieces, last = [], 0
-    for start, end in _raw_words(segment):
+    for start, end in raw_words(segment):
         new = rewrite(segment[start:end])
         if new is not None:
             pieces += [segment[last:start], new]
@@ -118,9 +118,7 @@ def quote_fixed_start_wildcards(segment):
             read = bash_words(word, wildcards=True)
             if not read or len(read) != 1:
                 return None
-            text = read[0]
-            for char, mark in WILDCARDS.items():
-                text = text.replace(mark, char)
+            text = unmark_wildcards(read[0])
             if text == read[0]:  # its wildcards are all quoted
                 return None
         if text.startswith(('-', '+', '#', '*', '?', '\\')):
@@ -136,5 +134,5 @@ def write_out_wildcards(segment):
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
     # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
     deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
-                  for start, end in _raw_words(segment) for word in shell_tokenize(segment[start:end]))
+                  for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end]))
     return _rewrite_words(segment, lambda word: _written_out(word, deletes))
