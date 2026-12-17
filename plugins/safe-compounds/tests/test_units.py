@@ -2407,6 +2407,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m json.tool a.json', set()) is False
 
+    @pytest.mark.parametrize('call', [
+        '-m site --user-site', '-m platform', '-m json.tool a.json', '-m py_compile app/__main__.py',
+    ])
+    def test_module_in_a_shadowing_cwd_needs_isolation(self, cwd, call):
+        (cwd / 'argparse.py').write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -I {call}', set()) is True
+
+    @pytest.mark.parametrize('planted', ['sitecustomize.py', 'usercustomize/__init__.py', 'pth_named_module.py'])
+    def test_site_prompts_when_cwd_holds_any_module(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m site --user-site', set()) is False
+        assert is_segment_trusted('python -P -m site --user-site', set()) is True
+
     def test_venv_prompts_when_cwd_shadows_the_stdlib_unless_isolated(self, cwd):
         (cwd / 'argparse.py').write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m venv .tmp/env', set()) is False
