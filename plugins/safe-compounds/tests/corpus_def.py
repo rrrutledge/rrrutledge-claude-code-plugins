@@ -1472,6 +1472,12 @@ CASES = [
     {"id": "node_test_coverage_options", "tool": "Bash", "command": "node --test --experimental-test-coverage --test-coverage-lines=80 --test-coverage-branches 70 --test-coverage-functions=90 --test-coverage-include='lib/**' --test-coverage-exclude='**/*.test.js' .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "ALLOW"},
     {"id": "node_test_global_setup", "tool": "Bash", "command": "node --test --test-global-setup=~/setup.js .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
     {"id": "node_test_rerun_failures", "tool": "Bash", "command": "node --test --test-rerun-failures=~/state.json .tmp/lib/a.test.js", "files": {".tmp/lib/a.test.js": ""}, "expect": "PROMPT"},
+    {"id": "node_http_header_size", "tool": "Bash", "command": "node --max-http-header-size=65536 .tmp/live.js 3 \"A&B,Two Words\"", "files": {".tmp/live.js": ""}, "expect": "ALLOW"},
+    {"id": "node_http_header_size_after_mkdir", "tool": "Bash", "command": "mkdir -p .tmp/dry/.tmp && node --max-http-header-size=65536 .tmp/seed.js .tmp/dry/.tmp/seen.json .tmp/trial.json", "files": {".tmp/seed.js": ""}, "expect": "ALLOW"},
+    {"id": "node_tuning_options", "tool": "Bash", "command": "node --max-semi-space-size=64 --max-old-space-size-percentage=50 --disable-warning=ExperimentalWarning --dns-result-order ipv4first --network-family-autoselection-attempt-timeout=500 --use-system-ca --tls-min-v1.2 .tmp/live.js", "files": {".tmp/live.js": ""}, "expect": "ALLOW"},
+    {"id": "node_http_header_size_not_number", "tool": "Bash", "command": "node --max-http-header-size=big .tmp/live.js", "files": {".tmp/live.js": ""}, "expect": "PROMPT"},
+    {"id": "node_env_file", "tool": "Bash", "command": "node --env-file=.tmp/vars.env .tmp/live.js", "files": {".tmp/live.js": "", ".tmp/vars.env": ""}, "expect": "PROMPT"},
+    {"id": "node_redirect_warnings", "tool": "Bash", "command": "node --redirect-warnings=$HOME/out.txt .tmp/live.js", "files": {".tmp/live.js": ""}, "expect": "PROMPT"},
     # --- programs safe in only some forms (program_forms.py) --------------
     {"id": "rm_tmp_ok", "tool": "Bash", "command": "rm -rf .tmp/x", "expect": "ALLOW"},
     {"id": "rm_system_tmp_files_ok", "tool": "Bash", "command": "rm -f /tmp/sc-no-such-probe-a /tmp/sc-no-such-probe-b", "expect": "ALLOW"},
