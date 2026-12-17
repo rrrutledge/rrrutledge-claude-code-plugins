@@ -37,7 +37,7 @@ from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_in_trusted_location, is_new_loose_project_file, is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
-    local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
+    is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
@@ -531,13 +531,7 @@ def detect_cd_cwd_prefix(command):
     if not m:
         return False
     target = m.group(2) or m.group(3) or m.group(4)
-    return names_cwd(target, cwd)
-
-
-def names_cwd(target, cwd):
-    """Equal both ways, so any spelling of the working directory (`.`, /c/...) passes."""
-    return (path_under(target, cwd) and
-            path_under(cwd, resolve_against_cwd(target), resolve_cwd=False))
+    return is_same_folder(target, cwd)
 
 
 def detect_cd_compound(command):
@@ -576,7 +570,7 @@ def detect_cd_compound(command):
         if not m:
             return rest.strip()
         target = m.group(2) or m.group(3) or m.group(4) or '~'
-        if not names_cwd(target, cwd):
+        if not is_same_folder(target, cwd):
             return target
     return None
 
