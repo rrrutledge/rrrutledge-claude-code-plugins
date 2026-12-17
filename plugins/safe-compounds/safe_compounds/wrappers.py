@@ -15,7 +15,10 @@ from `dir`, are judged before this (`scripts.is_env_chdir_safe`).
 A launched command is marked `appended` when the wrapper adds arguments the
 hook never sees (`xargs` input, the file names `find` puts in `{}`), and
 `env_set`, the assignments made for it (`env FOO=1 x` gives `('FOO=1',)`;
-empty when none), which approve.py judges.
+empty when none), which approve.py judges. The `appended` mark is `'unfixed'`
+when the word after the program may run a different file than the one it names:
+under `find -execdir` or `-okdir`, which run the command in another folder, and
+when the `xargs -I` replace string sits in that word.
 """
 import collections
 import itertools
@@ -101,6 +104,9 @@ def _unwrap(tokens, appended, env_set):
     # level down, it lets the input choose the program.
     if replace and (replace in tokens[i] or _unwrap(tokens[i:], appended, env_set) is not None):
         return False
+    # In the word after the program it can rewrite which script an interpreter runs.
+    if replace and any(replace in t for t in tokens[i + 1:i + 2]):
+        appended = 'unfixed'
     return _resolve(tokens[i:], appended, env_set)
 
 
@@ -121,9 +127,12 @@ def wrapper_options(program, tokens):
             span = _flag_span(token, 'value', value_flags, bare_flags)
             if span is None:
                 return None
-            # -I may come last in a bundle (-rI{}), its value attached or next.
-            if program == 'xargs' and not token.startswith('--') and 'I' in token:
-                replace = token.split('I', 1)[1] or ''.join(tokens[i + 1:i + 2])
+            # -I may come last in a bundle (-rI{}), its value attached or next. An `I` after
+            # another value flag (-aIDs) is that flag's value.
+            if program == 'xargs' and not token.startswith('--'):
+                flag = next((j for j in range(1, len(token)) if f'-{token[j]}' in value_flags), None)
+                if flag and token[flag] == 'I':
+                    replace = token[flag + 1:] or ''.join(tokens[i + 1:i + 2])
             i += span
         elif program == 'env' and (token == '-' or '=' in token):
             if token != '-':
@@ -154,7 +163,8 @@ def _unwrap_find(tokens, env_set):
         inner = tokens[i + 1:end]
         if end is None or not inner:
             return False
-        resolved = _resolve(inner, appended=True, env_set=env_set)
+        appended = 'unfixed' if tokens[i] in ('-execdir', '-okdir') else True
+        resolved = _resolve(inner, appended=appended, env_set=env_set)
         if resolved is False:
             return False
         runs.extend(resolved)
