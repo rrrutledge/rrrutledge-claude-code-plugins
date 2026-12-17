@@ -1496,6 +1496,15 @@ CASES = [
     {"id": "rm_system_temp_file_ok", "tool": "Bash", "command": "rm \"{SYSTMP}/render.png\"",
      "systmp_files": {"render.png": "x"}, "expect": "ALLOW"},
     {"id": "rm_system_temp_root_prompts", "tool": "Bash", "command": "rm -rf \"{SYSTMP}\"", "expect": "PROMPT"},
+    {"id": "rm_word_lock_file_ok", "tool": "Bash", "command": "rm -f '../other/docs/~$port (v2).docx'",
+     "files": {"../other/.git/HEAD": "x", "../other/docs/~$port (v2).docx": "x"}, "expect": "ALLOW"},
+    {"id": "rm_word_lock_file_outside_prompts", "tool": "Bash", "command": "rm -f ~/'~$port.docx'", "expect": "PROMPT"},
+    {"id": "rm_word_lock_file_in_git_dir_prompts", "tool": "Bash", "command": "rm -f '../other/.git/~$port.docx'",
+     "files": {"../other/.git/HEAD": "x"}, "expect": "PROMPT"},
+    {"id": "rm_word_lock_file_recursive_prompts", "tool": "Bash", "command": "rm -rf '../other/~$port.docx'",
+     "files": {"../other/.git/HEAD": "x"}, "expect": "PROMPT"},
+    {"id": "rm_tilde_dollar_other_file_prompts", "tool": "Bash", "command": "rm -f '../other/~$port.sh'",
+     "files": {"../other/.git/HEAD": "x"}, "expect": "PROMPT"},
 
     # --- trusted locations: any git work tree and any temp folder -----------
     {"id": "cp_into_other_repo_ok", "tool": "Bash", "command": "cp notes.md ../other/docs/",
