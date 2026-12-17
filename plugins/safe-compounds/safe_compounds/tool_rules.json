@@ -47,5 +47,16 @@
       "version",
       "whois"
     ]
+  },
+  "winget": {
+    "subcommands": [
+      "list",
+      "search",
+      "show"
+    ],
+    "unless_flags": [
+      "--output",
+      "-o"
+    ]
   }
 }
