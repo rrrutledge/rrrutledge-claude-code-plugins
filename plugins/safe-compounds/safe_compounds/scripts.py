@@ -7,7 +7,7 @@ through to a prompt - we do not approve arbitrary code just because it lacks
 known-bad tokens.
 
 A python or node call is approved only when the hook has checked the code it
-runs, or the call runs none (help, version, a syntax check). Code it can't read
+runs, or the call runs none (see classify_interpreter_call's 'no-code'). Code it can't read
 prompts, except where a rule BLOCKs the call and asks for a form it can check.
 A script the AI judges unsafe prompts too, and Claude is told why; the README's
 "Three decisions" says which findings block instead.
@@ -1015,7 +1015,7 @@ def _check_segment(seg, command, language):
         if name in _PRINT_ONLY_MODULES:
             # `-m site` runs site's setup a second time, with CWD on the search
             # path. That imports sitecustomize, usercustomize, and whatever the
-            # installed .pth files name, so CWD may hold no module at all.
+            # installed .pth files name, so without -P or -I CWD must hold no module.
             cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
             unwanted = [m.name for m in pkgutil.iter_modules([cwd])] if name == 'site' else []
             return _runs_installed_module(seg, args, *unwanted)
