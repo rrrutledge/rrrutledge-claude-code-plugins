@@ -5,7 +5,7 @@ description: "The writing rubric for any shipped text: code comments, skill pros
 
 # Authoring rules (shared rubric)
 
-Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text, together with the scripts it runs when the text is skill prose.
+Every rule here is an **artifact rule**: you can tell whether it was followed by reading the finished text, together with the scripts it runs when the text is skill prose, or the exchange it lands in when the text is a message.
 That is what makes this set shared.
 The writer loads it to compose against; a reviewer loads the same file to check against, so the two can never drift.
 These rules are the Draft-step rubric of the three-step flow in `writing-flow` (draft, review, then stage or ship).

@@ -768,7 +768,14 @@ async function react() {
 async function unreact() {
   if (!args.channel || !args.ts || !args.emoji) throw new Error('--unreact requires --channel, --ts, and --emoji');
   const name = args.emoji.replace(/^:|:$/g, '');
-  await call('reactions.remove', { channel: args.channel, timestamp: args.ts, name });
+  try {
+    await call('reactions.remove', { channel: args.channel, timestamp: args.ts, name });
+  } catch (e) {
+    // Russell may have taken it off himself in Slack; the reaction is gone either way.
+    if (!/no_reaction/.test(e.message)) throw e;
+    console.log(`:${name}: was already off message ${args.ts} in ${args.channel}.`);
+    return;
+  }
   console.log(`Removed :${name}: from message ${args.ts} in ${args.channel}.`);
 }
 

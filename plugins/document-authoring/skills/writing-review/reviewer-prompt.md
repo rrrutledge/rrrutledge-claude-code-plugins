@@ -33,6 +33,9 @@ Subagent (general-purpose):
     ambiguous, say so and report the finding as conditional rather than
     picking one silently.
 
+    When there is an earlier exchange with the recipient, read it first:
+    [THREAD_PATH]
+
     ## Text under review
 
     [TEXT_OR_DIFF_PATH]
@@ -109,6 +112,7 @@ Subagent (general-purpose):
 - `[MESSAGE_RULES_PATH]` - only when reviewing an outward message: absolute path to `message-rules/SKILL.md`, the core
 - `[SITUATION_PATHS]` - only when reviewing an outward message: absolute paths to the `message-rules/situations/` files the writer read for this message, or "none"
 - `[ASPECTS_PATH]` - only when reviewing an outward message: absolute path to `send-confidence/uncertainty-aspects.md`
+- `[THREAD_PATH]` - only when reviewing an outward message: absolute path to the recipient's last message and the thread around it, or "none" when there is no earlier exchange
 - `[TEXT_OR_DIFF_PATH]` - REQUIRED: the file or diff under review
 - `[SKILL_FILES]` - only when reviewing skill prose: absolute paths to every markdown file in the skill's folder and every file the skill names outside it
 - `[SCRIPT_PATHS]` - only when reviewing skill prose: absolute paths to the scripts the skill runs

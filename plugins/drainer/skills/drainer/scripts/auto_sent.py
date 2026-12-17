@@ -8,55 +8,38 @@ not its worker closed out an item, and whatever kind of send it was.
 The digest launcher (`run-digest.py`) renders the section into the digest seed. The session presents the
 entries, turns each `[raw context ...]` line into one sentence or drops it, and keeps the undo commands
 (listed under a line marking them for the session alone) from Russell. A send undone since (`reaction.py undo`) is listed as undone. The section lists
-every auto-sent draft id missing from `<runtime_dir>/auto-sent-reported.json`, and the digest session
-adds the ids it listed by running `reported` once Russell has seen the section, so a digest that never
-reaches him leaves its sends for the next one.
+every auto-sent draft Russell hasn't seen, and the digest session records the ids it listed as seen by
+running `reported` once he has answered the digest, so a digest that never reaches him leaves its sends
+for the next one.
 A queued auto-handle item with an `autoSent` list and an empty `dispositionReason` did nothing but send,
 so the seed names it and the digest leaves it out of Auto-handled.
 
 CLI:
-    python auto_sent.py reported <runtime_dir> <draft_id>...     # record these sends as seen
+    python auto_sent.py reported <draft_id>...     # record these sends as seen
 """
 import datetime
 import json
-import os
 import sys
 
-REPORTED_FILE = "auto-sent-reported.json"
 NOTHING = "Sent without you since the last digest: nothing."
 
 
-def read_reported(runtime_dir):
-    try:
-        with open(os.path.join(runtime_dir, REPORTED_FILE), encoding="utf-8") as f:
-            return set(json.load(f).get("draft_ids") or [])
-    except (OSError, ValueError, AttributeError):
-        return set()
-
-
-def add_reported(runtime_dir, draft_ids):
-    ids = read_reported(runtime_dir) | set(draft_ids)
-    os.makedirs(runtime_dir, exist_ok=True)
-    with open(os.path.join(runtime_dir, REPORTED_FILE), "w", encoding="utf-8") as f:
-        json.dump({"draft_ids": sorted(ids)}, f)
-
-
-def collect(sc, reported):
-    """Each send logged auto-sent and not yet reported, oldest first, with whether it was undone since."""
+def collect(sc):
+    """Each send logged auto-sent that Russell hasn't seen, oldest first, with whether it was undone since."""
     events = sc.load_events()
     drafts = sc.fold_drafts(events)
     out = []
     for e in events:
         did = e.get("draft_id")
-        if e.get("event") != "outcome" or e.get("disposition") != "auto-sent" or not did or did in reported:
+        if e.get("event") != "outcome" or e.get("disposition") != "auto-sent" or not did or drafts[did]["seen"]:
             continue
         try:
             ts = datetime.datetime.fromisoformat(e.get("ts")).astimezone()
         except (TypeError, ValueError):
             continue
-        d = drafts.get(did) or {}
-        out.append({"draft_id": did, "ts": ts, "scored": d.get("scored") or {},
-                    "undone": (d.get("outcome") or {}).get("disposition") == "discarded"})
+        d = drafts[did]
+        out.append({"draft_id": did, "ts": ts, "scored": d["scored"] or {},
+                    "undone": d["outcome"].get("disposition") == "discarded"})
     return sorted(out, key=lambda s: s["ts"])
 
 
@@ -198,12 +181,12 @@ def covered_queue_ids(queue):
             and not (entry["item"].get("dispositionReason") or "").strip()]
 
 
-def section(sc, runtime_dir, queue, undo_command, call=slack_json):
+def section(sc, queue, undo_command, call=slack_json):
     """The seed's block for the digest's "Sent without you" section, and the draft ids it lists for
     `reported` to record. With send-confidence missing nothing could have gone out on its own.
     The entries are what Russell sees; the undo commands follow under a line marking them for the digest
     session alone."""
-    sends = collect(sc, read_reported(runtime_dir)) if sc else []
+    sends = collect(sc) if sc else []
     lines = [f"Sent without you since the last digest ({len(sends)}):"] if sends else [NOTHING]
     undos = []
     call = breaker(call)
@@ -226,10 +209,11 @@ def section(sc, runtime_dir, queue, undo_command, call=slack_json):
 
 
 def main():
-    if len(sys.argv) < 4 or sys.argv[1] != "reported":
-        raise SystemExit("usage: auto_sent.py reported <runtime_dir> <draft_id>...")
-    add_reported(sys.argv[2], sys.argv[3:])
-    print(f"Sent without you reported: {len(sys.argv) - 3} send(s).")
+    if len(sys.argv) < 3 or sys.argv[1] != "reported":
+        raise SystemExit("usage: auto_sent.py reported <draft_id>...")
+    from ack_sweep import send_confidence
+    send_confidence().record_seen(sys.argv[2:])
+    print(f"Sent without you reported: {len(sys.argv) - 2} send(s).")
 
 
 if __name__ == "__main__":
