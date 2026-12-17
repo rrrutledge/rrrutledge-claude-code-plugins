@@ -35,7 +35,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs,
+    _launched_runs, detect_program_run_as_module,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
@@ -3507,3 +3507,18 @@ def test_env_path_takes_a_folder_only_when_the_session_path_names_it(monkeypatch
 ])
 def test_git_dir_on_a_script_is_told_to_use_env_chdir(command):
     assert 'env -C <checkout>' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('local', ['tail.py', 'tail/__main__.py'])
+def test_python_m_runs_a_working_directory_module_of_a_programs_name(monkeypatch, tmp_path, local):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    assert detect_program_run_as_module('python -m tail') == ('tail', 'tail')
+    (tmp_path / local).parent.mkdir(exist_ok=True)
+    (tmp_path / local).write_text('')
+    assert detect_program_run_as_module('python -m tail') is None
+
+
+def test_python_m_runs_an_installed_module_of_a_programs_name(monkeypatch, tmp_path):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr('importlib.util.find_spec', lambda name: object())
+    assert detect_program_run_as_module('python -m tail') is None
