@@ -399,13 +399,26 @@ def _blank_awk_literals(program):
     return ''.join(out)
 
 
+def _input_wildcard_ok(operand):
+    """True for an operand a program only reads that holds no wildcard, or
+    holds one after literal text other than `-`, so no file name it matches
+    can be read as an option."""
+    return not any(mark in operand for mark in _WILDCARD_MARKS) or not operand.startswith(('-', *_WILDCARD_MARKS))
+
+
 def _awk_ok(args):
     """Approve an awk program given on the command line that only reads input
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
-    does every option besides -F and -v (-f program files, -i inplace)."""
+    does every option besides -F and -v (-f program files, -i inplace). A
+    wildcard may sit in an input file (_input_wildcard_ok); in an option or
+    the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
     if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
+        return False
+    if any(mark in word for word in [value for _, value in opts] + positionals[:1] for mark in _WILDCARD_MARKS):
+        return False
+    if not all(map(_input_wildcard_ok, positionals[1:])):
         return False
     code = _blank_awk_literals(positionals[0])
     return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
@@ -757,8 +770,8 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw; rm alone is handed `*` and `?`, which _rm_ok
-    judges. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm and awk alone are handed `*` and `?`, which
+    _rm_ok and _awk_ok judge. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
     both read as literal. For `find`, the wildcards
@@ -773,5 +786,5 @@ def is_program_form_safe(name, seg):
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name == 'rm')
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])
