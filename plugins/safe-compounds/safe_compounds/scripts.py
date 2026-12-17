@@ -844,13 +844,16 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
 # below the cache folder may start with a dot, so a wildcard can't reach `..`
 # and leave that folder.
 _PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)'
+# The interpreters a plugin's own script may be run from the cache with.
+PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
 
 
 def _plugin_cache_script_match(seg, home):
     """Match an interpreter followed by a cache path written from `~` or from
     the home folder itself (forward slashes, as a Windows session spells it)."""
     home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
-    return re.match(r'^(\s*(?:python3?|node)\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
+    interpreters = '|'.join(PLUGIN_CACHE_INTERPRETERS)
+    return re.match(r'^(\s*(?:' + interpreters + r')\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
                     seg, re.IGNORECASE)
 
 
