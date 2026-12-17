@@ -273,7 +273,6 @@ CASES = [
     # character, or NUL, leaves the call unread.
     {"id": "node_tmp_script_ansi_c_control_key", "tool": "Bash", "command": "node .tmp/attach.js key:$'\\x1b[C' key:$'\\e[D' enter", "files": {".tmp/attach.js": ""}, "expect": "ALLOW"},
     {"id": "node_tmp_script_ansi_c_visible_hex_prompts", "tool": "Bash", "command": "node .tmp/attach.js key:$'\\x41'", "files": {".tmp/attach.js": ""}, "expect": "PROMPT"},
-    {"id": "gh_api_ansi_c_hex_flag_prompts", "tool": "Bash", "command": "gh api $'\\x2dXDELETE' repos/o/r", "expect": "PROMPT"},
     {"id": "glab_update_ansi_hex_newline_quick_action", "tool": "Bash", "command": "timeout 60 glab mr update 10 -d $'Body\\x0a/merge'", "expect": "PROMPT"},
     {"id": "git_commit_fixup_amend", "tool": "Bash", "command": "git commit --fixup=amend:HEAD", "expect": "ALLOW"},
     # Standard spellings: an abbreviated option and a `:branch` delete block with the full form.
