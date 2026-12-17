@@ -493,6 +493,12 @@ CASES = [
     {"id": "glab_api_open_mr_description_names_notes", "tool": "Bash", "command": "glab api projects/1/merge_requests -f source_branch=x -f target_branch=main -f title=t -f 'description=Follow-up to projects/1/issues/5/notes'", "expect": "ALLOW"},
     {"id": "gh_api_team_discussion_comment_prompts", "tool": "Bash", "command": "gh api orgs/o/teams/t/discussions/1/comments -f body=hi", "expect": "PROMPT"},
     {"id": "gh_api_team_membership_still_reversible", "tool": "Bash", "command": "gh api -X PUT orgs/o/teams/t/memberships/al", "expect": "ALLOW"},
+    {"id": "gh_api_enable_vulnerability_reporting", "tool": "Bash", "command": "gh api -X PUT repos/o/r/private-vulnerability-reporting", "expect": "ALLOW"},
+    {"id": "gh_api_enable_vulnerability_alerts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/vulnerability-alerts", "expect": "ALLOW"},
+    {"id": "gh_api_enable_security_fixes", "tool": "Bash", "command": "gh api --method=PUT repos/o/r/automated-security-fixes --silent", "expect": "ALLOW"},
+    {"id": "gh_api_disable_vulnerability_alerts_prompts", "tool": "Bash", "command": "gh api -X DELETE repos/o/r/vulnerability-alerts", "expect": "PROMPT"},
+    {"id": "gh_api_security_switch_with_field_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/private-vulnerability-reporting -F enabled=false", "expect": "PROMPT"},
+    {"id": "gh_api_security_switch_other_host_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/vulnerability-alerts --hostname example.com", "expect": "PROMPT"},
     {"id": "glab_api_discussions_read", "tool": "Bash", "command": "glab api projects/1/merge_requests/3/discussions", "expect": "ALLOW"},
 
     # --- glab mr merge ------------------------------------------------------
