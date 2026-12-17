@@ -3,7 +3,7 @@
 before Russell sends it, and decides when a sent draft has something to teach.
 
 For a written draft this is score-and-measure only: nothing here gates or auto-sends it, and no
-score is shown per draft. A proposed reaction is the exception - its proposer acts on the model's
+score is shown per draft. A proposed reaction is the exception - its proposer acts on the
 auto-send verdict (see the reactions section below). The stage gate handles every written draft: it calls
 `record_stage` for every stage it lets through, which logs a `staged` event and, when the hash
 has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
@@ -24,7 +24,9 @@ code and are exact.
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
-for a draft with a slot left to fill, and until a first model ships.
+for a draft with a slot left to fill, and until a first model ships. A kind judged by its own
+record (`send_confidence_model.OWN_RECORD`) is scored from this log instead, as it stands at that
+moment.
 
 The logged `score` is the weighted composite of five 0-100 factors under the frozen `weights.json`,
 each judged factor taken from the low median of its readings: rule coverage, content latitude, stakes, fact support,
@@ -33,7 +35,7 @@ and familiarity. The weekly report reads the `score`.
 The log is an append-only JSONL file per machine under `SEND_CONFIDENCE_DIR`
 (`~/OneDrive/Claude/send-confidence` by default - see the module-level path helpers). Nothing
 is ever rewritten in place, which is what keeps concurrent per-machine appends over a synced
-folder safe; a reader folds each draft's `scored` event with its newest `outcome` event.
+folder safe; a reader folds each draft's `scored` event with its newest `outcome` event and any `seen` event.
 
 CLI:
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
@@ -105,7 +107,8 @@ REACTION = "reaction"
 REACTION_EMOJI_CHANGE = "different-emoji"
 
 # Gmail and both Outlooks are one "email" value in the scored attributes' `channel`; any channel
-# outside this table is "other". Only a model fitted with the `slack` flag reads `channel`.
+# outside this table is "other". A model fitted with the `slack` flag reads `channel`, and so does a
+# reaction's record (`send_confidence_model.OWN_RECORD`).
 CHANNEL_CLASSES = {"gmail": "email", "outlook-personal": "email", "outlook-work": "email",
                    "slack": "slack", "teams": "teams"}
 
@@ -572,17 +575,20 @@ def _normalize_factors(factors):
 
 
 def fold_drafts(events=None):
-    """{draft_id: {"scored": event, "outcome": event_or_None}}, each draft's scored event
-    folded with its newest outcome event, its factors under their current names."""
+    """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool}}, each draft's scored
+    event folded with its newest outcome event, its factors under their current names, and whether
+    Russell has seen it listed as sent without him (`record_seen`)."""
     events = events if events is not None else load_events()
     drafts = {}
     for e in events:
         did = e.get("draft_id")
         kind = e.get("event")
-        if not did or kind not in ("scored", "outcome"):
+        if not did or kind not in ("scored", "outcome", "seen"):
             continue
-        d = drafts.setdefault(did, {"scored": None, "outcome": None})
-        if kind == "scored":
+        d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False})
+        if kind == "seen":
+            d["seen"] = True
+        elif kind == "scored":
             d["scored"] = {**e, "factors": _normalize_factors(e.get("factors"))}
         elif d["outcome"] is None or e.get("ts", "") >= d["outcome"].get("ts", ""):
             d["outcome"] = e
@@ -700,7 +706,8 @@ def model_path():
 
 
 def model_score(attributes, seed):
-    """The draft's score under the live coefficient file - see send_confidence_model.score - or
+    """The draft's score under the live coefficient file, or for a kind judged by its own record, under
+    that record as the log has it now - see send_confidence_model.score - or
     None when no model has shipped yet. A failure comes back as {"error": ...}, never raised."""
     try:
         with open(model_path(), "r", encoding="utf-8") as fh:
@@ -712,15 +719,17 @@ def model_score(attributes, seed):
     if not isinstance(model, dict):
         return {"error": "model file is not a JSON object"}
     try:
-        import send_confidence_model
-        return send_confidence_model.score(attributes, model, seed=seed)
+        import send_confidence_model as scm
+        if scm.record_name(attributes):
+            model["records"] = scm.records(scm.record_rows(fold_drafts()))
+        return scm.score(attributes, model, seed=seed)
     except Exception as e:
         return {"version": model.get("version"), "error": f"model scoring failed: {e}"}
 
 
 def score_and_log(body, sha256, ctx):
     """Load weights.json and uncertainty-aspects.md; call score_draft; score the attributes
-    under the live coefficient file; snapshot the body to drafts/<draft_id>.txt; append a
+    with `model_score`; snapshot the body to drafts/<draft_id>.txt; append a
     superseded outcome for any earlier pending draft in the same conversation; append the
     scored event; return the draft_id. A draft with a slot left to fill gets no model score."""
     weights = _load_weights()
@@ -978,7 +987,7 @@ def cmd_auto_score(job_path):
 # approve or discard is its outcome. The stager is the script that proposes it (the drainer's
 # reaction.py), since a reaction has no body file for the stage gate to see and no prose for
 # a writing review. Scoring runs no judge, so it finishes in-process and the proposer gets the
-# model's auto-send verdict back at once.
+# auto-send verdict back at once.
 
 def reaction_text(emoji, on):
     """A reaction draft's snapshot and hashed text: the emoji and the message it goes on, so a
@@ -991,14 +1000,14 @@ def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, se
     """Stage and score a proposed reaction; returns its scored event, whose `model` block
     carries the auto-send verdict. `target` is what the proposer needs to add the reaction later,
     logged with the emoji as the event's `reaction`; `on` names the message in the snapshot.
-    A still-pending row for the same emoji on the same message is returned as is, so proposing it
-    twice stages it once."""
+    A still-pending row for the same emoji on the same message is returned with a fresh verdict, so
+    proposing it twice stages it once."""
     emoji = emoji.strip().strip(":")
     text = reaction_text(emoji, on)
     sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest()
     for d in fold_drafts().values():
         if d["scored"] and d["scored"].get("sha256") == sha256 and d["outcome"] is None:
-            return d["scored"]
+            return {**d["scored"], "model": model_score(d["scored"]["attributes"], seed=sha256)}
     meta = {"channel": channel, "recipient": recipient, "thread_ref": thread_ref, "stage_kind": "draft",
             "script": "reaction.py", "verb": "propose", "session_id": session_id,
             "session_kind": session_kind}
@@ -1011,13 +1020,18 @@ def stage_reaction(emoji, channel, target, *, on, recipient, thread_ref=None, se
 
 
 def record_auto_sent(draft_id):
-    """Log that a reaction went out on the model's say-so. Russell never ruled on it, so it leaves
-    the model's target; undoing it later records a discard, which the fold reads as the newer
-    outcome."""
+    """Log that a reaction went out on the auto-send verdict; `send_confidence_model.record_rows` says when
+    it counts. An undo records a discard, which the fold reads as the newer outcome."""
     event = {**_superseded_event(draft_id, datetime.datetime.now().astimezone().isoformat()),
              "v": 2, "disposition": "auto-sent"}
     _append_event(event)
     return event
+
+
+def record_seen(draft_ids):
+    """Log that Russell has seen these sends, which went out without him, in a digest."""
+    for draft_id in draft_ids:
+        _append_event({"event": "seen", "draft_id": draft_id, "ts": datetime.datetime.now().astimezone().isoformat()})
 
 
 def _edit_distance(draft_text, sent_text):

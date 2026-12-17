@@ -37,12 +37,11 @@ SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 ENUMERATE_PAGE_SIZE = 500
 
 
-def measure_auto_sent(runtime_dir, queue):
+def measure_auto_sent(queue):
     """The rendered "Sent without you" block and the draft ids it lists. A failure renders as an
     unavailable line listing nothing, so the next digest lists these sends."""
     try:
-        return auto_sent.section(reaction.send_confidence(), runtime_dir, queue,
-                                 reaction.undo_command)
+        return auto_sent.section(reaction.send_confidence(), queue, reaction.undo_command)
     except Exception as e:
         return f"Sent without you since the last digest: unavailable this run ({e}).", []
 
@@ -67,7 +66,7 @@ def write_seed(runtime_dir, repo, cfg, backlog_block, auto_sent_block, auto_sent
     reported_fact = ""
     if auto_sent_ids:
         reported_fact = (f"- Sent without you reported command (digest-core step 1c): `python "
-                         f"\"{os.path.join(SCRIPT_DIR, 'auto_sent.py')}\" reported \"{runtime_dir}\" "
+                         f"\"{os.path.join(SCRIPT_DIR, 'auto_sent.py')}\" reported "
                          f"{' '.join(auto_sent_ids)}`\n\n")
     with open(prompt_file, "w", encoding="utf-8") as f:
         f.write(
@@ -249,7 +248,7 @@ def print_brief(runtime_dir, cfg, repo):
         print(f"    [{(it.get('triage') or '?'):4}] {e.get('id')}\n"
               f"        {it.get('from')} | {it.get('subject')}")
     print(measure_backlog(runtime_dir, cfg) or "Backlog depth: turned off (show_backlog_depth: false).")
-    print(measure_auto_sent(runtime_dir, q)[0])
+    print(measure_auto_sent(q)[0])
     try:
         due = ack_sweep.daily_sweep(ack_sweep.Review(repo), dry_run=True)
         print(f"  Acknowledgements due: {len(due)} conversation(s)"
@@ -277,7 +276,7 @@ def main():
         print_brief(runtime_dir, cfg, repo)
         return
 
-    auto_sent_block, auto_sent_ids = measure_auto_sent(runtime_dir, _load_queue(runtime_dir))
+    auto_sent_block, auto_sent_ids = measure_auto_sent(_load_queue(runtime_dir))
     prompt_file = write_seed(runtime_dir, repo, cfg, measure_backlog(runtime_dir, cfg), auto_sent_block,
                              auto_sent_ids)
     # The digest is a background session named "Drainer EOD digest", so it reads recognizably in the
