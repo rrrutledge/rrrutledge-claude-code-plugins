@@ -91,5 +91,13 @@
     "unless": ["--json", "--help", "-h", "--version", "-V"],
     "why": "without `--json` the command opens the interactive agent view, which waits for keys and can dispatch sessions, so no rule can approve it",
     "message": "BLOCKED: `claude agents` without `--json` opens the interactive agent view, which waits for keys and can dispatch sessions. List sessions with `claude agents --json` instead (add `--all` to include completed background sessions, or `--cwd <path>` for sessions started under a folder), and filter the JSON with `jq`, e.g. `claude agents --json | jq -r '.[] | .name'`."
+  },
+  {
+    "program": ["claude"],
+    "words": ["respawn"],
+    "flags": ["--all"],
+    "unless": ["--help", "-h"],
+    "why": "`--all` restarts every running session, the busy ones and the caller's own included, and any of them may be cut off mid-turn; respawning one id at a time limits the restart to the sessions that need one",
+    "message": "BLOCKED: `claude respawn --all` restarts every running session, cutting off the ones mid-turn, this one included. Respawn each session that needs a restart, one at a time: `claude respawn <id>`, with ids from `claude agents --json`."
   }
 ]
