@@ -29,8 +29,9 @@ A stated result names every condition it depends on.
 A reply to a review comment takes the same check.
 
 ## Try it before Russell reviews it
-Run what you built for real before handing it to Russell for review, a script that drives a live site included, and report what that run showed.
-Irreversible actions, gates only Russell can clear, and standing bans still hold: take the trial as far as they allow, and say what is left untried.
+Run what you built for real before handing it to Russell for review, and report what that run showed.
+A script that drives a live site gets run against that site, read-only runs included.
+The rules on irreversible actions, gates only Russell can clear, and standing bans apply to the trial: take it as far as they allow, and say what is left untried.
 
 ## Everything in the diff is reviewed before the PR opens
 A code change's design takes the `design-review` skill when its branch is cut, before the first line of code.

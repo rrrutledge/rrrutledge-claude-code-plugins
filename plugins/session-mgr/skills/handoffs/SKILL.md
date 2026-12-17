@@ -90,7 +90,7 @@ Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
    Quote Russell's request verbatim, and label any requirement you add beyond his words "Inference:", open for the new session to drop.
    The new session treats every stated requirement as binding, so an unlabeled inference grows the build past what Russell asked for.
    Name the outcome Russell wants and leave the implementation open, since the new session builds the design the brief shows it.
-   A brief for building something tells the new session to do the live trial in the `git-workflow` skill's **Try it before Russell reviews it** itself, read-only runs included.
+   A brief for building something tells the new session to do the live trial in the `git-workflow` skill's **Try it before Russell reviews it** itself.
 2. Run via the Bash tool:
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/ensure-session.py" --title "<SHORT TITLE>" --cwd "<REPO_DIR>" --brief "<REPO_DIR>/.tmp/handoff-<slug>.md" --model opus
