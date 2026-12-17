@@ -294,7 +294,7 @@ def _after_words(words, entry):
 
 def _read_args(args, entry):
     """{'targets': [(value, kind)], 'positionals': [...]} for args the entry
-    allows, or None; `kind` is 'positional' or 'repo' (a target option's value)."""
+    allows, or None; `kind` is 'positional', or the entry's `target_kind` ('repo' by default) for a target option's value."""
     options = entry.get('options', {})
     targets, positionals, body_files, bodies, seen = [], [], [], [], set()
     i = 0
