@@ -8,7 +8,7 @@ inside any one plugin - so several callers can reuse them without depending on a
 | ------ | ------------ |
 | `wait-done.py` | Block until a completion marker file appears. |
 | `peek.py` | Render a spawned session's transcript as a compact timeline. |
-| `auto_bump_version.py` | Post-merge CI helper: auto-bump a plugin's patch version when its files changed but no manual bump landed. |
+| `auto_bump_version.py` | Post-merge CI helper: auto-bump a plugin's patch version when its files changed since its version last changed. |
 | `credential-env/` | The canonical registry-first credential reader, one file per language, vendored into each plugin that reads a credential. |
 
 ## The vendored credential reader - `credential-env/`
