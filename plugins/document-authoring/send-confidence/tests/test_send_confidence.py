@@ -1713,6 +1713,12 @@ def test_only_slots_filled(sent, expected):
     assert sc.only_slots_filled(SLOT_DRAFT, sent) is expected
 
 
+@pytest.mark.parametrize("lead_in", ["Hi Sam -", "Hi Sam.", "Hi Sam,"])
+def test_repunctuating_the_lead_in_to_a_slot_is_part_of_the_fill(lead_in):
+    draft = f"{lead_in} [Russell fills this in himself]\n\nRuss"
+    assert sc.only_slots_filled(draft, "Hi Sam! Wondering if you can help.\n\nRuss") is True
+
+
 def test_a_draft_with_a_slot_is_logged_without_a_score(monkeypatch):
     monkeypatch.setattr(sc, "run_judges", lambda *a: pytest.fail("no judge runs on a draft with a slot"))
     sha = hashlib.sha256(SLOT_DRAFT.encode("utf-8")).hexdigest()
