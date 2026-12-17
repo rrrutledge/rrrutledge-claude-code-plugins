@@ -38,8 +38,8 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, EXPANSIONS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path, split_options,
-    variables_may_change,
+    ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path,
+    split_options, unmark_wildcards, variables_may_change,
 )
 from .trust import get_trusted
 from .standard import JUDGE_EFFORT, SCRIPT_PROJECT_EDITS, VERDICT_FORMAT, standard
@@ -158,21 +158,31 @@ _INTERPRETER_OPTIONS = {
             '--no-experimental-strip-types', '--experimental-test-coverage', '--inspect', '--inspect-brk',
             # Snapshot updates rewrite files for tests whose code can already write them.
             '--test-only', '--test-force-exit', '--test-update-snapshots',
+            # Which certificates and TLS versions a connection accepts: the
+            # script's own code can set the same.
+            '--use-system-ca', '--use-bundled-ca', '--use-openssl-ca',
+            '--tls-min-v1.0', '--tls-min-v1.1', '--tls-min-v1.2', '--tls-min-v1.3',
+            '--tls-max-v1.2', '--tls-max-v1.3',
         },
-        # Two test runner options are left out, so they prompt:
+        # Among the options left out of both tables, so they prompt:
+        #   --env-file can set NODE_OPTIONS.
         #   --test-global-setup runs the file it names.
-        #   --test-rerun-failures writes its state to the path it names.
+        #   --test-rerun-failures, --redirect-warnings, --tls-keylog and
+        #   --heap-prof write files.
         'valued': {
             **dict.fromkeys({
                 '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
                 '--test-coverage-include', '--test-coverage-exclude',
                 '--input-type', '--title', '--max-old-space-size', '--stack-size',
+                '--disable-warning', '--dns-result-order',
             }),
-            # A whole number only: a time limit, worker count, or coverage
-            # minimum changes how the run goes, never what code loads.
+            # A whole number only: a time or size limit, worker count, or
+            # coverage minimum changes how the run goes, never what code loads.
             **dict.fromkeys({
                 '--test-timeout', '--test-concurrency', '--test-coverage-branches',
                 '--test-coverage-functions', '--test-coverage-lines',
+                '--max-http-header-size', '--max-semi-space-size', '--max-old-space-size-percentage',
+                '--network-family-autoselection-attempt-timeout',
             }, _is_whole_number),
             '--test-shard': lambda v: re.fullmatch(r'[0-9]+/[0-9]+', v) is not None,
             **dict.fromkeys({'--test-isolation', '--experimental-test-isolation'},
@@ -858,21 +868,34 @@ Respond with ONLY "SAFE" or "DANGEROUS: <short reason>":"""
     return ai.call_ai(prompt)
 
 
-# An interpreter followed directly by a path under the plugin cache. No part
-# below the cache folder may start with a dot, so a wildcard can't reach `..`
-# and leave that folder.
-_PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)(?=\s|$)'
+# A script path under the plugin cache, from `/.claude` on. No part below the
+# cache folder may start with a dot, so a wildcard can't reach `..` and leave
+# that folder.
+_PLUGIN_CACHE_TAIL = r'(/\.claude/plugins/cache(?:/[\w*-][\w.*-]*)+)'
 # The interpreters a plugin's own script may be run from the cache with.
 PLUGIN_CACHE_INTERPRETERS = ('python', 'python3', 'py', 'node')
 
 
 def _plugin_cache_script_match(seg, home):
-    """Match an interpreter followed by a cache path written from `~` or from
-    the home folder itself (forward slashes, as a Windows session spells it)."""
+    """Match an interpreter followed by a script under the plugin cache, written
+    from `~` or from the home folder itself. The path is read as bash reads it
+    (shell.bash_words), so quotes around part of it change nothing, and a quoted
+    `*` or `~` stays literal and leaves the segment unmatched.
+
+    Returns (start, tail, end): the text before the path, the path from
+    `/.claude` on with its unquoted wildcards, and where the path ends in `seg`.
+    None for any other segment."""
+    interpreter = re.match(r'^\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
+    if not interpreter:
+        return None
+    span = next((s for s in wildcards.raw_words(seg) if s[0] == interpreter.end()), None)
+    words = bash_words(seg[span[0]:span[1]], wildcards=True) if span else None
+    if not words or len(words) != 1 or any(c in words[0] for c in WILDCARDS):
+        return None
+    path = unmark_wildcards(words[0].replace('\\', '/'))
     home_prefix = re.escape(home.replace('\\', '/').rstrip('/'))
-    interpreters = '|'.join(PLUGIN_CACHE_INTERPRETERS)
-    return re.match(r'^(\s*(?:' + interpreters + r')\s+)(?:~|' + home_prefix + ')' + _PLUGIN_CACHE_TAIL,
-                    seg, re.IGNORECASE)
+    match = re.fullmatch(home_prefix + _PLUGIN_CACHE_TAIL, path, re.IGNORECASE)
+    return (interpreter[0], match[1], span[1]) if match else None
 
 
 def _newest_copy(paths):
@@ -902,19 +925,20 @@ def _pin_plugin_cache_glob(seg):
     other set of matches prompts."""
     home = bash_words('~')
     match = _plugin_cache_script_match(seg, home[0]) if home else None
-    if not match or '*' not in match[2]:
+    if not match or '*' not in match[1]:
         return seg
+    start, tail, end = match
     base = local_script_path(home[0])
-    found = glob.glob(glob.escape(base) + match[2]) if base else []
+    found = glob.glob(glob.escape(base) + tail) if base else []
     found = [path.replace('\\', '/') for path in found]
     if len(found) == 1:
-        return match[1] + shlex.quote(found[0]) + seg[match.end():]
+        return start + shlex.quote(found[0]) + seg[end:]
     if not found and base:
-        _record_unmatched_script(f'~{match[2]}')
+        _record_unmatched_script(f'~{tail}')
         return seg
     newest = _newest_copy(found)
     if newest:
-        _record_ambiguous_script(f'~{match[2]}', len(found), newest)
+        _record_ambiguous_script(f'~{tail}', len(found), newest)
     return seg
 
 

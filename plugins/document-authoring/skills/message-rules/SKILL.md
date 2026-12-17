@@ -6,7 +6,7 @@ description: "Rubric for messages to people: register, warmth, asks, links, sign
 # Outward-message rules (shared rubric)
 
 This is the message-specific companion to `authoring-rules`, which holds the medium-independent rules that bind every artifact Russell's name goes on (code comments and docstrings included).
-Like that file, every rule here is an **artifact rule** - checkable from the finished message alone (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
+Like that file, every rule here is an **artifact rule** - checkable from the finished message and the exchange it lands in (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
 
 **REQUIRED BACKGROUND:** Load `authoring-rules` first.
 Everything in it applies to an outward message too; this file adds only what is specific to a message: register, warmth, asks, links, personas, emoji, sign-offs, and nudges.
@@ -18,11 +18,18 @@ A pointer here that names a situation file points at a rule in it.
 
 **How you compose toward these rules - the drafting loop, staging, and learning from the send - lives in `document-authoring`.**
 Those are process rules: how you get to a finished message, not what the finished message must be.
-A reviewer holding only the message can't evaluate them, so they stay out of this rubric.
+A reviewer holding the message and that exchange can't evaluate them, so they stay out of this rubric.
 
 **Everything here applies to every medium by default** - Teams, Slack, email, Jira comments, Confluence, Word, PRs.
 A rule is medium- or register-specific *only* when its bullet or section says so.
 The **Formal writing** (in `reports-and-deliverables.md`) and **Conversational writing** sections describe **register** (how warm, how structured), not which rules are in scope; their guidance applies wherever you're writing in that register, across all channels.
+
+---
+
+## Sense check
+
+**Nothing the message says or leaves unsaid strikes its recipient as odd, read against what they last said.**
+This outranks every other rule here, whatever that rule says it overrides.
 
 ---
 
@@ -154,6 +161,7 @@ A single clear sentence ending in a question is usually the whole message — re
 - **Keep a reply on the subject of the exchange.**
   Other business the two of you have pending, an upcoming meeting included, waits for an exchange that concerns it, unless another rule in this file brings it in.
 - **Never repeat back what they just told you** (the exceptions are the naming thanks in the thank-you bullet below and the named trouble in the hedged-offer rule in `outreach-and-introductions.md`). This holds even when it's dressed up as your own reaction: "Glad the repair went so fast" just hands back the fact they already gave you - that it went fast.  The same holds for something they shared or described: the author already knows what it is, so a reply that names its mechanism or features as praise hands their own description back.
+  A plan they proposed is theirs the same way, so a line looking forward to it calls it "it" ("Looking forward to it!").
   Give the reaction (what you think of it, what it's good for) and leave the description out.
 - **Accepting an opportunity or proposal about an idea earns one short sentence of your own view of the idea or its goal after the yes.**
   The acceptance then reads as engaged rather than bare; a reply confirming a booked call and an accepted introduction ("When a contact firmly offers to connect you with a specific named person" in `outreach-and-introductions.md`) take no added sentence.
@@ -465,7 +473,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
 ### When unsure
 
 Default to `1on1` warmth for individuals and `announcement` structure for groups.
-If you'd have to invent a personal detail (including a fact about Russell's own history or accounts, or his own verdict on how an event went, which parts he felt strong or weak on, and what happens next), or a reason for someone else's behavior the ask never gave, or a claim about what others in the reader's group or community have done, or a commitment the ask never made (any promise, acceptance, or refusal of an obligation, or a change to how Russell works), or a claim about Russell's future scope or intent that the ask never gave (a "for now", an "everything else stays as is"), or a stance on a question the ask left to him, or settle a logistic the ask left open (a time or meeting of your own choosing for going over work included, even when the reader asked for one), leave it out, or insert a placeholder like `[CONFIRM: …]` where the recipient can't act without it or another rule here calls for one, instead of fabricating.
+If you'd have to invent a personal detail (including a fact about Russell's own history or accounts, or his own verdict on how an event went, which parts he felt strong or weak on, and what happens next), or a reason for someone else's behavior the ask never gave, or a claim about what others in the reader's group or community have done, or a commitment the ask never made (any promise, acceptance, or refusal of an obligation, or a change to how Russell works; a warm line naming what he will do is a promise too), or a claim about Russell's future scope or intent that the ask never gave (a "for now", an "everything else stays as is"), or a stance on a question the ask left to him, or settle a logistic the ask left open (a time or meeting of your own choosing for going over work included, even when the reader asked for one), leave it out, or insert a placeholder like `[CONFIRM: …]` where the recipient can't act without it or another rule here calls for one, instead of fabricating.
 
 ---
 

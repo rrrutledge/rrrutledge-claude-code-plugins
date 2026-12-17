@@ -45,7 +45,7 @@ Which mode each case collects - diff or whole-document - is "How to run it" step
    Plans, specs, handoffs, and staged commit messages live there, and they are change-explanations rather than shipped artifacts.
    Different rules apply to them, so reviewing them against this rubric produces false findings.
 3. Dispatch a subagent using `reviewer-prompt.md`, giving it the text, the rubric path, and any skill file and script paths from step 1.
-   For an outward message, also give it the `message-rules` core path and the path of each situation file the writer read, from the situations the writer named.
+   For an outward message, also give it the recipient's last message and the thread around it, saved to a `.tmp/` file, the `message-rules` core path and the path of each situation file the writer read, from the situations the writer named.
 4. Revise against the findings you accept, then dispatch a **fresh** reviewer on the revised text.
    A reviewer that has already seen an earlier draft reads its own prior findings rather than the words in front of it.
    A first review that leaves the text unchanged ends the loop.
@@ -104,7 +104,8 @@ A rejection you cannot put in those terms is avoidance, so revise instead.
 A rejected finding says the rule is tighter than practice or its condition is too narrow.
 Both are worth folding back into the rule, but the two sources carry different weight.
 
-**Russell rejects one** - strong signal, act on it. Distil which of the two it was and fold it into the rule as a PR against this repo.
+**Russell rejects one** - strong signal, act on it.
+Distil which of the two it was and revise the rule per `writing-flow`'s Draft step, as a PR against this repo.
 
 **The writer rejects one** - weak signal on its own, because the writer is the party being criticized and has an interest in the finding being wrong. Worth acting on when the same rejection recurs across independent sessions, which no single session can see. Note it in the PR that carries the work, so the pattern is visible later.
 

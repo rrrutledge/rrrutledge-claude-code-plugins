@@ -18,6 +18,12 @@ Before opening the note, search the whole project at two levels:
   The search covers the skills and plugins installed for the session as well as the repo, since one of them may already own a fact or a job the change needs.
   Text or code the change moves or ports from elsewhere is searched the same way, job by job, as if newly written.
 
+Then settle **The goal, the task, and the problem**, as step 1 of the `SKILL.md` beside this file defines them, from Russell's words and what the project shows.
+Easing the task is usually the best way to the goal, so the sketch overcomes the problem directly, and checks whether easing the task that way could leave the person no closer to the goal or further from it.
+The three settle how to read his words: where they name one form of a result and another form serves the goal better in some case, the sketched feature gives, in each case, the form that best serves the goal among those the feature's data supports, within the rules at the end of this step.
+Where the data supports none, the feature reports empty or unknown.
+The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
+
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop, so the problem he names is gone from each one.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
@@ -32,6 +38,14 @@ When the new code decides whether two records are the same thing, an exact ident
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
+When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
+When none can, the sketch handles his case alone.
+A rule that singles out one named company, person, repo, or other instance, for a trait others can reasonably be foreseen to share, is such a pattern: the rule is written for the trait, and the instances sit in one list, in the rule's home, that every place applying the rule reads.
+A default is the outcome the project gives a case that no rule decides.
+Treat each existing rule or default as an earlier version of the design you are sketching, open to revision.
+When what Russell asks for goes against one, the sketch rewords the original so that a single statement gives the right result for his case and for the cases it still gets right, and removes the exceptions that wording absorbs.
+The sketch adds a separate exception only when no wording of the original covers both.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
@@ -44,6 +58,9 @@ Read the note, then report each of these:
 - **A constraint Russell never stated.** A requirement the note marks as coming from the brief or from inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a plan or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
   Quote the constraint and the code it drives.
+- **An exception where the original should change.** The design works around an existing rule or default, with an exception, an override, or a sentence that switches it off, where Step 1 rewords the original; or it changes one, or adds a separate exception to one, and the note has no answer from Russell on it.
+  A fix you propose for another finding is held to this too: when the fix goes against an existing rule, report that rule here.
+  Quote the original and where it lives, name the case it gets wrong, and give your revised wording.
 - **A second feature for the same need.** The design adds behavior beside an existing feature that serves the same or a close need, where the two belong together as one.
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
@@ -54,11 +71,15 @@ Read the note, then report each of these:
   Name the copies and the one function they become.
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
   Name the values and the place in that caller they move to.
+- **A one-off where more are coming.** The design handles one case, or writes one instance's name into a rule, prompt, or condition, where Step 1's question finds a broader pattern.
+  Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
-- **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
+- **A missed requirement.** Something Russell's words, read by the goal, the task, and the problem as Step 1 settles them, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
+- **A design that misses the goal.** The note names a different person, goal, task, or problem than Step 1 finds; or, in a case your sketch covers, its design eases the task and leaves the person no closer to the goal or further from it.
+  Name the person, the goal, the task, the problem, the case, and what would serve the person there.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that doesn't ship.** The design falls short of what **The proof** in the same step asks, or plans a test the tool can't run.
@@ -66,9 +87,9 @@ Read the note, then report each of these:
 
 Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
 
-When your sketch turns out bigger than the note's design, the note's design wins; say so.
+When your sketch turns out bigger than the note's design, the note's design wins on size; say so, and report every other finding as usual.
 
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, lets each exact identifier decide wherever both records carry it, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.

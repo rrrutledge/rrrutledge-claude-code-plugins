@@ -19,6 +19,11 @@ The middle step is the one that gets dropped under pressure, so carry all three 
    Fold the change into the home that search finds.
    A rule that several steps apply and that has no home yet gets one, a section or file the steps link to.
    When the change alters a rule, edit every other mention the search turned up to point at the home.
+   **When the change goes against a rule the search found, revise that rule.**
+   An existing rule is an earlier version of the same work: Russell's thinking moves on, and practice shows what the first wording missed.
+   Reword it so that a single statement covers the new case and the cases it still gets right, and remove the exceptions that wording absorbs; a separate exception is for when no wording covers both.
+   Show Russell the original rule and why it was made, as its commit or PR records it, beside the new wording and the case that prompted it.
+   A learning session shows him in the report that hands him the PR; any other session, and any session running `design-review`, asks him before making the change.
    After a removal, re-read every touched file and every doc that names the removed thing against the removal test in `authoring-rules`' present-tense rule.
 
 2. **Review.**

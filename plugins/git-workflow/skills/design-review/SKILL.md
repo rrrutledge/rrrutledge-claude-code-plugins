@@ -5,7 +5,7 @@ description: "Cold review of a code change's design before any code. Use when cu
 
 # Design review
 
-A cold reviewer checks the design against Russell's own words, the project's existing features, and its existing way of doing things before any code exists, so an over-built design costs a few sentences to fix.
+A cold reviewer checks the design against Russell's own words, the goal they serve, the project's existing features, and its existing way of doing things before any code exists, so an over-built design costs a few sentences to fix.
 `pr-code-review` later measures the code against the note this review settles.
 
 `<review_miss>` below is `python "<this skill's folder>/../pr-code-review/scripts/review_miss.py"`.
@@ -16,11 +16,21 @@ Run each step with the work's branch checked out, since the log is kept per bran
 A refactor stack (`git-workflow`) takes one design review, run on the refactor's branch, whose note covers both PRs; the behavior PR's code review reads that note.
 
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
-   - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him.
-   - **The design.** What the change does, in a few sentences; two sentences carry a small change.
+   - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him, with his answer to any question this review sends him.
+   - **The goal, the task, and the problem.** Name the person who uses what the change makes, then these three, which every later item is settled in the context of:
+     - **Goal.** What that person wants to see done in their life, or in the real world they work in.
+     - **Task.** What they need to complete to move toward the goal, whatever gets built.
+     - **Problem.** What gets in their way as they do the task.
+
+     Mark each one as Russell's words or the session's inference.
+     When his words leave one open and the design turns on it, ask him before going on.
+   - **The design.** What the change builds to overcome the problem, how completing the task that way moves the person toward the goal, and anywhere it could move them away from it, in a few sentences; two sentences carry a small change.
    - **Rough size.** Net lines of code the change adds, lines added minus lines removed.
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
    - **The project's existing way.** How the project already does each technical job the change does, as the **Implementation** bullet in Step 1 of `design-reviewer-prompt.md` defines it, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.
+   - **The broader pattern.** The answer to the broader-pattern question in Step 1 of `design-reviewer-prompt.md`: the other cases foreseen and where the next one is added, or why none can be.
+   - **The existing rules the request goes against.** Each rule or default in the project that Russell's request goes against, quoted, with the rewording, or the separate exception, that Step 1 of `design-reviewer-prompt.md` calls for.
+     Ask him about it per `writing-flow`'s Draft step before going on; a request that itself names the rule and asks for the change is already his answer.
    - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it, and what a later reader still has to work from once any cleanup the change schedules has run.
      Each is covered in the change or ruled out with a reason.
    - **The proof.** How the change is shown to work, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
@@ -31,6 +41,10 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
+   A **design that misses the goal** gets its fix in the design too; when the fix turns on a goal, task, or problem his words leave open, step 1's question goes to him first.
+   When every way of doing what he asked misses the goal, that goes to him as a question too, with what would serve the goal.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
+   Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
    A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
+   An **exception where the original should change** (`design-reviewer-prompt.md`'s Step 2) goes to him as step 1's question on existing rules; the design waits on his answer.
    When the note changed, log it again.
