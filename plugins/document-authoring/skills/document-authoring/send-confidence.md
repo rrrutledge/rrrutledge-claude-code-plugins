@@ -33,9 +33,8 @@ A proposed emoji reaction on Slack or in the default Gmail mailbox is a draft to
 The drainer's `reaction.py` stages it, since a reaction has no body file for the gate and no prose for a writing review (the REACTION-PROPOSAL section of the drainer's `providers/slack-provider.md` or `providers/gmail-provider.md` has the `propose` command, and its `engine/reaction-proposal.md` what follows it).
 In a named Gmail mailbox, the `gmail` skill's `gmail.js --react` stages a draft instead.
 Its kind is `reaction`, set by the stager rather than judged from text, and the snapshot names the emoji and the message it goes on.
-No judge runs, so the stage scores at once, and the model's auto-send verdict decides whether the reaction goes out or goes to Russell.
+No judge runs, so the stage scores at once, and the auto-send verdict, from the reaction's own record (`OWN_RECORD` in `send-confidence/send_confidence_model.py`), decides whether the reaction goes out or goes to Russell.
 His answer is the outcome, one of three: approving the emoji as proposed counts as sent as-is, choosing a different emoji counts as a full edit labelled `different-emoji` with both emoji recorded, and declining is a discard.
-A reaction the model sent on its own stays out of the fit until Russell undoes it, since he never ruled on it; the undo records a discard, which counts against it.
 
 ## Pull requests
 
@@ -45,8 +44,9 @@ A PR's outcome is recorded by `ship.py` at merge, with no session step; the same
 
 ## The model and its weekly refit
 
-Each `words` or `reaction` draft with a score carries a `model` block, its score under the live coefficient file; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
-The coefficient file comes from the weekly refit, a plain-code job:
+Each `words` or `reaction` draft with a score carries a `model` block; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
+`OWN_RECORD` in the same file lists the kinds judged on their own record.
+The coefficient file that scores every other kind comes from the weekly refit, a plain-code job:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]

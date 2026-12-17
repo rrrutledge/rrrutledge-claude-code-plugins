@@ -1,14 +1,14 @@
 """Reaction proposals - every deterministic step of one, from staging to its outcome.
 
 A worker that judges an emoji reaction fits a message proposes it here rather than adding it.
-`propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it
-under the live model. When the model's auto-send test passes, it adds the reaction at once, logs it as
+`propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it.
+When the auto-send test passes, it adds the reaction at once, logs it as
 auto-sent, which is the record the digest lists it from (`auto_sent.py`), and prints the undo command;
 otherwise it prints the draft id, and the worker puts the reaction in front of Russell like any written
 draft.
 Russell's answer is the reaction's outcome, recorded by `approve` (which adds it, with a different emoji
 if he chose one) or `discard`.
-`undo` takes an auto-sent reaction off and records it as discarded, so the model learns from the undo.
+`undo` records an auto-sent reaction as discarded, a miss on the reaction's record, then takes it off.
 A Gmail reaction is an email, so `undo` can only record the discard.
 
 What differs by channel (where the reaction goes, how it is added and taken off) is that channel's class
@@ -215,13 +215,17 @@ def cmd_undo(args):
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
     r, channel = scored["reaction"], CHANNELS[scored["channel"]]
-    if channel.can_remove:
-        channel.remove(r, r["emoji"])
+    # His no is recorded first, so it counts even when the reaction can't be taken off.
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[],
                             reason="Russell undid a reaction the model sent on its own")
     if not channel.can_remove:
         return {"removed": None, "note": "the reaction email already went and can't be unsent; recorded his no",
                 "disposition": out["disposition"]}
+    try:
+        channel.remove(r, r["emoji"])
+    except RuntimeError as e:
+        raise RuntimeError(f"his no is recorded, but the reaction may still be on the message; run the same undo "
+                           f"again to take it off ({e})")
     return {"removed": r["emoji"], "disposition": out["disposition"]}
 
 

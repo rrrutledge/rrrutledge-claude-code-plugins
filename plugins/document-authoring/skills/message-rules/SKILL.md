@@ -6,7 +6,7 @@ description: "Rubric for messages to people: register, warmth, asks, links, sign
 # Outward-message rules (shared rubric)
 
 This is the message-specific companion to `authoring-rules`, which holds the medium-independent rules that bind every artifact Russell's name goes on (code comments and docstrings included).
-Like that file, every rule here is an **artifact rule** - checkable from the finished message alone (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
+Like that file, every rule here is an **artifact rule** - checkable from the finished message and the exchange it lands in (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
 
 **REQUIRED BACKGROUND:** Load `authoring-rules` first.
 Everything in it applies to an outward message too; this file adds only what is specific to a message: register, warmth, asks, links, personas, emoji, sign-offs, and nudges.
@@ -18,11 +18,18 @@ A pointer here that names a situation file points at a rule in it.
 
 **How you compose toward these rules - the drafting loop, staging, and learning from the send - lives in `document-authoring`.**
 Those are process rules: how you get to a finished message, not what the finished message must be.
-A reviewer holding only the message can't evaluate them, so they stay out of this rubric.
+A reviewer holding the message and that exchange can't evaluate them, so they stay out of this rubric.
 
 **Everything here applies to every medium by default** - Teams, Slack, email, Jira comments, Confluence, Word, PRs.
 A rule is medium- or register-specific *only* when its bullet or section says so.
 The **Formal writing** (in `reports-and-deliverables.md`) and **Conversational writing** sections describe **register** (how warm, how structured), not which rules are in scope; their guidance applies wherever you're writing in that register, across all channels.
+
+---
+
+## Sense check
+
+**Nothing the message says or leaves unsaid strikes its recipient as odd, read against what they last said.**
+This outranks every other rule here, whatever that rule says it overrides.
 
 ---
 

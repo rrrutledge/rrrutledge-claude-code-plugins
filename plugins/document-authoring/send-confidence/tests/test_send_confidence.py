@@ -1662,6 +1662,25 @@ def test_an_auto_sent_reaction_leaves_the_target_until_undone():
     assert scm.target(sc.fold_drafts()[scored["draft_id"]]["outcome"]) == 0
 
 
+def test_a_reaction_is_judged_by_the_log_as_it_stands_when_staged():
+    model = {"version": 3, "binary_terms": [], "value_terms": [], "values": {}, "intercept": [0.0], "beta": [[]]}
+    os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        json.dump(model, fh)
+    for i in range(30):
+        ts = f"17617000{i:02d}.000100"
+        scored = _propose(ts=ts)
+        sc.record_outcome(scored["draft_id"], sc.reaction_text("thumbsup", f"C0123ABCD/{ts}"),
+                          discarded=False, edit_nature=[], reason=None)
+    passing = _propose(ts="1761700100.000100")
+    assert (passing["model"]["version"], passing["model"]["support"], passing["model"]["auto_send"]) == (3, 30, True)
+    waiting = _propose(ts="1761700101.000100")
+    sc.record_outcome(passing["draft_id"], None, discarded=True, edit_nature=[], reason="not the right tone")
+    again = _propose(ts="1761700101.000100")
+    assert again["draft_id"] == waiting["draft_id"]
+    assert (again["model"]["support"], again["model"]["auto_send"]) == (31, False)
+
+
 def test_a_reaction_and_a_written_draft_never_supersede_each_other(tmp_path):
     draft_id, _ = _score(tmp_path, channel="slack", recipient="C0123ABCD", thread_ref=None)
     reaction = _propose()

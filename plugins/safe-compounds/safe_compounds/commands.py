@@ -14,7 +14,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_admin_only_program, local_script_path, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
@@ -515,18 +515,31 @@ def read_gh_api(args):
     return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS)
 
 
-_runs_alone = False
+_written_beside = None
 
 
-def set_runs_alone(value):
-    """Record whether the command being judged is a single segment."""
-    global _runs_alone
-    _runs_alone = value
+def set_written_beside(files):
+    """Record what the segments after the first may write
+    (`approve.files_written_by`)."""
+    global _written_beside
+    _written_beside = files
 
 
 # A query file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out.
-_PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
+# with each word quoted, so the name itself has to rule that out. It holds no
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+_PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
+
+
+def _left_unwritten(path):
+    """True when no segment after the first can write `path`. A GraphQL call
+    that isn't first fails too, since it is then one of those segments and
+    `files_written_by` can't vouch for it."""
+    if _written_beside is None:
+        return False
+    read = local_script_path(path)
+    return not any(read and other and os.path.exists(read) and os.path.exists(other) and os.path.samefile(read, other)
+                   for other in map(local_script_path, _written_beside))
 
 
 def _graphql_reads_only(flags):
@@ -536,11 +549,14 @@ def _graphql_reads_only(flags):
     and so does any other field that sends a file from outside `.tmp`.
 
     The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the command is a single segment (no earlier
-    one can rewrite the file) and the file's name is plain."""
+    `query=@<file>` passes only when the call leads the command, no later
+    segment can rewrite the file (a pipeline runs them all at once), and the
+    file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
-            if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
+            if not _PLAIN_QUERY_FILE.fullmatch(value):
+                return False
+            if not _left_unwritten(value.removeprefix('query=@')):
                 return False
     params = _api_params('', flags)
     queries = [text for name, text in params if name == 'query']

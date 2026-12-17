@@ -101,6 +101,9 @@ def _holds_protected_root(target):
 
 _RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
 _WILDCARD_MARKS = ''.join(WILDCARDS.values())
+# The owner file Word keeps beside an open document, named `~$` plus the tail
+# of the document's name.
+_WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -145,7 +148,11 @@ def _rm_ok(args):
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
-    (is_program_form_safe)."""
+    (is_program_form_safe).
+
+    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
+    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
+    variable bash would expand has already been expanded or has prompted."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -158,6 +165,9 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
+        lock = _WORD_LOCK_FILE.fullmatch(target)
+        if lock and no_recurse:
+            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
         if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
@@ -366,13 +376,23 @@ def _ytdlp_ok(args):
 
 # --------------------------------------------------------------- awk ----------
 _AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
-_REGEX_OPENERS = set('(,~!{};&|\n')
+_REGEX_OPENERS = set('(,~!{};&|=?:\n')
+# The regex pattern fails on an unescaped `/` inside brackets, since awks differ on whether it ends the regex.
+_AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
+                 '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
 
 
 def _blank_awk_literals(program):
     """Return the awk program with comments and string and regex literal
     contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
-    code, and line continuations joined, so one statement stays on one line."""
+    code, and line continuations joined, so one statement stays on one line.
+    A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
+    division. None where that reading could hide code: a backslash-newline
+    that splits a word or ends a comment, a literal with no clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
+    `{` or `}`, since as a regex (`print /;/`) it would hide or split code."""
+    # A backslash joins two halves of a word, but never extends a comment.
+    if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
+        return None
     program = program.replace('\\\n', ' ')
     out = []
     prev = ''
@@ -384,14 +404,15 @@ def _blank_awk_literals(program):
             i = len(program) if end < 0 else end
             continue
         if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
-            stops = '"' if char == '"' else '/\n'
-            j = i + 1
-            while j < len(program) and program[j] not in stops:
-                j += 2 if program[j] == '\\' else 1
+            literal = _AWK_LITERALS[char].match(program, i)
+            if not literal:
+                return None
             out.append(char * 2)
             prev = char
-            i = j + 1
+            i = literal.end()
             continue
+        if char == '/' and re.match(r'/[^/\n]*["#;{}][^/\n]*/', program[i:]):
+            return None
         out.append(char)
         if char == '\n' or not char.isspace():
             prev = char
@@ -399,17 +420,38 @@ def _blank_awk_literals(program):
     return ''.join(out)
 
 
+def _input_wildcard_ok(operand):
+    """True for an operand a program only reads that holds no wildcard, or
+    holds one after literal text other than `-`, so no file name it matches
+    can be read as an option."""
+    return not any(mark in operand for mark in _WILDCARD_MARKS) or not operand.startswith(('-', *_WILDCARD_MARKS))
+
+
 def _awk_ok(args):
     """Approve an awk program given on the command line that only reads input
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
-    does every option besides -F and -v (-f program files, -i inplace)."""
+    does every option besides -F and -v (-f program files, -i inplace). gawk
+    opens a network connection for a `/inet/...` file name, so such an input
+    file, every `getline <` (the file name can be built at run time), and ARGV or
+    SYMTAB, which change the files read, prompt too. A
+    wildcard may sit in an input file (_input_wildcard_ok); in an option or
+    the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
     if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
         return False
+    if any(mark in word for word in [value for _, value in opts] + positionals[:1] for mark in _WILDCARD_MARKS):
+        return False
+    if not all(map(_input_wildcard_ok, positionals[1:])):
+        return False
     code = _blank_awk_literals(positionals[0])
+    if code is None or any(re.match(r'/inet[46]?/', operand) for operand in positionals[1:]):
+        return False
+    # A line ending in one of these carries its statement on to the next.
+    code = re.sub(r'([,&|?:(])\s*\n', r'\1 ', code)
     return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
-                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or '@' in code)
+                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or re.search(r'\bgetline\b[^;{}\n]*<', code)
+                or re.search(r'\b(ARGV|SYMTAB)\b', code) or '@' in code)
 
 
 # --------------------------------------------------------------- find ---------
@@ -612,11 +654,13 @@ _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
 # Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
-# mid-task can recover. `respawn --all` restarts every running session, so blocks.json blocks it:
-_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn'}
+# mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
+# holding unpushed or uncommitted work unless a flag says to.
+# Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
+# `respawn --all` restarts every running session, so blocks.json blocks it:
+_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm                                      removes a session and deletes its worktree
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
@@ -757,8 +801,8 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw; rm alone is handed `*` and `?`, which _rm_ok
-    judges. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm and awk alone are handed `*` and `?`, which
+    _rm_ok and _awk_ok judge. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
     both read as literal. For `find`, the wildcards
@@ -773,5 +817,5 @@ def is_program_form_safe(name, seg):
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name == 'rm')
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])
