@@ -18,6 +18,10 @@ Before opening the note, search the whole project at two levels:
   The search covers the skills and plugins installed for the session as well as the repo, since one of them may already own a fact or a job the change needs.
   Text or code the change moves or ports from elsewhere is searched the same way, job by job, as if newly written.
 
+Then settle **The person and their goal**, as the skill file's step 1 defines it, from Russell's words and what the project shows.
+That goal settles how to read his words: where they name one form of a result and another form serves the goal in some case, the sketch takes, in each case, the form that serves it best among those its data supports, within the rules at the end of this step, and reports empty or unknown once the data supports none that serves the goal.
+The goal chooses among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
+
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop, so the problem he names is gone from each one.
 When joining calls for a broader concept that both the old and the new behavior fit, the sketch includes refactoring the existing code into it and migrating every existing use, so the project ends up working one way.
@@ -37,9 +41,6 @@ When they can, the sketch handles the pattern, with his case as its first member
 When none can, the sketch handles his case alone.
 A rule that singles out one named company, person, repo, or other instance, for a trait others can reasonably be foreseen to share, is such a pattern: the rule is written for the trait, and the instances sit in one list, in the rule's home, that every place applying the rule reads.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
-When the change produces a value or text for a person to read, ask what that reader does with it, at the time they read it.
-Within the plain-signal rule above, the sketch accepts every kind of answer that serves that use and prefers the one that serves it best, even when Russell's words name a narrower kind.
-The output says "unknown" only when the evidence supports no answer that serves the use.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
 ## Step 2 - compare the note to your sketch
@@ -65,11 +66,11 @@ Read the note, then report each of these:
   Name the cases you foresee, the pattern they share, and where the next one is added.
 - **A looser match over an identifier.** A match on another field decides between records that both carry the exact identifier, against Step 1's rule that the identifier decides there.
   Name the identifier, the match, and the records it would wrongly join or split.
-- **A missed requirement.** Something Russell's words ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
+- **A missed requirement.** Something Russell's words, read by the goal as Step 1 settles it, ask for that the note's design leaves out, other than what your sketch trades away by the rules at the end of Step 1.
   A path where the problem Russell names still happens is one, however rare the path and however long the problem lasted before the change.
   Name the path.
-- **An output narrower than its use.** The design leaves out a kind of answer that serves the reader's use, as Step 1's question about the reader finds it.
-  Name the reader's use, the kinds of answer that serve it, and the cases the design gets wrong or reports as unknown.
+- **A design that misses the goal.** The note names a different person or goal than Step 1 finds, or its design does what Russell's words literally say and leaves the person short of their goal in a case your sketch covers.
+  Name the person, their goal, the case, and what would serve them there.
 - **An operation with no way back.** The design leaves an operation short of what **The reverse and what stays behind** in the skill file's step 1 asks the note to settle.
   Name the operation and the smallest thing that covers it.
 - **Proof that doesn't ship.** The design falls short of what **The proof** in the same step asks, or plans a test the tool can't run.
@@ -82,4 +83,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, accepts every kind of answer that serves the reader's use, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, lets each exact identifier decide wherever both records carry it, names the person and goal Step 1 finds and gets that person there in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and every constraint traces to Russell's words, reply `CLEAN` after the sketch.
