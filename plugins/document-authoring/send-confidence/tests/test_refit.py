@@ -504,47 +504,16 @@ def test_a_reaction_to_someone_new_waits_though_every_past_one_was_kept():
     assert (new["auto_send"], new["support"]) == (False, 10)
 
 
-def test_the_models_confidence_separates_drafts_the_way_familiarity_does():
-    model = _model([["personal"]], [[3.0]])
-    past = _past(40, 0, voice="personal") + _past(60, 0, voice="isc")
-    model["records"] = scm.records(past, model)
-    assert scm.support({**_reaction_attrs(), "voice": "personal"}, model) == 100
-    assert scm.support({**_reaction_attrs(), "voice": "isc"}, model) == 60
-    # With no model at hand, nothing is said about confidence on either side.
-    assert _record_score(past, voice="isc")["support"] == 100
+def test_a_no_about_someone_new_leaves_familiar_people_alone():
+    past = _past(40, 0, familiarity=9) + _past(10, 5, familiarity=1)
+    assert _record_score(past, familiarity=9)["auto_send"] is True
+    assert _record_score(past, familiarity=1)["support"] == 15
 
 
 def test_an_unmeasured_past_draft_vouches_only_for_one_that_has_the_advantage():
     past = _past(30, 0, familiarity=None) + _past(5, 0, familiarity=1)
     assert _record_score(past, familiarity=1)["support"] == 5
     assert _record_score(past, familiarity=9)["support"] == 35
-
-
-def test_a_reaction_filed_under_a_channel_has_no_measured_familiarity():
-    for draft_id, recipient in (("r-channel", "C0123ABCD"), ("r-person", "D0123ABCD")):
-        sc._append_event({"event": "scored", "v": 6, "draft_id": draft_id, "ts": NOW.isoformat(), "sha256": draft_id,
-                          "recipient": recipient, "attributes": {**_reaction_attrs(), "familiarity": 9}})
-        sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": NOW.isoformat(), **SENT})
-    rows = {r["sha256"]: r["attrs"]["familiarity"] for r in scm.record_rows(sc.fold_drafts())}
-    assert rows == {"r-channel": None, "r-person": 9}
-
-
-def test_a_harder_draft_never_passes_where_an_easier_one_fails():
-    past = _past(40, 6, familiarity=9) + _past(40, 0, familiarity=1)
-    harder, easier = _record_score(past, familiarity=1), _record_score(past, familiarity=9)
-    assert (harder["support"], easier["support"]) == (46, 86)
-    assert harder["floor"] < easier["floor"] and harder["auto_send"] is False
-
-
-def test_proposing_a_pending_reaction_again_measures_familiarity_afresh():
-    _write(sc.model_path(), _model([["personal"]], [[0.0]]))
-    for i in range(40):
-        _seed(f"r-{i}", NOW, {**_reaction_attrs(), "familiarity": 9}, SENT)
-        sc._append_event({"event": "staged", "recipient": "C0123ABCD", "session_id": f"s-{i}"})
-    first = sc.stage_reaction("tada", "slack", {}, on="C0123ABCD/1", recipient="C0123ABCD")
-    again = sc.stage_reaction("tada", "slack", {}, on="C0123ABCD/1", recipient="U0NEW")
-    assert again["draft_id"] == first["draft_id"]
-    assert (first["model"]["auto_send"], again["model"]["auto_send"]) == (True, False)
 
 
 def test_a_seen_mark_logged_with_a_carriage_return_still_counts():

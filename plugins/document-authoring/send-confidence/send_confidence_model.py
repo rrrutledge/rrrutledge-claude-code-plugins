@@ -22,10 +22,10 @@ Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_
 
 Those terms are the pooled regression. A kind in RECORD_KINDS is judged on its record instead, its past
 drafts on the same channel. One Russell kept counts when no attribute stood better for it than for this
-draft (`standing`), since a harder draft he kept is evidence for an easier one. One he didn't keep always
-counts. A new attribute joins by a row in NUMERIC_FLAGS. The regression doesn't train on such a kind, and its
-probability for a draft is one of the attributes compared. Reactions are such a kind: a reaction (an emoji added to a message, on any
-channel) has no text for the judged attributes to read.
+draft (`standing`), since a harder draft he kept is evidence for an easier one. One he didn't keep counts
+unless it was harder than this draft. A new attribute joins by a row in NUMERIC_FLAGS. The regression
+neither trains on such a kind nor scores it. Reactions are such a kind: a reaction (an emoji added to a
+message, on any channel) has no text for the judged attributes to read.
 
 A written draft with a judged attribute missing went unmeasured (a failed reading, or no ask to measure
 claims against), so the fit and the scorer draw that attribute from the population.
@@ -88,9 +88,6 @@ STAGER_KINDS = ("reaction",)
 # Each channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and Russell
 # turns it down more often than a Slack one.
 RECORD_KINDS = STAGER_KINDS
-# A draft is `confident` when the regression's probability for it is at or above this quantile of its
-# probabilities for the past drafts on the same record.
-CONFIDENT_QUANTILE = 0.75
 # Enough draws that the sampled floor lands within 0.001 of the exact one.
 RECORD_DRAWS = 40000
 
@@ -298,18 +295,12 @@ def record_name(attrs):
     return f"{kind} on {attrs['channel']}" if kind in RECORD_KINDS else None
 
 
-def confidence(attrs, model):
-    """The regression's probability for a draft, with one fixed seed so like drafts get the same one."""
-    return statistics.fmean(regression_probabilities(attrs, model))
-
-
-def standing(attrs, confident):
+def standing(attrs):
     """How well a draft stands on each attribute: 2 with the flag that favors going out as written, 1
-    unmeasured, 0 without it. `confident` is None when no regression is at hand to ask."""
+    unmeasured, 0 without it."""
     on = flags(attrs)
-    out = [2 if on[flag] else int(flag_value(attrs, name) is None)
-           for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS]
-    return out + [1 if confident is None else 2 * confident]
+    return [2 if on[flag] else int(flag_value(attrs, name) is None)
+            for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS]
 
 
 def one_per_body(rows):
@@ -336,36 +327,32 @@ def record_rows(drafts):
             continue
         y = 1 if outcome.get("disposition") == "auto-sent" and d["seen"] else target(outcome)
         if y is not None:
-            # Familiarity on a reaction filed under a Slack channel measures the channel, so the person's is unmeasured.
-            if _kind_label(attrs) in STAGER_KINDS and re.match(r"[CG][A-Z0-9]+$", scored.get("recipient") or ""):
-                attrs = {**attrs, "familiarity": None, "familiarity_missing": True}
             rows.append({"ts": outcome.get("ts") or "", "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
     return one_per_body(sorted(rows, key=lambda r: r["ts"], reverse=True))
 
 
-def records(rows, model=None):
-    """{record name: (kept, missed, drafts, confident_at)} over `record_rows`: `drafts` holds each one's
-    (standing, y), and `confident_at` the confidence under `model` that makes a draft confident, None
-    without a model."""
-    groups = {}
-    for r in rows:
-        groups.setdefault(record_name(r["attrs"]), []).append(r)
+def records(rows):
+    """{record name: (kept, missed, drafts)} over `record_rows`, with `drafts` a (standing, y) for each."""
     out = {}
-    for name, members in groups.items():
-        sure = [confidence(r["attrs"], model) for r in members] if model else [None] * len(members)
-        at = quantile(sure, CONFIDENT_QUANTILE) if model else None
-        kept = sum(r["y"] for r in members)
-        out[name] = (kept, len(members) - kept,
-                     [(standing(r["attrs"], None if at is None else c >= at), r["y"]) for r, c in zip(members, sure)], at)
+    for r in rows:
+        name = record_name(r["attrs"])
+        kept, missed, members = out.get(name, (0, 0, []))
+        out[name] = (kept + r["y"], missed + 1 - r["y"], members + [(standing(r["attrs"]), r["y"])])
     return out
 
 
 def _record(attrs, model):
     """(kept, missed) on this draft's record: the kept drafts that stand no better than it on anything, and
-    every missed one, so a draft never passes where one that stands better would fail."""
-    _, missed, members, at = model["records"].get(record_name(attrs), (0, 0, [], None))
-    own = standing(attrs, None if at is None else confidence(attrs, model) >= at)
-    return sum(y and all(theirs <= mine for theirs, mine in zip(other, own)) for other, y in members), missed
+    the missed ones except those that also stand worse on something. A draft never passes where one that
+    stands better would fail."""
+    _, _, members = model["records"].get(record_name(attrs), (0, 0, []))
+    own = standing(attrs)
+    kept = missed = 0
+    for other, y in members:
+        no_better = all(theirs <= mine for theirs, mine in zip(other, own))
+        kept += y and no_better
+        missed += not y and not (no_better and other != own)
+    return kept, missed
 
 
 # --- stage-time scoring from the coefficient file ---
@@ -392,21 +379,16 @@ def set_probabilities(attrs, model, seed=0):
 
     A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
     instead, from a flat prior,
-    with one fixed seed so drafts judged by the same past drafts get the same verdict."""
-    if record_name(attrs):
-        kept, missed = _record(attrs, model)
-        rng = random.Random(0)
-        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
-    return regression_probabilities(attrs, model, seed)
-
-
-def regression_probabilities(attrs, model, seed=0):
-    """The draft's probability under each of the regression's coefficient sets.
+    with one fixed seed so drafts judged by the same past drafts get the same verdict.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
     population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
     with no readings it is drawn from the population alone."""
+    if record_name(attrs):
+        kept, missed = _record(attrs, model)
+        rng = random.Random(0)
+        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]

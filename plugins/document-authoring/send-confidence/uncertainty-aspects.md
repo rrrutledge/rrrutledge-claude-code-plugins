@@ -74,6 +74,7 @@ The signals of stakes:
 
 How established Russell's voice already is with this recipient.
 Code measures it from the number of other sessions that staged a draft to the same recipient, on a log curve that saturates at 20.
+A Slack reaction's recipients are set by `familiar_by` in the drainer's `reaction.py`, and the highest count among them is used.
 A stage that names no recipient (a reply carries its thread, not its addressee) leaves familiarity unmeasured.
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.

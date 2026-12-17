@@ -44,9 +44,9 @@ A PR's outcome is recorded by `ship.py` at merge, with no session step; the same
 
 ## The model and its weekly refit
 
-Each `words` or `reaction` draft with a score carries a `model` block; the module docstring of `send-confidence/send_confidence.py` describes the block, and `score` in `send-confidence/send_confidence_model.py` holds the auto-send test.
-`RECORD_KINDS` in `send_confidence_model.py` lists the kinds judged on their own record.
-The coefficient file comes from the weekly refit, a plain-code job:
+Each `words` or `reaction` draft with a score carries a `model` block; `score` in `send-confidence/send_confidence_model.py` defines the block's fields and the auto-send test.
+`RECORD_KINDS` in the same file lists the kinds judged on their own record.
+The coefficient file that scores every other kind comes from the weekly refit, a plain-code job:
 
 ```
 python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]

@@ -42,7 +42,7 @@ def check(name, got, want):
 
 
 reaction.slack = lambda *a: None
-reaction.slack_json = lambda verb, *a: {"fromId": "U0PAT"} if verb == "--show" else {"channel": "D0PAT"}
+reaction.slack_json = lambda *a: {"fromId": "U0PAT", "channel": "D0PAT", "kind": "channel"}
 sc = reaction.send_confidence()
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
 ship_model(sc)

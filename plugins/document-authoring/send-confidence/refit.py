@@ -16,7 +16,7 @@ One run:
    stays out.
    Any draft whose scored event has no voice takes it from its channel and account.
    A draft that held a slot for Russell to fill stays out, and so does a kind judged by its own
-   record (`send_confidence_model.RECORD_KINDS`), which the fit doesn't train on.
+   record (`send_confidence_model.RECORD_KINDS`), which needs no fit.
    Only drafts the current judge (`send_confidence.JUDGE_MODEL`) scored count, since another
    judge's readings sit on a scale of their own.
    While a live model exists and the current judge has scored fewer than GENERATION_MIN_DRAFTS
@@ -595,7 +595,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
             live = model
 
     if live:
-        record["passes"] = pass_counts({**live, "records": scm.records(own, live)}, rows + own)
+        record["passes"] = pass_counts({**live, "records": scm.records(own)}, rows + own)
     screen_rows = train or rows
     if screen_rows:
         ps = (predict(live, screen_rows) if live

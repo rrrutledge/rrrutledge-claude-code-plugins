@@ -1232,6 +1232,7 @@ async function openDm() {
 async function resolveName() {
   const id = String(args['resolve-name']);
   let name = id;
+  let kind;
   if (/^[UW][A-Z0-9]+$/.test(id)) {
     name = await userName(id);
   } else if (/^S[A-Z0-9]+$/.test(id)) {
@@ -1239,9 +1240,10 @@ async function resolveName() {
     name = handle ? `@${handle}` : id;
   } else {
     const r = await convName(id, await convInfo(id));
+    kind = r.kind;
     name = r.kind === 'channel' ? `#${r.name}` : (r.name || id);
   }
-  if (args.json) { console.log(JSON.stringify({ id, name }, null, 2)); return; }
+  if (args.json) { console.log(JSON.stringify({ id, name, kind }, null, 2)); return; }
   console.log(name);
 }
 

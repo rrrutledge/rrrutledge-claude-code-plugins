@@ -1669,14 +1669,14 @@ def test_a_reaction_is_judged_by_the_log_as_it_stands_when_staged():
         json.dump(model, fh)
     for i in range(30):
         ts = f"17617000{i:02d}.000100"
-        scored = _propose(channel="D0123ABCD", ts=ts)
-        sc.record_outcome(scored["draft_id"], sc.reaction_text("thumbsup", f"D0123ABCD/{ts}"),
+        scored = _propose(ts=ts)
+        sc.record_outcome(scored["draft_id"], sc.reaction_text("thumbsup", f"C0123ABCD/{ts}"),
                           discarded=False, edit_nature=[], reason=None)
-    passing = _propose(channel="D0123ABCD", ts="1761700100.000100")
+    passing = _propose(ts="1761700100.000100")
     assert (passing["model"]["version"], passing["model"]["support"], passing["model"]["auto_send"]) == (3, 30, True)
-    waiting = _propose(channel="D0123ABCD", ts="1761700101.000100")
+    waiting = _propose(ts="1761700101.000100")
     sc.record_outcome(passing["draft_id"], None, discarded=True, edit_nature=[], reason="not the right tone")
-    again = _propose(channel="D0123ABCD", ts="1761700101.000100")
+    again = _propose(ts="1761700101.000100")
     assert again["draft_id"] == waiting["draft_id"]
     assert (again["model"]["support"], again["model"]["auto_send"]) == (31, False)
 
