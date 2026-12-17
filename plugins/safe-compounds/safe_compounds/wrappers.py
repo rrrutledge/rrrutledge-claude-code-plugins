@@ -19,6 +19,9 @@ empty when none), which approve.py judges. The `appended` mark is `'unfixed'`
 when the word after the program may run a different file than the one it names:
 under `find -execdir` or `-okdir`, which run the command in another folder, and
 when the `xargs -I` replace string sits in that word.
+
+A `find` run by `xargs -I` is judged as a typed call when input can only be
+the value of a test (`xargs_find`).
 """
 import collections
 import itertools
@@ -42,6 +45,11 @@ WRAPPERS = {
     'time': (frozenset(), _flags('-p')),
 }
 FIND_RUNNERS = ('-exec', '-execdir', '-ok', '-okdir')
+# `find` tests that take exactly one value and only choose which files match.
+FIND_VALUE_TESTS = frozenset({'-maxdepth', '-mindepth', '-type', '-name', '-iname', '-path', '-ipath'})
+# The xargs options that, beside -I, leave input only filling the replace string.
+# -n and -L are not among them: after -I they make xargs append input.
+INPUT_REPLACE_BARE = _flags('-0 --null -r --no-run-if-empty -t --verbose')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 
 # Shells and `source` run a script string, file or stdin the hook can't read,
@@ -75,6 +83,37 @@ def unwrap(tokens):
     A `find` with no -exec is no wrapper."""
     command = list(itertools.dropwhile(lambda t: '=' in t and not t.startswith('-'), tokens))
     return _unwrap(command, appended=False, env_set=tuple(tokens[:len(tokens) - len(command)]))
+
+
+def xargs_find(words):
+    """The `find` call an `xargs -I` call runs, when input can't change what it
+    does, else None. `words` are the words bash passes (`shell.literal_words`),
+    since a shlex token can differ from them (a line continuation).
+
+    The call is `find <start paths> (<test> <value>)*`, every test one of
+    FIND_VALUE_TESTS, with the replace string in values alone, and not in a
+    depth. Input then stays one value `find` consumes, so it can't become an
+    action such as `-delete`, name the folder to search, or set how deep the
+    search goes. A word that opens an expression (`(`, `!`)
+    is not a start path, since what follows it would pair up differently."""
+    if not words or words[0] != 'xargs':
+        return None
+    options = wrapper_options('xargs', words)
+    if not options:
+        return None
+    i, _, replace = options
+    given = [w for w in words[1:i] if w not in INPUT_REPLACE_BARE]
+    if not replace or given not in (['-I', replace], [f'-I{replace}']):
+        return None
+    find = words[i:]
+    start = next((j for j, w in enumerate(find) if w.startswith('-')), len(find))
+    paths, tests = find[1:start], find[start::2]
+    depths = [value for test, value in zip(tests, find[start + 1::2]) if test.endswith('depth')]
+    if (find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
+            or {'(', ')', '!', ','}.intersection(paths)
+            or any(replace in w for w in ['find', *paths, *tests, *depths])):
+        return None
+    return find
 
 
 def _unwrap(tokens, appended, env_set):
