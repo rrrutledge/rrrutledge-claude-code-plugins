@@ -532,7 +532,8 @@ _PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
 
 
 def _left_unwritten(path):
-    """True when no segment after the first can write `path`. A GraphQL call
+    """True when no segment after the first counts as writing `path`
+    (`approve.files_written_by` says what counts). A GraphQL call
     that isn't first fails too, since it is then one of those segments and
     `files_written_by` can't vouch for it."""
     if _written_beside is None:
@@ -549,9 +550,9 @@ def _graphql_reads_only(flags):
     and so does any other field that sends a file from outside `.tmp`.
 
     The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the call leads the command, no later
-    segment can rewrite the file (a pipeline runs them all at once), and the
-    file's name is plain."""
+    `query=@<file>` passes only when the call leads the command, every later
+    segment is one `approve.files_written_by` accepts as leaving the file alone
+    (a pipeline runs them all at once), and the file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
             if not _PLAIN_QUERY_FILE.fullmatch(value):
