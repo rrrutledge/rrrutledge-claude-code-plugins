@@ -527,13 +527,13 @@ def set_written_beside(files):
 
 # A query file's name that bash can't rewrite. A wrapper's command is rebuilt
 # with each word quoted, so the name itself has to rule that out. It holds no
-# `..`, which the hook's read drops as text where bash follows a link first.
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
 _PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
 
 
 def _left_unwritten(path):
-    """True when no segment after the first can write `path`. A reader that
-    isn't first fails too, since it is then one of those segments and
+    """True when no segment after the first can write `path`. A GraphQL call
+    that isn't first fails too, since it is then one of those segments and
     `files_written_by` can't vouch for it."""
     if _written_beside is None:
         return False
