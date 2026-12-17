@@ -6,7 +6,7 @@ description: "Rubric for messages to people: register, warmth, asks, links, sign
 # Outward-message rules (shared rubric)
 
 This is the message-specific companion to `authoring-rules`, which holds the medium-independent rules that bind every artifact Russell's name goes on (code comments and docstrings included).
-Like that file, every rule here is an **artifact rule** - checkable from the finished message alone (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
+Like that file, every rule here is an **artifact rule** - checkable from the finished message and the exchange it lands in (see `authoring-rules` for why that is what lets a writer and a reviewer share one rubric without drifting).
 
 **REQUIRED BACKGROUND:** Load `authoring-rules` first.
 Everything in it applies to an outward message too; this file adds only what is specific to a message: register, warmth, asks, links, personas, emoji, sign-offs, and nudges.
@@ -18,11 +18,18 @@ A pointer here that names a situation file points at a rule in it.
 
 **How you compose toward these rules - the drafting loop, staging, and learning from the send - lives in `document-authoring`.**
 Those are process rules: how you get to a finished message, not what the finished message must be.
-A reviewer holding only the message can't evaluate them, so they stay out of this rubric.
+A reviewer holding the message and that exchange can't evaluate them, so they stay out of this rubric.
 
 **Everything here applies to every medium by default** - Teams, Slack, email, Jira comments, Confluence, Word, PRs.
 A rule is medium- or register-specific *only* when its bullet or section says so.
 The **Formal writing** (in `reports-and-deliverables.md`) and **Conversational writing** sections describe **register** (how warm, how structured), not which rules are in scope; their guidance applies wherever you're writing in that register, across all channels.
+
+---
+
+## Sense check
+
+**Nothing the message says or leaves unsaid strikes its recipient as odd, read against what they last said.**
+This outranks every other rule here, whatever that rule says it overrides.
 
 ---
 
@@ -153,7 +160,7 @@ A single clear sentence ending in a question is usually the whole message — re
 - **Open a reply on the reaction itself, not a clause re-describing what arrived or what happened.** The thread, the attachment, or the completed action already established the situation, so naming it again before reacting is the same restatement this section already bars: lead straight with the reaction ("Thank you!") and drop the scene-setting clause in front of it.
 - **Keep a reply on the subject of the exchange.**
   Other business the two of you have pending, an upcoming meeting included, waits for an exchange that concerns it, unless another rule in this file brings it in.
-- **Never repeat back what they just told you** (the exceptions are the naming thanks in the thank-you bullet below, the thanks for a kind word under **Open with warmth**, and the named trouble in the hedged-offer rule in `outreach-and-introductions.md`). This holds even when it's dressed up as your own reaction: "Glad the repair went so fast" just hands back the fact they already gave you - that it went fast.  The same holds for something they shared or described: the author already knows what it is, so a reply that names its mechanism or features as praise hands their own description back.
+- **Never repeat back what they just told you** (the exceptions are the naming thanks in the thank-you bullet below and the named trouble in the hedged-offer rule in `outreach-and-introductions.md`). This holds even when it's dressed up as your own reaction: "Glad the repair went so fast" just hands back the fact they already gave you - that it went fast.  The same holds for something they shared or described: the author already knows what it is, so a reply that names its mechanism or features as praise hands their own description back.
   Give the reaction (what you think of it, what it's good for) and leave the description out.
 - **Accepting an opportunity or proposal about an idea earns one short sentence of your own view of the idea or its goal after the yes.**
   The acceptance then reads as engaged rather than bare; a reply confirming a booked call and an accepted introduction ("When a contact firmly offers to connect you with a specific named person" in `outreach-and-introductions.md`) take no added sentence.
@@ -298,7 +305,6 @@ The specifics that most often separate a message that reads as Russell's from on
     **Exception - you finished your part of a shared effort and are asking others for theirs:** announce the finished piece as ready, with the piece as the sentence's subject, since crediting yourself ahead of the ask reads as holding yourself above them.
     This holds over the first-person openers elsewhere in this file.
   - **When the contact shows you warmth, return at least that level, in your own words, ahead of the business, even in a short reply** - the returned line survives the terse-reply rules, which shorten only what follows it.
-    **A kind word about Russell is that warmth:** a written reply thanks them for it and adds a line of his own about the time you shared.
     A contact who shows none gets the opener this section otherwise sets, and the neutral exceptions under **Register** move to warm on the signal that bullet names.
     **Exception - a reply the 👍 rule settles as a 👍:** the 👍 is the returned warmth, per **Acknowledge with the channel's native 👍 reaction**.
   - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; reserve "good" for the rest of that Check's cases.
@@ -456,7 +462,6 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
   **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
   The check-in is warmth, so it sits beside the message's one ask, and it is added to a template reused word for word too; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
-  **When the message being answered already tells how they're doing, leave the check-in out,** since they've answered it; personal or career bad news keeps the check-in set in `declines-setbacks-feedback.md`.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
 - Short, conversational, considerate of their time and life.
