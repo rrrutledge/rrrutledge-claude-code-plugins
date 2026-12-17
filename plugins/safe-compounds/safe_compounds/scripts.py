@@ -164,12 +164,11 @@ _INTERPRETER_OPTIONS = {
             '--tls-min-v1.0', '--tls-min-v1.1', '--tls-min-v1.2', '--tls-min-v1.3',
             '--tls-max-v1.2', '--tls-max-v1.3',
         },
-        # Options that load code or write a file, such as --env-file (it can set
-        # NODE_OPTIONS), --redirect-warnings, --tls-keylog and --heap-prof, are
-        # in neither table, so they prompt.
-        # Two test runner options are left out, so they prompt:
+        # Among the options left out of both tables, so they prompt:
+        #   --env-file can set NODE_OPTIONS.
         #   --test-global-setup runs the file it names.
-        #   --test-rerun-failures writes its state to the path it names.
+        #   --test-rerun-failures, --redirect-warnings, --tls-keylog and
+        #   --heap-prof write files.
         'valued': {
             **dict.fromkeys({
                 '--test-reporter-destination', '--test-name-pattern', '--test-skip-pattern',
