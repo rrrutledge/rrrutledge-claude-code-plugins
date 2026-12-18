@@ -1817,9 +1817,14 @@ class TestExpandBraces:
         ('ls {src/a,lib/*.py}', 'ls src/a lib/*.py'),
         ('ls p{1..3} q{3..1} {a..c}', 'ls p1 p2 p3 q3 q2 q1 a b c'),
         ('ls x{,.bak} {,-r}', 'ls x x.bak -r'),
+        ('ls {x,y}{,.bak}', 'ls x x.bak y y.bak'),
+        ('rm {/,}{,-rf}', 'rm / /-rf -rf'),
+        ('ls a{1,2}{,}', 'ls a1 a1 a2 a2'),
         ('ls --exclude={a,b}', 'ls --exclude=a --exclude=b'),
         ('ls "{a,b}" {c,d}', 'ls "{a,b}" c d'),
         ('{rm,-f} x', 'rm -f x'),
+        ('ls p{1,2};ls {a,b}|wc', 'ls p1 p2;ls a b|wc'),
+        ('(ls {a,b}) && ls 2>&1 {c,d}', '(ls a b) && ls 2>&1 c d'),
     ])
     def test_expands_as_bash_does(self, command, expanded):
         assert expand_braces(command) == expanded
@@ -1827,7 +1832,7 @@ class TestExpandBraces:
     @pytest.mark.parametrize('command', [
         'ls {a,b}"c"', 'ls $HOME{a,b}', 'ls ${x,,}', r'ls \{a,b}', 'ls > {a,b}', 'ls 2>x{1,2}',
         'X={a,b} ls', 'ls {a,{b,c}}', 'ls {a,b', 'ls {01..03}', 'ls {1..9..2}', 'ls {1..1000000000}',
-        'ls {#,x}', 'find . -exec rm {} +', 'ls ' + '{a,b,c,d,e}' * 4,
+        'ls {#,x}', 'find . -exec rm {} +', '{FOO=a/run,ls}', '{!,ls}', 'ls >&{a,b}', 'ls ' + '{a,b,c,d,e}' * 4,
     ])
     def test_other_forms_stay_as_written(self, command):
         assert expand_braces(command) == command

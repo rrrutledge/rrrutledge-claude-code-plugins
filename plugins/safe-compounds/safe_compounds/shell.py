@@ -587,10 +587,13 @@ def raw_words(segment):
 
 # One brace expansion: a comma list (`{a,b}`) or a range (`{1..3}`, `{a..c}`).
 _BRACE = re.compile(r'\{(?:([^{}]*,[^{}]*)|(-?\d+)\.\.(-?\d+)|([a-z])\.\.([a-z])|([A-Z])\.\.([A-Z]))\}')
-# Quoting, expansions, and operators change how bash reads a brace, and an
-# assignment at the start of a command isn't brace-expanded, so a word holding
-# any of these stays as written.
-_BRACE_UNREAD = re.compile(r'''['"\\$`<>|&;()]|^[A-Za-z_]\w*\+?=''')
+# Quoting and expansions change how bash reads a brace, so a word holding one
+# stays as written.
+_BRACE_UNREAD = re.compile(r'''['"\\$`]''')
+_OPERATORS = ';|&()<>'
+# A word bash reads as an assignment or a reserved word when it is typed, but as
+# an ordinary word when a brace expansion makes it.
+_ASSIGNMENT_WORD = re.compile(r'[A-Za-z_]\w*\+?=')
 _MAX_BRACE_WORDS = 200
 
 
@@ -599,9 +602,16 @@ def brace_words(word):
     as bash drops them, or None when `word` holds a brace in another form (a
     nested list, a stepped or zero-padded range) or more than _MAX_BRACE_WORDS
     words would result."""
+    forms = _brace_forms(word)
+    return None if forms is None else [made for made in forms if made]
+
+
+def _brace_forms(word):
+    """brace_words with the empty words kept: a later brace's empty item still
+    joins the text before it."""
     match = _BRACE.search(word)
     if not match:
-        return None if re.search(r'[{}]', word) else [word] if word else []
+        return None if re.search(r'[{}]', word) else [word]
     listed, low, high, *letters = match.groups()
     if listed is not None:
         items = listed.split(',')
@@ -617,26 +627,38 @@ def brace_words(word):
         items = [str(n) for n in range(first, last + step, step)]
         if match[2] is None:
             items = [chr(int(n)) for n in items]
-    head, rest = word[:match.start()], brace_words(word[match.end():])
-    # An empty tail is one empty suffix, not the no-word of an empty result.
-    rest = rest if word[match.end():] else ['']
+    head, rest = word[:match.start()], _brace_forms(word[match.end():])
     if rest is None or re.search(r'[{}]', head) or len(items) * len(rest) > _MAX_BRACE_WORDS:
         return None
-    return [made for item in items for tail in rest if (made := head + item + tail)]
+    return [head + item + tail for item in items for tail in rest]
+
+
+def _words_and_operators(cmd):
+    """(start, end) of each word and operator run of `cmd`. A word holding a
+    character in _BRACE_UNREAD isn't split."""
+    for start, end in raw_words(cmd):
+        word = cmd[start:end]
+        if _BRACE_UNREAD.search(word):
+            yield start, end
+            continue
+        for part in re.finditer(f'[{_OPERATORS}]+|[^{_OPERATORS}]+', word):
+            yield start + part.start(), start + part.end()
 
 
 def expand_braces(cmd):
     """`cmd` with each unquoted brace word replaced by the words bash makes from
-    it, so every check reads what the program will receive. A word
-    _BRACE_UNREAD matches, a redirect's target, and a word brace_words can't
-    read, or that would start a comment, stay as written."""
+    it, so every check reads what the program will receive. These stay as
+    written: a word _BRACE_UNREAD matches, a redirect's target, a word
+    brace_words can't read, and one whose expansion would read differently typed
+    out (a comment, an assignment, a reserved word)."""
     pieces, last, previous = [], 0, ''
-    for start, end in raw_words(cmd):
+    for start, end in _words_and_operators(cmd):
         word, before, previous = cmd[start:end], previous, cmd[start:end]
-        if '{' not in word or before.endswith(('<', '>')) or _BRACE_UNREAD.search(word):
+        if '{' not in word or _BRACE_UNREAD.search(word) or re.search(r'[<>][&|]?$', before):
             continue
         words = brace_words(word)
-        if words is None or words == [word] or any(w.startswith('#') for w in words):
+        if words is None or any(
+                w.startswith('#') or _ASSIGNMENT_WORD.match(w) or w in SHELL_RESERVED_WORDS | SHELL_BODY_KEYWORDS for w in words):
             continue
         pieces += [cmd[last:start], ' '.join(words)]
         last = end

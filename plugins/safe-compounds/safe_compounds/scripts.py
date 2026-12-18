@@ -310,7 +310,7 @@ def _without_wildcard_args(seg):
     after the script path only changes which arguments it gets. A wildcard in
     or before the script path cuts the script off, so this check doesn't
     approve the call. An unquoted brace before the cut leaves `seg` unchanged,
-    so a call with a brace still prompts; a brace after the cut changes only
+    so a brace word shell.expand_braces left as written still prompts; a brace after the cut changes only
     arguments, like the wildcard itself."""
     words = bash_words(seg, expansions=True) or []
     marks = [EXPANSIONS[c] for c in '*?[']
@@ -531,7 +531,8 @@ def _node_test_target_is_trusted(target):
     if not (braces or wildcards.has_wildcard(target)):
         return _runs_unread(target)
     forms = brace_words(target)
-    if forms is None:
+    # node drops no empty alternative the way brace_words does, so one isn't judged.
+    if not forms or re.search(r'\{,|,,|,\}', target):
         return False
     if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
         return False
