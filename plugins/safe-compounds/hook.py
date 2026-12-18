@@ -225,9 +225,9 @@ def find_split_block(command):
     """A message asking for two calls when `command` is headed for a prompt and
     two calls would each be approved on the files as they are now, else None.
     The hook reads files and folders before the first command runs, so it can't
-    vouch for one a later command reads; in its own call that command is judged
-    on what is there. The trial makes no AI call, so a half that needs the AI's
-    verdict counts as refused."""
+    approve a later command on a file or folder an earlier one may change; in
+    its own call that later command is judged on what is there. The trial makes
+    no AI call, so a half that needs the AI's verdict counts as refused."""
     try:
         with ai.no_calls(), paths.trial():
             split = split_call(command)
@@ -239,7 +239,7 @@ def find_split_block(command):
     operator, first, second = split
     condition = ' Run the second only if the first succeeds.' if operator == '&&' else ''
     return (
-        'BLOCKED: this call is headed for a prompt, and the hook would approve it as two calls: it checks '
+        'BLOCKED: this call is headed for a prompt, and the hook would approve it as two calls: the hook checks '
         'every command before the first one runs. Run it as two calls, split between '
         f'`{first.splitlines()[-1][-60:]}` and `{second.splitlines()[0][:60]}`.{condition}'
     )
