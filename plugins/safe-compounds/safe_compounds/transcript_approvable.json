@@ -78,6 +78,18 @@
     "resolver": "current_change",
     "tier": "standard"
   },
+  "glab mr note update": {
+    "program": "glab",
+    "words": ["mr", "note", "update"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value"},
+    "required_positionals": 2,
+    "max_positionals": 2,
+    "id_positionals": [1],
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "refuse_quick_actions": true,
+    "tier": "standard"
+  },
   "glab issue note": {
     "program": "glab",
     "words": ["issue", "note"],
