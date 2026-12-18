@@ -21,6 +21,9 @@ Two surfaces reach Russell, and the hook gates both against one receipt store:
     `gh pr merge`, which act on an already-open PR he has already seen - readying and
     merging are the time-to-merge step, not a fresh reaches-Russell moment.
 
+An open PR also changes what reaches him, so the gate checks each `git push` to one: one commit
+per turn of his (`pr_round.py` holds the rule).
+
 Six modes in one file (single source of truth for the hash + receipt layout, so the
 minting side and the gating side can never drift apart):
 
@@ -908,10 +911,13 @@ def run_hook():
         if tool == "Bash":
             command = tool_input.get("command", "") or ""
             cwd = data.get("cwd")
-            reason, stages = stage_decision(
-                command, cwd if cwd and os.path.isdir(cwd) else os.getcwd())
+            cwd = cwd if cwd and os.path.isdir(cwd) else os.getcwd()
+            reason, stages = stage_decision(command, cwd)
             if reason is None:
                 reason = pr_review_deny_reason(command)
+            if reason is None and "push" in command:
+                import pr_round
+                reason = pr_round.push_block_reason(command, cwd, data.get("session_id"))
             if reason:
                 deny(reason)
             for stage in stages:
