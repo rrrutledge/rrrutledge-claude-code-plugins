@@ -42,8 +42,10 @@
 //                (every message in the conversation across all folders, oldest first: id, from, fromMe,
 //                 sent time, isDraft. Read-only; the drainer's acknowledgement sweep reads it to see
 //                 whether Russell already wrote on the thread.)
-// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png]
-//                (creates a DRAFT reply-all in the thread; never sends; prints
+// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--exclude=a@x,b@y]
+//                (creates a DRAFT reply-all in the thread; never sends; --exclude drops those addresses
+//                 from To and Cc (bare address, case-insensitive), for a reply to only some of the people
+//                 that stays in the conversation; prints
 //                 `draft-id: <id>`, the full id --send-draft takes. --body-file is Markdown -
 //                 blank-line paragraphs, lists, **bold**, and links all render as HTML; raw HTML
 //                 passes through. --attach adds file attachments, same syntax as --draft-new.)
@@ -595,16 +597,33 @@ function printAttachmentLines(attach, inline) {
   for (const { file } of inline) console.log(`attachment: ${file} (inline)`);
 }
 
+// A recipient list without the addresses in `exclude` (comma-separated), matched on the bare address,
+// case-insensitive.
+function withoutAddresses(recipients, exclude) {
+  const drop = new Set(String(exclude || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean));
+  return (recipients || []).filter(r => !drop.has((r.emailAddress?.address || '').toLowerCase()));
+}
+
 async function reply(client) {
   if (!args['message-id'] || !args['body-file']) {
     throw new Error('--reply requires --message-id and --body-file');
+  }
+  // A valueless --exclude would drop nobody and leave on the draft the person it was meant to drop.
+  if (args.exclude !== undefined && (typeof args.exclude !== 'string' || !args.exclude.trim())) {
+    throw new Error('--exclude needs =<addr[,addr]>');
   }
   const raw = fs.readFileSync(args['body-file'], 'utf8');
   const { html, inline } = renderBody(raw, path.dirname(args['body-file']));
   const attachments = [...buildAttachments(args.attach), ...inline.map(i => i.attachment)];
   const draft = await client.api(`/me/messages/${args['message-id']}/createReplyAll`).post({});
   const quoted = draft.body?.content || '';
-  await client.api(`/me/messages/${draft.id}`).patch({ body: { contentType: 'html', content: html + quoted } });
+  const patch = { body: { contentType: 'html', content: html + quoted } };
+  // --exclude narrows the reply-all on the draft itself, so the reply stays in the conversation.
+  if (args.exclude !== undefined) {
+    patch.toRecipients = withoutAddresses(draft.toRecipients, args.exclude);
+    patch.ccRecipients = withoutAddresses(draft.ccRecipients, args.exclude);
+  }
+  await client.api(`/me/messages/${draft.id}`).patch(patch);
   await addAttachments(client, draft.id, attachments);
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : '';
   console.log(`Draft reply created in thread${extra} (id ${draft.id.slice(0, 20)}...). Review in Outlook Drafts.`);
@@ -836,7 +855,7 @@ async function deleteRule(client) {
   console.log(`Deleted rule ${rule ? `"${rule.displayName}"` : id}.`);
 }
 
-module.exports = { createDraft, sentSince, show, getAttachments, args };
+module.exports = { createDraft, sentSince, show, getAttachments, withoutAddresses, reply, args };
 
 // --- CLI (only when run directly, so `require` of this file is side-effect-free) ---
 if (require.main === module) {
