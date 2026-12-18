@@ -11,7 +11,7 @@
 // it was set up for, so an operation can't land on the wrong account.
 //
 // Signature: optionally set GMAIL_SIGNATURE_HTML in the environment (an HTML snippet, e.g.
-// "Name<br>Title<br><a href=\"...\">...</a>"). When set, --draft-new and --reply append it to every
+// "Name<br>Title<br><a href=\"...\">...</a>"). When set, --draft-new, --reply, and --reply-all append it to every
 // staged draft (after a blank line; before the quoted original on replies) so it isn't retyped by hand.
 // The signature is per-account: with --account=<name>, the env var read is GMAIL_SIGNATURE_HTML_<NAME>
 // (uppercased) instead, so a second mailbox never inherits the default account's signature - an unset
@@ -80,13 +80,16 @@
 //                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
 //                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
 //                 this way.)
-// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"] [--sender-only]
-//                (--subject replaces the default "Re: <original subject>" with the given text, used
+// Draft a reply: node gmail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
+//                (--reply goes to the sender of the message named, threading off it; on your own message, to
+//                 its To recipients. --reply-all goes to everyone and threads off the thread's newest
+//                 message; --exclude goes only with it.
+//                 --subject replaces the default "Re: <original subject>" with the given text, used
 //                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
 //                 subject)"; the draft still threads on the original message's thread id and headers.)
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
-//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail, then the
-//                 reply threads off the NEWEST non-draft, non-emoji-reaction message in that message's
+//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail; --reply-all
+//                 then threads off the NEWEST non-draft, non-emoji-reaction message in that message's
 //                 thread (it prints which one: subject, sender, send time), so a stale id from a filtered
 //                 search is corrected; --exact-message threads off the given id as-is. A reply to the
 //                 user's own message keeps its recipients instead of self. --to overrides the computed recipient (for
@@ -111,7 +114,7 @@
 //                 overrides it. Both flags may be combined. An image in the body file whose source is
 //                 a local file - `![alt](photo.jpg)` or `<img src="photo.jpg" width="400">` - is embedded
 //                 inline at that spot instead (relative paths resolve against the body file's folder;
-//                 wrap a path with spaces in <>). --reply and --draft-new print one
+//                 wrap a path with spaces in <>). --reply, --reply-all, and --draft-new print one
 //                 `attachment: <absolute path>` line per file after the draft-id, an inline image
 //                 marked `(inline)`.)
 // React:         node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]
@@ -119,13 +122,13 @@
 //                 --exclude drops recipients; --json prints {draftId, from}. See react() below.)
 // Send a draft:  node gmail.js --send-draft --draft-id=<draft-id>
 //                (promotes one already-staged draft: sends it, then removes it from Drafts - Gmail files
-//                 the sent copy in Sent. The <draft-id> is what --reply / --draft-new printed when it
+//                 the sent copy in Sent. The <draft-id> is what --reply / --reply-all / --draft-new printed when it
 //                 staged the draft; its last line is `sent-id: <Gmail id>` of the sent message. SENDS REAL MAIL - invoke only as the document-authoring
 //                 skill's "When a message sends" allows.)
 // Delete a draft: node gmail.js --delete-draft=<draft-id>
 //                (discards one staged draft that's no longer wanted - e.g. the outreach it belonged to
 //                 was abandoned. Removes it from Drafts entirely; drafts have no other home, so this isn't
-//                 recoverable the way --archive is. The <draft-id> is the same id --reply / --draft-new
+//                 recoverable the way --archive is. The <draft-id> is the same id --reply / --reply-all / --draft-new
 //                 printed when the draft was staged.)
 // Archive one:   node gmail.js --archive=<message-id>
 //                (removes the message from the inbox but keeps it in All Mail - the way mail is cleared)
@@ -811,17 +814,26 @@ async function dropDraftsInThread(threadId) {
   return stale.length;
 }
 
-const fromAccount = (orig, acct) => !!(orig.from && orig.from.value.some(a => a.address && a.address.toLowerCase() === acct));
+const fromAccount = (orig, own) => !!(orig.from && orig.from.value.some(a => own.has((a.address || '').toLowerCase())));
+
+// Every address of the account: its primary one plus every send-as alias.
+async function sendAsAddresses(acct) {
+  const sendAs = (await gmail.users.settings.sendAs.list({ userId: USER_ID })).data.sendAs || [];
+  return { sendAs, own: new Set([acct, ...sendAs.map(s => (s.sendAsEmail || '').toLowerCase())]) };
+}
 
 // The To and CC a reply to `orig` goes to, picked by who wrote it:
-// - someone else's message: To = its sender; CC = its other To+CC recipients (a reply-all).
+// - someone else's message: To = its sender; CC = its other To+CC recipients.
 // - our OWN sent message: keep its recipients, so a follow-up goes to the people we wrote to, not back to ourselves.
-// --sender-only leaves the message's other recipients out of CC.
+// Only --reply-all and reactions keep that CC; --reply leaves it empty.
 // --to overrides To, --cc adds to CC, --exclude and --bcc drop addresses from both, and CC drops anyone in To.
 // A reaction passes reaction=true: it answers the person who wrote the message and the people it went to,
 // so Reply-To, --to, --cc, and --bcc are ignored. `own` is every address of the account, left out of CC.
 function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) } = {}) {
-  const fromSelf = fromAccount(orig, acct);
+  // A group address that is also a send-as alias sends other people's mail as its own From, with the
+  // writer in Reply-To, so a Reply-To outside the account marks the message as someone else's.
+  const fromSelf = fromAccount(orig, own) &&
+    !(orig.replyTo && orig.replyTo.value.some(a => a.address && !own.has(a.address.toLowerCase())));
   // When From is a relay/group address (e.g. a Google "shared a file" notification, or Google Groups'
   // "'X' via <Group>" rewrite of an external sender), the real correspondent is usually in Reply-To -
   // prefer it automatically. --to still overrides both, for the cases a Reply-To doesn't catch.
@@ -835,7 +847,7 @@ function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) }
   let ccSource = fromSelf
     ? (orig.cc ? orig.cc.value : [])
     : [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])];
-  if (args['sender-only'] && !reaction) ccSource = [];
+  if (!args['reply-all'] && !reaction) ccSource = [];
   const allRecips = ccSource
     .map(a => a.address).filter(a => a && !own.has(a.toLowerCase()));
   const ccList = args.cc && !reaction
@@ -881,10 +893,8 @@ async function react() {
   if (!gid) throw new Error('Message to react to not found in inbox or All Mail.');
   const { parsed: orig, threadId } = await getParsed(gid);
   const acct = await account();
-  // The account's own addresses are its primary one plus every send-as alias.
-  const sendAs = (await gmail.users.settings.sendAs.list({ userId: USER_ID })).data.sendAs || [];
-  const own = new Set([acct, ...sendAs.map(s => (s.sendAsEmail || '').toLowerCase())]);
-  if (orig.from && orig.from.value.some(a => own.has((a.address || '').toLowerCase()))) throw new Error('That message is your own; Gmail reactions go on a message someone else sent.');
+  const { sendAs, own } = await sendAsAddresses(acct);
+  if (fromAccount(orig, own)) throw new Error('That message is your own; Gmail reactions go on a message someone else sent.');
   if (!orig.messageId) throw new Error('That message has no Message-ID, so a reaction has nothing to attach to.');
   if (orig.headers.has('list-id')) throw new Error('That message came through a mailing list; Gmail does not take reactions on list mail.');
   const origRecips = [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])].map(a => (a.address || '').toLowerCase()).filter(Boolean);
@@ -926,10 +936,11 @@ async function react() {
 
 async function reply() {
   if (!args['message-id'] || !args['body-file']) {
-    throw new Error('--reply requires --message-id and --body-file');
+    throw new Error('--reply and --reply-all require --message-id and --body-file');
   }
-  const senderOnly = args['sender-only'];
-  if (senderOnly && args.exclude) throw new Error('--sender-only and --exclude each choose the recipients; pass one');
+  const all = !!args['reply-all'];
+  if (all && args.reply) throw new Error('--reply and --reply-all each choose the recipients; pass one');
+  if (!all && args.exclude) throw new Error('--exclude narrows a --reply-all');
   const { html, inline: bodyImages } = renderBodyFile();
   let gid = await findMessageId(args['message-id']);
   if (!gid) throw new Error('Original message not found in inbox or All Mail.');
@@ -939,8 +950,8 @@ async function reply() {
   const acct = await account();
   // Thread off the newest real message in the thread, not the id handed in: a correspondent-filtered search
   // hides later messages (including our own), so the given id is often stale. --exact-message keeps the given id.
-  // --sender-only answers the sender of the message named, so it threads off that one.
-  if (!args['exact-message'] && !senderOnly) {
+  // --reply answers the message named, so it threads off that one.
+  if (!args['exact-message'] && all) {
     const t = await gmail.users.threads.get({ userId: USER_ID, id: threadId, format: 'full' });
     const latest = pickLatest(t.data.messages);
     if (latest && latest.id !== gid) {
@@ -953,7 +964,6 @@ async function reply() {
     }
   }
   const { parsed: orig } = gid === givenGid ? given : await getParsed(gid);
-  if (senderOnly && fromAccount(orig, acct)) throw new Error('That message is your own; --sender-only takes the message of the person to answer.');
 
   const when = orig.date ? orig.date.toUTCString() : '';
   const quoted = `<br><br>On ${when}, ${orig.from ? orig.from.text : ''} wrote:<br>` +
@@ -961,8 +971,10 @@ async function reply() {
     `${orig.html || (orig.text || '').replace(/\n/g, '<br>')}</blockquote>`;
   const refs = [orig.references, orig.messageId].flat().filter(Boolean).join(' ');
   const subject = args.subject ? String(args.subject) : /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
+  // Looked up before any earlier draft is deleted, so a failed lookup loses nothing.
+  const { own } = await sendAsAddresses(acct);
   const dropped = await dropDraftsInThread(threadId);
-  const { to: toFinal, cc: ccFinal } = replyRecipients(orig, acct);
+  const { to: toFinal, cc: ccFinal } = replyRecipients(orig, acct, { own });
   const raw = await buildMime({
     to: toFinal, cc: ccFinal || undefined, bcc: args.bcc, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
     inReplyTo: orig.messageId, references: refs, bodyImages,
@@ -1074,7 +1086,7 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   if (args.show) return await show();
   if (args.auth) return await auth();
   if (args.thread) return await thread();
-  if (args.reply) return await reply();
+  if (args.reply || args['reply-all']) return await reply();
   if (args.react) return await react();
   if (args['draft-new']) return await draftNew();
   if (args['send-draft']) return await sendDraft();
@@ -1083,5 +1095,5 @@ const IMAP_RUN_DEADLINE_MS = 75 * 1000;
   if (args['list-sent']) return await listFolder('SENT', 'Sent Mail');
   if (args.search) return await search();
   if (args.check) return await check();
-  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --show-draft, --save-attachments, --save-attachments-imap, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --react, --draft-new, --send-draft, --delete-draft, --archive, or --check');
+  throw new Error('Specify --list-inbox, --list-inbox-imap, --list-sent, --search, --list-drafts, --show-draft, --save-attachments, --save-attachments-imap, --show, --show-imap, --auth, --auth-imap, --thread, --reply, --reply-all, --react, --draft-new, --send-draft, --delete-draft, --archive, or --check');
 })().catch(e => { console.error('Error:', describeError(e)); process.exit(1); });

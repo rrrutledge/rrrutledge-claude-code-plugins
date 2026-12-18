@@ -56,7 +56,7 @@ These are the most-missed rules, restated so they ride in with this page:
 
 Invoke the `document-authoring` skill (call the Skill tool to load it) and follow its mandatory **Read → Write → Verify → Stage → Learn** drafting loop for this message - not just the Read step.
 Verify in that loop dispatches an independent review before the draft is staged, so nothing extra is needed here to get that check; skipping straight to composing from the Read section alone, without carrying the draft through Verify, is what lets a rule slip through uncaught.
-The stage command enforces this: your provider's `--reply` / `--draft-new` / `create-reply` refuses to stage the body file until Verify has minted its review receipt (see `writing-review`'s **The stage gate**), so a skipped review surfaces as a block naming the fix, not a silent leak to Russell.
+The stage command enforces this: your provider's `--reply-all` / `--reply` / `--draft-new` / `create-reply` refuses to stage the body file until Verify has minted its review receipt (see `writing-review`'s **The stage gate**), so a skipped review surfaces as a block naming the fix, not a silent leak to Russell.
 
 ### After composing
 
@@ -68,13 +68,13 @@ The stage command enforces this: your provider's `--reply` / `--draft-new` / `cr
 
 Pick the mode by who the message goes to:
 
-- **Reply-all on the thread** (responding to inbound mail): use your provider's `--reply` command.
+- **Reply-all on the thread** (responding to inbound mail): use your provider's `--reply-all` command.
   Reply-all keeps every original To+CC recipient; the next two bullets cover replying to fewer.
   Include the quoted original below the new text.
   Pass the `messageId` of the message worker-core §2 says to thread off (the newest real message, even one the user sent).
-- **Plain reply** (the message is meant for one sender alone; Gmail and Outlook Graph): use `--reply --sender-only` with that sender's `messageId`.
+- **Plain reply** (the message is meant for one sender alone; Gmail and Outlook Graph): use `--reply` with that sender's `messageId`.
   It stays in the conversation.
-- **Reply to some of the thread's people** (any other smaller set): use `--reply` with `--exclude=<every other address>`, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
+- **Reply to some of the thread's people** (any other smaller set): use `--reply-all` with `--exclude=<every other address>`, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
 - **Fresh note on a new topic** (no thread to answer): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
   It starts a new conversation.
 
