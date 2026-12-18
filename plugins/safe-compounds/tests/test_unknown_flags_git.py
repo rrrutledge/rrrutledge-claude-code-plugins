@@ -1,4 +1,5 @@
 """The nonexistent-flag block for git, asked of the installed git itself."""
+import os
 import re
 import shutil
 
@@ -130,6 +131,50 @@ def test_no_real_flag_is_called_unknown(subcommand):
     assert flags or subcommand in _NO_FLAGS
     blocked = sorted(flag for flag in flags if block(f'git {subcommand} {flag}'))
     assert not blocked
+
+
+@pytest.mark.parametrize('subcommand', sorted(unknown_flags._GIT_USAGE_ONLY))
+@pytest.mark.parametrize('args, flag', [
+    ('-q --no-edit HEAD', '-q'),
+    ('--quiet-please HEAD', '--quiet-please'),
+    ('--nosuchflag=3 HEAD', '--nosuchflag'),
+    ('-nq HEAD', '-q'),
+    ('-m 1 --nosuchflag HEAD', '--nosuchflag'),
+])
+def test_blocks_a_flag_that_only_gets_usage(subcommand, args, flag):
+    reason = block(f'git {subcommand} {args}')
+    assert reason and f'no `{flag}` flag' in reason
+
+
+@pytest.mark.parametrize('subcommand', sorted(unknown_flags._GIT_USAGE_ONLY))
+def test_no_real_flag_of_a_usage_only_subcommand_is_called_unknown(subcommand):
+    flags = set(_spec_flags(subcommand)) | set(_help_flags(subcommand))
+    assert {'--continue', '--abort', '--skip', '--quit'} <= flags
+    # Flags `-h` leaves out: the revision parser's, and the hidden no-op `-r`.
+    flags |= {'-r', '-1', '-n1', '--max-count=1', '--no-merges', '--all', '--stdin', '--reverse'}
+    blocked = sorted(flag for flag in flags if block(f'git {subcommand} {flag} HEAD'))
+    assert not blocked
+
+
+@pytest.mark.parametrize('command', [
+    'git revert --no-edit HEAD',
+    'git revert -m 1 HEAD',
+    'git cherry-pick -Xtheirs -x abc123',
+    'git cherry-pick --strategy-option theirs abc123',
+    'git revert -- --nosuchflag',
+])
+def test_leaves_other_revert_and_cherry_pick_calls_alone(command):
+    assert block(command) is None
+
+
+def test_asking_about_a_flag_leaves_the_throwaway_repo_as_it_was():
+    git = unknown_flags._find('git')
+    for flag in ('-n', '--continue', '--abort', '--quit', '--no-edit'):
+        block(f'git revert {flag} HEAD')
+    repo = unknown_flags._git_repo(git).name
+    env = unknown_flags._git_env(dict(os.environ))
+    log = unknown_flags._run([git, 'log', '--oneline'], repo, env).stdout
+    assert len(log.splitlines()) == 1
 
 
 def test_the_lookup_ignores_a_git_variable_naming_another_repo(tmp_path, monkeypatch):

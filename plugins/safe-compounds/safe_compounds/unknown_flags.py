@@ -23,6 +23,8 @@ the call itself, so each program is asked in a form verified to only print:
   out, so nothing points it at a real repo. A long flag's value is replaced by
   `1`, so no path in the call is opened. Add a subcommand once it rejects a
   made-up flag before acting and the real-git test passes for it.
+- `git revert`, `git cherry-pick`: they answer a rejected flag with bare usage
+  text, so each is asked in the same repo the way `_ask_for_usage` says.
 - The programs in `_REPLAYED`: the whole call with a stop added, which only
   prints or fails. Each of these parsers reads every flag before acting and
   rejects a flag it doesn't know before it acts, so a call with one is named
@@ -100,6 +102,8 @@ _GIT_SUBCOMMANDS = frozenset("""
 # Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
 # and `log` and `show` know the others only with `=value` attached.
 _GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
+# Git's parser for these two never names the flag it rejects: it prints usage.
+_GIT_USAGE_ONLY = frozenset({'revert', 'cherry-pick'})
 
 
 def _git_root():
@@ -231,6 +235,8 @@ def _check_git(program, args):
         words, rest = [*words, rest[0]], rest[1:]
     else:
         rest = list(itertools.takewhile(lambda arg: arg not in nested, rest))
+    if words[0] in _GIT_USAGE_ONLY:
+        return _ask_for_usage(program, words, rest)
     if ' '.join(words) not in _GIT_SUBCOMMANDS:
         return None
     # `git config` reads no flags after its first other word: a later `-1` is a value.
@@ -280,6 +286,49 @@ def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_
         else:
             is_value = not equals and found[1] == sentinels[1].lstrip('-')
     return None
+
+
+def _ask_for_usage(program, words, args):
+    """Ask `git revert` or `git cherry-pick` about each flag in `args`. The
+    empty range `HEAD..HEAD` leaves nothing to act on, and usage text in answer
+    means a rejected flag. `--continue` and the other sequencer flags get usage
+    beside a range too, so a flag is rejected only when it also gets usage
+    asked alone."""
+    @functools.lru_cache(maxsize=None)  # one lookup per flag, however often the call repeats it
+    def answer(flag):
+        with_range = _ask(program, [*words, 'HEAD..HEAD', flag])
+        if not with_range.startswith('usage:'):
+            return with_range
+        return _ask(program, [*words, flag])
+
+    is_value = False
+    for word in args:
+        if word in ('--', '--end-of-options'):
+            break
+        if is_value:
+            is_value = False
+            continue
+        if word in _HELP_FLAGS or not _GIT_FLAG.fullmatch(word.partition('=')[0]):
+            continue
+        flag, equals, _ = word.partition('=') if word.startswith('--') else (word, '', '')
+        found = answer(f'{flag}=1' if equals else flag)
+        if found.startswith('usage:'):
+            return words, _rejected_letter(flag, answer)
+        is_value = not equals and 'requires a value' in found
+    return None
+
+
+def _rejected_letter(flag, answer):
+    """The rejected letter of a short cluster (`-q` in `-nq`), else `flag`."""
+    if flag.startswith('--'):
+        return flag
+    for letter in flag[1:]:
+        found = answer(f'-{letter}')
+        if found.startswith('usage:'):
+            return f'-{letter}'
+        if 'requires a value' in found:
+            break
+    return flag
 
 
 def _up_to_double_dash(args):
