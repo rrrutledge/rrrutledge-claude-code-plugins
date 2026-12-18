@@ -565,9 +565,110 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
+def raw_words(segment):
+    """(start, end) of each word of `segment` as written."""
+    tok = ShellTokenizer(segment)
+    start = None
+    while not tok.at_end():
+        pos = tok.pos
+        if tok.consume_escape():
+            start = pos if start is None else start
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes() and segment[pos] in ' \t\n':
+            if start is not None:
+                yield start, pos
+                start = None
+        elif start is None:
+            start = pos
+        tok.advance()
+    if start is not None:
+        yield start, len(segment)
+
+
+# One brace expansion: a comma list (`{a,b}`) or a range (`{1..3}`, `{a..c}`).
+_BRACE = re.compile(r'\{(?:([^{}]*,[^{}]*)|(-?\d+)\.\.(-?\d+)|([a-z])\.\.([a-z])|([A-Z])\.\.([A-Z]))\}')
+# Quoting and expansions change how bash reads a brace, so a word holding one
+# stays as written.
+_BRACE_UNREAD = re.compile(r'''['"\\$`]''')
+_OPERATORS = ';|&()<>'
+# A word bash reads as an assignment or a reserved word when it is typed, but as
+# an ordinary word when a brace expansion makes it.
+_ASSIGNMENT_WORD = re.compile(r'[A-Za-z_]\w*\+?=')
+_MAX_BRACE_WORDS = 200
+
+
+def brace_words(word):
+    """The words bash makes from `word` by brace expansion, empty ones dropped
+    as bash drops them, or None when `word` holds a brace in another form (a
+    nested list, a stepped or zero-padded range) or more than _MAX_BRACE_WORDS
+    words would result."""
+    forms = _brace_forms(word)
+    return None if forms is None else [made for made in forms if made]
+
+
+def _brace_forms(word):
+    """brace_words with the empty words kept: a later brace's empty item still
+    joins the text before it."""
+    match = _BRACE.search(word)
+    if not match:
+        return None if re.search(r'[{}]', word) else [word]
+    listed, low, high, *letters = match.groups()
+    if listed is not None:
+        items = listed.split(',')
+    else:
+        if low is None:
+            low, high = (str(ord(c)) for c in letters if c)
+        elif any(re.match(r'-?0\d', n) for n in (low, high)):
+            return None
+        first, last = int(low), int(high)
+        if abs(last - first) >= _MAX_BRACE_WORDS:
+            return None
+        step = 1 if last >= first else -1
+        items = [str(n) for n in range(first, last + step, step)]
+        if match[2] is None:
+            items = [chr(int(n)) for n in items]
+    head, rest = word[:match.start()], _brace_forms(word[match.end():])
+    if rest is None or re.search(r'[{}]', head) or len(items) * len(rest) > _MAX_BRACE_WORDS:
+        return None
+    return [head + item + tail for item in items for tail in rest]
+
+
+def _words_and_operators(cmd):
+    """(start, end) of each word and operator run of `cmd`. A word holding a
+    character in _BRACE_UNREAD isn't split."""
+    for start, end in raw_words(cmd):
+        word = cmd[start:end]
+        if _BRACE_UNREAD.search(word):
+            yield start, end
+            continue
+        for part in re.finditer(f'[{_OPERATORS}]+|[^{_OPERATORS}]+', word):
+            yield start + part.start(), start + part.end()
+
+
+def expand_braces(cmd):
+    """`cmd` with each unquoted brace word replaced by the words bash makes from
+    it, so every check reads what the program will receive. These stay as
+    written: a word _BRACE_UNREAD matches, a redirect's target, a word
+    brace_words can't read, and one whose expansion would read differently typed
+    out (a comment, an assignment, a reserved word)."""
+    pieces, last, previous = [], 0, ''
+    for start, end in _words_and_operators(cmd):
+        word, before, previous = cmd[start:end], previous, cmd[start:end]
+        if '{' not in word or _BRACE_UNREAD.search(word) or re.search(r'[<>][&|]?$', before):
+            continue
+        words = brace_words(word)
+        if words is None or any(
+                w.startswith('#') or _ASSIGNMENT_WORD.match(w) or w in SHELL_RESERVED_WORDS | {'!'} for w in words):
+            continue
+        # The space keeps a last word such as `2` from reading as the descriptor of a redirect glued on.
+        pieces += [cmd[last:start], ' '.join(words), ' ' if cmd[end:end + 1] in ('<', '>') else '']
+        last = end
+    return ''.join(pieces) + cmd[last:]
+
+
 def rewrite_for_judging(cmd):
-    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with comments
-    removed and each `&` control operator, which backgrounds the command before
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with brace
+    expansions written out (expand_braces, unless unsure), comments removed and each `&` control operator, which backgrounds the command before
     it, written as `;`. Quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
@@ -611,7 +712,8 @@ def rewrite_for_judging(cmd):
                 backgrounded = True
         prev = ch
         tok.advance()
-    return ''.join(rewritten), unsure or tok.in_quotes(), backgrounded
+    text, unsure = ''.join(rewritten), unsure or tok.in_quotes()
+    return text if unsure else expand_braces(text), unsure, backgrounded
 
 
 def split_segments(cmd, process_substitution=False, boundaries=None):

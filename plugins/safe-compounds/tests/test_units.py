@@ -15,7 +15,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
+    expand_braces, has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -1810,70 +1810,36 @@ class TestTrustedScriptDirsAreAnchored:
         assert get_block_reason() is None
 
 
-class TestScriptBraceArguments:
-    """A plain brace list in a script's arguments expands as bash does, and the
-    script is judged on the words it receives (scripts._expand_script_args)."""
+class TestExpandBraces:
+    """Brace lists and ranges are written out as bash expands them
+    (shell.expand_braces), so every check reads the words the program gets."""
 
-    @pytest.fixture(autouse=True)
-    def _repo(self, tmp_path):
-        set_config()
-        repo = tmp_path / 'repo'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
-        (repo / '.tmp').mkdir()
-        (repo / '.tmp' / 'det.py').write_text('print(1)', encoding='utf-8')
-        os.environ['CLAUDE_CWD'] = str(repo)
-
-    @pytest.mark.parametrize('args', [
-        '.tmp/a{1,2,3}.json',
-        '.tmp/a{1,2,3}.json .tmp/b.json .tmp/c{x,y}.json',
-        '.tmp/{a,b}{1,2}.json',
-        '/x/{a,b}.json',
+    @pytest.mark.parametrize('command, expanded', [
+        ('ls a{1,2}.json', 'ls a1.json a2.json'),
+        ('ls {a,b}{1,2}', 'ls a1 a2 b1 b2'),
+        ('ls {src/a,lib/*.py}', 'ls src/a lib/*.py'),
+        ('ls p{1..3} q{3..1} {a..c}', 'ls p1 p2 p3 q3 q2 q1 a b c'),
+        ('ls x{,.bak} {,-r}', 'ls x x.bak -r'),
+        ('ls {x,y}{,.bak}', 'ls x x.bak y y.bak'),
+        ('rm {/,}{,-rf}', 'rm / /-rf -rf'),
+        ('ls a{1,2}{,}', 'ls a1 a1 a2 a2'),
+        ('ls --exclude={a,b}', 'ls --exclude=a --exclude=b'),
+        ('ls "{a,b}" {c,d}', 'ls "{a,b}" c d'),
+        ('{rm,-f} x', 'rm -f x'),
+        ('echo {1,2}>f', 'echo 1 2 >f'),
+        ('ls p{1,2};ls {a,b}|wc', 'ls p1 p2;ls a b|wc'),
+        ('(ls {a,b}) && ls 2>&1 {c,d}', '(ls a b) && ls 2>&1 c d'),
     ])
-    def test_plain_lists_in_arguments_pass(self, args):
-        assert check_python_segment(f'python -I .tmp/det.py {args}', 'python') is True
+    def test_expands_as_bash_does(self, command, expanded):
+        assert expand_braces(command) == expanded
 
-    @pytest.mark.parametrize('args', [
-        '"a|b|c" .tmp/p{1,2,3}.json',
-        '"USA|, [A-Z]{2}\\b|x" .tmp/p-{4,5}-page.json',
-        "'a$b' .tmp/p{1,2}.json",
-        '.tmp/p{1,2}.json "x y"',
+    @pytest.mark.parametrize('command', [
+        'ls {a,b}"c"', 'ls $HOME{a,b}', 'ls ${x,,}', r'ls \{a,b}', 'ls > {a,b}', 'ls 2>x{1,2}',
+        'X={a,b} ls', 'ls {a,{b,c}}', 'ls {a,b', 'ls {01..03}', 'ls {1..9..2}', 'ls {1..1000000000}',
+        'ls {#,x}', 'find . -exec rm {} +', '{FOO=a/run,ls}', '{!,ls}', 'ls >&{a,b}', 'ls ' + '{a,b,c,d,e}' * 4,
     ])
-    def test_quoted_words_stay_literal_beside_lists(self, args):
-        assert check_python_segment(f'python .tmp/det.py {args}', 'python') is True
-
-    @pytest.mark.parametrize('segment', [
-        'python .tmp/det.py "a$HOME" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a`id`" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a\\"b" .tmp/p{1,2}.json',
-        'python .tmp/det.py a"b" .tmp/p{1,2}.json',
-        'python ".tmp/det.py" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a .tmp/p{1,2}.json',
-        'python .tmp/det.py "a" .tmp/p{1,2}.json 2>x',
-    ])
-    def test_unsafe_quote_forms_still_prompt(self, segment):
-        assert check_python_segment(segment, 'python') is False
-
-    def test_node_scripts_expand_the_same_way(self, tmp_path):
-        (tmp_path / 'repo' / '.tmp' / 'det.js').write_text('1', encoding='utf-8')
-        assert check_node_segment('node .tmp/det.js a{1,2}.json') is True
-        assert check_node_segment('node .tmp/det.js "a|b{2}" a{1,2}.json') is True
-        assert check_node_segment('node .tmp/{det,evil}.js a.json') is False
-
-    @pytest.mark.parametrize('segment', [
-        'python -I .tmp/det.py .tmp/a{1..3}.json',
-        'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
-        'python -I .tmp/det.py $HOME{a,b}',
-        'python -I .tmp/det.py .tmp/{a,b',
-        'python -I .tmp/{det,evil}.py a.json',
-        'python -{I,c} .tmp/det.py a.json',
-        'python .tmp/{det,evil}.py',
-        'python -I .tmp/det.py >{a,b}',
-        'python -I .tmp/det.py 2>x{1,2}',
-        'python -I .tmp/det.py ' + ' '.join('{a,b,c,d,e}{a,b,c,d,e}' for _ in range(9)),
-    ])
-    def test_other_braces_still_prompt(self, segment):
-        assert check_python_segment(segment, 'python') is False
+    def test_other_forms_stay_as_written(self, command):
+        assert expand_braces(command) == command
 
 
 def _git(*args):
@@ -2340,12 +2306,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
         for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
                     'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
-                    'rm -rf lib/sub/*'):
+                    'rm -rf lib/sub/*', 'python lib//*.py', 'python lib/[ab].py', 'python -m py_compile lib/[a-b].py'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
             'python *.py',          # a match starting with `-` would be an option
             'python "lib/*.py"',    # quoted, so python gets the pattern itself
-            'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
+            'python lib/*.nothing', 'rm .*',
+            # A class Python's glob reads differently from bash, one that starts
+            # the word, and one that differs from the file only in case.
+            'python lib/[!b].py', 'python lib/[^b].py', 'python lib/[[:alpha:]].py', 'python [l]ib/a.py',
+            'python lib/[AB].py', 'rm -rf .tmp/[a-z]*',
             # Emptying a folder is judged as deleting it too.
             'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
             r'\rm -rf .tmp/*', "'rm' -rf .tmp/*", 'python */a.py',
