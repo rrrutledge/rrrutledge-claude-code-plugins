@@ -1109,7 +1109,9 @@ class ProviderBase:
     def thread_state(self, item):
         """The live state of the item's conversation, read fresh from the source:
         `{"messages": [{"fromMe": bool, "sent": iso, "isDraft": bool}], "hasDraft": bool,
-        "listUnsubscribe": bool, "link": str}`. None when the read failed."""
+        "listUnsubscribe": bool, "link": str}`. None when the read failed. A source that shows who reacted
+        to a message sets `"reactedByMe": True` on each message Russell reacted to; a reaction that arrives
+        as its own message is already a message from him."""
         return None
 
     def find_message(self, message_id):

@@ -69,10 +69,12 @@ The stage command enforces this: your provider's `--reply` / `--draft-new` / `cr
 Pick the mode by who the message goes to:
 
 - **Reply-all on the thread** (responding to inbound mail): use your provider's `--reply` command.
-  Always reply-all (not plain reply) to preserve every original To+CC recipient.
+  Reply-all (not plain reply) to keep every original To+CC recipient, apart from those the next bullet leaves off.
   Include the quoted original below the new text.
   Pass the `messageId` of the message worker-core §2 says to thread off (the newest real message, even one the user sent).
-- **Fresh 1:1 (or small-group) note** (e.g. an outreach nudge to a single contact - do NOT reply-all a group thread to single someone out): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
+- **Reply to some of the thread's people** (singling one person out of a group thread): use `--reply` with `--exclude=<every other address>`, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
+- **Fresh note on a new topic** (no thread to answer): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
+  It starts a new conversation.
 
 ---
 
