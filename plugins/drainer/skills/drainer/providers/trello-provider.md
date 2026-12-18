@@ -167,7 +167,7 @@ Then the card ends in exactly one of these:
    Do every part you can do alone first (worker-core step 3), then present what Russell needs to do now, in order ("review and merge PR #417, then let's do the bank logins together").
    Its Start stays put, and it never self-closes through worker-core §6a.
 4. **One of the listed events has set a later date that passes the Start test** - set Start to that date, and name in the comment what happened and when.
-   Only new activity in this list counts:
+   Only an event in this list counts:
    - a reply, or an outbound from Russell, that restarts the nudge cadence (what counts is set under "Nudge cadence")
    - an out-of-office or automatic reply, counted from its return date or, when it gives none, from its own date
    - a new date from the other party, such as a rescheduled interview or a stated turnaround
@@ -176,10 +176,11 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
+   - a holiday holding the follow-up, with Start set per worker-core §2's **A holiday holds every nudge**; a `Recurs:` card also follows "Recurring tasks" below
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
-Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact is held (its held-ask bullet).
+Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact, or a holiday, holds the follow-up (its held-ask and holiday bullets).
 
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
@@ -209,6 +210,7 @@ This applies to any board, not just outreach: a personal to-do that repeats ("ca
 
 On CLEAR, once the work for this occurrence is done - or launched and running on its own, as a spawned session that IS the occurrence's work - **do not** move a `Recurs:` card to Abandoned or Finished.
 Instead **bump its Start date forward by the stated cadence** (same mechanism as the ordinary **nudge** op above, just driven by the card's own marker instead of a reply-cadence tier) and post the usual dated comment.
+When a holiday moved this occurrence's Start, the comment recording that move names the date it was scheduled for, and the next Start is the first date still ahead on that original schedule.
 The card goes quiet until that new Start arrives, then resurfaces as a fresh drainable item - the id scheme already stamps the Start into the card's id for exactly this reason (see `trello-queue-model.md`), so this occurrence and the next one are never confused in seen-state.
 
 **A missed occurrence is brought forward by a plain-code sweep.**
@@ -224,6 +226,10 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
 A contact's reply or Russell's later send restarts the count.
+
+**Every follow-up date set here is a day a nudge can go out.**
+Run the date the rules below give through `python <skill>/scripts/business_days.py nudge-day <date>`, and set Start to the day it prints (worker-core §2, **A holiday holds every nudge**).
+When a deadline, an event, or a stated window closes before the printed day, set Start to the last business day before the holiday.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:

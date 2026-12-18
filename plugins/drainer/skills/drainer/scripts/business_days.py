@@ -1,14 +1,19 @@
 """The drainer's one business-day calendar: the US holidays, and what counts as a business day.
 
-Every drainer rule that counts business days or needs to know whether a day is a holiday reads it here."""
+The acknowledgement sweep's 48-hour wait and the day a nudge goes out both read it.
+
+CLI (workers run it):
+    python business_days.py nudge-day [YYYY-MM-DD]     # the day a nudge due on that date (default today) goes out
+"""
+import argparse
 from datetime import date, datetime, time, timedelta
 
 
 def us_holidays(year):
     """The days around `year`'s US holidays when nobody is expected to answer email: the holidays most US
-    offices close for, plus the whole week of Christmas and the whole week after it, which holds New Year's
-    Day of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is observed the Friday
-    before and one on a Sunday the Monday after."""
+    offices close for, the weekend after Thanksgiving, the whole week of Christmas, and the whole week after
+    it, which holds New Year's Day of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday
+    is observed the Friday before and one on a Sunday the Monday after."""
     def nth(month, weekday, n):
         first = date(year, month, 1)
         return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
@@ -24,18 +29,29 @@ def us_holidays(year):
     return {
         observed(1, 1),                            # New Year's Day
         may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
-        observed(7, 4),                            # Independence Day
+        date(year, 7, 4), observed(7, 4),          # Independence Day
         nth(9, 0, 1),                              # Labor Day
-        thanksgiving,
-        thanksgiving + timedelta(days=1),
+        *(thanksgiving + timedelta(days=n) for n in range(4)),       # Thanksgiving through that Sunday
         *(christmas_monday + timedelta(days=n) for n in range(14)),  # the weeks of Christmas and New Year's
     }
 
 
+def is_holiday(day):
+    """Both years' sets count, since one year's holiday weeks run into the next January."""
+    return day in us_holidays(day.year - 1) | us_holidays(day.year)
+
+
 def is_business_day(day):
-    """A weekday outside `us_holidays`. Both years' sets count, since one year's holiday weeks run into
-    the next January."""
-    return day.weekday() < 5 and day not in us_holidays(day.year - 1) | us_holidays(day.year)
+    return day.weekday() < 5 and not is_holiday(day)
+
+
+def nudge_day(day):
+    """The day a nudge due on `day` goes out: `day` itself, or the first business day after the holiday
+    it falls in."""
+    if is_holiday(day):
+        while not is_business_day(day):
+            day += timedelta(days=1)
+    return day
 
 
 def business_hours_between(start, end):
@@ -51,3 +67,15 @@ def business_hours_between(start, end):
             total += (seg_end - cur).total_seconds() / 3600
         cur = seg_end
     return total
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="The drainer's business-day calendar.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    nudge = sub.add_parser("nudge-day", help="the day a nudge due on a date goes out")
+    nudge.add_argument("date", nargs="?", type=date.fromisoformat, default=date.today())
+    print(nudge_day(ap.parse_args(argv).date))
+
+
+if __name__ == "__main__":
+    main()
