@@ -17,6 +17,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable.**
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
   **When the task's own wording already shows what it's for, leave out the case for doing it** (how much it matters, what's wrong today).
+  **Leave out any vote of confidence in how they'll do it, even one the drafting ask voices** (this applies **No helper tail** in `authoring-rules`).
 - **Phrase a requested edit to someone else's draft as a question, not a flat correction** — "can you make it X?" reads as collaborative even when you already know exactly what should change; save the flat "should be X" framing for reference material, not a live ask.
   **When the edits are discrete errors in a finished piece, list them as a plain observation instead** - the owner can see what to do with the list, so asking them to fix it implies they needed telling.
   **With a peer or a superior, don't tell them what to do, even softened into a request.**
