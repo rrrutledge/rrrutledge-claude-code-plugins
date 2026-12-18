@@ -26,10 +26,16 @@ entry, keyed by its shape, holds:
     target_kind          how the conversation must name those values:
                          "repo" (the default) or "name" (a whole name, as
                          for a branch); a "repo" value is not recorded as
-                         what the call acted on, a "name" value is
+                         what the call acted on, a "name" value is. An MCP
+                         entry's `target_fields` default to "positional" (a
+                         whole word), and "email" takes a whole address
     required_options     options the call must carry, or it is ineligible
     tool                 an MCP entry instead: the tool's full name
     target_fields        an MCP entry's input fields that name what it acts on
+    id_fields            an MCP entry's input fields that hold an opaque id;
+                         each counts like an API <id>, and must also come
+                         from earlier in the session, like an API `id` field,
+                         so the AI sees what it names
     body_file_options    options whose value is a file the call posts; only a
                          `.tmp` file passes (paths.scratch_text), and its text
                          goes to the AI with the call
@@ -480,9 +486,12 @@ def _mcp_call(tool, tool_input):
     entry = load_entries()
     for shape, e in entry.items():
         if e.get('tool') == tool:
-            targets = [(str(tool_input[f]), 'positional') for f in e.get('target_fields', [])
-                       if tool_input.get(f) not in (None, '')]
-            return shape, e, {'targets': targets, 'positionals': targets}
+            def values(key):
+                return [str(tool_input[f]) for f in e.get(key, []) if tool_input.get(f) not in (None, '')]
+            ids = values('id_fields')
+            kind = e.get('target_kind', 'positional')
+            targets = [(v, kind) for v in values('target_fields')] + [(v, 'id') for v in ids]
+            return shape, e, {'targets': targets, 'positionals': targets, 'ids': ids}
     return None
 
 
@@ -613,7 +622,9 @@ def target_named(value, kind, text):
     (`group/project`) also counts when its last part appears. A `name` (a
     branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
     carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
-    `release/2.x`; a sentence's closing `.` still ends it. A `url_host` (the host of a
+    `release/2.x`; a sentence's closing `.` still ends it. An `email` also
+    rejects the other characters an address may continue with (`+`, `%`, `'`),
+    so `pat@example.org` is not found in `john+pat@example.org`. A `url_host` (the host of a
     URL the call names) counts only whole, alone or inside a URL or an email
     address: a parent domain can have many owners (`github.io`). A `host` counts
     only when `text` holds an email address at it or at a parent domain
@@ -628,6 +639,8 @@ def target_named(value, kind, text):
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
     before, after = {'name': (r'(?<![\w./-])', r'(?![\w/-]|\.\w)'),
                      'url_host': (r'(?<![\w.-])', r'(?![\w-]|\.\w)')}.get(kind, (r'(?<!\w)', r'(?!\w)'))
+    if kind == 'email':
+        before, after = r"(?<![\w.%+'/-])", r'(?![\w+/-]|\.\w)'
     return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 

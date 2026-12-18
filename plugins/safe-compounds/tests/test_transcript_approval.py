@@ -608,3 +608,44 @@ def test_mcp_entry(ai_on, monkeypatch):
     assert ta.approves(call) is True
     call["tool_input"] = {"mr": 77}
     assert ta.approves(call) is False
+
+
+def share_session(tmp_path):
+    listing = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Google_Drive__search_files",
+         "input": {"query": "calendar"}}]}}
+    found = {"type": "user", "uuid": "r1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1",
+         "content": "Plan doc, id 1AbcDocId2345; Notes doc, id 1XyzDocId6789"}]}}
+    return write_transcript(tmp_path, [human("u1", "find the docs"), listing, found,
+                                       claude("Share both with pat@example.org?"), human("u2", "Yes, share both.")])
+
+
+def share(transcript, file_id, email="pat@example.org"):
+    return {"tool_name": "mcp__claude_ai_Google_Drive__share_file", "transcript_path": transcript,
+            "session_id": "s1", "tool_input": {"fileId": file_id, "emailAddress": email, "role": "writer"}}
+
+
+def test_share_file_approves_each_listed_file_once(ai_on, tmp_path):
+    ai_on["text"] = 'AUTHORIZED: "Yes, share both."'
+    path = share_session(tmp_path)
+    assert ta.approves(share(path, "1AbcDocId2345")) is True
+    assert "Plan doc" in ai_on["prompts"][0][0]
+    assert ta.approves(share(path, "1XyzDocId6789")) is True
+    assert ta.approves(share(path, "1AbcDocId2345")) is False
+
+
+def test_email_target_is_a_whole_address():
+    assert ta.target_named("pat@example.org", "email", "share with <pat@example.org>.")
+    for longer in ("john+pat@example.org", "o'pat@example.org", "pat@example.org.au"):
+        assert not ta.target_named("pat@example.org", "email", longer)
+
+
+@pytest.mark.parametrize("file_id, email", [
+    ("1NeverSeen999", "pat@example.org"),
+    ("1AbcDocId2345", "sam@example.org"),
+    ("1AbcDocId2345", "pat@example"),
+])
+def test_share_file_prompts_for_an_unseen_file_or_recipient(ai_on, tmp_path, file_id, email):
+    assert ta.approves(share(share_session(tmp_path), file_id, email)) is False
+    assert ai_on["prompts"] == []

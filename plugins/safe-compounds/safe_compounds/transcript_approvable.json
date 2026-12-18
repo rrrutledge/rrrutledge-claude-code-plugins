@@ -280,6 +280,13 @@
     "required_options": ["--id", "--exact"],
     "tier": "standard"
   },
+  "Google Drive share_file": {
+    "tool": "mcp__claude_ai_Google_Drive__share_file",
+    "target_fields": ["emailAddress", "chatSpaceId", "permissionId"],
+    "target_kind": "email",
+    "id_fields": ["fileId"],
+    "tier": "standard"
+  },
   "curl POST unsubscribe": {
     "program": "curl",
     "post_url_path": "unsubscribe",
