@@ -39,6 +39,13 @@
       "-z"
     ]
   },
+  "ruff": {
+    "subcommands": [
+      "linter",
+      "rule",
+      "version"
+    ]
+  },
   "tailscale": {
     "subcommands": [
       "ip",

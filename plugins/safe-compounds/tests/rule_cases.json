@@ -322,5 +322,41 @@
   "tool": "Bash",
   "command": "set -eu",
   "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_1",
+  "tool": "Bash",
+  "command": "ruff version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_2",
+  "tool": "Bash",
+  "command": "ruff rule E501",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_3",
+  "tool": "Bash",
+  "command": "ruff linter",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_prompt_1",
+  "tool": "Bash",
+  "command": "ruff check --fix in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_2",
+  "tool": "Bash",
+  "command": "ruff format in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_3",
+  "tool": "Bash",
+  "command": "ruff clean",
+  "expect": "PROMPT"
  }
 ]
