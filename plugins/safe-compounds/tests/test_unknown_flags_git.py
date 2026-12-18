@@ -159,6 +159,8 @@ def test_no_real_flag_of_a_usage_only_subcommand_is_called_unknown(subcommand):
 @pytest.mark.parametrize('command', [
     'git revert --no-edit HEAD',
     'git revert -m 1 HEAD',
+    'git revert --help-all',
+    'git cherry-pick --help-all',
     'git cherry-pick -Xtheirs -x abc123',
     'git cherry-pick --strategy-option theirs abc123',
     'git revert -- --nosuchflag',
