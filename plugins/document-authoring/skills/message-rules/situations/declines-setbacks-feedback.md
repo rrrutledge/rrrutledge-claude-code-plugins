@@ -51,6 +51,10 @@ Each heading names the core section its rules extend, and a pointer to a section
 - Under **Answer the question first.**: **Exception — critique delivered as the reason for a decline** (interview feedback, a rejection's stated concerns): acknowledge it generally, as useful input to grow from, rather than itemizing each named weakness back to the sender point by point, which reads as re-litigating the feedback instead of accepting it.
 - **Deliver difficult words as your own experience or a suggestion.**
   Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
+- **Raise a doubt as a question.**
+  When you doubt a choice in the recipient's own work, ask whether you have read the choice right.
+  Keep to the one point that matters most, and give your reason as your own guess at why what that choice gives up matters too.
+  The message ends on your reason, since their answer comes next, and this holds over every warm close and the no-pressure release.
 - **When someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis.** A screenshot or description is evidence, not proof — a genuine "How did you get to that page?" finds the real cause and reads as curious, not defensive, where a stated conclusion ("that page is misconfigured") can turn out wrong and commits you to it in writing.
   **The same holds when you list changes for a colleague's work: each item is the defect as it shows on the page or in the file plus the change wanted, with any cause you inferred left for the owner to find.**
 - Under **Apologize genuinely and briefly**: **When someone points out your mistake in chat, the reply is the apology, the corrected fact, and the consequence others bore**, since the apology already carries the acknowledgment; a cause is stated only once verified, per **Confirming a root cause** under **Asks**.
