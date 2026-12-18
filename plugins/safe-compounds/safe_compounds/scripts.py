@@ -531,8 +531,7 @@ def _node_test_target_is_trusted(target):
     if not (braces or wildcards.has_wildcard(target)):
         return _runs_unread(target)
     forms = brace_words(target)
-    # node drops no empty alternative the way brace_words does, so one isn't judged.
-    if not forms or re.search(r'\{,|,,|,\}', target):
+    if not forms:  # an unreadable brace, or `{,}`, which leaves no name to check
         return False
     if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
         return False

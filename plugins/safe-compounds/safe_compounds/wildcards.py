@@ -44,9 +44,9 @@ def trusted_matches(pattern, recursive=False):
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     found = sorted(path.replace('\\', '/') for path in glob.glob(pattern, root_dir=cwd, recursive=recursive))
     if not recursive:
-        parts = pattern.replace('\\', '/').split('/')
+        parts = [part for part in pattern.replace('\\', '/').split('/') if part]
         found = [path for path in found
-                 if all(map(fnmatch.fnmatchcase, path.split('/'), parts))]
+                 if all(map(fnmatch.fnmatchcase, [name for name in path.split('/') if name], parts))]
     if not found or len(found) > _MAX_MATCHES:
         return None
     for path in found:

@@ -658,9 +658,10 @@ def expand_braces(cmd):
             continue
         words = brace_words(word)
         if words is None or any(
-                w.startswith('#') or _ASSIGNMENT_WORD.match(w) or w in SHELL_RESERVED_WORDS | SHELL_BODY_KEYWORDS for w in words):
+                w.startswith('#') or _ASSIGNMENT_WORD.match(w) or w in SHELL_RESERVED_WORDS | {'!'} for w in words):
             continue
-        pieces += [cmd[last:start], ' '.join(words)]
+        # The space keeps a last word such as `2` from reading as the descriptor of a redirect glued on.
+        pieces += [cmd[last:start], ' '.join(words), ' ' if cmd[end:end + 1] in ('<', '>') else '']
         last = end
     return ''.join(pieces) + cmd[last:]
 

@@ -1823,6 +1823,7 @@ class TestExpandBraces:
         ('ls --exclude={a,b}', 'ls --exclude=a --exclude=b'),
         ('ls "{a,b}" {c,d}', 'ls "{a,b}" c d'),
         ('{rm,-f} x', 'rm -f x'),
+        ('echo {1,2}>f', 'echo 1 2 >f'),
         ('ls p{1,2};ls {a,b}|wc', 'ls p1 p2;ls a b|wc'),
         ('(ls {a,b}) && ls 2>&1 {c,d}', '(ls a b) && ls 2>&1 c d'),
     ])
@@ -2277,7 +2278,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
         for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
                     'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
-                    'rm -rf lib/sub/*', 'python lib/[ab].py', 'python -m py_compile lib/[a-b].py'):
+                    'rm -rf lib/sub/*', 'python lib//*.py', 'python lib/[ab].py', 'python -m py_compile lib/[a-b].py'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
             'python *.py',          # a match starting with `-` would be an option
