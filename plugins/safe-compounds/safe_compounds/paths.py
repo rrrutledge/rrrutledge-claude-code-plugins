@@ -381,12 +381,12 @@ def trial():
     """Judge commands that aren't about to run: no worktree they would make is
     recorded as this session's, and the call's own pending ones come back."""
     global _in_trial
-    before, was = set(_pending_worktree_paths), _in_trial
+    before = set(_pending_worktree_paths)
     _in_trial = True
     try:
         yield
     finally:
-        _in_trial = was
+        _in_trial = False
         _pending_worktree_paths.clear()
         _pending_worktree_paths.update(before)
 

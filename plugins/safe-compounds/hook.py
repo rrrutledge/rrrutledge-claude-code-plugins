@@ -52,6 +52,7 @@ the call's investigation (prompts.on_prompt) and decides nothing.
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
 """
+import functools
 import json
 import os
 import re
@@ -166,33 +167,34 @@ def untrusted_unless_blocked(segments, trusted):
 # Commands whose effect on the shell a second call wouldn't have, beyond the
 # ones shell.sets_variables knows. `export` is listed because sets_variables
 # passes the one NODE_PATH form, which a second call would still lose.
-_SHELL_STATE_WORDS = frozenset({'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
+_SHELL_STATE_WORDS = frozenset(
+    {'exec', 'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
 # A command with more boundaries than this prompts, since each one is tried.
 _MOST_BOUNDARIES = 8
-# passes_in_calls' answers for this hook run, since the halves repeat.
-_trials = {}
 
 
-def split_call(command, trusted):
-    """`(operator, second)` for a `&&`, `;` or newline where `command` splits
-    into two calls that would each be approved, else None. None too when two
-    calls wouldn't do what one does: it holds `||` or a compound construct, the
-    first call would change the shell the second runs in, or the second reads
-    `$?` and its kin."""
-    boundaries = []
-    stripped = [s.strip() for s in split_segments(command, boundaries=boundaries) if s.strip()]
-    # A line break after `&&` or `|` carries the command on, and a last `;` or
-    # newline has nothing after it: neither ends one command and starts another.
-    boundaries = [(start, end, operator) for start, end, operator in boundaries
-                  if command[end:].strip() and not command[:start].rstrip().endswith(('&&', '|', '|&'))]
+def split_call(command):
+    """`(operator, first, second)` for a `&&`, `;` or newline where `command`
+    splits into two calls that would each be approved, else None. None too when
+    two calls wouldn't do what one does: it holds `||` or a compound construct,
+    the first call would change the shell the second runs in, or the second
+    reads `$?` and its kin."""
+    found = []
+    stripped = [s.strip() for s in split_segments(command, boundaries=found) if s.strip()]
+    # A boundary with nothing since the one before it, nothing after it, or a
+    # pipe still open before it doesn't end one command and start another.
+    ends = [0] + [end for _, end, _ in found]
+    boundaries = [(start, end, operator) for since, (start, end, operator) in zip(ends, found)
+                  if command[since:start].strip() and command[end:].strip()
+                  and not command[:start].rstrip().endswith(('|', '|&'))]
     if (len(boundaries) > _MOST_BOUNDARIES
             or any(operator == '||' for _, _, operator in boundaries)
-            or any(s.startswith(('(', '{', '[[')) or s.endswith('{') or s.split()[0] in SHELL_RESERVED_WORDS
+            or any(s.lstrip('! ').startswith(('(', '{', '[[')) or s.endswith('{') or s.split()[0] in SHELL_RESERVED_WORDS
                    for s in stripped)):
         return None
     for start, end, operator in reversed(boundaries):
         first, second = command[:start].strip(), command[end:].strip()
-        if not first or re.search(r'\$\{?[?!_]|PIPESTATUS', second):
+        if re.search(r'\$\{?[?!_]|PIPESTATUS', second):
             continue
         # In `a && b; c`, c runs whatever a does, which "b; c only if a
         # succeeded" would lose.
@@ -201,50 +203,45 @@ def split_call(command, trusted):
         if any(sets_variables(s) or _SHELL_STATE_WORDS.intersection(strip_command_prefixes(s.split())[:1])
                for s in split_segments(first, process_substitution=True)):
             continue
-        if passes_in_calls(first, trusted) and passes_in_calls(second, trusted):
-            return operator, second
+        if passes_in_calls(first) and passes_in_calls(second):
+            return operator, first, second
     return None
 
 
-def passes_in_calls(command, trusted):
+@functools.cache
+def passes_in_calls(command):
     """True when `command`, run as its own call, would be approved, or would be
-    once split again."""
-    if command not in _trials:
-        _trials[command] = _judge_alone(command, trusted)
-    return _trials[command]
-
-
-def _judge_alone(command, trusted):
+    once split again. Cached, since the halves repeat and the hook runs one
+    process per call."""
     paths.reset_pending_worktree_paths()
     if enforce_bash(command, written=command):
         return False
     passed = untrusted_unless_blocked(*prepare_segments(command)) == []
     scripts.reset_block_reason()
-    return passed or split_call(command, trusted) is not None
+    return passed or split_call(command) is not None
 
 
-def find_split_block(command, trusted):
+def find_split_block(command):
     """A message asking for two calls when `command` is headed for a prompt and
-    two calls would each be approved, else None. The hook reads files and
-    folders before the first command runs, so it can't vouch for one a later
-    command reads; in its own call that command is judged on what is there.
-    The trial makes no AI call, so a half that needs the AI's verdict counts as
-    refused."""
-    _trials.clear()
+    two calls would each be approved on the files as they are now, else None.
+    The hook reads files and folders before the first command runs, so it can't
+    vouch for one a later command reads; in its own call that command is judged
+    on what is there. The trial makes no AI call, so a half that needs the AI's
+    verdict counts as refused."""
     try:
         with ai.no_calls(), paths.trial():
-            split = split_call(command, trusted)
+            split = split_call(command)
     finally:
         prepare_segments(command)  # the trial replaced this command's state
         scripts.reset_block_reason()
     if not split:
         return None
-    operator, second = split
+    operator, first, second = split
     condition = ', and only if the first succeeded' if operator == '&&' else ''
     return (
-        'BLOCKED: this call would prompt only because its commands run together: the hook checks all of them '
-        'before the first one runs. Run it as two calls: what comes before '
-        f'`{second.splitlines()[0][:80]}` first, then the rest{condition}.'
+        'BLOCKED: this call is headed for a prompt, and the hook can do better with two: it checks every '
+        'command before the first one runs. Run it as two calls, split between '
+        f'`{first.splitlines()[-1][-60:]}` and `{second.splitlines()[0][:60]}`{condition}.'
     )
 
 
@@ -330,7 +327,7 @@ def handle_bash(command):
             deny(block)
         deny_if_unparseable(command)
         unsafe = scripts.get_unsafe_reason()
-        block = not backgrounded and find_split_block(judged, trusted)
+        block = not backgrounded and find_split_block(judged)
         if block:
             log_debug(f"DECISION: Deny (split into two calls): {block[:80]}")
             deny(block)
