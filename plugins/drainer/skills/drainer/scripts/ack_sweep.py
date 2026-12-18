@@ -3,7 +3,7 @@
 What the sweep is for is in engine/ack-review.md. This module holds:
 
 - the eligibility test (needs-you, a real person, 48 business hours since the conversation's newest
-  message that isn't Russell's and isn't a chaser, no reply from Russell since, not already acked, not
+  message that isn't Russell's and isn't a chaser, no reply or reaction from Russell since, not already acked, not
   screen-flagged, not a self-email), with the deterministic vetoes that sit on top of triage's `sender`
   and `chaser` calls;
 - the business-hours clock, which skips weekends and the days `us_holidays` returns;
@@ -57,6 +57,8 @@ DISPATCH_LOOKBACK = timedelta(days=30)
 # The triage kinds whose handling is a reply. A dispatched `work` item can be finished with no reply at
 # all, so only these are watched after dispatch.
 REPLY_KINDS = {"reply", "work-then-reply"}
+# thread_verdict's reason when Russell replied or reacted during the wait; the sweep remembers it per wait.
+ANSWERED = "Russell already answered"
 # A message from Russell this long after a ledger entry is a real reply, not the ack itself.
 SUPERSEDE_GRACE = timedelta(minutes=5)
 # A thread message this close before a chaser's arrival is the chaser itself: an email's sent time runs a
@@ -157,8 +159,20 @@ def wait_started(item):
     Email follows the same rule without a special case: every message in a multi-recipient thread that
     reaches Russell's inbox is its own waiting item, and the sweep clocks a conversation from its newest
     waiting item."""
-    span = [_parse(m.get("received")) for m in item.get("unread") or []]
-    return max(filter(None, span + [received_dt(item)]), default=None)
+    return max(_span_times(item), default=None)
+
+
+def _span_times(item):
+    """The arrival time of each message in the item's unread span (a Slack span), and of the item."""
+    return [t for t in [_parse(m.get("received")) for m in item.get("unread") or []] + [received_dt(item)] if t]
+
+
+def waited_on(item):
+    """The arrival times of the person's own messages in the item's span: a channel's span holds
+    everyone's unread messages, and only a reaction on the person's own message answers them."""
+    sender = item.get("fromId")
+    return [t for t in [_parse(m.get("received")) for m in item.get("unread") or []
+                        if not sender or m.get("fromId") == sender] + [received_dt(item)] if t]
 
 
 def wait_clock(item, info):
@@ -205,18 +219,24 @@ def veto(provider, item):
     return None
 
 
-def thread_verdict(info, clock_start, ledger_entry, relay=False):
+def thread_verdict(info, clock_start, ledger_entry, relay=False, waiting=()):
     """The reason the live thread rules the item out, or None when it is still eligible.
 
     Any message from Russell after the clock started means he already answered, and an ack already sent
-    is such a message, so a lost ledger still can't produce a second ack. A ledger entry suppresses the
-    conversation until Russell has since sent a real reply on it."""
+    is such a message, so a lost ledger still can't produce a second ack. So does a reaction of his on
+    one of the person's own messages (`waiting`, from `waited_on`) sent at or after the clock started:
+    a reaction on someone else's message answers nobody's wait, and one on an earlier message leaves a
+    newer ask unanswered. A ledger entry suppresses the conversation until Russell has since sent a
+    real reply on it."""
     if info.get("listUnsubscribe") and not relay:
         return "bulk mail (List-Unsubscribe)"
     mine = [t for t in (_parse(m.get("sent")) for m in info.get("messages") or []
                         if m.get("fromMe") and not m.get("isDraft")) if t]
     if any(t > clock_start for t in mine):
-        return "Russell already replied"
+        return ANSWERED
+    reacted = [_parse(m.get("sent")) for m in info.get("messages") or [] if m.get("reactedByMe") and not m.get("fromMe")]
+    if any(t in waiting and t >= clock_start for t in reacted):
+        return ANSWERED
     if ledger_entry:
         at = _parse(ledger_entry.get("at"))
         if not at or not any(t > at + SUPERSEDE_GRACE for t in mine):
@@ -408,8 +428,8 @@ def sweep(waiting, providers_by_name, runtime_dir, holders, now=None, dry_run=Fa
         if info is None:
             continue  # couldn't read the thread: no ack on a guess
         relay = is_relay(p, target)
-        reason = thread_verdict(info, clock, ledger.get(key), relay=relay)
-        if reason == "Russell already replied":
+        reason = thread_verdict(info, clock, ledger.get(key), relay=relay, waiting=waited_on(target))
+        if reason == ANSWERED:
             answered[key] = waited_from
         if reason:
             continue
@@ -659,7 +679,7 @@ class Review:
         if business_hours_between(clock, _now()) < ACK_THRESHOLD_HOURS:
             return None, f"a newer message restarted the wait ({_local(clock)})", None
         reason = thread_verdict(info, clock, load_ack_ledger(self.runtime_dir).get(entry["key"]),
-                                relay=is_relay(p, current))
+                                relay=is_relay(p, current), waiting=waited_on(current))
         if reason:
             return None, reason, None
         return current, None, info

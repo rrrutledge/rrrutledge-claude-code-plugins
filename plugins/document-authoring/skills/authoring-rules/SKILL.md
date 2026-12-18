@@ -52,7 +52,8 @@ Innocent: a standalone guardrail that meets the last-resort condition above; a q
 **Frame in the positive affirmative.**
 Describe a subject by what it is and what it did, not by what it lacked or fell short of - "I had to learn it" carries what "I was behind" only concedes, and "it spread because it worked" says positively what "a thing that doesn't work dies" states as the absence of failure.
 The affirmative names the action taken or the fact established; the deficit framing describes the same reality as a shortfall, which reads smaller and pulls the eye to what was missing.
-**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "a thing that doesn't work" - where the same point states as an action taken or a fact established.
+What has to wait on something is told as what will happen once it arrives; in an outward message, `message-rules` decides whether that next step is stated at all.
+**Check:** a sentence built on a lack or a shortfall - "was behind", "didn't know", "never managed to", "failed to", "couldn't", "hard to do X before Y", "can't yet", "a thing that doesn't work" - where the same point states as an action taken, an action to come, or a fact established.
 Innocent: a scar deliberately anchoring a posture, and an honest limitation or gap stated plainly, where recasting it positively would misrepresent it (a cover letter's owned domain-gap, a risk called out to leadership).
 
 **Make the general statement carry it; a wanted example means it's too weak.**

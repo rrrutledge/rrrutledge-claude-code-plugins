@@ -23,6 +23,8 @@ the call itself, so each program is asked in a form verified to only print:
   out, so nothing points it at a real repo. A long flag's value is replaced by
   `1`, so no path in the call is opened. Add a subcommand once it rejects a
   made-up flag before acting and the real-git test passes for it.
+- `git revert`, `git cherry-pick`: they answer a rejected flag with bare usage
+  text, so each is asked in the same repo the way `_usage_judge` says.
 - The programs in `_REPLAYED`: the whole call with a stop added, which only
   prints or fails. Each of these parsers reads every flag before acting and
   rejects a flag it doesn't know before it acts, so a call with one is named
@@ -68,7 +70,7 @@ _COBRA_GROUPS = {name: groups | {'api', 'auth'} for name, groups in HELP_GROUPS.
 _COBRA_UNKNOWN = re.compile(r"^\W*(?:unknown flag: (--[\w-]+)|unknown shorthand flag: '(\w)' in)", re.I | re.M)
 _TF_UNKNOWN = re.compile(r'flag provided but not defined: -+([\w-]+)')
 _TF_FLAG = re.compile(r'--?[A-Za-z][\w-]*')
-_HELP_FLAGS = {'-h', '-help', '--help'}
+_HELP_FLAGS = {'-h', '-help', '--help', '--help-all'}
 # A variable or substitution anywhere, or a brace or wildcard in a flag.
 _EXPANDS = re.compile(r'[$`]|^-[^=]*[{*?\[]')
 # A short git flag is asked with whatever is attached to it (`-n5`, `-Sa=b`).
@@ -100,6 +102,8 @@ _GIT_SUBCOMMANDS = frozenset("""
 # Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
 # and `log` and `show` know the others only with `=value` attached.
 _GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
+# Git's parser for these two never names the flag it rejects: it prints usage.
+_GIT_USAGE_ONLY = frozenset({'revert', 'cherry-pick'})
 
 
 def _git_root():
@@ -214,7 +218,7 @@ def _check_go_flags(program, args):
         if args[:1] != ['plan']:
             return None
         words, args = ['plan'], args[1:]
-    return _ask_each_flag(program, words, args, _TF_UNKNOWN, '-', flags_first=True)
+    return _ask_each_flag(program, words, args, _named_judge(program, words, _TF_UNKNOWN, '-'), flags_first=True)
 
 
 def _check_git(program, args):
@@ -231,25 +235,25 @@ def _check_git(program, args):
         words, rest = [*words, rest[0]], rest[1:]
     else:
         rest = list(itertools.takewhile(lambda arg: arg not in nested, rest))
+    if words[0] in _GIT_USAGE_ONLY:
+        return _ask_each_flag(program, words, rest, _usage_judge(program, words), flags_first=False)
     if ' '.join(words) not in _GIT_SUBCOMMANDS:
         return None
     # `git config` reads no flags after its first other word: a later `-1` is a value.
-    return _ask_each_flag(program, words, rest, _GIT_UNKNOWN, '--', flags_first=False,
+    return _ask_each_flag(program, words, rest, _named_judge(program, words, _GIT_UNKNOWN, '--'), flags_first=False,
                           stops_at_word=words[0] == 'config')
 
 
-def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_word=False):
-    """Ask `program words` about each flag in `args`, followed by two made-up
-    flags that stop it from acting. `unknown` finds the flag its answer
-    rejects: the one asked about, or a made-up one when that flag exists, the
-    second when it took the first as its value. `dashes` starts a made-up flag.
-    `flags_first` is for a parser that reads no flags after the first other
-    word; without it, a short flag may be a cluster or carry its value.
-    `stops_at_word` also ends the flags at the first other word, and a short flag may
-    still be a cluster or carry its value."""
-    sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
+def _ask_each_flag(program, words, args, judge, flags_first, stops_at_word=False):
+    """Ask about each flag in `args`, up to the first one `program words`
+    rejects. `judge(flag, asked)` asks about one flag, written `asked`, and
+    gives the flag it rejects (or None) and whether the next word is that
+    flag's value. `flags_first` is for a parser that reads no flags after the
+    first other word; without it, a short flag may be a cluster or carry its
+    value. `stops_at_word` also ends the flags at the first other word, and a
+    short flag may still be a cluster or carry its value."""
+    judge = functools.lru_cache(maxsize=None)(judge)  # one lookup per flag, however often the call repeats it
     is_value = False
-    answers = {}  # one lookup per flag, however often the call repeats it
     for word in args:
         if word in ('--', '--end-of-options'):
             break
@@ -265,21 +269,64 @@ def _ask_each_flag(program, words, args, unknown, dashes, flags_first, stops_at_
         if flag in _HELP_FLAGS | _GIT_NEEDS_MORE or not (_TF_FLAG if flags_first else _GIT_FLAG).fullmatch(flag):
             continue
         # Some git flags exist only with a value attached (`--format=`).
-        asked = f'{flag}=1' if equals and not flags_first else flag
-        if asked not in answers:
-            answers[asked] = _ask(program, [*words, asked, *sentinels])
-        found = unknown.search(answers[asked])
+        rejected, takes_next = judge(flag, f'{flag}=1' if equals and not flags_first else flag)
+        if rejected:
+            return words, rejected
+        is_value = takes_next and not equals
+    return None
+
+
+def _named_judge(program, words, unknown, dashes):
+    """For a parser that names the flag it rejects. Each flag is asked with two
+    made-up flags after it that stop `program words` from acting. `unknown`
+    finds the flag its answer rejects: the one asked about, or a made-up one
+    when that flag exists, the second when it took the first as its value.
+    `dashes` starts a made-up flag."""
+    sentinels = [f'{dashes}sc-sentinel1', f'{dashes}sc-sentinel2']
+
+    def judge(flag, asked):
+        found = unknown.search(_ask(program, [*words, asked, *sentinels]))
         if not found:
             # Not an answer about any flag, as when the value sentinel doesn't
             # parse as a number: the flag exists and takes the next word.
-            is_value = not equals
-        elif found[1] == flag.lstrip('-').partition('=')[0]:
-            return words, flag
-        elif is_short and len(found[1]) == 1 and found[1] in flag[1:]:
-            return words, f'-{found[1]}'
-        else:
-            is_value = not equals and found[1] == sentinels[1].lstrip('-')
-    return None
+            return None, True
+        if found[1] == flag.lstrip('-').partition('=')[0]:
+            return flag, False
+        is_short = dashes == '--' and not flag.startswith('--')
+        if is_short and len(found[1]) == 1 and found[1] in flag[1:]:
+            return f'-{found[1]}', False
+        return None, found[1] == sentinels[1].lstrip('-')
+
+    return judge
+
+
+def _usage_judge(program, words):
+    """For `git revert` and `git cherry-pick`, which answer a rejected flag with
+    bare usage text. The empty range `HEAD..HEAD` leaves nothing to act on.
+    `--continue` and the other sequencer flags get usage beside a range too, so
+    a flag is rejected only when it also gets usage asked alone."""
+    @functools.lru_cache(maxsize=None)
+    def answer(flag):
+        with_range = _ask(program, [*words, 'HEAD..HEAD', flag])
+        if not with_range.startswith('usage:'):
+            return with_range
+        return _ask(program, [*words, flag])
+
+    def judge(flag, asked):
+        found = answer(asked)
+        if not found.startswith('usage:'):
+            return None, 'requires a value' in found
+        if not flag.startswith('--'):
+            # Name the rejected letter of a cluster (`-q` in `-nq`).
+            for letter in flag[1:]:
+                found = answer(f'-{letter}')
+                if found.startswith('usage:'):
+                    return f'-{letter}', False
+                if 'requires a value' in found:
+                    break
+        return flag, False
+
+    return judge
 
 
 def _up_to_double_dash(args):
