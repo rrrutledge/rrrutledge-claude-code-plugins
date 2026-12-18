@@ -17,6 +17,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable.**
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
   **When the task's own wording already shows what it's for, leave out the case for doing it** (how much it matters, what's wrong today).
+  **Leave out any vote of confidence in how they'll do it, even one the drafting ask voices** (this applies **No helper tail** in `authoring-rules`).
 - **Phrase a requested edit to someone else's draft as a question, not a flat correction** — "can you make it X?" reads as collaborative even when you already know exactly what should change; save the flat "should be X" framing for reference material, not a live ask.
   **When the edits are discrete errors in a finished piece, list them as a plain observation instead** - the owner can see what to do with the list, so asking them to fix it implies they needed telling.
   **With a peer or a superior, don't tell them what to do, even softened into a request.**
@@ -39,6 +40,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   When you counter their objection with a fix, acknowledge their point in a clause and give the proposal in one plain sentence, then a short open check ("Sound OK?") - cut the full restatement of their concern, the justification for why the fix works, the list of problems it sidesteps, and any call offer; the expert sees all that already.
   The same short close applies when you're the one surfacing a discrepancy you found in their setup, not answering an objection of theirs: name the finding, then close on your own tentative lean as a plain question ("I'm thinking we should have something more narrow?") rather than a two-part "was that intentional, or should we match the usual pattern because it's Y" that makes them account for it - they'll supply the reasoning themselves if they disagree.
   **Exception - a step you favor against their earlier advice** keeps its one-clause reason and follows **Name tension with their earlier advice** under **Asks**.
+  A doubt about a choice they made in their own work, where you have no change to propose, follows **Raise a doubt as a question** in `declines-setbacks-feedback.md`.
   Hedge with "that I know of" when not fully certain.
 - **When someone else owns a topic, loop them into the thread rather than answering on Russell's own authority — even when he's confident of the answer.**
   Bringing in the real owner means they field the follow-up questions from then on, not Russell — less work for him over time than staying the sole point of contact on something that isn't his to own.
@@ -58,7 +60,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Speak as the org when you represent it, and add a brief warm aside.**
   Writing on behalf of an organization Russell leads, use "we/us" for its appreciation, questions, position, and ongoing activity - not a bare, subject-less verb; open with a short human acknowledgment before getting to the point.
   **When someone else owns the work or the plan, name them rather than saying "we"**, so they get the credit and the recipient knows whose it is and who to expect to hear from.
-  "We" is for the org's standing processes and for work that shares the credit with others; a discrete ad hoc task Russell did himself is "I", even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
+  "We" is for the org's standing processes, for work that shares the credit with others, and for saying where the org's own unfinished work stands; a discrete ad hoc task Russell did himself is "I", even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
   This covers confirming a completed institutional-onboarding action too - "we made you a new email address" reads as the org processing someone into it, not Russell personally handling it; contrast the next bullet's personal "I'll", which is for work that's Russell's own to do, not the org's standing process.
   Paying a vendor invoice is action taken on the org's behalf too, so it stays "we'll" - "we'll send that over" - regardless of whether Russell personally executes the transfer or fronts it himself for reimbursement; the recipient only needs to know the org is paying, not who personally sends it.
 - **Disclosing a gap in the org's own records that predates Russell's tenure: attribute it to the time before he led it, not a flat statement of the gap.**
