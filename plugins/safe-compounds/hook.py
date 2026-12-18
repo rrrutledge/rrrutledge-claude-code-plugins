@@ -71,7 +71,7 @@ from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
     SHELL_RESERVED_WORDS, first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change,
-    sets_variables, split_segments,
+    sets_variables, split_segments, strip_command_prefixes,
 )
 from safe_compounds.tofu_tests import set_test_files_may_change  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -169,6 +169,8 @@ def untrusted_unless_blocked(segments, trusted):
 _SHELL_STATE_WORDS = frozenset({'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
 # A command with more boundaries than this prompts, since each one is tried.
 _MOST_BOUNDARIES = 8
+# passes_in_calls' answers for this hook run, since the halves repeat.
+_trials = {}
 
 
 def split_call(command, trusted):
@@ -179,6 +181,10 @@ def split_call(command, trusted):
     `$?` and its kin."""
     boundaries = []
     stripped = [s.strip() for s in split_segments(command, boundaries=boundaries) if s.strip()]
+    # A line break after `&&` or `|` carries the command on, and a last `;` or
+    # newline has nothing after it: neither ends one command and starts another.
+    boundaries = [(start, end, operator) for start, end, operator in boundaries
+                  if command[end:].strip() and not command[:start].rstrip().endswith(('&&', '|', '|&'))]
     if (len(boundaries) > _MOST_BOUNDARIES
             or any(operator == '||' for _, _, operator in boundaries)
             or any(s.startswith(('(', '{', '[[')) or s.endswith('{') or s.split()[0] in SHELL_RESERVED_WORDS
@@ -186,9 +192,13 @@ def split_call(command, trusted):
         return None
     for start, end, operator in reversed(boundaries):
         first, second = command[:start].strip(), command[end:].strip()
-        if not first or not second or re.search(r'\$\{?[?!_]|PIPESTATUS', second):
+        if not first or re.search(r'\$\{?[?!_]|PIPESTATUS', second):
             continue
-        if any(sets_variables(s) or (s.split() or [''])[0] in _SHELL_STATE_WORDS
+        # In `a && b; c`, c runs whatever a does, which "b; c only if a
+        # succeeded" would lose.
+        if operator == '&&' and any(later != '&&' for at, _, later in boundaries if at > start):
+            continue
+        if any(sets_variables(s) or _SHELL_STATE_WORDS.intersection(strip_command_prefixes(s.split())[:1])
                for s in split_segments(first, process_substitution=True)):
             continue
         if passes_in_calls(first, trusted) and passes_in_calls(second, trusted):
@@ -199,10 +209,16 @@ def split_call(command, trusted):
 def passes_in_calls(command, trusted):
     """True when `command`, run as its own call, would be approved, or would be
     once split again."""
+    if command not in _trials:
+        _trials[command] = _judge_alone(command, trusted)
+    return _trials[command]
+
+
+def _judge_alone(command, trusted):
+    paths.reset_pending_worktree_paths()
     if enforce_bash(command, written=command):
         return False
-    passed = all(is_segment_trusted(seg, trusted) for seg in prepare_segments(command)[0])
-    passed = passed and not scripts.get_block_reason()
+    passed = untrusted_unless_blocked(*prepare_segments(command)) == []
     scripts.reset_block_reason()
     return passed or split_call(command, trusted) is not None
 
@@ -214,8 +230,9 @@ def find_split_block(command, trusted):
     command reads; in its own call that command is judged on what is there.
     The trial makes no AI call, so a half that needs the AI's verdict counts as
     refused."""
+    _trials.clear()
     try:
-        with ai.no_calls():
+        with ai.no_calls(), paths.trial():
             split = split_call(command, trusted)
     finally:
         prepare_segments(command)  # the trial replaced this command's state
