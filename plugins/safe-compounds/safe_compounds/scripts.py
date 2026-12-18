@@ -134,6 +134,27 @@ def _is_whole_number(value):
     return value.isascii() and value.isdigit()
 
 
+# node options that run a module ahead of the script or tests (_preload_path).
+_NODE_PRELOADS = {'--require', '-r', '--import'}
+_PRELOAD_SUFFIXES = ('.js', '.cjs', '.mjs', '.ts', '.cts', '.mts')
+
+
+def _preload_path(option, value):
+    """The file a node preload option loads, or None when its text doesn't name
+    one. The value must be a path from `./`, `../`, a root or a drive, since node
+    looks any other word up as a package. A root that starts `//` names another
+    machine. It must end in a script suffix and not be a folder, whose
+    package.json can point anywhere. `--import` reads its value as a URL, so
+    there a `%`, `?`, `#`, backslash, control character, or leading or trailing
+    whitespace can name a different file."""
+    if not re.match(r'\.\.?[/\\]|/(?![/\\])|[A-Za-z]:[/\\]', value) or not value.endswith(_PRELOAD_SUFFIXES):
+        return None
+    if option == '--import' and (value != value.strip() or re.search(r'[%?#\\\x00-\x1f]', value)):
+        return None
+    path = local_script_path(value)
+    return None if path is not None and os.path.isdir(path) else value
+
+
 _INTERPRETER_OPTIONS = {
     'python': {
         'no_code': {'--version', '-V', '-VV', '--help', '-h', '--help-all'},
@@ -412,7 +433,8 @@ def is_env_chdir_safe(seg):
       (env_chdir_script), sits in a trusted script folder. Such a script runs
       without a read of its contents from any folder, so DIR only decides which
       file runs. A `..` in the script doesn't pass, and neither does a command
-      that assigns NODE_PATH, since node reads a relative one from DIR.
+      that assigns NODE_PATH, since node reads a relative one from DIR, or one
+      with a node preload option before the script, for the same reason.
     - `pytest args` or `python -m pytest args`, when DIR is a trusted location
       and the args pass the pytest check with relative paths read from DIR
       (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
@@ -506,6 +528,10 @@ def env_chdir_script(seg):
     base, rest = found
     script = extract_script_filename(shlex.join(rest), rest[0])
     if not script or has_parent_part(script):
+        return None
+    # Scan to the script's last appearance, since an option's value may repeat it.
+    last = max(i for i, word in enumerate(rest) if word == script)
+    if rest[0] == 'node' and any(word.partition('=')[0] in _NODE_PRELOADS for word in rest[1:last]):
         return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
@@ -689,12 +715,13 @@ def _py_compile_stays_in_repo(seg, args):
 _PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
 
 
-def classify_interpreter_call(segment, command):
+def classify_interpreter_call(segment, command, preloads=None):
     """Read a python or node call the way bash and the interpreter do.
 
     Returns (kind, value):
       ('no-code', None)       help, version, a syntax check, or the `py`
-                              launcher listing Pythons: nothing runs.
+                              launcher listing Pythons: nothing runs
+                              but a syntax check's node preloads.
       ('inline', code)        code given on the command line.
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
@@ -708,6 +735,11 @@ def classify_interpreter_call(segment, command):
                               command bash may read differently, or a command
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
+
+    A node preload (_preload_path) that runs unread leaves the returned kind and
+    value the same as without it. Any other preload file is added to `preloads`
+    for the caller to judge, and makes the call unknown for a caller that passes
+    no list.
     """
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
@@ -741,6 +773,17 @@ def classify_interpreter_call(segment, command):
             syntax_only = syntax_only or word in ('--check', '-c')
             test_runner = test_runner or word == '--test'
             i += 1
+            continue
+        if language == 'node' and name in _NODE_PRELOADS and not (name == '-r' and has_value):
+            given = value if has_value else (rest[i + 1] if i + 1 < len(rest) else '')
+            path = _preload_path(name, given)
+            if path is None:
+                return 'unknown', None
+            if not _runs_unread(path):
+                if preloads is None:
+                    return 'unknown', None
+                preloads.append(path)
+            i += 1 if has_value else 2
             continue
         if name in options['valued']:
             given = value if has_value else (rest[i + 1] if i + 1 < len(rest) else '')
@@ -1025,7 +1068,11 @@ def _check_segment(seg, command, language):
     log_debug(f"Checking {language} segment: {seg[:100]}")
     seg = _expand_script_args(seg, command)
     seg = _pin_plugin_cache_glob(seg)
-    kind, value = classify_interpreter_call(seg, command)
+    preloads = []
+    kind, value = classify_interpreter_call(seg, command, preloads)
+    # node runs its preloads even for a syntax check.
+    if kind not in ('unknown', 'stdin') and not all(_check_script_file(path, seg, language) for path in preloads):
+        return False
     if kind in ('no-code', 'test-runner'):
         return True
     if kind == 'test-files':

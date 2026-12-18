@@ -38,7 +38,10 @@ from safe_compounds.enforce import (  # noqa: E402
     _launched_runs, detect_program_run_as_module, detect_missing_flake8,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
-from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
+from safe_compounds.scripts import (  # noqa: E402
+    check_node_segment, check_python_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
+    reset_block_reason,
+)
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import engine  # noqa: E402
@@ -2207,6 +2210,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'node --env-file=.tmp/.env evil.js',
         'node -r .tmp/x.js evil.js',
         'node --import=.tmp/x.mjs evil.js',
+        'node --import //tmp/a/x.mjs .tmp/x.js',
         'node --test --test-reporter-destination .tmp/r.tap evil.js',
         'node -p "process.exit(1)"',
         'python "$HOME/Downloads/x.py"',
@@ -2289,6 +2293,30 @@ class TestInterpreterRunsOnlyCheckedCode(object):
             'node --test --test-reporter-destination out.tap lib/a.test.js', 'node --test lib/a.test.js -',
         ):
             assert is_segment_trusted(seg, set()) is False, seg
+
+    @pytest.mark.parametrize('option', ['--require', '-r', '--import'])
+    def test_node_preload_outside_a_trusted_folder_is_judged_like_a_script(self, cwd, monkeypatch, option):
+        (cwd / '.tmp').mkdir()
+        (cwd / '.tmp' / 'live.js').write_text("", encoding="utf-8")
+        (cwd / 'preload.js').write_text("// preload", encoding="utf-8")
+        seg = f'node {option} ./preload.js .tmp/live.js'
+        judged = []
+        verdicts = [True, False, None, False]
+        monkeypatch.setattr('safe_compounds.scripts.ask_ai_about_script',
+                            lambda script, *a, **k: judged.append(script) or (verdicts[len(judged) - 1], ''))
+        assert [check_node_segment(seg) for _ in range(3)] == [True, False, False]
+        # A syntax check runs the preload too.
+        assert check_node_segment(f'node {option} ./preload.js --check .tmp/live.js') is False
+        assert judged == ["// preload"] * 4
+        # An unread script earns no trust for the preload beside it.
+        assert is_unread_script_call(seg) is False
+
+    def test_node_preload_under_env_chdir_prompts(self, cwd):
+        (cwd / '.tmp').mkdir()
+        assert is_env_chdir_safe('env -C .tmp node job.js') is True
+        assert is_env_chdir_safe('env -C .tmp node --require ./x.js job.js') is False
+        assert is_env_chdir_safe('env -C .tmp node job.js -r') is True
+        assert is_env_chdir_safe('env -C .tmp node --title job.js --require ./x.js job.js') is False
 
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash path mapping')
     def test_node_test_brace_list_giving_a_slash_path_prompts(self, monkeypatch):
