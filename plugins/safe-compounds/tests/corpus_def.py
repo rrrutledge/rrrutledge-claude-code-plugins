@@ -1847,8 +1847,18 @@ CASES = [
     {"id": "pyfile_wrapper_file_glob", "tool": "Bash", "command": "timeout 60 python .tmp/run.py *.csv",
      "files": {".tmp/run.py": "print(1)\n"}, "expect": "ALLOW"},
 
-    # Wildcards in script calls (the `_without_wildcard_args` docstring in
-    # `scripts.py`).
+    # Wildcards in script and pyflakes calls (the `_without_wildcard_args`
+    # docstring in `scripts.py`).
+    {"id": "pyflakes_module_bracket_class_args", "tool": "Bash",
+     "command": "python -m pyflakes scripts/phone[-_]*.py 2>&1", "expect": "ALLOW"},
+    {"id": "pyflakes_module_bracket_class_shadowed_prompts", "tool": "Bash",
+     "command": "python -m pyflakes src/[ab].py", "files": {"pyflakes.py": "print(1)\n"}, "expect": "PROMPT"},
+    {"id": "pyflakes_module_bracket_class_in_name_prompts", "tool": "Bash",
+     "command": "python -m pyflake[s] src/run.py", "expect": "PROMPT"},
+    {"id": "pyflakes_module_bracket_class_before_name_prompts", "tool": "Bash",
+     "command": "python -[m] pyflakes src/run.py", "expect": "PROMPT"},
+    {"id": "py_compile_bracket_class_args_prompts", "tool": "Bash",
+     "command": "python -m py_compile src/[ab].py", "expect": "PROMPT"},
     {"id": "unread_script_query_string", "tool": "Bash",
      "command": 'node .tmp/run.js --port=9222 --path=@report/list?lang=eng --len=10 | grep -A40 "^API"',
      "files": {".tmp/run.js": "console.log(1)\n"}, "expect": "ALLOW"},

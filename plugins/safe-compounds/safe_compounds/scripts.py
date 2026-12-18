@@ -305,11 +305,11 @@ def command_words(segment):
 
 def _without_wildcard_args(seg):
     """`seg` cut before its first word holding an unquoted `*`, `?` or `[`
-    opening a glob character class, else `seg` unchanged. For the unread-script checks: a
-    script that runs unread is approved whatever its arguments, and a wildcard
-    after the script path only changes which arguments it gets. A wildcard in
-    or before the script path cuts the script off, so this check doesn't
-    approve the call. An unquoted brace before the cut leaves `seg` unchanged,
+    opening a glob character class, else `seg` unchanged. For calls approved whatever
+    their arguments (a script that runs unread, `python -m pyflakes`): a wildcard
+    after the script path or module name only changes which arguments it gets. A
+    wildcard in or before either cuts it off, so the cut call isn't
+    approved. An unquoted brace before the cut leaves `seg` unchanged,
     so a call with a brace still prompts; a brace after the cut changes only
     arguments, like the wildcard itself."""
     words = bash_words(seg, expansions=True) or []
@@ -1056,6 +1056,11 @@ def _check_segment(seg, command, language):
     if is_unread_script_call(seg):
         log_debug("Unread script with wildcard arguments, allowing")
         return True
+    # write_out_wildcards leaves a `[` form as written; pyflakes needs no names.
+    cut = _without_wildcard_args(seg)
+    kind, value = classify_interpreter_call(cut, command)
+    if kind == 'module' and value[0] == 'pyflakes':
+        return _module_command_ok(cut, *value)
     log_debug(f"{language} call runs code the hook can't read")
     return False
 
