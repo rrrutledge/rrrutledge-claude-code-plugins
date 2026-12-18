@@ -58,7 +58,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Speak as the org when you represent it, and add a brief warm aside.**
   Writing on behalf of an organization Russell leads, use "we/us" for its appreciation, questions, position, and ongoing activity - not a bare, subject-less verb; open with a short human acknowledgment before getting to the point.
   **When someone else owns the work or the plan, name them rather than saying "we"**, so they get the credit and the recipient knows whose it is and who to expect to hear from.
-  "We" is for the org's standing processes and for work that shares the credit with others; a discrete ad hoc task Russell did himself is "I", even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
+  "We" is for the org's standing processes and for work that shares the credit with others; a discrete ad hoc task Russell did himself is "I", a change he made to an account or system the group shares included, even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
   This covers confirming a completed institutional-onboarding action too - "we made you a new email address" reads as the org processing someone into it, not Russell personally handling it; contrast the next bullet's personal "I'll", which is for work that's Russell's own to do, not the org's standing process.
   Paying a vendor invoice is action taken on the org's behalf too, so it stays "we'll" - "we'll send that over" - regardless of whether Russell personally executes the transfer or fronts it himself for reimbursement; the recipient only needs to know the org is paying, not who personally sends it.
 - **Disclosing a gap in the org's own records that predates Russell's tenure: attribute it to the time before he led it, not a flat statement of the gap.**
@@ -93,10 +93,12 @@ Each heading names the core section its rules extend, and a pointer to a section
 - Open with "Hey folks / everyone / guys", run into the first sentence with ` - `.
 - **When sharing news or status, open with the candid first-person account** — what happened and how you found it — not a packaged framing line ("wanted to give you a heads-up", "I'd rather you hear it from me").
 - **Tag @here or @channel when the ask needs the whole channel's eyes, not just whoever happens to be scrolling** — a favor-ask or call for volunteers is easy for busy members to miss otherwise.
-- State what you did or want, then a tight bulleted list of specifics if needed, then a low-pressure call for feedback.
+- State what you did or want, then a tight bulleted list of specifics if needed, then a low-pressure call for feedback (a change announcement closes as its own bullet below sets).
 - **Preliminary, not-yet-final news is shared tentatively and lean** — hedge that it isn't official yet ("still going through the paperwork to make it official, but a positive direction!") and leave out the hard specifics (a sponsorship's dollar amount) and the individual name-credits that a finalized or public announcement would carry.
+- **An announcement of a change to something the group uses carries only that one change and what they need in order to carry on,** and a related change with a request of its own takes its own message.
+  **When it asks nothing else of them, close it on "Let me know if you have any questions.", which is not a helper tail,** ahead of the closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for.
 - **Close on the ask.**
-  Name a genuine next step and add "let me know" only when there's a real one beyond the ask itself.
+  Name a genuine next step and add "let me know" only when there's a real one beyond the ask itself, apart from the questions close on a change announcement above.
   A self-contained ask (a survey, a single request) is complete once stated with its link.
   The closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for still follows it.
 - *Sample:* "Hey folks, I'm working with Lee on a training curriculum for our engineers on code review… I prepared [Code Review Training - Session Agenda](URL) with a draft. Is anyone here interested in reviewing and sharing feedback?  Thank you!"
