@@ -616,7 +616,9 @@ def _plain_text(text):
     the `label`, `@Name`, `#name`, `@handle`, and `text` a Slack read-back (`slack.js --show`)
     shows, so the markup strip keeps their words, and a Slack emoji shortcode becomes the emoji a
     person sees (`_emoji_characters`). A token Slack can't resolve reads differently
-    here than in `--show`; both sides of a comparison pass through this function, so they still match."""
+    here than in `--show`; both sides of a comparison pass through this function, so they still match.
+    Curly quotes come out straight, since an app curls them as Russell's draft goes out, which is no
+    edit of his."""
     text = re.sub(r"<(?:https?|mailto):[^|>]*\|([^>]+)>", r"\1", text or "")
     text = re.sub(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>", lambda m: "@" + _slack_display_name(m.group(1)), text)
     text = re.sub(r"<#([CG][A-Z0-9]+)(?:\|([^>]*))?>",
@@ -627,7 +629,7 @@ def _plain_text(text):
     text = re.sub(r"<!date\^[^|>]*\|([^>]*)>", r"\1", text)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>", "\n", text)
     text = re.sub(r"<[^>]+>", "", text)
-    return _emoji_characters(html.unescape(text)).strip()
+    return _emoji_characters(html.unescape(text)).translate(_STRAIGHT_QUOTES).strip()
 
 
 @functools.lru_cache(maxsize=None)
@@ -1266,9 +1268,6 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             # The sent text gets the reading the draft got, so a sent file holding the same raw
             # body (a `<@U123>` mention included) compares equal to its own draft.
             sent_text = _plain_text(sent_text)
-        # An app curls quotes as Russell's draft goes out, which is no edit of his.
-        draft_text = (draft_text or "").translate(_STRAIGHT_QUOTES)
-        sent_text = (sent_text or "").translate(_STRAIGHT_QUOTES)
         if scored.get("message_type") == REACTION:
             # A reaction has no wording to edit: another emoji, or another message, is a whole change.
             edit_distance = 0.0 if sent_text.strip() == draft_text.strip() else 1.0
@@ -1594,7 +1593,7 @@ def comparable_text(text, signature=""):
     """The part of a message a draft can be compared with: `rendered_text` on one line with its
     list markers dropped, and the signature (itself already reduced by this function) cut off,
     so a staged `[anchor](url)` and a sent `anchor <url>` read the same."""
-    text = " ".join(re.sub(r"(?m)^- ", "", rendered_text(text)).split()).translate(_STRAIGHT_QUOTES)
+    text = " ".join(re.sub(r"(?m)^- ", "", rendered_text(text)).split())
     if signature:
         at = text.rfind(signature)
         if at >= 0:
@@ -1900,7 +1899,7 @@ def judge_past(*, dry_run=False):
         try:
             draft_text = _read_draft_text(draft_id)
             with open(os.path.join(drafts_dir(), f"{draft_id}.sent.txt"), "r", encoding="utf-8") as fh:
-                sent_text = fh.read()
+                sent_text = fh.read().translate(_STRAIGHT_QUOTES)
         except OSError:
             missing.append(draft_id)
             continue
