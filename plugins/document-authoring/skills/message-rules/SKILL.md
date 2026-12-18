@@ -368,6 +368,11 @@ The specifics that most often separate a message that reads as Russell's from on
   When the reply delivers the result or answer they were waiting on, that apology opens the reply; otherwise it goes near the sign-off.
   On a chat thread he plainly missed, the same acknowledgment opens the reply ("Sorry I missed this thread:") since a short message has no sign-off to carry it.
   Owning a mistake pointed out in chat, being caught unprepared, and deferring promised work follow `declines-setbacks-feedback.md`; a same-day gap on a scheduling ask follows `scheduling.md`.
+- **Say why you did their part.**
+  When Russell did something that was the reader's to do, or that they expected to do, say what he was trying to do for them, even when they already know why.
+  The reason goes ahead of saying he did it, and holds over every rule that cuts restatement or backstory and over leading with the outcome.
+  Their next step stays with them, per **Leave the reader's next step to them** under **Brevity**.
+  A reply to their confusion over whose step it was closes on a short apology hedged with "if".
 - **Confirm understanding with a short question** — "Let me know if I've got that right - one codebase supports two Solutions?"
   A reply that **Short acknowledgements stand alone** makes a bare acknowledgment leaves this confirmation out.
 - **Turn a generic observation back into a question aimed at the specific person** — "I guess you're just chasing AI now?" lands more personal than "I guess everyone's chasing AI these days." Center the person he's writing to rather than making a broad statement about the world.

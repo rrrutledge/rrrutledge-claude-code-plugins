@@ -67,8 +67,7 @@ Builds on the formal-writing basics above.
 
 - **Handing off a finished deliverable: make it a direct invitation to look, not a passing mention.**
   Give the artifact its own sentence and invite the reader to open it, rather than burying it in a subordinate clause.
-  **When you made it in place of the person expected to, put why you stepped in ahead of saying you made it, even when the reader already knows why.**
-  This holds over every rule that cuts restatement or backstory, over leading with the outcome, and over the "done" plus the link form above.
+  When you made it in place of the person expected to, **Say why you did their part** in the core applies, over the "done" plus the link form above.
   **When you ask for a verdict on such a piece, follow the question with one short line saying a no is fine and you were only giving it a try.**
   That line is not a helper tail; it holds over ending on the invitation to react below, over **Brevity**, and over every cut under **Close nearly any ask, offer, or unsolicited handoff with an explicit no-pressure release**, and any closing thanks or warm close comes after it.
   When the reader's reaction is what the message asks for, end on the invitation to react, ahead of only a closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for, or the warm close in the already-has-your-material case below.
