@@ -103,6 +103,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A wrapper (`env`, `timeout`, `xargs`, `find -exec`) | Judges each command it runs | `wrappers.py`, `approve.py` |
 | A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
+| A call that would prompt, though the hook would approve it as two calls | BLOCKs it, asking for two calls | `find_split_block` in `hook.py` |
 | Write and Edit | Approves trusted locations, and redirects stray temp files to `.tmp/` | `writes.py` |
 | MCP tools | Approves read-only and reversible verbs | `mcp.py` |
 | Workflow | Approves saved workflows you name, and has the AI read an inline script's prompts | `workflow.py` |

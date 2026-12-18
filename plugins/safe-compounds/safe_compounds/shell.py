@@ -221,18 +221,33 @@ def _is_node_path_in_trusted_location(words):
     return is_one_trusted_folder(value[0])
 
 
+def _is_cd_to_cwd(segment):
+    """True for `cd <folder>`, with no flag or redirection, where the folder, as
+    bash passes it, is the one the command already runs in. After expansion it must be an absolute path or
+    start with `.`, since bash searches CDPATH for any other relative name, and
+    hold no `..`, which bash resolves differently from the OS through a link."""
+    words = strip_command_prefixes(bash_words(segment) or [])
+    if len(words) != 2 or words[0] != 'cd':
+        return False
+    from .paths import convert_msys_path_to_windows, is_same_folder
+    target = convert_msys_path_to_windows(words[1]) if os.name == 'nt' else words[1]
+    parts = re.split(r'[/\\]', target)
+    if '..' in parts or not (parts[0] == '.' or os.path.isabs(target)):
+        return False
+    return is_same_folder(target, os.environ.get('CLAUDE_CWD', os.getcwd()))
+
+
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
     for the segments after it. `export NODE_PATH=<folder in a trusted
     location>` doesn't count (_is_node_path_in_trusted_location), and neither
-    does a bare `cd .`: it stays in the same folder and sets no variable that
-    loads code (`.` is never searched through CDPATH; OLDPWD is already
-    treated as unknown), so a later python or node segment can still be read.
-    Only the exact two words `cd .` are exempt."""
+    does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
+    no variable that loads code (OLDPWD is already treated as unknown), so a
+    later python or node segment can still be read."""
     words = strip_command_prefixes(segment.split())
     if not words:
         return False
-    if words == ['cd', '.']:
+    if _is_cd_to_cwd(segment):
         return False
     if _is_node_path_in_trusted_location(words):
         return False
@@ -599,7 +614,7 @@ def rewrite_for_judging(cmd):
     return ''.join(rewritten), unsure or tok.in_quotes(), backgrounded
 
 
-def split_segments(cmd, process_substitution=False):
+def split_segments(cmd, process_substitution=False, boundaries=None):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
     bash, where an unquoted newline terminates a statement exactly like `;`.
@@ -613,7 +628,11 @@ def split_segments(cmd, process_substitution=False):
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
     call prompts.  The text detectors in enforce.py keep the default, which
     leaves `<(...)` text in place, so a new caller that decides trust must pass
-    the flag."""
+    the flag.
+
+    A `boundaries` list gets `(start, end, operator)` for each `&&`, `||`, `;`
+    and newline of `cmd` itself, the places one command ends and the next
+    starts; a `|` joins the two sides of one pipeline, so it isn't one."""
     segments = []
     inner_segments = []
     current = []
@@ -653,11 +672,15 @@ def split_segments(cmd, process_substitution=False):
                 tok.advance(2)
                 continue
             if two in ('&&', '||'):
+                if boundaries is not None:
+                    boundaries.append((tok.pos, tok.pos + 2, two))
                 segments.append(''.join(current))
                 current = []
                 tok.advance(2)
                 continue
             if tok.peek() in (';', '|', '\n'):
+                if boundaries is not None and tok.peek() != '|':
+                    boundaries.append((tok.pos, tok.pos + 1, tok.peek()))
                 segments.append(''.join(current))
                 current = []
                 tok.advance()

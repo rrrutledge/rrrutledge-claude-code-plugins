@@ -325,7 +325,7 @@ class AfterTheMerge(Base):
                           (['git', '-C', '/r/w1', 'status'], done(' M dirty')),
                           (['git', 'rev-parse', '--verify'], done('sha'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.clean_up_local(Path('/r'), 'feature')
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
         self.assertEqual(fake.ran(['git', 'worktree', 'remove']), [['git', 'worktree', 'remove', '/r/w2']])
         self.assertFalse(fake.ran(['git', 'branch', '-D', 'feature']))
 
@@ -333,10 +333,37 @@ class AfterTheMerge(Base):
         porcelain = 'worktree /r\nbranch refs/heads/main\n\nworktree /r/w1\nbranch refs/heads/feature\n'
         fake = self.fake([(['git', 'worktree', 'list'], done(porcelain)),
                           (['git', '-C', '/r/w1', 'status'], done('')),
-                          (['git', 'rev-parse', '--verify'], done('sha'))])
+                          (['git', 'rev-parse', '--verify'], done('sha')),
+                          (['git', 'rev-list'], done('0'))])
         with contextlib.redirect_stdout(io.StringIO()):
-            ship.clean_up_local(Path('/r'), 'feature')
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
         self.assertTrue(fake.ran(['git', 'branch', '-D', 'feature']))
+
+    def test_clean_up_keeps_a_branch_holding_a_commit_the_pr_did_not_merge(self):
+        fake = self.fake([(['git', 'rev-parse', '--verify'], done('sha')),
+                          (['git', 'cat-file'], done(returncode=1)),
+                          (['git', 'rev-list'], done('1'))])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            ship.clean_up_local(Path('/r'), 'origin', 'feature', 7, 'headsha', 'main')
+        self.assertTrue(fake.ran(['git', 'fetch', 'origin', 'pull/7/head']))
+        self.assertFalse(fake.ran(['git', 'branch', '-D']))
+        self.assertIn('did not merge', out.getvalue())
+
+
+class HeldCommit(Base):
+    def test_a_commit_held_back_from_the_pr_stops_the_merge(self):
+        porcelain = 'worktree /r\nbranch refs/heads/main\n'
+        fake = self.fake([(['git', 'worktree', 'list'], done(porcelain)),
+                          (['git', 'rev-list'], done('1')),
+                          (['gh', 'pr', 'view'], done(json.dumps(pr_data())))]
+                         + checkout('o/r', origin='https://github.com/o/r.git'))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = ship.main(['--pr', '7'])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn('not on the PR', out.getvalue())
+        self.assertFalse(fake.ran(['gh', 'pr', 'merge']))
 
 
 class WholeChain(Base):
