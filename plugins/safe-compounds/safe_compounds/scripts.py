@@ -38,7 +38,7 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path,
+    ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
     split_options, unmark_wildcards, variables_may_change,
 )
 from .trust import get_trusted
@@ -132,6 +132,27 @@ _NODE_BUILTIN_REPORTERS = {'dot', 'junit', 'lcov', 'spec', 'tap'}
 
 def _is_whole_number(value):
     return value.isascii() and value.isdigit()
+
+
+# node options that run a module ahead of the script or tests (_preload_path).
+_NODE_PRELOADS = {'--require', '-r', '--import'}
+_PRELOAD_SUFFIXES = ('.js', '.cjs', '.mjs', '.ts', '.cts', '.mts')
+
+
+def _preload_path(option, value):
+    """The file a node preload option loads, or None when its text doesn't name
+    one. The value must be a path from `./`, `../`, a root or a drive, since node
+    looks any other word up as a package. A root that starts `//` names another
+    machine. It must end in a script suffix and not be a folder, whose
+    package.json can point anywhere. `--import` reads its value as a URL, so
+    there a `%`, `?`, `#`, backslash, control character, or leading or trailing
+    whitespace can name a different file."""
+    if not re.match(r'\.\.?[/\\]|/(?![/\\])|[A-Za-z]:[/\\]', value) or not value.endswith(_PRELOAD_SUFFIXES):
+        return None
+    if option == '--import' and (value != value.strip() or re.search(r'[%?#\\\x00-\x1f]', value)):
+        return None
+    path = local_script_path(value)
+    return None if path is not None and os.path.isdir(path) else value
 
 
 _INTERPRETER_OPTIONS = {
@@ -310,7 +331,7 @@ def _without_wildcard_args(seg):
     after the script path only changes which arguments it gets. A wildcard in
     or before the script path cuts the script off, so this check doesn't
     approve the call. An unquoted brace before the cut leaves `seg` unchanged,
-    so a call with a brace still prompts; a brace after the cut changes only
+    so a brace word shell.expand_braces left as written still prompts; a brace after the cut changes only
     arguments, like the wildcard itself."""
     words = bash_words(seg, expansions=True) or []
     marks = [EXPANSIONS[c] for c in '*?[']
@@ -412,7 +433,8 @@ def is_env_chdir_safe(seg):
       (env_chdir_script), sits in a trusted script folder. Such a script runs
       without a read of its contents from any folder, so DIR only decides which
       file runs. A `..` in the script doesn't pass, and neither does a command
-      that assigns NODE_PATH, since node reads a relative one from DIR.
+      that assigns NODE_PATH, since node reads a relative one from DIR, or one
+      with a node preload option before the script, for the same reason.
     - `pytest args` or `python -m pytest args`, when DIR is a trusted location
       and the args pass the pytest check with relative paths read from DIR
       (_pytest_stays_in_repo). A `..` in an arg doesn't pass.
@@ -507,6 +529,10 @@ def env_chdir_script(seg):
     script = extract_script_filename(shlex.join(rest), rest[0])
     if not script or has_parent_part(script):
         return None
+    # Scan to the script's last appearance, since an option's value may repeat it.
+    last = max(i for i, word in enumerate(rest) if word == script)
+    if rest[0] == 'node' and any(word.partition('=')[0] in _NODE_PRELOADS for word in rest[1:last]):
+        return None
     if os.name == 'nt':
         script = convert_msys_path_to_windows(script)
         # A rooted path with no drive (/tmp/x.py), or one relative to a drive
@@ -521,8 +547,8 @@ def _node_test_target_is_trusted(target):
     """True when a file or folder `node --test` is told to run is trusted. A
     plain path passes when it sits in a trusted script folder (_runs_unread).
     node expands a quoted wildcard, brace list, or range itself, so one of
-    those passes when every item of each list (_expand_brace_words, which
-    refuses a range) gives a pattern whose matches are all in trusted
+    those passes when every item of each list or range
+    (shell.brace_words) gives a pattern whose matches are all in trusted
     locations (wildcards.trusted_matches). A list holding a `$` or `\\` doesn't
     pass, and on Windows neither does one with an expanded pattern starting
     with `/`: Git Bash can hand node a different folder from the one that path
@@ -530,8 +556,8 @@ def _node_test_target_is_trusted(target):
     braces = '{' in target and (',' in target or re.search(r'\{[^{}]*\.\.[^{}]*\}', target))
     if not (braces or wildcards.has_wildcard(target)):
         return _runs_unread(target)
-    forms = _expand_brace_words(target)
-    if forms is None:
+    forms = brace_words(target)
+    if not forms:  # an unreadable brace, or `{,}`, which leaves no name to check
         return False
     if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
         return False
@@ -689,12 +715,13 @@ def _py_compile_stays_in_repo(seg, args):
 _PY_LIST_OPTIONS = {'-0', '-0p', '--list', '--list-paths'}
 
 
-def classify_interpreter_call(segment, command):
+def classify_interpreter_call(segment, command, preloads=None):
     """Read a python or node call the way bash and the interpreter do.
 
     Returns (kind, value):
       ('no-code', None)       help, version, a syntax check, or the `py`
-                              launcher listing Pythons: nothing runs.
+                              launcher listing Pythons: nothing runs
+                              but a syntax check's node preloads.
       ('inline', code)        code given on the command line.
       ('file', path)          the script that runs, as bash passes it.
       ('module', (name, args)) `python -m name args...`.
@@ -708,6 +735,11 @@ def classify_interpreter_call(segment, command):
                               command bash may read differently, or a command
                               where another segment can set NODE_OPTIONS,
                               PYTHONPATH, or another variable that loads code.
+
+    A node preload (_preload_path) that runs unread leaves the returned kind and
+    value the same as without it. Any other preload file is added to `preloads`
+    for the caller to judge, and makes the call unknown for a caller that passes
+    no list.
     """
     language = 'node' if command == 'node' else 'python'
     options = _INTERPRETER_OPTIONS[language]
@@ -741,6 +773,17 @@ def classify_interpreter_call(segment, command):
             syntax_only = syntax_only or word in ('--check', '-c')
             test_runner = test_runner or word == '--test'
             i += 1
+            continue
+        if language == 'node' and name in _NODE_PRELOADS and not (name == '-r' and has_value):
+            given = value if has_value else (rest[i + 1] if i + 1 < len(rest) else '')
+            path = _preload_path(name, given)
+            if path is None:
+                return 'unknown', None
+            if not _runs_unread(path):
+                if preloads is None:
+                    return 'unknown', None
+                preloads.append(path)
+            i += 1 if has_value else 2
             continue
         if name in options['valued']:
             given = value if has_value else (rest[i + 1] if i + 1 < len(rest) else '')
@@ -888,7 +931,7 @@ def _plugin_cache_script_match(seg, home):
     interpreter = re.match(r'^\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
     if not interpreter:
         return None
-    span = next((s for s in wildcards.raw_words(seg) if s[0] == interpreter.end()), None)
+    span = next((s for s in raw_words(seg) if s[0] == interpreter.end()), None)
     words = bash_words(seg[span[0]:span[1]], wildcards=True) if span else None
     if not words or len(words) != 1 or any(c in words[0] for c in WILDCARDS):
         return None
@@ -942,78 +985,6 @@ def _pin_plugin_cache_glob(seg):
     return seg
 
 
-# A word that is a plain comma list in braces (`a{1,2,3}.json`): every item is
-# literal text with no `/`, `~`, quote, `$`, glob, or nested brace, so bash
-# expands it into the same word once per item.
-_BRACE_LIST = re.compile(r'\{[\w.-]*(?:,[\w.-]*)+\}')
-_MAX_BRACE_WORDS = 200
-# A word that is one quoted string bash passes on unchanged: single quotes
-# hold anything; double quotes hold no `$` or backtick, and a backslash only
-# before a character outside `"`, `\`, `$`, backtick, and newline, since bash
-# keeps such a backslash literal.
-_QUOTED_WORD = re.compile(r"""'[^']*'|"(?:[^"$`\\]|\\[^"$`\\\n])*\"""")
-
-
-def _expand_brace_words(word):
-    """The words bash makes from `word` by expanding each plain comma list in
-    it, or None when `word` holds any other brace, or more than
-    _MAX_BRACE_WORDS words would result."""
-    match = _BRACE_LIST.search(word)
-    if not match:
-        return None if re.search(r'[{}]', word) else [word]
-    head, tail = word[:match.start()], word[match.end():]
-    rest = _expand_brace_words(tail)
-    if rest is None:
-        return None
-    items = match[0][1:-1].split(',')
-    if len(items) * len(rest) > _MAX_BRACE_WORDS:
-        return None
-    return [head + item + end for item in items for end in rest]
-
-
-def _expand_script_args(seg, command):
-    """`seg` with each plain brace list in the script's arguments expanded the
-    way bash does, when the interpreter, its options, and the script path hold
-    no brace; else `seg` unchanged. The script reads its arguments, so the call
-    is judged on the words it receives: the script file is still read, with the
-    expanded command line as its context. Left alone, so the call prompts
-    when it holds a brace in any other form (a range, a nested list, a `$`,
-    an unclosed brace, a redirect), a brace before the script path, or more than
-    _MAX_BRACE_WORDS words once expanded. A word matching `_QUOTED_WORD`
-    stays one literal word, braces and all, since bash performs no brace
-    expansion inside quotes, and the script receives it as typed. A quoted
-    word before the script path leaves the segment alone. A word with any other quote, a backslash, `$`, or a backtick
-    leaves the segment alone, since bash may read its braces otherwise."""
-    if '{' not in seg:
-        return seg
-    try:
-        words = shlex.split(seg, posix=False)
-    except ValueError:
-        return seg
-    quoted = [bool(_QUOTED_WORD.fullmatch(w)) for w in words]
-    if any(not q and re.search(r'[\'"\\$`]', w) for q, w in zip(quoted, words)):
-        return seg
-    start = next((i for i, w in enumerate(words) if not quoted[i] and ('{' in w or '}' in w)), None)
-    if start is None:
-        return seg
-    kind, script = classify_interpreter_call(
-        ' '.join('x' if i >= start or quoted[i] else w for i, w in enumerate(words)), command)
-    if kind != 'file' or script not in words[:start]:
-        return seg
-    expanded = []
-    for i, word in enumerate(words[start:], start):
-        if quoted[i]:
-            parts = [word]
-        else:
-            parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
-        if parts is None:
-            return seg
-        expanded.extend(parts)
-    if len(expanded) > _MAX_BRACE_WORDS:
-        return seg
-    return ' '.join([*words[:start], *expanded])
-
-
 # Standard library modules whose command line only prints, whatever its
 # arguments. sysconfig is left out: --generate-posix-vars writes files.
 _PRINT_ONLY_MODULES = {'platform', 'site'}
@@ -1023,9 +994,12 @@ def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
-    seg = _expand_script_args(seg, command)
     seg = _pin_plugin_cache_glob(seg)
-    kind, value = classify_interpreter_call(seg, command)
+    preloads = []
+    kind, value = classify_interpreter_call(seg, command, preloads)
+    # node runs its preloads even for a syntax check.
+    if kind not in ('unknown', 'stdin') and not all(_check_script_file(path, seg, language) for path in preloads):
+        return False
     if kind in ('no-code', 'test-runner'):
         return True
     if kind == 'test-files':
