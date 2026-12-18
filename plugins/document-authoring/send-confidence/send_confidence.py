@@ -1266,6 +1266,9 @@ def record_outcome(draft_id, sent_text, *, discarded, edit_nature, reason, moot=
             # The sent text gets the reading the draft got, so a sent file holding the same raw
             # body (a `<@U123>` mention included) compares equal to its own draft.
             sent_text = _plain_text(sent_text)
+        # An app curls quotes as Russell's draft goes out, which is no edit of his.
+        draft_text = (draft_text or "").translate(_STRAIGHT_QUOTES)
+        sent_text = (sent_text or "").translate(_STRAIGHT_QUOTES)
         if scored.get("message_type") == REACTION:
             # A reaction has no wording to edit: another emoji, or another message, is a whole change.
             edit_distance = 0.0 if sent_text.strip() == draft_text.strip() else 1.0
@@ -1591,7 +1594,7 @@ def comparable_text(text, signature=""):
     """The part of a message a draft can be compared with: `rendered_text` on one line with its
     list markers dropped, and the signature (itself already reduced by this function) cut off,
     so a staged `[anchor](url)` and a sent `anchor <url>` read the same."""
-    text = " ".join(re.sub(r"(?m)^- ", "", rendered_text(text)).split())
+    text = " ".join(re.sub(r"(?m)^- ", "", rendered_text(text)).split()).translate(_STRAIGHT_QUOTES)
     if signature:
         at = text.rfind(signature)
         if at >= 0:

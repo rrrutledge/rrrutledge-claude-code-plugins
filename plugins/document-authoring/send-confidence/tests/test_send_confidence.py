@@ -1753,3 +1753,12 @@ def test_discarding_a_draft_with_a_slot_records_unscored():
     draft_id = _seed_scored("d-slot-discard", SLOT_DRAFT, NEUTRAL, score=90)
     result = sc.record_outcome(draft_id, None, discarded=True, edit_nature=[], reason="too stiff")
     assert (result["disposition"], result["miscalibrated"], result["dispatch"]) == ("unscored", False, None)
+
+
+def test_quotes_an_app_curled_on_the_way_out_are_no_edit(tmp_path):
+    body = "You're not missing it, it isn't \"there\"."
+    draft_id = _seed_scored("d-curly", body, NEUTRAL, score=50, channel="slack")
+    result = sc.record_outcome(draft_id, "You\u2019re not missing it, it isn\u2019t \u201cthere\u201d.",
+                               discarded=False, edit_nature=[], reason=None)
+    assert result["edit_distance"] == 0
+    assert result["disposition"] == "sent-as-is"
