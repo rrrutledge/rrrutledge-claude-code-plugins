@@ -17,6 +17,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable.**
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
   **When the task's own wording already shows what it's for, leave out the case for doing it** (how much it matters, what's wrong today).
+  **Leave out any vote of confidence in how they'll do it, even one the drafting ask voices** (this applies **No helper tail** in `authoring-rules`).
 - **Phrase a requested edit to someone else's draft as a question, not a flat correction** — "can you make it X?" reads as collaborative even when you already know exactly what should change; save the flat "should be X" framing for reference material, not a live ask.
   **When the edits are discrete errors in a finished piece, list them as a plain observation instead** - the owner can see what to do with the list, so asking them to fix it implies they needed telling.
   **With a peer or a superior, don't tell them what to do, even softened into a request.**
@@ -39,6 +40,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   When you counter their objection with a fix, acknowledge their point in a clause and give the proposal in one plain sentence, then a short open check ("Sound OK?") - cut the full restatement of their concern, the justification for why the fix works, the list of problems it sidesteps, and any call offer; the expert sees all that already.
   The same short close applies when you're the one surfacing a discrepancy you found in their setup, not answering an objection of theirs: name the finding, then close on your own tentative lean as a plain question ("I'm thinking we should have something more narrow?") rather than a two-part "was that intentional, or should we match the usual pattern because it's Y" that makes them account for it - they'll supply the reasoning themselves if they disagree.
   **Exception - a step you favor against their earlier advice** keeps its one-clause reason and follows **Name tension with their earlier advice** under **Asks**.
+  A doubt about a choice they made in their own work, where you have no change to propose, follows **Raise a doubt as a question** in `declines-setbacks-feedback.md`.
   Hedge with "that I know of" when not fully certain.
 - **When someone else owns a topic, loop them into the thread rather than answering on Russell's own authority — even when he's confident of the answer.**
   Bringing in the real owner means they field the follow-up questions from then on, not Russell — less work for him over time than staying the sole point of contact on something that isn't his to own.
