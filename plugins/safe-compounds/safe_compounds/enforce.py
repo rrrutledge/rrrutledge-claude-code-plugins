@@ -1317,6 +1317,15 @@ def _has_module(name):
             or any(module.name == name for module in pkgutil.iter_modules([cwd])))
 
 
+def _python_module(words, program):
+    """The module `<program> -m` runs in `words`, else None. Read only up to the
+    module name: a redirect or wildcard after it would leave the call unread."""
+    if '-m' not in words:
+        return None
+    kind, value = classify_interpreter_call(join(words[:words.index('-m') + 2]), program)
+    return value[0] if kind == 'module' else None
+
+
 def detect_program_run_as_module(command):
     """Return `(module, program)` when python or py runs `-m <module>` for a
     program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
@@ -1330,10 +1339,26 @@ def detect_program_run_as_module(command):
             continue
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
-        kind, value = classify_interpreter_call(join(words), program)
-        if kind == 'module' and value[0] in _PROGRAMS_RUN_AS_MODULES and not _has_module(value[0]):
-            return value[0], _PROGRAMS_RUN_AS_MODULES[value[0]]
+        module = _python_module(words, program)
+        if module in _PROGRAMS_RUN_AS_MODULES and not _has_module(module):
+            return module, _PROGRAMS_RUN_AS_MODULES[module]
     return None
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8`, flake8 isn't there to run
+    (_has_module) and pyflakes, which the hook approves, is. The hook can only
+    speak for the `python` it runs as, so a call that may find flake8 elsewhere
+    is left alone: an interpreter under another name or a path, or a command
+    that activates an environment, sets where Python looks, installs something,
+    or runs a tool that can do either."""
+    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return False
+    runs = list(_program_runs(command))
+    if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
+        return False
+    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+            and not _has_module('flake8') and _has_module('pyflakes'))
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1508,6 +1533,11 @@ def enforce_bash(command, written=None):
                 if module == 'py_spy' else '')
         return (f'BLOCKED: `python -m {module}` fails: `{program}` is a program and no Python module. '
                 f'Run the program with the same arguments: `{program} <args>`.' + hint)
+
+    if detect_missing_flake8(command):
+        return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '
+                'naming the files or using a plain `*` wildcard. It takes no flake8 options and does not '
+                'check line length.')
 
     spec_block = detect_spec_block(command)
     if spec_block:

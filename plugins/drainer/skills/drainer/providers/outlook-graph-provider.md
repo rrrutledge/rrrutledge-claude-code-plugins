@@ -73,4 +73,5 @@ Follow all voice and reply-vs-fresh rules in `email-base.md`, then use these Gra
 
 - **Reply-all on the thread:** `node mail.js --reply --message-id=<messageId> --body-file=<file>` - Graph's reply-all keeps the thread quote below your text automatically and preserves all To+CC recipients.
   Thread off the message `email-base.md` names.
+  `--exclude=<addr[,addr]>` drops those addresses from the draft's To and Cc.
 - **Fresh note:** `node mail.js --draft-new --to="<addr>" --subject="<subj>" --body-file=<file> [--cc="<addrs>"]`
