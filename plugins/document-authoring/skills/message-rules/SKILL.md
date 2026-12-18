@@ -367,7 +367,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Reply to mail that has sat for a week or more with a brief "Sorry for the delay in responding".
   When the reply delivers the result or answer they were waiting on, that apology opens the reply; otherwise it goes near the sign-off.
   On a chat thread he plainly missed, the same acknowledgment opens the reply ("Sorry I missed this thread:") since a short message has no sign-off to carry it.
-  Owning a mistake pointed out in chat, being caught unprepared, and deferring promised work follow `declines-setbacks-feedback.md`; a same-day gap on a scheduling ask follows `scheduling.md`.
+  Owning a mistake pointed out in chat, being caught unprepared, deferring promised work, and taking on a step that was the reader's follow `declines-setbacks-feedback.md`; a same-day gap on a scheduling ask follows `scheduling.md`.
 - **Confirm understanding with a short question** — "Let me know if I've got that right - one codebase supports two Solutions?"
   A reply that **Short acknowledgements stand alone** makes a bare acknowledgment leaves this confirmation out.
 - **Turn a generic observation back into a question aimed at the specific person** — "I guess you're just chasing AI now?" lands more personal than "I guess everyone's chasing AI these days." Center the person he's writing to rather than making a broad statement about the world.
@@ -500,7 +500,7 @@ Read every file below whose row matches the message, after this core; a message 
 | `situations/outreach-and-introductions.md` | a first touch, a reconnect after a long gap, a warm-intro request, an introduction, a reply to an offer to connect or help, a handoff to a new contact, someone copied in or added, an invitation into something new, an unsolicited update or shared resource or news, a follow-up in writing to a live conversation, or a LinkedIn connection note |
 | `situations/follow-ups.md` | a follow-up on an open ask, a status check, a check-in, a reminder, or a same-day or short-notice request for a deliverable |
 | `situations/money-sponsors-partners.md` | anything to a sponsor or partner, any ask involving money, billing, invoices, or a negotiation, any other sizable or touchy ask (a real chunk of someone's time), or a commitment that waits on an outstanding fact |
-| `situations/declines-setbacks-feedback.md` | a decline either way, bad news, a mistake of Russell's, critical feedback, a problem report or closing out an inquiry about one, reporting a fix, or a delay |
+| `situations/declines-setbacks-feedback.md` | a decline either way, bad news, a mistake of Russell's (taking on a step that was the reader's included), critical feedback, a problem report or closing out an inquiry about one, reporting a fix, or a delay |
 | `situations/job-search.md` | anything to a recruiter, interviewer, referrer, or contact helping with Russell's job search |
 | `situations/scheduling.md` | proposing, accepting, confirming, or moving a call or meeting, inviting someone to something at short notice, or a calendar invite body |
 | `situations/groups-and-org.md` | a channel or group post, a welcome to a newcomer there, a multi-recipient message or reply, a message speaking for an org Russell leads, work handed to or reviewed with colleagues, or a message where someone else owns the answer, the work, or the plan (routing to an owner, writing to a domain expert, sharing meeting notes) |

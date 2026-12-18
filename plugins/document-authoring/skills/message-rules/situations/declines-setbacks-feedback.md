@@ -56,6 +56,9 @@ Each heading names the core section its rules extend, and a pointer to a section
 - Under **Apologize genuinely and briefly**: **When someone points out your mistake in chat, the reply is the apology, the corrected fact, and the consequence others bore**, since the apology already carries the acknowledgment; a cause is stated only once verified, per **Confirming a root cause** under **Asks**.
   When a step the recipient is waiting on caught you unprepared, own that candidly in one plain clause ahead of your plan, even with an arms-length contact, since it honestly explains the pace they're waiting on.
 - Under **Apologize genuinely and briefly**: **Deferring work you had said you'd do:** open on the honest state of it (you started, or you meant to), say another priority needs your focus now, and close on a short apology.
+- Under **Apologize genuinely and briefly**: **Taking on the reader's own step:** when they ask about the mix-up it caused, answer that, say what Russell was trying to do for them, and close on a short apology hedged with "if".
+  Giving that reason hands the step back to them, so it takes the place of any request that they do it, per **Leave the reader's next step to them** in the core.
+  When the step produced a deliverable you're handing over, **Handing off a finished deliverable** in `reports-and-deliverables.md` sets where the reason goes.
 - **Give your own bad news an upside.**
   When you tell someone who helped or is rooting for you that something didn't go your way, say how Russell sees it and close the news on the good that remains, with a `[CONFIRM: …]` for either one no source gives (see **When unsure**).
 - **Answer critical feedback instead of closing warmly.**
