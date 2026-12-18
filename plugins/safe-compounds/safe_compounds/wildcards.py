@@ -13,7 +13,7 @@ from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wild
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
 # how bash reads a word. _written_out leaves a word holding any of these alone,
-# and quote_fixed_start_wildcards first reads it as bash does.
+# apart from the brackets of a plain class (_CLASS), and quote_fixed_start_wildcards first reads it as bash does.
 _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
 _MAX_MATCHES = 200
 # A `[...]` class that Python's glob reads as bash does. A negated class, a
@@ -30,8 +30,8 @@ def trusted_matches(pattern, recursive=False):
     and every one is in a trusted location (paths.is_in_trusted_location, which
     follows links). None otherwise, and for a pattern this can't read the way
     its caller will: a `{`, a `[` outside a plain class (_CLASS), or a wildcard
-    in a name starting with a dot, which could match `..`. A match must agree in
-    case too, since bash's matching is case-sensitive where Windows' is not. `recursive` makes `**` span folders, as node
+    in a name starting with a dot, which could match `..`. Without `recursive`, a match
+    must agree in case too, since bash's matching is case-sensitive where Windows' is not. `recursive` makes `**` span folders, as node
     reads it; bash without globstar reads it as `*`."""
     if '{' in pattern or '[' in _CLASS.sub('', pattern):
         return None
