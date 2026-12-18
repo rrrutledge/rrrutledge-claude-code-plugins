@@ -1056,7 +1056,8 @@ def _check_segment(seg, command, language):
     if is_unread_script_call(seg):
         log_debug("Unread script with wildcard arguments, allowing")
         return True
-    # write_out_wildcards leaves a `[` form as written; pyflakes needs no names.
+    # write_out_wildcards leaves a [...] wildcard as written; pyflakes is approved
+    # without knowing which file names it matches.
     cut = _without_wildcard_args(seg)
     kind, value = classify_interpreter_call(cut, command)
     if kind == 'module' and value[0] == 'pyflakes':
