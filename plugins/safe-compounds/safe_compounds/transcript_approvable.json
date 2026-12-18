@@ -280,6 +280,12 @@
     "required_options": ["--id", "--exact"],
     "tier": "standard"
   },
+  "Google Drive share_file": {
+    "tool": "mcp__claude_ai_Google_Drive__share_file",
+    "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",
+               "role": "text", "expirationTime": "text"},
+    "tier": "standard"
+  },
   "google calendar delete_event": {
     "tool": "mcp__claude_ai_Google_Calendar__delete_event",
     "fields": {"eventId": "id", "calendarId": "text"},

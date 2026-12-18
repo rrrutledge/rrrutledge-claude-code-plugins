@@ -31,7 +31,9 @@ entry, keyed by its shape, holds:
     tool                 an MCP entry instead: the tool's full name, with
                          `fields` and `fixed_fields` below
     fields               (MCP) {input field: kind}, the kinds as for an API
-                         entry's `fields` below; with `fixed_fields`, the only
+                         entry's `fields` below, or "email", a target the
+                         conversation names as a whole address; with
+                         `fixed_fields`, the only
                          fields the call's input may carry. An `id` field must
                          also be present, and counts toward "once per turn"
     fixed_fields         (MCP) {input field: value}, each of which the call's
@@ -504,8 +506,8 @@ def _mcp_call(tool, tool_input):
                     return None
                 ids.append(value)
                 targets.append((value, 'id'))
-            elif kind == 'name' and value:
-                targets.append((value, 'name'))
+            elif kind in ('name', 'email') and value:
+                targets.append((value, kind))
         return shape, entry, {'targets': targets, 'positionals': [], 'ids': ids}
     return None
 
@@ -637,7 +639,9 @@ def target_named(value, kind, text):
     (`group/project`) also counts when its last part appears. A `name` (a
     branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
     carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
-    `release/2.x`; a sentence's closing `.` still ends it. A `url_host` (the host of a
+    `release/2.x`; a sentence's closing `.` still ends it. An `email` also
+    rejects the other characters an address may continue with (`+`, `%`, `'`),
+    so `pat@example.org` is not found in `john+pat@example.org`. A `url_host` (the host of a
     URL the call names) counts only whole, alone or inside a URL or an email
     address: a parent domain can have many owners (`github.io`). A `host` counts
     only when `text` holds an email address at it or at a parent domain
@@ -652,6 +656,8 @@ def target_named(value, kind, text):
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
     before, after = {'name': (r'(?<![\w./-])', r'(?![\w/-]|\.\w)'),
                      'url_host': (r'(?<![\w.-])', r'(?![\w-]|\.\w)')}.get(kind, (r'(?<!\w)', r'(?!\w)'))
+    if kind == 'email':
+        before, after = r"(?<![\w.%+'/-])", r'(?![\w+/-]|\.\w)'
     return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 
