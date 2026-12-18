@@ -60,9 +60,9 @@ def trusted_matches(pattern, recursive=False):
 def _written_out(word, deletes):
     """The quoted file names bash puts in place of the unquoted `word`, or None
     to leave it as written. A word that starts with a wildcard stays: an
-    earlier segment could create a file that it then matches as an option. When the call deletes, a word that takes everything
-    in a folder (`dir/*`) names the folder too, so rm's own protections for
-    that folder still apply."""
+    earlier segment could create a file that it then matches as an option. When the call deletes, a word whose last part is only wildcards
+    and plain classes (`dir/*`, `dir/[ab]`) names the folder too, since it may
+    take everything there, so rm's own protections for that folder still apply."""
     if (not has_wildcard(word) or _NOT_PLAIN & set(_CLASS.sub('', word))
             or word.startswith(('-', '#', '*', '?', '[')) or '://' in word):
         return None
