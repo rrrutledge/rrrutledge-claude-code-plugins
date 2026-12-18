@@ -18,6 +18,11 @@ Each heading names the core section its rules extend, and a pointer to a section
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
   **When the task's own wording already shows what it's for, leave out the case for doing it** (how much it matters, what's wrong today).
   **Leave out any vote of confidence in how they'll do it, even one the drafting ask voices** (this applies **No helper tail** in `authoring-rules`).
+- **Offer work to someone who wants to learn it as a way for them to get more involved.**
+  Name a colleague already on it as a partner in it, and leave Russell's stepping back unsaid, even when the drafting ask has the newcomer take his place.
+  When the drafting ask wants a meeting, ask whether you can meet about it "when you have the chance", and leave picking a time, theirs or yours, until they answer.
+  End on where you think they could get more involved and help, which is the warm close and takes the place of any closing thanks under **Light, genuine appreciation**.
+  An offer of help that Russell asks to end on follows this line as the warm close, per **Energizing close**.
 - **Phrase a requested edit to someone else's draft as a question, not a flat correction** — "can you make it X?" reads as collaborative even when you already know exactly what should change; save the flat "should be X" framing for reference material, not a live ask.
   **When the edits are discrete errors in a finished piece, list them as a plain observation instead** - the owner can see what to do with the list, so asking them to fix it implies they needed telling.
   **With a peer or a superior, don't tell them what to do, even softened into a request.**
