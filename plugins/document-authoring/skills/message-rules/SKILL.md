@@ -103,7 +103,6 @@ Don't present a menu of options or stack a numbered list of questions.
   **When what you want from the reader is help, say you want their help and what it's for.**
 - **If you have options to resolve, pick the one you'd recommend and ask about that** — let the reader counter if they disagree.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
-  **When they ask which option you'd prefer, answer with your pick as a statement that names the condition under which it would stop working.**
   **A bulleted checklist of decisions is the same stack.**
   Ask only about the decisions you can't settle yourself, make the rest as drafting calls, and leave them out of the message.
   - **Exception - when the choice is theirs because it turns on their own convenience, relationships, or division of work** (which of several equally fine mechanisms is easiest on their end, a mailed check or an ACH, or how two peers divide joint work): name the acceptable options rather than picking one for them, since there is no decision there to steer.
