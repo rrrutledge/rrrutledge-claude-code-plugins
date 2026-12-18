@@ -59,5 +59,5 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Give your own bad news an upside.**
   When you tell someone who helped or is rooting for you that something didn't go your way, say how Russell sees it and close the news on the good that remains, with a `[CONFIRM: …]` for either one no source gives (see **When unsure**).
 - **Answer critical feedback instead of closing warmly.**
-  Credit what they did or took part in one line, acknowledge the barrier or concern in one plain sentence without itemizing each point (as in the critique-as-decline exception above), and state what you will consider changing, committing to nothing beyond what **When unsure** allows.
+  Credit what they did or took part in one line, acknowledge the barrier or concern in one plain sentence without itemizing each point (as in the critique-as-decline exception above), and state what you will consider changing, committing to nothing beyond what **Commitments** in the core allows.
   This holds for critical feedback from anyone, and the reply ends there: every warm close, a sponsor's offer of further help included, belongs to replies that answer no critique.
