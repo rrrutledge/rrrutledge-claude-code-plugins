@@ -38,7 +38,7 @@ from .paths import (
     stray_root_entry,
 )
 from .shell import (
-    ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, exports_are_harmless, has_unquoted_windows_drive_path,
+    ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
     split_options, unmark_wildcards, variables_may_change,
 )
 from .trust import get_trusted
@@ -305,11 +305,11 @@ def command_words(segment):
 
 def _without_wildcard_args(seg):
     """`seg` cut before its first word holding an unquoted `*`, `?` or `[`
-    opening a glob character class, else `seg` unchanged. For calls approved whatever
-    their arguments (a script that runs unread, `python -m pyflakes`): a wildcard
-    after the script path or module name only changes which arguments it gets. A
-    wildcard in or before either cuts it off, so the cut call isn't
-    approved. An unquoted brace before the cut leaves `seg` unchanged,
+    opening a glob character class, else `seg` unchanged. For the unread-script checks: a
+    script that runs unread is approved whatever its arguments, and a wildcard
+    after the script path only changes which arguments it gets. A wildcard in
+    or before the script path cuts the script off, so this check doesn't
+    approve the call. An unquoted brace before the cut leaves `seg` unchanged,
     so a call with a brace still prompts; a brace after the cut changes only
     arguments, like the wildcard itself."""
     words = bash_words(seg, expansions=True) or []
@@ -521,8 +521,8 @@ def _node_test_target_is_trusted(target):
     """True when a file or folder `node --test` is told to run is trusted. A
     plain path passes when it sits in a trusted script folder (_runs_unread).
     node expands a quoted wildcard, brace list, or range itself, so one of
-    those passes when every item of each list (_expand_brace_words, which
-    refuses a range) gives a pattern whose matches are all in trusted
+    those passes when every item of each list or range
+    (shell.brace_words) gives a pattern whose matches are all in trusted
     locations (wildcards.trusted_matches). A list holding a `$` or `\\` doesn't
     pass, and on Windows neither does one with an expanded pattern starting
     with `/`: Git Bash can hand node a different folder from the one that path
@@ -530,7 +530,7 @@ def _node_test_target_is_trusted(target):
     braces = '{' in target and (',' in target or re.search(r'\{[^{}]*\.\.[^{}]*\}', target))
     if not (braces or wildcards.has_wildcard(target)):
         return _runs_unread(target)
-    forms = _expand_brace_words(target)
+    forms = brace_words(target)
     if forms is None:
         return False
     if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
@@ -888,7 +888,7 @@ def _plugin_cache_script_match(seg, home):
     interpreter = re.match(r'^\s*(?:' + '|'.join(PLUGIN_CACHE_INTERPRETERS) + r')\s+', seg, re.IGNORECASE)
     if not interpreter:
         return None
-    span = next((s for s in wildcards.raw_words(seg) if s[0] == interpreter.end()), None)
+    span = next((s for s in raw_words(seg) if s[0] == interpreter.end()), None)
     words = bash_words(seg[span[0]:span[1]], wildcards=True) if span else None
     if not words or len(words) != 1 or any(c in words[0] for c in WILDCARDS):
         return None
@@ -942,78 +942,6 @@ def _pin_plugin_cache_glob(seg):
     return seg
 
 
-# A word that is a plain comma list in braces (`a{1,2,3}.json`): every item is
-# literal text with no `/`, `~`, quote, `$`, glob, or nested brace, so bash
-# expands it into the same word once per item.
-_BRACE_LIST = re.compile(r'\{[\w.-]*(?:,[\w.-]*)+\}')
-_MAX_BRACE_WORDS = 200
-# A word that is one quoted string bash passes on unchanged: single quotes
-# hold anything; double quotes hold no `$` or backtick, and a backslash only
-# before a character outside `"`, `\`, `$`, backtick, and newline, since bash
-# keeps such a backslash literal.
-_QUOTED_WORD = re.compile(r"""'[^']*'|"(?:[^"$`\\]|\\[^"$`\\\n])*\"""")
-
-
-def _expand_brace_words(word):
-    """The words bash makes from `word` by expanding each plain comma list in
-    it, or None when `word` holds any other brace, or more than
-    _MAX_BRACE_WORDS words would result."""
-    match = _BRACE_LIST.search(word)
-    if not match:
-        return None if re.search(r'[{}]', word) else [word]
-    head, tail = word[:match.start()], word[match.end():]
-    rest = _expand_brace_words(tail)
-    if rest is None:
-        return None
-    items = match[0][1:-1].split(',')
-    if len(items) * len(rest) > _MAX_BRACE_WORDS:
-        return None
-    return [head + item + end for item in items for end in rest]
-
-
-def _expand_script_args(seg, command):
-    """`seg` with each plain brace list in the script's arguments expanded the
-    way bash does, when the interpreter, its options, and the script path hold
-    no brace; else `seg` unchanged. The script reads its arguments, so the call
-    is judged on the words it receives: the script file is still read, with the
-    expanded command line as its context. Left alone, so the call prompts
-    when it holds a brace in any other form (a range, a nested list, a `$`,
-    an unclosed brace, a redirect), a brace before the script path, or more than
-    _MAX_BRACE_WORDS words once expanded. A word matching `_QUOTED_WORD`
-    stays one literal word, braces and all, since bash performs no brace
-    expansion inside quotes, and the script receives it as typed. A quoted
-    word before the script path leaves the segment alone. A word with any other quote, a backslash, `$`, or a backtick
-    leaves the segment alone, since bash may read its braces otherwise."""
-    if '{' not in seg:
-        return seg
-    try:
-        words = shlex.split(seg, posix=False)
-    except ValueError:
-        return seg
-    quoted = [bool(_QUOTED_WORD.fullmatch(w)) for w in words]
-    if any(not q and re.search(r'[\'"\\$`]', w) for q, w in zip(quoted, words)):
-        return seg
-    start = next((i for i, w in enumerate(words) if not quoted[i] and ('{' in w or '}' in w)), None)
-    if start is None:
-        return seg
-    kind, script = classify_interpreter_call(
-        ' '.join('x' if i >= start or quoted[i] else w for i, w in enumerate(words)), command)
-    if kind != 'file' or script not in words[:start]:
-        return seg
-    expanded = []
-    for i, word in enumerate(words[start:], start):
-        if quoted[i]:
-            parts = [word]
-        else:
-            parts = None if re.search(r'[<>&]', word) else _expand_brace_words(word)
-        if parts is None:
-            return seg
-        expanded.extend(parts)
-    if len(expanded) > _MAX_BRACE_WORDS:
-        return seg
-    return ' '.join([*words[:start], *expanded])
-
-
 # Standard library modules whose command line only prints, whatever its
 # arguments. sysconfig is left out: --generate-posix-vars writes files.
 _PRINT_ONLY_MODULES = {'platform', 'site'}
@@ -1023,7 +951,6 @@ def _check_segment(seg, command, language):
     """Approve a python or node call only when the hook has checked the code it
     runs, or the call runs none."""
     log_debug(f"Checking {language} segment: {seg[:100]}")
-    seg = _expand_script_args(seg, command)
     seg = _pin_plugin_cache_glob(seg)
     kind, value = classify_interpreter_call(seg, command)
     if kind in ('no-code', 'test-runner'):
@@ -1056,12 +983,6 @@ def _check_segment(seg, command, language):
     if is_unread_script_call(seg):
         log_debug("Unread script with wildcard arguments, allowing")
         return True
-    # write_out_wildcards leaves a [...] wildcard as written; pyflakes is approved
-    # without knowing which file names it matches.
-    cut = _without_wildcard_args(seg)
-    kind, value = classify_interpreter_call(cut, command)
-    if kind == 'module' and value[0] == 'pyflakes':
-        return _module_command_ok(cut, *value)
     log_debug(f"{language} call runs code the hook can't read")
     return False
 

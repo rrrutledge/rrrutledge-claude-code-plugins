@@ -565,9 +565,87 @@ def _is_plain_data_argument(before, opener, inner):
                    for t in tokens[1:])
 
 
+def raw_words(segment):
+    """(start, end) of each word of `segment` as written."""
+    tok = ShellTokenizer(segment)
+    start = None
+    while not tok.at_end():
+        pos = tok.pos
+        if tok.consume_escape():
+            start = pos if start is None else start
+            continue
+        if not tok.update_quote_state() and not tok.in_quotes() and segment[pos] in ' \t\n':
+            if start is not None:
+                yield start, pos
+                start = None
+        elif start is None:
+            start = pos
+        tok.advance()
+    if start is not None:
+        yield start, len(segment)
+
+
+# One brace expansion: a comma list (`{a,b}`) or a range (`{1..3}`, `{a..c}`).
+_BRACE = re.compile(r'\{(?:([^{}]*,[^{}]*)|(-?\d+)\.\.(-?\d+)|([a-z])\.\.([a-z])|([A-Z])\.\.([A-Z]))\}')
+# Quoting, expansions, and operators change how bash reads a brace, and an
+# assignment at the start of a command isn't brace-expanded, so a word holding
+# any of these stays as written.
+_BRACE_UNREAD = re.compile(r'''['"\\$`<>|&;()]|^[A-Za-z_]\w*\+?=''')
+_MAX_BRACE_WORDS = 200
+
+
+def brace_words(word):
+    """The words bash makes from `word` by brace expansion, empty ones dropped
+    as bash drops them, or None when `word` holds a brace in another form (a
+    nested list, a stepped or zero-padded range) or more than _MAX_BRACE_WORDS
+    words would result."""
+    match = _BRACE.search(word)
+    if not match:
+        return None if re.search(r'[{}]', word) else [word] if word else []
+    listed, low, high, *letters = match.groups()
+    if listed is not None:
+        items = listed.split(',')
+    else:
+        if low is None:
+            low, high = (str(ord(c)) for c in letters if c)
+        elif any(re.match(r'-?0\d', n) for n in (low, high)):
+            return None
+        first, last = int(low), int(high)
+        if abs(last - first) >= _MAX_BRACE_WORDS:
+            return None
+        step = 1 if last >= first else -1
+        items = [str(n) for n in range(first, last + step, step)]
+        if match[2] is None:
+            items = [chr(int(n)) for n in items]
+    head, rest = word[:match.start()], brace_words(word[match.end():])
+    # An empty tail is one empty suffix, not the no-word of an empty result.
+    rest = rest if word[match.end():] else ['']
+    if rest is None or re.search(r'[{}]', head) or len(items) * len(rest) > _MAX_BRACE_WORDS:
+        return None
+    return [made for item in items for tail in rest if (made := head + item + tail)]
+
+
+def expand_braces(cmd):
+    """`cmd` with each unquoted brace word replaced by the words bash makes from
+    it, so every check reads what the program will receive. A word
+    _BRACE_UNREAD matches, a redirect's target, and a word brace_words can't
+    read, or that would start a comment, stay as written."""
+    pieces, last, previous = [], 0, ''
+    for start, end in raw_words(cmd):
+        word, before, previous = cmd[start:end], previous, cmd[start:end]
+        if '{' not in word or before.endswith(('<', '>')) or _BRACE_UNREAD.search(word):
+            continue
+        words = brace_words(word)
+        if words is None or words == [word] or any(w.startswith('#') for w in words):
+            continue
+        pieces += [cmd[last:start], ' '.join(words)]
+        last = end
+    return ''.join(pieces) + cmd[last:]
+
+
 def rewrite_for_judging(cmd):
-    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with comments
-    removed and each `&` control operator, which backgrounds the command before
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with brace
+    expansions written out (expand_braces, unless unsure), comments removed and each `&` control operator, which backgrounds the command before
     it, written as `;`. Quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
@@ -611,7 +689,8 @@ def rewrite_for_judging(cmd):
                 backgrounded = True
         prev = ch
         tok.advance()
-    return ''.join(rewritten), unsure or tok.in_quotes(), backgrounded
+    text, unsure = ''.join(rewritten), unsure or tok.in_quotes()
+    return text if unsure else expand_braces(text), unsure, backgrounded
 
 
 def split_segments(cmd, process_substitution=False, boundaries=None):
