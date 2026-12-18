@@ -26,16 +26,18 @@ entry, keyed by its shape, holds:
     target_kind          how the conversation must name those values:
                          "repo" (the default) or "name" (a whole name, as
                          for a branch); a "repo" value is not recorded as
-                         what the call acted on, a "name" value is. An MCP
-                         entry's `target_fields` default to "positional" (a
-                         whole word), and "email" takes a whole address
+                         what the call acted on, a "name" value is
     required_options     options the call must carry, or it is ineligible
-    tool                 an MCP entry instead: the tool's full name
-    target_fields        an MCP entry's input fields that name what it acts on
-    id_fields            an MCP entry's input fields that hold an opaque id;
-                         each counts like an API <id>, and must also come
-                         from earlier in the session, like an API `id` field,
-                         so the AI sees what it names
+    tool                 an MCP entry instead: the tool's full name, with
+                         `fields` and `fixed_fields` below
+    fields               (MCP) {input field: kind}, the kinds as for an API
+                         entry's `fields` below, or "email", a target the
+                         conversation names as a whole address; with
+                         `fixed_fields`, the only
+                         fields the call's input may carry. An `id` field must
+                         also be present, and counts toward "once per turn"
+    fixed_fields         (MCP) {input field: value}, each of which the call's
+                         input must carry exactly
     body_file_options    options whose value is a file the call posts; only a
                          `.tmp` file passes (paths.scratch_text), and its text
                          goes to the AI with the call
@@ -127,6 +129,8 @@ a `strict` entry recording that decision: deletes
 credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of
 messages to other people (email, Slack, Teams), which the `document-authoring`
 skill gates on its own.
+One MCP delete has such an entry: a Google Calendar event, with no email to
+its guests.
 
 The general path
 ----------------
@@ -483,15 +487,28 @@ def matches_segment(segment):
 
 
 def _mcp_call(tool, tool_input):
-    entry = load_entries()
-    for shape, e in entry.items():
-        if e.get('tool') == tool:
-            def values(key):
-                return [str(tool_input[f]) for f in e.get(key, []) if tool_input.get(f) not in (None, '')]
-            ids = values('id_fields')
-            kind = e.get('target_kind', 'positional')
-            targets = [(v, kind) for v in values('target_fields')] + [(v, 'id') for v in ids]
-            return shape, e, {'targets': targets, 'positionals': targets, 'ids': ids}
+    """(shape, entry, parsed) for an MCP call matching an entry, else None;
+    `parsed` holds `targets`, `positionals` (always empty) and `ids`, as
+    `_read_args` returns them."""
+    for shape, entry in load_entries().items():
+        if entry.get('tool') != tool:
+            continue
+        fields, fixed = entry.get('fields', {}), entry.get('fixed_fields', {})
+        if set(tool_input) - set(fields) - set(fixed):
+            return None
+        if any(tool_input.get(name) != value for name, value in fixed.items()):
+            return None
+        targets, ids = [], []
+        for name, kind in fields.items():
+            value = str(tool_input.get(name) or '')
+            if kind == 'id':
+                if not value:
+                    return None
+                ids.append(value)
+                targets.append((value, 'id'))
+            elif kind in ('name', 'email') and value:
+                targets.append((value, kind))
+        return shape, entry, {'targets': targets, 'positionals': [], 'ids': ids}
     return None
 
 

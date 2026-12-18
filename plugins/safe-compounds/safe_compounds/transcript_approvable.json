@@ -282,10 +282,15 @@
   },
   "Google Drive share_file": {
     "tool": "mcp__claude_ai_Google_Drive__share_file",
-    "target_fields": ["emailAddress", "chatSpaceId", "permissionId"],
-    "target_kind": "email",
-    "id_fields": ["fileId"],
+    "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",
+               "role": "text", "expirationTime": "text"},
     "tier": "standard"
+  },
+  "google calendar delete_event": {
+    "tool": "mcp__claude_ai_Google_Calendar__delete_event",
+    "fields": {"eventId": "id", "calendarId": "text"},
+    "fixed_fields": {"notificationLevel": "NONE"},
+    "tier": "strict"
   },
   "curl POST unsubscribe": {
     "program": "curl",
