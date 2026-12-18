@@ -78,6 +78,18 @@
     "resolver": "current_change",
     "tier": "standard"
   },
+  "glab mr note update": {
+    "program": "glab",
+    "words": ["mr", "note", "update"],
+    "options": {"-R": "value", "--repo": "value", "-m": "value", "--message": "value"},
+    "required_positionals": 2,
+    "max_positionals": 2,
+    "id_positionals": [1],
+    "target_options": ["-R", "--repo"],
+    "body_options": ["-m", "--message"],
+    "refuse_quick_actions": true,
+    "tier": "standard"
+  },
   "glab issue note": {
     "program": "glab",
     "words": ["issue", "note"],
@@ -267,6 +279,18 @@
     "target_kind": "name",
     "required_options": ["--id", "--exact"],
     "tier": "standard"
+  },
+  "Google Drive share_file": {
+    "tool": "mcp__claude_ai_Google_Drive__share_file",
+    "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",
+               "role": "text", "expirationTime": "text"},
+    "tier": "standard"
+  },
+  "google calendar delete_event": {
+    "tool": "mcp__claude_ai_Google_Calendar__delete_event",
+    "fields": {"eventId": "id", "calendarId": "text"},
+    "fixed_fields": {"notificationLevel": "NONE"},
+    "tier": "strict"
   },
   "curl POST unsubscribe": {
     "program": "curl",

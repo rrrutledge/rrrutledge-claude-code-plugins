@@ -21,6 +21,10 @@ MCP_REVERSIBLE_WRITE_VERBS = (
     'set', 'put', 'post', 'append', 'rename', 'move', 'assign', 'label',
     'tag', 'upsert', 'write', 'attach', 'star', 'watch', 'subscribe', 'copy',
 )
+# Whatever one tool may create, another may edit in place, so these edit
+# verbs approve too. Each also names a thing (`install_patch`,
+# `apply_patch`), so it counts only as the name's first word.
+MCP_LEADING_EDIT_VERBS = ('modify', 'patch', 'amend', 'revise', 'replace')
 MCP_DESTRUCTIVE_VERBS = (
     'delete', 'remove', 'purge', 'drop', 'destroy', 'trash', 'erase',
     'wipe', 'revoke', 'deactivate', 'disable', 'uninstall', 'unlink',
@@ -104,6 +108,10 @@ def classify_mcp_tool(tool_name, tool_input=None):
     if risky:
         log_debug(f"MCP {tool_name}: destructive/irreversible word '{risky}', prompting")
         return False
+
+    if words and words[0] in MCP_LEADING_EDIT_VERBS:
+        log_debug(f"MCP {tool_name}: leading edit verb '{words[0]}', approving")
+        return True
 
     kind = _verb_kind(name, verb)
     if kind is None:
