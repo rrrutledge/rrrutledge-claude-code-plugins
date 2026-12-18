@@ -443,13 +443,16 @@ def test_hook_collects_refused_segments(command, refused, monkeypatch, trusted_j
 
 def test_eval_cases_run_the_shipped_check(ai_on):
     """Each shipped eval case is a call judge_eval reads: an entry's shape,
-    or a literal command for the general path."""
+    Bash or MCP, or a literal command for the general path."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("judge_eval", os.path.join(FIX, "..", "..", "tools", "judge_eval.py"))
     judge_eval = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(judge_eval)
     for case in judge_eval.load([os.path.join(FIX, "transcript_cases.jsonl")]):
-        assert ta._parse_bash(case["command"]) or (case["id"].startswith("general_") and ta._words(case["command"])), case["id"]
+        if "tool" in case:
+            assert ta._mcp_call(case["tool"], case["input"]), case["id"]
+        else:
+            assert ta._parse_bash(case["command"]) or (case["id"].startswith("general_") and ta._words(case["command"])), case["id"]
         assert judge_eval.transcript_judge(case)["verdict"] in ("AUTHORIZED", "NOT")
 
 
@@ -602,9 +605,89 @@ def test_unsubscribe_from_an_unnamed_domain_prompts(ai_on):
 
 def test_mcp_entry(ai_on, monkeypatch):
     monkeypatch.setattr(ta, "_entries", {"widget publish": {
-        "tool": "mcp__widgets__publish_note", "target_fields": ["mr"], "tier": "standard"}})
+        "tool": "mcp__widgets__publish_note", "fields": {"mr": "name"}, "tier": "standard"}})
     call = {"tool_name": "mcp__widgets__publish_note", "tool_input": {"mr": 42},
             "transcript_path": TRANSCRIPT, "session_id": "s1"}
     assert ta.approves(call) is True
     call["tool_input"] = {"mr": 77}
     assert ta.approves(call) is False
+
+
+def share_session(tmp_path):
+    listing = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Google_Drive__search_files",
+         "input": {"query": "calendar"}}]}}
+    found = {"type": "user", "uuid": "r1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1",
+         "content": "Plan doc, id 1AbcDocId2345; Notes doc, id 1XyzDocId6789"}]}}
+    return write_transcript(tmp_path, [human("u1", "find the docs"), listing, found,
+                                       claude("Share both with pat@example.org?"), human("u2", "Yes, share both.")])
+
+
+def share(transcript, file_id, email="pat@example.org"):
+    return {"tool_name": "mcp__claude_ai_Google_Drive__share_file", "transcript_path": transcript,
+            "session_id": "s1", "tool_input": {"fileId": file_id, "emailAddress": email, "role": "writer"}}
+
+
+def test_share_file_approves_each_listed_file_once(ai_on, tmp_path):
+    ai_on["text"] = 'AUTHORIZED: "Yes, share both."'
+    path = share_session(tmp_path)
+    assert ta.approves(share(path, "1AbcDocId2345")) is True
+    assert "Plan doc" in ai_on["prompts"][0][0]
+    assert ta.approves(share(path, "1XyzDocId6789")) is True
+    assert ta.approves(share(path, "1AbcDocId2345")) is False
+
+
+def test_email_target_is_a_whole_address():
+    assert ta.target_named("pat@example.org", "email", "share with <pat@example.org>.")
+    for longer in ("john+pat@example.org", "o'pat@example.org", "pat@example.org.au"):
+        assert not ta.target_named("pat@example.org", "email", longer)
+
+
+@pytest.mark.parametrize("file_id, email", [
+    ("1NeverSeen999", "pat@example.org"),
+    ("1AbcDocId2345", "sam@example.org"),
+    ("1AbcDocId2345", "pat@example"),
+])
+def test_share_file_prompts_for_an_unseen_file_or_recipient(ai_on, tmp_path, file_id, email):
+    assert ta.approves(share(share_session(tmp_path), file_id, email)) is False
+    assert ai_on["prompts"] == []
+
+
+DELETE_EVENT = "mcp__claude_ai_Google_Calendar__delete_event"
+EVENT_ID = "abc123def456ghi789"
+
+
+def delete_data(tmp_path, tool_input):
+    """A delete_event call after a list result showed EVENT_ID and Russell asked."""
+    transcript = write_transcript(tmp_path, [
+        {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "list_events", "input": {}}]}},
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1",
+             "content": '{"id": "%s", "summary": "Test entry"}' % EVENT_ID}]}},
+        human("u1", "You can delete the calendar test entry.")])
+    return {"tool_name": DELETE_EVENT, "tool_input": tool_input, "transcript_path": transcript,
+            "session_id": "s1"}
+
+
+@pytest.mark.parametrize("extra", [{}, {"calendarId": "primary"}])
+def test_calendar_delete_approved_once_per_event(ai_on, tmp_path, extra):
+    ai_on["text"] = "AUTHORIZED: delete the calendar test entry"
+    call = delete_data(tmp_path, {"eventId": EVENT_ID, "notificationLevel": "NONE", **extra})
+    assert ta.approves(call) is True
+    assert ta.approves(call) is False
+    assert "Test entry" in ai_on["prompts"][0][0]     # the AI sees what the id names
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"eventId": EVENT_ID},                                                 # guests may be emailed
+    {"eventId": EVENT_ID, "notificationLevel": "ALL"},
+    {"eventId": EVENT_ID, "notificationLevel": "NONE", "other": 1},        # a field no entry lists
+    {"notificationLevel": "NONE"},                                         # no event
+    {"eventId": "zzz999yyy888xxx777", "notificationLevel": "NONE"},        # an id the session never saw
+])
+def test_calendar_delete_prompts(ai_on, tmp_path, tool_input):
+    ai_on["text"] = "AUTHORIZED: delete the calendar test entry"
+    assert ta.approves(delete_data(tmp_path, tool_input)) is False
+    assert ai_on["prompts"] == []

@@ -28,8 +28,16 @@ entry, keyed by its shape, holds:
                          for a branch); a "repo" value is not recorded as
                          what the call acted on, a "name" value is
     required_options     options the call must carry, or it is ineligible
-    tool                 an MCP entry instead: the tool's full name
-    target_fields        an MCP entry's input fields that name what it acts on
+    tool                 an MCP entry instead: the tool's full name, with
+                         `fields` and `fixed_fields` below
+    fields               (MCP) {input field: kind}, the kinds as for an API
+                         entry's `fields` below, or "email", a target the
+                         conversation names as a whole address; with
+                         `fixed_fields`, the only
+                         fields the call's input may carry. An `id` field must
+                         also be present, and counts toward "once per turn"
+    fixed_fields         (MCP) {input field: value}, each of which the call's
+                         input must carry exactly
     body_file_options    options whose value is a file the call posts; only a
                          `.tmp` file passes (paths.scratch_text), and its text
                          goes to the AI with the call
@@ -121,6 +129,8 @@ a `strict` entry recording that decision: deletes
 credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of
 messages to other people (email, Slack, Teams), which the `document-authoring`
 skill gates on its own.
+One MCP delete has such an entry: a Google Calendar event, with no email to
+its guests.
 
 The general path
 ----------------
@@ -477,12 +487,28 @@ def matches_segment(segment):
 
 
 def _mcp_call(tool, tool_input):
-    entry = load_entries()
-    for shape, e in entry.items():
-        if e.get('tool') == tool:
-            targets = [(str(tool_input[f]), 'positional') for f in e.get('target_fields', [])
-                       if tool_input.get(f) not in (None, '')]
-            return shape, e, {'targets': targets, 'positionals': targets}
+    """(shape, entry, parsed) for an MCP call matching an entry, else None;
+    `parsed` holds `targets`, `positionals` (always empty) and `ids`, as
+    `_read_args` returns them."""
+    for shape, entry in load_entries().items():
+        if entry.get('tool') != tool:
+            continue
+        fields, fixed = entry.get('fields', {}), entry.get('fixed_fields', {})
+        if set(tool_input) - set(fields) - set(fixed):
+            return None
+        if any(tool_input.get(name) != value for name, value in fixed.items()):
+            return None
+        targets, ids = [], []
+        for name, kind in fields.items():
+            value = str(tool_input.get(name) or '')
+            if kind == 'id':
+                if not value:
+                    return None
+                ids.append(value)
+                targets.append((value, 'id'))
+            elif kind in ('name', 'email') and value:
+                targets.append((value, kind))
+        return shape, entry, {'targets': targets, 'positionals': [], 'ids': ids}
     return None
 
 
@@ -613,7 +639,9 @@ def target_named(value, kind, text):
     (`group/project`) also counts when its last part appears. A `name` (a
     branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
     carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
-    `release/2.x`; a sentence's closing `.` still ends it. A `url_host` (the host of a
+    `release/2.x`; a sentence's closing `.` still ends it. An `email` also
+    rejects the other characters an address may continue with (`+`, `%`, `'`),
+    so `pat@example.org` is not found in `john+pat@example.org`. A `url_host` (the host of a
     URL the call names) counts only whole, alone or inside a URL or an email
     address: a parent domain can have many owners (`github.io`). A `host` counts
     only when `text` holds an email address at it or at a parent domain
@@ -628,6 +656,8 @@ def target_named(value, kind, text):
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
     before, after = {'name': (r'(?<![\w./-])', r'(?![\w/-]|\.\w)'),
                      'url_host': (r'(?<![\w.-])', r'(?![\w-]|\.\w)')}.get(kind, (r'(?<!\w)', r'(?!\w)'))
+    if kind == 'email':
+        before, after = r"(?<![\w.%+'/-])", r'(?![\w+/-]|\.\w)'
     return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 

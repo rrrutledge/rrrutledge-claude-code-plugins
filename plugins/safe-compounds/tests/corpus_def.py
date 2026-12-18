@@ -1983,6 +1983,7 @@ CASES = [
     {"id": "mcp_edit_replace", "tool": "mcp__server__replace_thing_text", "expect": "ALLOW"},
     {"id": "mcp_destructive", "tool": "mcp__server__delete_thing", "expect": "PROMPT"},
     {"id": "mcp_blanket_configured", "tool": "mcp__myserver__whatever", "expect": "ALLOW"},
+    {"id": "mcp_drive_share_unasked", "tool": "mcp__claude_ai_Google_Drive__share_file", "expect": "PROMPT"},
     {"id": "mcp_unknown_verb", "tool": "mcp__server__frobnicate_thing", "expect": "PROMPT"},
     {"id": "mcp_known_safe_tool", "tool": "mcp__claude-in-chrome__tabs_context_mcp", "expect": "ALLOW"},
     {"id": "mcp_catalog_search", "tool": "mcp__zoom-mcp__capabilities_discover", "expect": "ALLOW"},

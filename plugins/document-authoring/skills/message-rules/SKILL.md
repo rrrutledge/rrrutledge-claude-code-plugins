@@ -80,9 +80,10 @@ A rendered preview hides which words carry a link, so spell out the URL next to 
 - **An event** — link its name to the event's own page URL, the one on the organizer's site.
 - **A document** — link its title to the document itself.
 - **A meeting or call you're offering to set up** — the booking-link rules are in `scheduling.md`.
-- **Exception - a colleague with full, established context on the specific person, document, or event referenced** (they run it, coordinate it, or work with it directly - for a person, this is the recipient's own coworker, and applies to the profile-link case above): name the concrete detail in plain text and skip the link. They already know it inside and out, so citing it over-formalizes what's otherwise a plain internal exchange.
+- **Exception - a colleague with full, established context on the specific person, document, or event referenced** (they run it, coordinate it, or work with it directly - for a person, this is a coworker the recipient works with, and applies to the profile-link case above): name the concrete detail in plain text and skip the link. They already know it inside and out, so citing it over-formalizes what's otherwise a plain internal exchange.
   A person the message asks the reader to introduce is linked, each one, however well the reader knows them.
 - **Exception - the recipient likely has no context on the specific individuals named** (they wouldn't recognize the names, and the ask doesn't turn on which specific people they are): name their shared role or function instead; when the person must still be named, lead with the role and put the name in parentheses.
+  For a person at the reader's own company whom nothing shows the reader knows, put the company ahead of the name in the running sentence, which holds over the role-and-parentheses form and applies even when the ask turns on who that person is.
 
 **A threaded reply drops a link, file, date, or detail already visible to its reader** — the auto-quoted original sitting below an email reply, or, in the same Slack/Teams thread, to a named third party who has already said, earlier in the thread, that they're watching for this. A bare acknowledgment to the original poster is the whole reply even when it also lets that third party know the content is there, since they see the thread themselves - but this covers restatement only, not a genuine ask actually directed at the third party. The same drop-the-restatement logic also covers a first reply on a new sub-topic that isn't itself a nudge (e.g. answering a delay explanation elsewhere in the thread), and a brand-new question whose answer is a person or thing already introduced earlier in the thread — give just the identifying fact the reader is missing (a name) and let that reference carry whatever role, org, or backstory is already established, rather than re-explaining it. See "Don't re-paste" in `follow-ups.md` for the repeat-ask case this generalizes.
 Something long past takes its reminder, per **Remind them of long-past context first** in **Core voice**.
@@ -124,6 +125,7 @@ Don't present a menu of options or stack a numbered list of questions.
 - **When asking someone to do something — or for their genuine read on an open question — just ask; don't pre-fill the answer.**
   State what you need and trust them to fill it; cut every hint about how to do it or what to watch for, whatever its form (a supplied script, a suggested approach, step-by-step notes, a list of candidate answers) — hints quietly narrow and lead the reply you get back.
   When the read you want is an insider's view of a person, ask whether they have worked with the person; they volunteer the rest.
+  When what you want to learn is whether they're connected to someone at all, ask whether they know the person, which leaves open how.
   **Ask for their read on a choice in work still open as what they think of it,** which leaves the verdict to them; a plan or fix of your own put up for their OK closes as `groups-and-org.md` sets.
   Logistics the ask never settled follow **When unsure**.
 - **Tell them what's happening, or check they knew it was coming.**
@@ -333,6 +335,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Word it as past news that holds them to nothing, and leave out any specific another rule withholds.
   It follows any long-gap acknowledgment and comes ahead of what leans on it.
   **Something you know from anywhere but their own telling, their automated messages included, also goes ahead of what leans on it, along with how you know it,** since they have no memory of telling you.
+  A remark of theirs that reached you through someone else is worded as something that person mentioned to you.
 - **In an email's paragraphs, write emphasis with word choice and placement.**
   The ask, the offered benefit, and a link or code the recipient will use each get a plain, direct sentence (see **Asks** for the ask, **Links** and **Handing off a finished deliverable** in `reports-and-deliverables.md` for the link), so a skim lands on them without bold.
   Bold appears in two places: the lead-in of a bullet, per `authoring-rules`, and the turn-marker name in a multi-recipient reply (see the `1on1` bullet under **Persona modes**).
