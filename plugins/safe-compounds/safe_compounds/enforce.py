@@ -366,6 +366,53 @@ def _program_runs(command):
         yield from runs or []
 
 
+# A command that mentions one is left to prompt by detect_stdin_shell.
+_DOWNLOADERS = re.compile(r'\b(curl|wget)\b')
+
+
+def detect_stdin_shell(command):
+    """Return the shell that takes its commands from stdin (`jq ... | bash`),
+    wrappers removed, else None. Those commands aren't in the call, so nothing
+    can be checked. A command that mentions curl or wget is left to prompt, so
+    an installer from the internet reaches the user."""
+    if _DOWNLOADERS.search(command):
+        return None
+    for segment in command_segments(command):
+        # Cut what opens or closes a group around the command: `|&`, `( )`, `{ }`, `x=$(`.
+        text = re.sub(r'^[\s&({]*(?:(?:\w+=)?\$\()?', '', segment.replace('\\\n', '')).rstrip(' \t\r)}')
+        for run in _program_runs(text):
+            program = _program(first_word(shlex.join(run.tokens)))
+            if not run.appended and program in SCRIPT_SHELLS and _reads_commands_from_stdin(run.tokens[1:]):
+                return program
+    return None
+
+
+def _reads_commands_from_stdin(args):
+    """True when a shell given `args` runs what arrives on stdin: `-s`, or no
+    script operand. `-c` takes its script as text, `-n` only checks syntax."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word in ('-', '--'):
+            i += 1
+            break
+        if word in ('--version', '--help'):
+            return False
+        if word.startswith('--'):
+            i += 2 if word in ('--rcfile', '--init-file') else 1
+            continue
+        if len(word) < 2 or word[0] not in '-+':
+            break
+        if word[0] == '-':
+            if 'c' in word or 'n' in word:
+                return False
+            if 's' in word:
+                return True
+        # Each `o` or `O` in a bundle takes a following word (`-euo pipefail`).
+        i += 1 + word.count('o') + word.count('O')
+    return i >= len(args) or args[i] == '/dev/stdin'
+
+
 def detect_shell_script(command):
     """Return the .sh file a segment runs directly or through bash/sh, else None."""
     for seg in command_segments(command):
@@ -1618,6 +1665,11 @@ def enforce_bash(command, written=None):
                 f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
                 f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
                 f'{interpreter} --version')
+
+    stdin_shell = detect_stdin_shell(command)
+    if stdin_shell:
+        return (f'BLOCKED: "{stdin_shell}" is reading its commands from stdin, which can\'t be '
+                f'safety-checked. {SHELL_SCRIPT_REMEDY}')
 
     shell_script = detect_shell_script(command)
     if shell_script:
