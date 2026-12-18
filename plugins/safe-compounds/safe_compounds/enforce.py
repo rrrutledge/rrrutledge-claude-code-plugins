@@ -366,16 +366,17 @@ def _program_runs(command):
         yield from runs or []
 
 
-_DOWNLOADERS = re.compile(r'\b(curl|wget)\b')
+_STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
 
 
 def detect_stdin_shell(command):
     """Return the shell that takes its commands from stdin (`jq ... | bash`),
     wrappers removed, else None. Those commands aren't in the call, so nothing
     can be checked. A command that mentions curl or wget is left to prompt, so
-    an installer from the internet reaches the user. A shell closed by `)`
-    isn't read, since a `case` arm (`bash)`) looks the same."""
-    if _DOWNLOADERS.search(command):
+    an installer from the internet reaches the user. So is one with a `case`,
+    whose patterns (`sh|bash)`) look like piped shells, and a shell closed by
+    `)` isn't read."""
+    if _STDIN_SHELL_PROMPTS.search(command):
         return None
     for segment in command_segments(command):
         # Cut the `&` of `|&` and the `(` or `{` that opens a group.
