@@ -71,16 +71,23 @@ check("a Sunday New Year's Day is observed the Monday after the two weeks (Jan 2
       business_days.business_hours_between(local(2023, 1, 2, 0), local(2023, 1, 3, 0)), 0.0)
 
 print("\nthe day a nudge goes out")
-for name, due, goes_out in [
-        ("an ordinary weekday keeps its day", date(2026, 12, 18), date(2026, 12, 18)),
-        ("an ordinary weekend day keeps its day", date(2026, 12, 19), date(2026, 12, 19)),
-        ("the first day of the Christmas break waits for Monday Jan 4", date(2026, 12, 21), date(2027, 1, 4)),
-        ("so does the last day of it, in the next year", date(2027, 1, 3), date(2027, 1, 4)),
-        ("the Saturday after Thanksgiving waits for Monday", date(2026, 11, 28), date(2026, 11, 30)),
-        ("Independence Day on a Saturday waits for Monday", date(2026, 7, 4), date(2026, 7, 6)),
-        ("Independence Day on a Sunday waits past its observed Monday", date(2027, 7, 4), date(2027, 7, 6)),
-        ("a one-day holiday waits for the next day", date(2026, 9, 7), date(2026, 9, 8))]:
-    check(name, business_days.nudge_day(due), goes_out)
+FRI_18 = date(2026, 12, 18)  # the last business day before the Christmas break
+for name, since, days, business, today, goes_out in [
+        ("with no holiday in the wait, it is the plain count", date(2026, 10, 16), 8, False, FRI_18 - timedelta(days=60),
+         date(2026, 10, 24)),
+        ("a 10-day wait across the break leaves its 14 days out", FRI_18, 10, False, FRI_18, date(2027, 1, 11)),
+        ("a shorter wait goes out sooner, so nudges don't all land together", FRI_18, 5, False, FRI_18, date(2027, 1, 6)),
+        ("asking again on that day gives the same day", FRI_18, 10, False, date(2027, 1, 11), date(2027, 1, 11)),
+        ("three business days leave out weekends and the break", FRI_18, 3, True, FRI_18, date(2027, 1, 6)),
+        ("a one-day holiday adds one day", date(2026, 9, 4), 7, False, date(2026, 9, 4), date(2026, 9, 12)),
+        ("a wait already over goes out today", date(2026, 12, 1), 7, False, FRI_18, FRI_18),
+        ("a wait already over during the break goes out Monday Jan 4", date(2026, 12, 1), 7, False, date(2026, 12, 22),
+         date(2027, 1, 4)),
+        ("a zero-day wait from a holiday goes out the next business day", date(2026, 11, 28), 0, False, date(2026, 11, 28),
+         date(2026, 11, 30)),
+        ("Independence Day on a Saturday is a holiday", date(2026, 7, 4), 0, False, date(2026, 7, 4), date(2026, 7, 6)),
+        ("Independence Day on a Sunday is a holiday too", date(2027, 7, 4), 0, False, date(2027, 7, 4), date(2027, 7, 6))]:
+    check(name, business_days.nudge_day(since, days, business, today), goes_out)
 
 
 def cli(*argv):
@@ -90,8 +97,10 @@ def cli(*argv):
     return out.getvalue().strip()
 
 
-check("the CLI prints the nudge day", cli("nudge-day", "2026-12-28"), "2027-01-04")
-check("with no date it answers for today", cli("nudge-day"), business_days.nudge_day(date.today()).isoformat())
+FAR = date.today() + timedelta(days=400)
+check("the CLI counts calendar days", cli("nudge-day", FAR.isoformat(), "20"), business_days.nudge_day(FAR, 20).isoformat())
+check("the CLI counts business days", cli("nudge-day", FAR.isoformat(), "20", "--business"),
+      business_days.nudge_day(FAR, 20, True).isoformat())
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

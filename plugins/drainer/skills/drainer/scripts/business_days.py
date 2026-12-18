@@ -3,7 +3,8 @@
 The acknowledgement sweep's 48-hour wait and the day a nudge goes out both read it.
 
 CLI (workers run it):
-    python business_days.py nudge-day [YYYY-MM-DD]     # the day a nudge due on that date (default today) goes out
+    python business_days.py nudge-day <YYYY-MM-DD> <days> [--business]
+        # the day a nudge goes out: <days> after that date, with holidays left out of the count
 """
 import argparse
 from datetime import date, datetime, time, timedelta
@@ -45,9 +46,15 @@ def is_business_day(day):
     return day.weekday() < 5 and not is_holiday(day)
 
 
-def nudge_day(day):
-    """The day a nudge due on `day` goes out: `day` itself, or the first business day after the holiday
-    it falls in."""
+def nudge_day(since, days, business=False, today=None):
+    """The day a nudge goes out after a wait of `days` from `since`. A holiday counts as if it never
+    happened; `business` leaves weekends out of the count too. A wait already over gives today, or the
+    first business day after the holiday today falls in."""
+    day = since
+    while days > 0:
+        day += timedelta(days=1)
+        days -= is_business_day(day) if business else not is_holiday(day)
+    day = max(day, today or date.today())
     if is_holiday(day):
         while not is_business_day(day):
             day += timedelta(days=1)
@@ -72,9 +79,12 @@ def business_hours_between(start, end):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="The drainer's business-day calendar.")
     sub = ap.add_subparsers(dest="command", required=True)
-    nudge = sub.add_parser("nudge-day", help="the day a nudge due on a date goes out")
-    nudge.add_argument("date", nargs="?", type=date.fromisoformat, default=date.today())
-    print(nudge_day(ap.parse_args(argv).date))
+    nudge = sub.add_parser("nudge-day", help="the day a nudge goes out")
+    nudge.add_argument("since", type=date.fromisoformat, help="the date the wait counts from")
+    nudge.add_argument("days", type=int, help="how long the wait is")
+    nudge.add_argument("--business", action="store_true", help="count business days")
+    args = ap.parse_args(argv)
+    print(nudge_day(args.since, args.days, args.business))
 
 
 if __name__ == "__main__":

@@ -224,12 +224,12 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
-Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
+Every fixed tier below counts from the last written message on that wait, from either side, in calendar days unless the tier says business days.
 A contact's reply or Russell's later send restarts the count.
 
-**Every follow-up date set here is a day a nudge can go out.**
-Run the date the rules below give through `python <skill>/scripts/business_days.py nudge-day <date>`, and set Start to the day it prints (worker-core §2, **A holiday holds every nudge**).
-When a deadline, an event, or a stated window closes before the printed day, set Start to the last business day before the holiday.
+**The script counts the wait.**
+Set Start to the day worker-core §2's **A holiday holds every nudge** has `business_days.py` print for the interval the rules below give, and name the `<date>` and `<days>` you passed in the dated comment, so the check on that day reuses them.
+When holidays push that day past a deadline, an event, or a stated window's close, set Start to the last business day before that date.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:

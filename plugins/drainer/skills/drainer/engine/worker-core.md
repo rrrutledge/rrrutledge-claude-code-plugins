@@ -117,8 +117,15 @@ A contact's earlier reply does not stand in for this check.
 
 **A holiday holds every nudge.**
 A nudge is any message that presses someone for something Russell has already asked them for or is already owed - a follow-up, a reminder, a check-in - on any channel and for any source.
-Before staging one, run `python <skill>/scripts/business_days.py nudge-day`, which prints the day a nudge due today goes out.
-When it prints a later day, run the checks above, and if they still lead to the nudge, stage nothing and move the item's next date to the printed day, recorded the way the source's CLEAR records a re-date.
+Before staging a nudge, run `python <skill>/scripts/business_days.py nudge-day <date> <days>`, which prints the day it goes out.
+Pick the two arguments by what set the nudge's day:
+- **A cadence interval** - `<date>` is the day the interval counts from (the last written message on the wait, or the day the cadence names), and `<days>` is the interval, with `--business` when it is in business days.
+- **A chosen date on a working day** - that date and 0, so it stands as chosen.
+- **A chosen date inside a holiday** - the last written message on the wait, and the days from it to the chosen date.
+  With no message to count from, as on a recurring reminder, pass the chosen date and 0.
+
+When the script prints a later day than today, run the checks above, and if they still lead to the nudge, stage nothing and move the item's next date to the printed day.
+Record the move the way the source's CLEAR records a re-date, naming the `<date>` and `<days>` used, so the next check reuses them.
 An item whose source keeps no next date waits on a Trello card with that Start.
 Other open work on the item goes ahead now, and its date moves once the nudge is all that's left.
 When a deadline or event the nudge is about falls before the printed day, bring the item to Russell with its date unchanged, and he decides what happens.
