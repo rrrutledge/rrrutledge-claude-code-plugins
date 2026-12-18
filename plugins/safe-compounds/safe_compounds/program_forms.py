@@ -509,6 +509,7 @@ _POWERCFG_READ_COMMANDS = {
     'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
 }
 _POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
+_POWERCFG_OVERLAYS = {f'overlay_scheme_{name}' for name in ('current', 'high', 'max', 'min', 'none')}
 # Prompt for everything else, each for what it does:
 #   setacvalueindex, setdcvalueindex outside the current plan's processor settings   can turn off the
 #                                    password on wake, or change what sleep, the lid and the buttons do
@@ -542,6 +543,11 @@ def _powercfg_ok(args):
     changes only that program's speed and battery use, and `reset` undoes
     `disable`.
 
+    Also approve `/overlaysetactive` with one built-in `OVERLAY_SCHEME_*` name.
+    It moves the Windows power mode slider on this machine, which changes only
+    speed and battery use, and setting the old mode again undoes it. `powercfg /?`
+    leaves this command out.
+
     A command or option may be spelled `/x`, `-x`, or `//x` (Git Bash's way to
     pass `/x`)."""
     if not args:
@@ -554,6 +560,8 @@ def _powercfg_ok(args):
             return True
         return (len(rest) == 3 and rest[0] in ('disable', 'reset')
                 and _powercfg_switch(rest[1]) in ('path', 'pfn'))
+    if command == 'overlaysetactive':
+        return len(rest) == 1 and rest[0] in _POWERCFG_OVERLAYS
     if command in ('setactive', 's'):
         return rest == ['scheme_current']
     return (command in _POWERCFG_VALUE_COMMANDS and len(rest) == 4
