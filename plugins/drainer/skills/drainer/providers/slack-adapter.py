@@ -177,8 +177,8 @@ class Provider(ProviderBase):
         return item.get("ts") if item.get("channelType") == "channel" else ""
 
     def thread_state(self, item):
-        """The conversation's recent history (Russell's own posts marked), any staged draft on it, and the
-        item's permalink."""
+        """The conversation's recent history (Russell's own posts and his reactions marked), any staged
+        draft on it, and the item's permalink."""
         channel = item.get("channel")
         hist_cmd = [self.slackjs, "--history", f"--channel={channel}", "--limit=100", "--json"]
         drafts_cmd = [self.slackjs, "--list-drafts", f"--channel={channel}", "--json"]
@@ -207,7 +207,8 @@ class Provider(ProviderBase):
             has_draft = bool(json.loads(drafts.stdout or "[]"))
         except ValueError:
             return None
-        msgs = [{"fromMe": bool(m.get("isMe")), "sent": m.get("received"), "isDraft": False} for m in history]
+        msgs = [{"fromMe": bool(m.get("isMe")), "sent": m.get("received"), "isDraft": False,
+                 "reactedByMe": any(r.get("mine") for r in m.get("reactions") or [])} for m in history]
         link = ""
         show_cmd = [self.slackjs, "--show", f"--channel={channel}", f"--ts={item.get('ts')}", "--json"]
         if item.get("threadTs"):

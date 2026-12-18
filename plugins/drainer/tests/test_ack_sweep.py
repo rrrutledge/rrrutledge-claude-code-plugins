@@ -172,7 +172,7 @@ def mine(dt, draft=False):
 empty = {"messages": [], "listUnsubscribe": False}
 check("no reply, no ledger entry: eligible", ack_sweep.thread_verdict(empty, clock, None), None)
 check("a reply from Russell after arrival rules it out",
-      ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3))]}, clock, None), "Russell already replied")
+      ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3))]}, clock, None), "Russell already answered")
 check("a staged draft from Russell is not a reply",
       ack_sweep.thread_verdict({"messages": [mine(OLD + timedelta(hours=3), draft=True)]}, clock, None), None)
 check("a reply from before the message arrived doesn't count",
@@ -187,6 +187,40 @@ check("a real reply after the ledger entry supersedes it, so a new wait can be a
 check("a skipped entry stays skipped with no reply since",
       ack_sweep.thread_verdict(empty, clock, {"status": "skipped", "at": sent_entry["at"]}),
       "already in the ack ledger (skipped)")
+
+
+def theirs(dt, reacted=False):
+    return {"fromMe": False, "sent": dt.astimezone(timezone.utc).isoformat(), "isDraft": False, "reactedByMe": reacted}
+
+
+QUESTION = OLD - timedelta(hours=1)
+SAM = OLD - timedelta(minutes=30)
+span_item = item("s", "c-s", OLD, fromId="U-PAT", unread=[
+    {"received": QUESTION.isoformat(), "fromId": "U-PAT"}, {"received": SAM.isoformat(), "fromId": "U-SAM"},
+    {"received": OLD.isoformat(), "fromId": "U-PAT"}])
+waiting = ack_sweep.waited_on(span_item)
+check("the messages waited on are the person's own in the span, not another poster's",
+      sorted(waiting), [QUESTION, OLD, OLD])
+check("Russell's reaction on the waiting message rules it out",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD, reacted=True)]}, clock, None, waiting=waiting),
+      "Russell already answered")
+check("a reaction on the person's earlier message leaves the newer ask unanswered",
+      ack_sweep.thread_verdict({"messages": [theirs(QUESTION, reacted=True), theirs(OLD)]}, clock, None,
+                               waiting=waiting), None)
+check("a reaction on a message from before the span doesn't count",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD - timedelta(days=2), reacted=True), theirs(OLD)]}, clock, None,
+                               waiting=waiting), None)
+check("nor one on another poster's message in the span",
+      ack_sweep.thread_verdict({"messages": [theirs(SAM, reacted=True), theirs(OLD)]}, clock - timedelta(hours=1),
+                               None, waiting=waiting), None)
+check("nor one on another person's later message in the channel",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD), theirs(OLD + timedelta(hours=1), reacted=True)]}, clock,
+                               None, waiting=waiting), None)
+check("a reaction counts only on someone else's message, not on Russell's own",
+      ack_sweep.thread_verdict({"messages": [dict(mine(OLD - timedelta(days=1)), reactedByMe=True), theirs(OLD)]},
+                               clock, None, waiting=waiting), None)
+check("someone else's message with no reaction of his leaves it eligible",
+      ack_sweep.thread_verdict({"messages": [theirs(OLD)]}, clock, None, waiting=waiting), None)
 check("List-Unsubscribe rules a direct sender out",
       ack_sweep.thread_verdict({"messages": [], "listUnsubscribe": True}, clock, None), "bulk mail (List-Unsubscribe)")
 check("List-Unsubscribe on a relay notification (LinkedIn) doesn't",
@@ -242,6 +276,15 @@ demo.threads["c-replied"] = {"messages": [mine(OLD + timedelta(hours=1))], "hasD
                              "listUnsubscribe": False, "link": ""}
 due = ack_sweep.sweep([item("r", "c-replied", OLD)], {"demo": demo}, rt, set(), now=NOW)
 check("a conversation Russell answered from his phone isn't proposed", due, [])
+
+demo = Demo()
+rt = runtime()
+demo.threads["c-thumbs"] = {"messages": [theirs(OLD, reacted=True)], "hasDraft": False, "listUnsubscribe": False,
+                            "link": ""}
+due = ack_sweep.sweep([item("t", "c-thumbs", OLD)], {"demo": demo}, rt, set(), now=NOW)
+check("a conversation Russell answered with a reaction isn't proposed", due, [])
+ack_sweep.sweep([item("t", "c-thumbs", OLD)], {"demo": demo}, rt, set(), now=NOW)
+check("and is remembered as answered, so the next sweep doesn't read its thread again", demo.thread_calls, ["t"])
 
 demo = Demo()
 rt = runtime()
@@ -400,7 +443,7 @@ check("an item whose person now has a session open is dropped", r.recheck(r.entr
 
 r, demo = review_for([due_entry(waiting)], [waiting])
 demo.threads["c-w"] = {"messages": [mine(NOW - timedelta(minutes=10))], "listUnsubscribe": False}
-check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("demo|c-w"))[1], "Russell already replied")
+check("a reply Russell sent while reading drops the ack", r.recheck(r.entry("demo|c-w"))[1], "Russell already answered")
 
 newer = item("w2", "c-w", datetime.now(timezone.utc) - timedelta(hours=1), corr="w@example.com")
 r, demo = review_for([due_entry(waiting)], [waiting, newer])
@@ -537,7 +580,7 @@ r, demo = review_for([due_entry(taken)], [])
 capture(r.runtime_dir, item("taken", "c-taken", OLD, _kind="reply"), ts=datetime.now(timezone.utc))
 demo.threads["c-taken"] = {"messages": [mine(NOW - timedelta(minutes=5))], "listUnsubscribe": False}
 check("a dispatched item Russell answered after the sweep drops at re-check", r.recheck(r.entry("demo|c-taken"))[1],
-      "Russell already replied")
+      "Russell already answered")
 
 r, demo = review_for([due_entry(waiting), due_entry(item("gone", "c-gone", OLD))], [waiting])
 buf = io.StringIO()
@@ -585,6 +628,15 @@ try:
 except ProviderError as e:
     raised = "gone" in str(e)
 check("a draft no longer there is a failed send naming why", raised, True)
+
+slack_adapter.run_node = lambda cmd: Ran(0, [
+    {"isMe": False, "received": "2026-12-15T14:46:00Z", "reactions": [{"name": "+1", "mine": True}]},
+    {"isMe": False, "received": "2026-12-15T14:47:00Z", "reactions": [{"name": "eyes", "mine": False}]},
+    {"isMe": True, "received": "2026-12-14T10:00:00Z"},
+] if "--history" in cmd else {} if "--show" in cmd else [])
+check("the Slack thread read marks each message Russell reacted to",
+      [m["reactedByMe"] for m in slack.thread_state({"channel": "D1", "ts": "1.0", "channelType": "im"})["messages"]],
+      [True, False, False])
 
 body_dir = tempfile.mkdtemp()
 body = os.path.join(body_dir, "ack.md")

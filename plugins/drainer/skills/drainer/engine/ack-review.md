@@ -11,8 +11,7 @@ This doc holds the judgment and the order of the calls.
 ## 1. Re-check the batch
 
 Run `python <ack script> prepare --repo <repo>`.
-It re-checks every due conversation against the live source and prints one row per conversation: `status` `ready` with what the person said (`message`), the link, how long they've waited, the send path, whether a draft is already staged (`hasDraft`), and any other waiting threads from the same person it `covers`; or `status` `dropped` with the reason it stopped qualifying.
-Carry the dropped ones as a one-line count; the rest are your batch.
+It re-checks every due conversation against the live source and prints one row per conversation: `status` `ready` with what the person said (`message`), the link, how long they've waited, the send path, whether a draft is already staged (`hasDraft`), and any other waiting threads from the same person it `covers`; or `status` `dropped` with the reason it stopped qualifying.Carry the dropped ones as a one-line count; the rest are your batch.
 
 ## 2. Sort and draft
 
@@ -78,7 +77,7 @@ Once he gives it, act on each entry as follows:
 - **A by-hand row marked done** - `python <ack script> hand-done --repo <repo> --key <key>`; one marked skipped takes `skip`.
 
 `send` re-checks the entry right before it sends, and exits 3 with the reason when it stopped qualifying or its draft couldn't be sent; tell Russell which ones that was.
-When the reason is that he already replied, that the item is no longer waiting, or that the draft is gone, read the thread, and handle an entry whose staged draft he sent as one he sent himself.
+When the reason is that he already answered, that the item is no longer waiting, or that the draft is gone, read the thread, and handle an entry whose staged draft he sent as one he sent himself.
 For a Slack row, handle a draft that is stale or still in Slack per the `slack` skill's **Sending** step 3; for any other `warning`, tell Russell what it says.
 When a `send` or `skip` prints a learning-session spawn command in its `sendConfidence` output, run it exactly as printed and name the new session by its title.
 
