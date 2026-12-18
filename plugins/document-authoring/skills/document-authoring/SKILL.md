@@ -37,7 +37,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **When one template is filled for many recipients, or a reply Russell already sent to someone else is reused as one, run the Read step's conversation check for each person before filling the template, to resolve their form of address and latest personal tie, and word each reply to what that person's own message says.**
    Beyond that check, look at his calendar for a meeting in person and the transcript of any recent meeting with them.
    Apply `message-rules`' **Open with warmth** to the tie you find, and ask him about a person whose form of address no prior message settles.
-   **State only what the thread, the ask, or a source you actually read establishes, a reaction or verdict about the recipient or a third party, what either of them said or did, and the terms of what's on offer included, even as the natural line to fill a gap.** When the draft would point to what an email or document says, open the source first.
+   **State only what the thread, the ask, or a source you actually read establishes, a reaction or verdict about the recipient or a third party, what either of them said or did, any step Russell took himself, and the terms of what's on offer included, even as the natural line to fill a gap.** When the draft would point to what an email or document says, open the source first.
    A routing choice or other logistic the ask left open follows `message-rules`' **When unsure**.
    **Finish whatever can be finished now before drafting, so the reply carries the result.**
    A task to do, a thing to check, and a choice to think over all count, down to a step only moments from finishing.
