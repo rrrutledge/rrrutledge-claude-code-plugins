@@ -6,6 +6,7 @@ lowercase forward-slash Windows path so the two compare equal.
 """
 import fnmatch
 import itertools
+import contextlib
 import json
 import os
 import re
@@ -372,6 +373,24 @@ def reset_pending_worktree_paths():
     _pending_worktree_paths.clear()
 
 
+_in_trial = False
+
+
+@contextlib.contextmanager
+def trial():
+    """Judge commands that aren't about to run: no worktree they would make is
+    recorded as this session's, and the call's own pending ones come back."""
+    global _in_trial
+    before = set(_pending_worktree_paths)
+    _in_trial = True
+    try:
+        yield
+    finally:
+        _in_trial = False
+        _pending_worktree_paths.clear()
+        _pending_worktree_paths.update(before)
+
+
 def note_new_worktree(path):
     """Note a worktree the current call makes at `path`: the rest of the command
     may write into it, and the session is recorded as its maker. A path that
@@ -379,7 +398,7 @@ def note_new_worktree(path):
     _pending_worktree_paths.add(_canonical(path))
     real = real_path_keep_last(path)
     session = _session_id()
-    if not session or not real or os.path.lexists(real):
+    if _in_trial or not session or not real or os.path.lexists(real):
         return
     entry = {'session_id': session, 'path': os.path.normcase(real)}
     try:
