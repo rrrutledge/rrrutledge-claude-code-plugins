@@ -73,6 +73,7 @@ APPROVED = [
     'powercfg //setactive SCHEME_CURRENT', 'powercfg //s SCHEME_CURRENT',
     'powercfg //powerthrottling list', 'powercfg //powerthrottling disable //path "C:\\\\Tools\\\\app.exe"',
     'powercfg -powerthrottling reset -path C:/Tools/app.exe', 'powercfg //PowerThrottling disable //pfn Some.App_abc123',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX', 'powercfg -OverlaySetActive overlay_scheme_none',
 ]
 
 PROMPTED = [
@@ -183,6 +184,8 @@ PROMPTED = [
     'powercfg //powerthrottling', 'powercfg //powerthrottling disable', 'powercfg //powerthrottling disable //path',
     'powercfg //powerthrottling enable //path app.exe', 'powercfg //powerthrottling disable app.exe x',
     'powercfg //powerthrottling disable //path app.exe extra',
+    'powercfg //overlaysetactive', 'powercfg //overlaysetactive ded574b5-45a0-4f42-8737-46345c09c238',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX extra',
 ]
 
 

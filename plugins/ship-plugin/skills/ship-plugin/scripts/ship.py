@@ -8,7 +8,8 @@ Every step checks the PR's current state first, so rerunning after any stop resu
   1. Resolve the PR (`--pr`, else the open PR for the current branch) and print its title and, in the
      plugins repo, the plugins it touches.
   2. If the session sits in a worktree on the PR's branch, require it clean and pushed, since the
-     worktree is discarded after the merge.
+     worktree is discarded after the merge. From anywhere, stop when the local branch holds commits
+     the PR lacks.
   3. Mark a draft ready, stop if workflows on the head commit are waiting for approval (a fork PR's
      can be), merge the base branch into the PR branch on GitHub if it's behind, and wait for checks.
   4. Merge by the repo's default method for the viewer, else the first it allows of squash, merge
@@ -27,7 +28,8 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      checkout that has the base branch checked out (git refuses, and this stops, if the pull would
      touch a file with local changes), or move the branch ref alone when no checkout has it. A clean
      main checkout still on the merged branch switches to the base branch first.
-  8. Remove each clean worktree on the merged branch and the local branch itself. Steps 4 and 8 delete
+  8. Remove each clean worktree on the merged branch and the local branch itself, keeping a branch that
+     holds commits the merged PR lacks. Steps 4 and 8 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
   9. In the plugins repo, refresh the marketplace and `claude plugin update` each installed plugin at
@@ -318,9 +320,22 @@ def delete_remote_branch(branch):
     run(['gh', 'api', '-X', 'DELETE', f'repos/{GH_REPO}/git/refs/heads/{branch}'])
 
 
-def clean_up_local(repo, branch):
+def unmerged_commits(repo, remote, branch, number, head, base):
+    """How many non-merge commits local `branch` holds that neither the PR's `head` nor its `base` has,
+    such as one held back for Russell's next turn; None when it can't be told."""
+    if git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)) is None:
+        return 0
+    if git('cat-file', '-e', f'{head}^{{commit}}', cwd=str(repo)) is None:
+        git('fetch', remote, f'pull/{number}/head', cwd=str(repo))
+    count = git('rev-list', '--count', '--no-merges', f'refs/heads/{branch}', f'^{head}',
+                f'^refs/remotes/{remote}/{base}', cwd=str(repo))
+    return None if count is None else int(count or 0)
+
+
+def clean_up_local(repo, remote, branch, number, head, base):
     """Remove each clean worktree still on the merged branch, then the local branch. A worktree with
-    changes in it stays, and is reported."""
+    changes in it stays, and is reported, as does a branch with commits the PR didn't merge."""
+    ahead = unmerged_commits(repo, remote, branch, number, head, base)
     kept = False
     for entry in worktree_entries(git('worktree', 'list', '--porcelain', cwd=str(repo)) or '')[1:]:
         if entry['branch'] != branch:
@@ -333,7 +348,10 @@ def clean_up_local(repo, branch):
         else:
             print(f'kept: worktree {entry["path"]} could not be removed')
             kept = True
-    if not kept and git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
+    if ahead != 0:
+        why = 'could not be compared with the PR' if ahead is None else f'has {ahead} commit(s) that did not merge'
+        print(f'kept: local branch {branch} {why}')
+    elif not kept and git('rev-parse', '--verify', '--quiet', f'refs/heads/{branch}', cwd=str(repo)):
         if git('branch', '-D', branch, cwd=str(repo)) is None:
             print(f'kept: local branch {branch} could not be deleted')
 
@@ -578,6 +596,14 @@ def ship(number, repo_arg, admin):
     if pr['state'] == 'OPEN':
         if in_worktree == pr['headRefName']:
             require_pushed(pr)
+        if own_branch:
+            held = unmerged_commits(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'],
+                                    pr['baseRefName'])
+            if held is None:
+                print(f'note: could not check local branch {pr["headRefName"]} for commits the PR lacks')
+            elif held:
+                raise ShipError(f'local branch {pr["headRefName"]} has {held} commit(s) that are not on the '
+                                'PR - push them, then rerun')
         make_mergeable(pr)
         merge(pr, admin)
     elif pr['state'] == 'CLOSED':
@@ -602,7 +628,7 @@ def ship(number, repo_arg, admin):
             print(f'ERR: version-bump run concluded {conclusion} - the version may not have moved')
     holder = sync_base(repo, base, remote, pr['headRefName'] if own_branch else None)
     if own_branch:
-        clean_up_local(repo, pr['headRefName'])
+        clean_up_local(repo, remote, pr['headRefName'], pr['number'], pr['headRefOid'], base)
     if not rollout:
         return 0
     # The drainer hands workers skill paths in the main checkout, so its files must be the merged ones.

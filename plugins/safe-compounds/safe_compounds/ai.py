@@ -36,8 +36,8 @@ def _ai_disabled():
 
 @contextlib.contextmanager
 def no_calls():
-    """Make every AI call inside the block return None, for a second look at a
-    call that has already had its one AI verdict."""
+    """Make every AI call inside the block return None, for judging that must
+    not ask for a verdict."""
     global _held
     before, _held = _held, True
     try:

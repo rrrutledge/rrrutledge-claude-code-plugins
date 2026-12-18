@@ -362,6 +362,26 @@ def test_a_commit_the_session_made_on_its_own_is_as_is(monkeypatch, session, pro
     assert _recorded(monkeypatch, commits=[LATER]) == ("merged-as-is", 1, 0)
 
 
+def test_an_answer_he_picks_in_a_question_dialog_counts(monkeypatch, session):
+    _scored()
+    session({"type": "user", "timestamp": BEFORE_LATER, "message": {"content": []},
+             "toolUseResult": {"answers": {"Which color?": "Blue"}}})
+    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+
+
+def test_a_commit_that_quotes_him_counts_as_asked(monkeypatch, session):
+    _scored()
+    session()
+    quoted = {**LATER, "messageBody": 'Russell asked: "make it blue"'}
+    assert _recorded(monkeypatch, commits=[quoted]) == ("changed", 1, 1)
+
+
+def test_a_typed_slash_command_counts(monkeypatch, session):
+    _scored()
+    session((BEFORE_LATER, "<command-message>ship</command-message>\n<command-name>/ship</command-name>"))
+    assert _recorded(monkeypatch, commits=[LATER]) == ("changed", 1, 1)
+
+
 @pytest.mark.parametrize("login,disposition", [("russ", "changed"), ("a-bot", "merged-as-is")])
 @pytest.mark.parametrize("field,at", [("comments", "createdAt"), ("reviews", "submittedAt")])
 def test_his_words_on_the_pr_count(monkeypatch, session, field, at, login, disposition):

@@ -103,12 +103,12 @@ When he picks an allow rule, a block rule, or approvable on his word:
 
 1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
 2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
-3. Commit and push the branch.
+3. Commit on the branch.
    Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.
 4. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
    Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
    An entry approvable on his word covers an irreversible call by design.
-   Run the tests again, then commit and push what the review changed.
+   Run the tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
 5. Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
    Its body says what the rule allows or blocks, why that is safe, and an example command.
    When the review leaves no rule worth keeping, open no PR, tell him why, and record `stays-prompt`.
