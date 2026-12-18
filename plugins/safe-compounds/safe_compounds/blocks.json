@@ -33,8 +33,8 @@
         "projects/<project>/merge_requests/<n>/discussions/<discussion>/notes/<n>",
         "projects/<project>/issues/<n>/discussions/<discussion>/notes/<n>"]}
     ],
-    "why": "the transcript check approves `glab mr note create` and `glab issue note` when Russell asked for the comment; a delete, a thread resolve and an emoji reaction have other endpoints, so they prompt",
-    "message": "BLOCKED: \"glab api\" is writing a merge request or issue comment by hand. Use `glab mr note create <mr-id> -m \"text\"` instead: add `--reply <discussion-id>` to answer a thread, or `--file <path> --line <n>` for a diff comment. Edit one with `glab mr note update`, and comment on an issue with `glab issue note <id> -m \"text\"`. Add `-R group/project` for another project. `glab mr note create` and `glab issue note` run when Russell asked for the comment in his current message, and ask him otherwise."
+    "why": "the transcript check approves `glab mr note create`, `glab mr note update` and `glab issue note` when Russell asked for the comment; a delete, a thread resolve and an emoji reaction have other endpoints, so they prompt",
+    "message": "BLOCKED: \"glab api\" is writing a merge request or issue comment by hand. Use `glab mr note create <mr-id> -m \"text\"` instead: add `--reply <discussion-id>` to answer a thread, or `--file <path> --line <n>` for a diff comment. Edit one with `glab mr note update <mr-id> <note-id> -m \"text\"`, and comment on an issue with `glab issue note <id> -m \"text\"`. Add `-R group/project` for another project. `glab mr note create`, `glab mr note update` and `glab issue note` run when Russell asked for the comment in his current message, and ask him otherwise."
   },
   {
     "program": ["glab"],

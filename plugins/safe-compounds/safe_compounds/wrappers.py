@@ -55,8 +55,8 @@ _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in
 # WRAPPERS, so no call is approved, even under a learned or configured name.
-# SCRIPT_SHELLS are the shells that take a script as text after `-c`, a form
-# enforce.py BLOCKs.
+# SCRIPT_SHELLS are the shells that take a script as text after `-c` or on
+# stdin, forms enforce.py BLOCKs.
 SCRIPT_SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'})
 SHELLS = SCRIPT_SHELLS | frozenset({
     'source', '.',
