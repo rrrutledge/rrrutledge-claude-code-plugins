@@ -178,7 +178,7 @@ def split_call(command):
     splits into two calls that would each be approved, else None. None too when
     two calls wouldn't do what one does: it holds `||` or a compound construct,
     the first call would change the shell the second runs in, or the second
-    reads `$?` and its kin."""
+    reads `$?`, `$!`, `$_` or `PIPESTATUS`."""
     found = []
     stripped = [s.strip() for s in split_segments(command, boundaries=found) if s.strip()]
     # A boundary with nothing since the one before it, nothing after it, or a
@@ -237,11 +237,11 @@ def find_split_block(command):
     if not split:
         return None
     operator, first, second = split
-    condition = ', and only if the first succeeded' if operator == '&&' else ''
+    condition = ' Run the second only if the first succeeds.' if operator == '&&' else ''
     return (
-        'BLOCKED: this call is headed for a prompt, and the hook can do better with two: it checks every '
-        'command before the first one runs. Run it as two calls, split between '
-        f'`{first.splitlines()[-1][-60:]}` and `{second.splitlines()[0][:60]}`{condition}.'
+        'BLOCKED: this call is headed for a prompt, and the hook would approve it as two calls: it checks '
+        'every command before the first one runs. Run it as two calls, split between '
+        f'`{first.splitlines()[-1][-60:]}` and `{second.splitlines()[0][:60]}`.{condition}'
     )
 
 
