@@ -745,6 +745,12 @@ GLAB_API_WRITES = compile_api_rules([
             why='creates a group or subgroup, which starts empty, and deleting it undoes; a group description '
                 'runs no quick actions. Every other field (membership, sharing, settings) changes who can reach '
                 'code, and an omitted visibility takes the instance default, which may be public'),
+    ApiRule(_PUT, 'groups/<group>', fields={
+                'name': _GLAB_TEXT, 'description': _GLAB_TEXT, 'visibility': r'private'},
+            why='renames a group, rewords its description, or makes it private, which setting it back undoes. '
+                'Making an existing group internal lists its name, description and contents to every signed-in '
+                "user, and setting it back can't make them unsee it, so it prompts. `path` stays out, since it moves the URL of every "
+                'project in the group; every field the new-group rule leaves out stays out too'),
     ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
 ], GLAB_API_PLACEHOLDERS)
@@ -883,10 +889,13 @@ def _glab_flags_safe(options, allowed):
 def glab_command_ok(command, args):
     """True when `args`, the words after the subcommand, are a form `command`
     allows. A positional holding `:` is a URL in place of an id or branch, which
-    names its own server, so it prompts. `_glab_flags_safe` reads the flag
-    values."""
+    names its own server, so it prompts. So does a switch given a value
+    (`--confidential=false`), which could turn off what the switch turns on.
+    `_glab_flags_safe` reads the flag values."""
     options, positionals = split_options(args, command.values)
     if len(positionals) > command.positionals or any(':' in word for word in positionals):
+        return False
+    if any(name in command.switches and value for name, value in options):
         return False
     return _glab_flags_safe(options, command.values | command.switches)
 
@@ -942,6 +951,22 @@ GLAB_COMMANDS = {
         positionals=1,
         why='edits a merge request, as `gh pr edit` is approved: each change it names can be set back, and '
             "GitLab keeps a description's history (comparing versions needs Premium or Ultimate)"),
+    # Three of its flags stay unlisted, so they prompt: --attach uploads a file
+    # at once; -p/--public shows a confidential issue to everyone who can see
+    # the project, which setting it back can't take back; and
+    # --remove-time-spent deletes the logged time entries, which nothing
+    # restores.
+    ('issue', 'update'): GlabCommand(
+        values=frozenset({
+            '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
+            '-u', '--unlabel', '-m', '--milestone', '--due-date', '-w', '--weight', '--estimate', '--spend',
+            '-R', '--repo'}),
+        switches=frozenset({
+            '-c', '--confidential', '--unassign', '--lock-discussion', '--unlock-discussion', '--remove-estimate',
+            '-h', '--help'}),
+        positionals=1,
+        why='edits an issue, as `glab issue create` and `gh issue edit` are approved: each change it names can '
+            "be set back, and GitLab keeps a description's history"),
 }
 
 
