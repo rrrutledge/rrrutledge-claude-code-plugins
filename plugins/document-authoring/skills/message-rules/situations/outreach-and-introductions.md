@@ -79,7 +79,8 @@ Each heading names the core section its rules extend, and a pointer to a section
 - After a recent meeting or interaction, acknowledge it first ("Thanks for the great call.") then transition to the action — skip only for transactional one-liners with close collaborators.
 - Lead with the person's name, then hand them the thing plainly with the link anchored to its title.
 - Frame as helpful and low-pressure; invite a look.
-- **Share event news through the reader** (a favor ask also follows **First-touch outreach**): for news from an event your org ran, lead into it by allowing that they may have missed it, and name the event as the place "we" shared it, inside the sentence that carries the news.
+- **Open event news on the shared event** (a favor ask also follows **First-touch outreach**): for news from an event your org ran, open the sentence that carries the news on the event, named as the place "we" shared it.
+  **When a source gives a reason to think they were there or could have seen the news, lead into it by allowing that they may have missed it.**
   **A reader who has heard the news from Russell live gets it recalled as something the two of you talked about,** in place of the missed-it allowance.
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
