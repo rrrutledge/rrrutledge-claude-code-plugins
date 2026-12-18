@@ -80,7 +80,7 @@
 //                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
 //                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
 //                 this way.)
-// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
+// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"] [--sender-only]
 //                (--subject replaces the default "Re: <original subject>" with the given text, used
 //                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
 //                 subject)"; the draft still threads on the original message's thread id and headers.)
@@ -816,6 +816,7 @@ const fromAccount = (orig, acct) => !!(orig.from && orig.from.value.some(a => a.
 // The To and CC a reply to `orig` goes to, picked by who wrote it:
 // - someone else's message: To = its sender; CC = its other To+CC recipients (a reply-all).
 // - our OWN sent message: keep its recipients, so a follow-up goes to the people we wrote to, not back to ourselves.
+// --sender-only leaves the message's other recipients out of CC.
 // --to overrides To, --cc adds to CC, --exclude and --bcc drop addresses from both, and CC drops anyone in To.
 // A reaction passes reaction=true: it answers the person who wrote the message and the people it went to,
 // so Reply-To, --to, --cc, and --bcc are ignored. `own` is every address of the account, left out of CC.
@@ -831,9 +832,10 @@ function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) }
         // Bare addresses, group members included, so --bcc and --exclude match every one whatever its name holds.
         ? (orig.to ? orig.to.value.flatMap(a => a.group || a).map(a => a.address).filter(Boolean).join(', ') : '')
         : (replyTo || (orig.from ? orig.from.text : '')));
-  const ccSource = fromSelf
+  let ccSource = fromSelf
     ? (orig.cc ? orig.cc.value : [])
     : [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])];
+  if (args['sender-only'] && !reaction) ccSource = [];
   const allRecips = ccSource
     .map(a => a.address).filter(a => a && !own.has(a.toLowerCase()));
   const ccList = args.cc && !reaction
@@ -926,6 +928,8 @@ async function reply() {
   if (!args['message-id'] || !args['body-file']) {
     throw new Error('--reply requires --message-id and --body-file');
   }
+  const senderOnly = args['sender-only'];
+  if (senderOnly && args.exclude) throw new Error('--sender-only and --exclude each choose the recipients; pass one');
   const { html, inline: bodyImages } = renderBodyFile();
   let gid = await findMessageId(args['message-id']);
   if (!gid) throw new Error('Original message not found in inbox or All Mail.');
@@ -935,7 +939,8 @@ async function reply() {
   const acct = await account();
   // Thread off the newest real message in the thread, not the id handed in: a correspondent-filtered search
   // hides later messages (including our own), so the given id is often stale. --exact-message keeps the given id.
-  if (!args['exact-message']) {
+  // --sender-only answers the sender of the message named, so it threads off that one.
+  if (!args['exact-message'] && !senderOnly) {
     const t = await gmail.users.threads.get({ userId: USER_ID, id: threadId, format: 'full' });
     const latest = pickLatest(t.data.messages);
     if (latest && latest.id !== gid) {
@@ -948,6 +953,7 @@ async function reply() {
     }
   }
   const { parsed: orig } = gid === givenGid ? given : await getParsed(gid);
+  if (senderOnly && fromAccount(orig, acct)) throw new Error('That message is your own; --sender-only takes the message of the person to answer.');
 
   const when = orig.date ? orig.date.toUTCString() : '';
   const quoted = `<br><br>On ${when}, ${orig.from ? orig.from.text : ''} wrote:<br>` +

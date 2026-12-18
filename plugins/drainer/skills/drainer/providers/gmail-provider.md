@@ -85,8 +85,10 @@ The auto-appended signature already names the sender, so writing one in too dupl
 Check the last line of every `--body-file` against this before running `--reply`/`--draft-new`, even when mimicking the signature style of a quoted message earlier in the thread.
 
 - **Reply-all on the thread:** `node gmail.js --reply --message-id=<messageId> --body-file=<file>` - sets In-Reply-To/References, appends the quoted original, and CCs all original To+CC recipients.
-  `--reply` resolves the thread's newest real message itself (see the `gmail` skill's `--reply` entry), so any message-id from the thread works and no inbox restore is needed.
+  A reply-all resolves the thread's newest real message itself (see the `gmail` skill's `--reply` entry), so any message-id from the thread works; `--sender-only` takes the `messageId` of the person to answer.
+  Neither needs an inbox restore.
   When the original message's `From` is a relay/group-forwarded address (Google Groups' `'X' via <Group>` rewrite is the common case - e.g. an Eventbrite notification relayed through an ISC Google Group), `--reply`'s computed recipient prefers a `Reply-To` header automatically when one is present.
   If a staged reply still looks like it's going to the relay/group instead of the real person, check the original message's headers and pass the real address explicitly via `--to="<addr>"`.
+  `--sender-only` makes it a plain reply to the message's sender alone.
   `--exclude=<addr[,addr]>` drops those addresses from the draft's To and Cc.
 - **Fresh note:** `node gmail.js --draft-new --to="<addr>" --subject="<subj>" --body-file=<file> [--cc="<addrs>"]`

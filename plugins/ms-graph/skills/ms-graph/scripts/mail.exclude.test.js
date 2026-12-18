@@ -22,3 +22,26 @@ test('a valueless --exclude fails before any draft is made', async () => {
   const client = { api: () => { throw new Error('no Graph call expected'); } };
   await assert.rejects(reply(client), /--exclude needs/);
 });
+
+test('--reply replies to all, and --sender-only makes it a plain reply', async (t) => {
+  const fs = require('node:fs');
+  const { args } = require('./mail');
+  t.mock.method(fs, 'readFileSync', () => 'Hi');
+  const calls = [];
+  let from = 'them@example.com';
+  const client = { api: (url) => ({
+    select: () => ({ get: async () => (url === '/me' ? { mail: 'Me@example.com' } : { from: who(from) }) }),
+    post: async () => { calls.push(url); return { id: 'draft' }; },
+    patch: async () => {},
+  }) };
+  delete args.exclude;
+  await reply(client);
+  args['sender-only'] = true;
+  await reply(client);
+  assert.deepStrictEqual(calls, ['/me/messages/orig/createReplyAll', '/me/messages/orig/createReply']);
+  from = 'me@example.com';
+  await assert.rejects(reply(client), /your own/);
+  args.exclude = 'other@example.com';
+  await assert.rejects(reply(client), /pass one/);
+  assert.strictEqual(calls.length, 2);
+});

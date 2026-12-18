@@ -42,8 +42,9 @@
 //                (every message in the conversation across all folders, oldest first: id, from, fromMe,
 //                 sent time, isDraft. Read-only; the drainer's acknowledgement sweep reads it to see
 //                 whether Russell already wrote on the thread.)
-// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--exclude=a@x,b@y]
-//                (creates a DRAFT reply-all in the thread; never sends; --exclude drops those addresses
+// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--sender-only | --exclude=a@x,b@y]
+//                (creates a DRAFT reply-all in the thread; never sends; --sender-only makes it a plain
+//                 reply to the message's sender alone, and refuses one of the user's own; --exclude drops those addresses
 //                 from To and Cc (bare address, case-insensitive), for a reply to only some of the people
 //                 that stays in the conversation; prints
 //                 `draft-id: <id>`, the full id --send-draft takes. --body-file is Markdown -
@@ -253,8 +254,7 @@ async function listInbox(client) {
     // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
     let myAddr = '';
     try {
-      const me = await client.api('/me').select('mail,userPrincipalName').get();
-      myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+      myAddr = await myAddress(client);
     } catch { /* leave myAddr empty */ }
     // hasAttachments is Graph's own flag: true when the message carries a file attachment, false when its
     // only attachments are inline images (a signature logo), so it marks a message that delivers a file.
@@ -294,8 +294,7 @@ async function listJunk(client) {
     // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
     let myAddr = '';
     try {
-      const me = await client.api('/me').select('mail,userPrincipalName').get();
-      myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+      myAddr = await myAddress(client);
     } catch { /* leave myAddr empty */ }
     console.log(JSON.stringify(msgs.map(m => ({
       id: m.id, conversationId: m.conversationId, subject: m.subject,
@@ -604,6 +603,12 @@ function withoutAddresses(recipients, exclude) {
   return (recipients || []).filter(r => !drop.has((r.emailAddress?.address || '').toLowerCase()));
 }
 
+// The signed-in mailbox's own address, lower-cased.
+async function myAddress(client) {
+  const me = await client.api('/me').select('mail,userPrincipalName').get();
+  return (me.mail || me.userPrincipalName || '').toLowerCase();
+}
+
 async function reply(client) {
   if (!args['message-id'] || !args['body-file']) {
     throw new Error('--reply requires --message-id and --body-file');
@@ -612,10 +617,21 @@ async function reply(client) {
   if (args.exclude !== undefined && (typeof args.exclude !== 'string' || !args.exclude.trim())) {
     throw new Error('--exclude needs =<addr[,addr]>');
   }
+  if (args['sender-only'] && args.exclude !== undefined) {
+    throw new Error('--sender-only and --exclude each choose the recipients; pass one');
+  }
   const raw = fs.readFileSync(args['body-file'], 'utf8');
   const { html, inline } = renderBody(raw, path.dirname(args['body-file']));
   const attachments = [...buildAttachments(args.attach), ...inline.map(i => i.attachment)];
-  const draft = await client.api(`/me/messages/${args['message-id']}/createReplyAll`).post({});
+  if (args['sender-only']) {
+    // Graph's createReply on the user's own message addresses the draft to the user.
+    const orig = await client.api(`/me/messages/${args['message-id']}`).select('from').get();
+    if ((orig.from?.emailAddress?.address || '').toLowerCase() === await myAddress(client)) {
+      throw new Error('That message is your own; --sender-only takes the message of the person to answer.');
+    }
+  }
+  const create = args['sender-only'] ? 'createReply' : 'createReplyAll';
+  const draft = await client.api(`/me/messages/${args['message-id']}/${create}`).post({});
   const quoted = draft.body?.content || '';
   const patch = { body: { contentType: 'html', content: html + quoted } };
   // --exclude narrows the reply-all on the draft itself, so the reply stays in the conversation.
@@ -643,8 +659,7 @@ async function thread(client) {
     .get();
   let myAddr = '';
   try {
-    const me = await client.api('/me').select('mail,userPrincipalName').get();
-    myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+    myAddr = await myAddress(client);
   } catch { /* leave myAddr empty */ }
   const out = (data.value || []).map(m => ({
     id: m.id,
@@ -755,8 +770,7 @@ async function sendSelf(client) {
   if (!args.subject || !args['body-file']) {
     throw new Error('--send-self requires --subject and --body-file');
   }
-  const me = await client.api('/me').select('mail,userPrincipalName').get();
-  const me_addr = me.mail || me.userPrincipalName;
+  const me_addr = await myAddress(client);
   const content = fs.readFileSync(args['body-file'], 'utf8');
   await client.api('/me/sendMail').post({
     message: {

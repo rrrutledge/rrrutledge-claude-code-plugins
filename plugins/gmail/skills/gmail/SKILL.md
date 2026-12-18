@@ -120,14 +120,14 @@ Under `scripts/` (run with `node`):
     `--out-dir` saves those files there.
   - Draft reply (never sends): `node gmail.js --reply --message-id=<id> --body-file=reply.md`
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
-    `<id>` is looked up across **All Mail**, and `--reply` then resolves that message's thread and threads
+    `<id>` is looked up across **All Mail**, and without `--sender-only`, `--reply` then resolves that message's thread and threads
     off the **newest non-draft, non-emoji-reaction message in it**, printing which one it chose (subject,
     sender, send time in Central). A search shows only the messages that match it, so a
     correspondent-filtered `--search` hides later replies (including the user's own); the `<id>` for
     `--reply` comes from `--thread=<threadId>` (oldest first, newest last) or from this resolution. Read the printed "threading off" line before reviewing the
     draft. `--exact-message` threads off the given id as-is.
     When the chosen message is the user's own, the reply keeps its recipients (To/CC)
-    instead of addressing back to the user; otherwise it's a reply-all to the sender + other recipients.
+    instead of addressing back to the user; otherwise it's a reply-all to the sender + other recipients, unless `--sender-only` is passed.
     Gmail emoji-reaction emails (a bare 👍/❤️ sent via Gmail's in-app reaction feature) are skipped
     automatically: Gmail shows them blank when opened, so a reply threaded off one looks empty.
   - **`--body-file` is Markdown** - write the body in Markdown (`**bold**`, `[text](url)`, paragraphs,
@@ -156,6 +156,8 @@ Under `scripts/` (run with `node`):
     `--inline` combines with `--attach` for regular files.
     **Default to `--inline` for illustrative screenshots** - a screenshot that illustrates or proves a point the body text is making belongs next to that point.
   - **`--to=<addr>` (with `--reply`)** - override the computed recipient, for threading a reply off a no-reply relay whose real correspondent is in `Reply-To` (e.g. a Google "shared a file" notification) so the reply reaches the person, not the no-reply box.
+  - **`--sender-only` (with `--reply`)** - a plain reply: To is the sender of the message `<id>` names (its `Reply-To` when it has one), and its other recipients are left off.
+    It threads off that message, and refuses one of the user's own.
   - **`--exclude=<addr[,addr]>` (with `--reply`)** - remove those addresses from the computed To and CC, so a reply-all leaves those people off.
     Matching is case-insensitive and uses the bare address, ignoring any display name.
   - **`--bcc=<addr[,addr]>` (with `--reply` / `--draft-new`)** - put those addresses on BCC.
