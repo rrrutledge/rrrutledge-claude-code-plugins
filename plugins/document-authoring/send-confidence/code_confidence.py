@@ -26,9 +26,10 @@ its scored row's `draft_id`: `merged-as-is` or `changed`. Only a change Russell 
 scorer reads the head a moment after the open), leaving out merges of the base branch, which
 sessions and `ship.py` make to a branch that is behind. `asked_commits` counts those made after Russell
 first spoke once the PR was open: the earliest message he typed in the session that opened it, or
-comment or review he left on it. One or more makes it `changed`. What he said isn't judged, so a
-question that a commit follows counts as asking. A change he asks for in some other session isn't
-seen. A PR closed unmerged gets no outcome, which keeps it out of the fit, and neither does one
+answer he gave to one of its question dialogs, or comment or review he left on it. A commit whose
+message quotes him on a `Russell asked:` line counts too, which is how a change he asked for in
+another session is seen. One or more makes it `changed`. What he said isn't judged, so a
+question that a commit follows counts as asking. A PR closed unmerged gets no outcome, which keeps it out of the fit, and neither does one
 with later commits whose session transcript is gone.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
@@ -60,6 +61,12 @@ CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
+SLASH_RE = re.compile(r"<command-(?:name|args)>([\s\S]*?)</command-(?:name|args)>")
+# Slash commands that tend the session and ask it for nothing.
+HOUSEKEEPING_RE = re.compile(
+    r"^/(clear|compact|config|effort|fast|login|logout|mcp|model|plugin|reload-plugins|status|usage)\b")
+# A commit message line carrying what Russell said, in another session, to ask for the commit.
+ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
 # The launcher's own words in a prompt it types into a live session, which Claude Code records as typed
 # by a person (session-mgr's bg_session.py, `prompt_seed` and `brief_seed`).
 LAUNCHER_RE = re.compile(r"Your task instructions are in '|^Resume from the handoff at ")
@@ -315,33 +322,48 @@ def later_commits(commits, head, opened, base):
     return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
 
 
-def spoke_in_session(session_id, opened):
-    """When Russell typed each message into the session after `opened`, or None when the session's
-    transcript is gone. A message typed while the session works is an attachment record, the rest
-    are user records. Every account's projects folder is searched."""
-    paths = glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
-    times = []
-    for path in paths:
-        for line in sc._transcript_lines(path, None):
-            if b'"human"' not in line:
-                continue
-            try:
-                e = json.loads(line.decode("utf-8", errors="replace"))
-            except ValueError:
-                continue
-            queued = e.get("attachment") or {}
+def said_in_transcript(path, after):
+    """(time, words) for each message Russell typed into the transcript at `path` after `after`,
+    and each answer he gave to a question dialog. A message typed while the session works is an
+    attachment record, the rest are user records; an answer is the dialog's tool result."""
+    for line in sc._transcript_lines(path, None):
+        if b'"human"' not in line and b'"answers"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if e.get("isSidechain"):
+            continue
+        queued, result = e.get("attachment") or {}, e.get("toolUseResult")
+        if (e.get("type") == "user" and isinstance(result, dict)
+                and isinstance(result.get("answers"), dict)):
+            notes = [n.get("notes") or "" for n in (result.get("annotations") or {}).values()]
+            text = "\n".join([str(a) for a in result["answers"].values()] + notes).strip()
+        else:
             if queued.get("type") == "queued_command":
                 origin, content = queued.get("origin"), queued.get("prompt")
             elif e.get("type") == "user" and not e.get("isMeta"):
                 origin, content = e.get("origin"), (e.get("message") or {}).get("content")
             else:
                 continue
-            if e.get("isSidechain") or (origin or {}).get("kind") != "human":
+            if (origin or {}).get("kind") != "human":
                 continue
-            text = sc._TAG_BLOCK.sub("", sc._block_text(content)).strip()
-            at = sc._parse_ts(e.get("timestamp"))
-            if text and not LAUNCHER_RE.search(text) and at and at > opened:
-                times.append(at)
+            raw = sc._block_text(content)
+            # A typed slash command is all tags, so its name and arguments are its words.
+            text = sc._TAG_BLOCK.sub("", raw).strip() or " ".join(SLASH_RE.findall(raw)).strip()
+            if LAUNCHER_RE.search(text) or HOUSEKEEPING_RE.search(text):
+                continue
+        at = sc._parse_ts(e.get("timestamp"))
+        if text and at and at > after:
+            yield at, text
+
+
+def spoke_in_session(session_id, opened):
+    """When Russell typed or answered into the session after `opened`, or None when the session's
+    transcript is gone. Every account's projects folder is searched."""
+    paths = glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+    times = [at for path in paths for at, _text in said_in_transcript(path, opened)]
     return times if paths else None
 
 
@@ -370,7 +392,8 @@ def read_outcome(scored):
         if in_session is None:
             return "no-transcript", None
         spoke = min(in_session + spoke_on_pr(pr), default=None)
-        asked = [c for c in later if spoke and sc._parse_ts(c["committedDate"]) > spoke]
+        asked = [c for c in later if (spoke and sc._parse_ts(c["committedDate"]) > spoke)
+                 or ASKED_RE.search(c.get("messageBody") or "")]
     return "merged", {"disposition": CHANGED if asked else MERGED_AS_IS,
                       "later_commits": len(later), "asked_commits": len(asked)}
 

@@ -46,15 +46,22 @@ That gate reads GitHub PRs, so on GitLab the session runs both reviews itself be
 **Russell decides when every PR merges** - by doing it himself or by saying to.
 Create the branch/commit/PR, hand Russell the link, and wait.
 Drive the work right up to "PR is open and green," then stop.
-If review surfaces changes, push one commit per round to the same branch.
+Open the PR as the last step, when every part of the work is done: side jobs finished, reviews run, commits squashed.
 
 **Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
 A round is the span between two of Russell's turns, so the `/commit/<sha>` link handed back for a round shows the whole round and nothing else.
 This holds for PR branches and plan branches alike.
 He reviews just that round's diff instead of re-reading the whole PR each time.
+So an open PR gets another pushed commit only in response to one of his turns: a message he types, an answer he picks in a question dialog, or a comment or review he leaves on the PR.
+Anything that comes up in your own turn - a slip you spot, a late fact from another session, a build you broke - stays local: the reply says what it changes, that it isn't on the PR yet, that `ship it` includes it, and that the Merge button leaves it out.
+It goes out as part of the round his next turn starts, squashed with that round's work, or re-committed with `git commit --amend --no-edit` when there is none.
+When he says ship it, re-commit a held commit that way, push it, then run the `ship-plugin` skill.
+When he asked for the change in another session, the commit message quotes him on its own line, `Russell asked: "<his words>"`, three words or more, exactly as he wrote them.
+Run `git push` as its own command.
 Analysis and review agents run on the uncommitted working tree, or on local commits squashed per the last line of this block.
 **Never force-push - fix pushed work with a new commit on top.**
 History cleanliness doesn't matter, so a mistake in pushed work gets a follow-up commit (a corrective commit or a revert) pushed normally, not an amend or rebase followed by `--force`.
+On an open PR that commit waits for Russell's next turn, as above.
 Amending and squashing are fine for local commits that have not been pushed yet; squash them into the round's one commit before the push.
 The safe-compounds hook blocks every force push (`--force`, `-f`, `--force-with-lease`, `+ref`) with this same instruction.
 
