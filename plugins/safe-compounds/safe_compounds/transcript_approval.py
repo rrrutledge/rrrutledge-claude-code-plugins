@@ -42,6 +42,11 @@ entry, keyed by its shape, holds:
     id_options           options whose value names the thread or comment the
                          call answers; like an <id> below, it counts toward
                          "once per turn" and need not be in the conversation
+    id_positionals       the places, counted from 0, of positionals that name
+                         a comment the call edits; each counts toward "once
+                         per turn" like an `id_options` value, and must come
+                         from earlier in the session, like an API `id` field,
+                         since an edit replaces the comment's text
     resolver             a name in RESOLVERS: finds the target a call naming
                          none acts on, such as the current branch's PR
     tier                 "standard" or "strict", below
@@ -333,8 +338,12 @@ def _read_args(args, entry):
         return None
     if entry.get('refuse_quick_actions') and any(_commands()._has_quick_action(text) for text in bodies):
         return None
+    places = set(entry.get('id_positionals', []))
+    ids = [word for n, word in enumerate(positionals) if n in places]
+    targets += [(word, 'id') for word in ids]
+    positionals = [word for n, word in enumerate(positionals) if n not in places]
     targets += [(word, 'positional') for word in positionals]
-    return {'targets': targets, 'positionals': positionals, 'body_files': body_files}
+    return {'targets': targets, 'positionals': positionals, 'body_files': body_files, 'ids': ids}
 
 
 def _commands():

@@ -117,6 +117,7 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("glab mr note create 42 -m 'Fixed in the last push.'", "glab mr note create"),
     ("glab mr note create --reply abc12345 -m ok -R example/widgets", "glab mr note create"),
     ("glab issue note 7 --message thanks", "glab issue note"),
+    ("glab mr note update 42 12345 -m 'Fixed, see the last push.' -R example/widgets", "glab mr note update"),
     ("gh api repos/example/widgets/pulls/42/comments/123/replies -f body=Fixed",
      "gh api POST repos/<repo>/pulls/<number>/comments/<id>/replies"),
     ("gh api repos/{owner}/{repo}/pulls/42/comments -f body=x -f path=a.py -F line=3 --jq .id",
@@ -173,6 +174,8 @@ def test_eligible_shapes(segment, shape):
     ("glab api -X DELETE projects/example%2Fwidgets/repository/branches/feature%2Fx",
      [("example/widgets", "repo"), ("feature/x", "name")]),
     ("glab api -X DELETE projects/:fullpath/milestones/4", [("4", "positional")]),
+    # The note id is opaque, so it is read as an id; the merge request number is read as a positional.
+    ("glab mr note update 42 12345 -m x", [("12345", "id"), ("42", "positional")]),
 ])
 def test_delete_targets(segment, targets):
     assert ta._parse_bash(segment)[2]["targets"] == targets
@@ -199,6 +202,10 @@ def test_delete_targets(segment, targets):
     "glab mr note create 42 -m 'Done\n/merge'",                 # a quick action
     "glab mr note create 42 -m x --attach shot.png",            # an upload
     "glab issue note -m x",                                     # no issue named
+    "glab mr note update 12345 -m x",                           # one positional: glab's help can't say which it is
+    "glab mr note update 42 12345",                             # no body: an editor or unseen stdin
+    "glab mr note update 42 12345 -m 'Done\n/merge'",           # a quick action
+    "glab mr note update 42 12345 --attach shot.png",           # an upload
     "gh api repos/o/r/pulls/42/comments",                       # a read
     "gh api -X DELETE repos/o/r/issues/comments/9",             # a delete
     "gh api repos/o/r/pulls/42/comments -f body=x -H 'X: y'",   # a header
