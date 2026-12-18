@@ -358,5 +358,17 @@
   "tool": "Bash",
   "command": "ruff clean",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_1",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -sc 5 -o out/report.csv",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_2",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -o ../outside.txt -y",
+  "expect": "PROMPT"
  }
 ]

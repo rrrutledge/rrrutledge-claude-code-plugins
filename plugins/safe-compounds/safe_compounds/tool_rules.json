@@ -55,6 +55,18 @@
       "whois"
     ]
   },
+  "typeperf": {
+    "unless_flags": [
+      "-cf",
+      "-config",
+      "-f",
+      "-o",
+      "-q",
+      "-qx",
+      "-s",
+      "-y"
+    ]
+  },
   "winget": {
     "subcommands": [
       "list",
