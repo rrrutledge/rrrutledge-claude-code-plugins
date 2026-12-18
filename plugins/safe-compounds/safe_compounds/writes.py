@@ -17,8 +17,8 @@ write itself.
 
 A write that would create a file or folder directly in the home folder or a
 drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
-destination dir takes new files only; the reason sits beside that check in
-decide_write_edit.
+destination dir takes new and existing files alike; the reason sits beside
+that check in decide_write_edit.
 """
 import os
 import re
@@ -26,7 +26,7 @@ import re
 from . import ai
 from .log import log_debug
 from .paths import (
-    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, file_exists, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
+    LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
     is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
@@ -187,11 +187,9 @@ def decide_write_edit(file_path):
 
     # The same places cp/mv/ln/mkdir may write outside the repo. A dir the user already covered with an
     # Edit/Write allow rule is theirs to have granted. A trusted destination dir (~/Downloads plus
-    # config extras) is allowed only for a file that doesn't exist yet: a Write or Edit replaces
-    # contents in place, and outside git an overwrite can't be undone.
-    if is_path_within_allowed_edits(file_path):
-        return 'allow', None
-    if is_path_within_trusted_destination(file_path) and not file_exists(file_path):
+    # config extras) takes a Write or Edit of a file that already exists as well as a new one:
+    # cp and mv may already overwrite a file there, so a Write or Edit is as reversible as they are.
+    if is_path_within_allowed_edits(file_path) or is_path_within_trusted_destination(file_path):
         return 'allow', None
 
     if ask_ai_if_temp_file(file_path):

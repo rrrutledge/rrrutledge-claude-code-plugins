@@ -2282,7 +2282,7 @@ CASES = [
     {"id": "write_downloads_plain_cwd", "tool": "Write", "file_path": "{HOME}/Downloads/notes.md",
      "cwd": "plain", "expect": "ALLOW"},
     {"id": "edit_downloads_existing_file", "tool": "Edit", "file_path": "{HOME}/Downloads/taxes.md",
-     "home_files": {"Downloads/taxes.md": "x"}, "cwd": "plain", "expect": "PROMPT"},
+     "home_files": {"Downloads/taxes.md": "x"}, "cwd": "plain", "expect": "ALLOW"},
     {"id": "write_home_root_stray", "tool": "Write", "file_path": "{HOME}/b5-postings.json",
      "cwd": "plain", "expect": "BLOCK"},
     {"id": "edit_home_root_existing_file", "tool": "Edit", "file_path": "{HOME}/todo.md",
