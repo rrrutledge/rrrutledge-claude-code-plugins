@@ -552,16 +552,22 @@ def _node_test_target_is_trusted(target):
     locations (wildcards.trusted_matches). A list holding a `$` or `\\` doesn't
     pass, and on Windows neither does one with an expanded pattern starting
     with `/`: Git Bash can hand node a different folder from the one that path
-    maps to here."""
+    maps to here.
+
+    A negated class (`[!r]`, `[^r]`) is judged as `?`, which matches every file
+    the class can and more, so all of those must be trusted. The `?` replaces the
+    class only after shell.brace_words has expanded the braces, since node
+    splits a brace list on a comma or `..` inside a class too."""
     braces = '{' in target and (',' in target or re.search(r'\{[^{}]*\.\.[^{}]*\}', target))
-    if not (braces or wildcards.has_wildcard(target)):
+    if not (braces or wildcards.has_wildcard(wildcards.NEGATED_CLASS.sub('?', target))):
         return _runs_unread(target)
     forms = brace_words(target)
     if not forms:  # an unreadable brace, or `{,}`, which leaves no name to check
         return False
     if braces and (re.search(r'[$\\]', target) or os.name == 'nt' and any(f.startswith('/') for f in forms)):
         return False
-    return all(wildcards.trusted_matches(f, recursive=True) is not None for f in forms)
+    return all(wildcards.trusted_matches(wildcards.NEGATED_CLASS.sub('?', f), recursive=True) is not None
+               for f in forms)
 
 
 # json.tool options that only change how the JSON is parsed or printed.
@@ -985,6 +991,22 @@ def _pin_plugin_cache_glob(seg):
     return seg
 
 
+def _negated_class_tests_are_trusted(seg):
+    """True for a `node --test` call whose files include an unquoted negated
+    class (`dir/[!r]*.js`), when every file passes _node_test_target_is_trusted.
+    wildcards.write_out_wildcards leaves such a word as written, so it is
+    quoted here and judged as the pattern node would expand. The pattern must be a file to run: as an option's value,
+    the extra names bash writes out would be arguments nothing checked."""
+    seg, quoted = wildcards.quote_negated_class_words(seg)
+    if not quoted:
+        return False
+    kind, value = classify_interpreter_call(seg, 'node')
+    if kind != 'test-files':
+        return False
+    before = command_words(seg)[:-len(value)]
+    return not set(quoted) & set(before) and all(map(_node_test_target_is_trusted, value))
+
+
 # Standard library modules whose command line only prints, whatever its
 # arguments. sysconfig is left out: --generate-posix-vars writes files.
 _PRINT_ONLY_MODULES = {'platform', 'site'}
@@ -1004,6 +1026,8 @@ def _check_segment(seg, command, language):
         return True
     if kind == 'test-files':
         return all(map(_node_test_target_is_trusted, value))
+    if kind == 'unknown' and command == 'node' and _negated_class_tests_are_trusted(seg):
+        return True
     if kind == 'module':
         name, args = value
         if name == 'py_compile':

@@ -1,7 +1,8 @@
 """Ready a segment's filename wildcards (`*`, `?`, `[...]`) for judging: write
 them out as the files they match, so a call over files in trusted locations is judged as the call that
 names each one, or quote those whose first character already settles how a
-program reads them."""
+program reads them, or quote negated-class words for a program that expands
+the pattern itself."""
 import fnmatch
 import glob
 import os
@@ -12,13 +13,17 @@ from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_s
 from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
-# how bash reads a word. _written_out leaves a word holding any of these alone,
-# apart from the brackets of a plain class (_CLASS), and quote_fixed_start_wildcards first reads it as bash does.
+# how bash reads a word. _is_plain rejects a word holding any of these, apart
+# from the brackets of a plain class (_CLASS); quote_negated_class_words sets
+# negated classes aside before that test, and quote_fixed_start_wildcards first
+# reads the word as bash does.
 _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
 _MAX_MATCHES = 200
 # A `[...]` class that Python's glob reads as bash does. A negated class, a
 # POSIX class and any other character in the brackets are left as written.
 _CLASS = re.compile(r'\[[\w.,+-]+\]')
+# A negated class of those same characters. It matches exactly one character.
+NEGATED_CLASS = re.compile(r'\[[!^][\w.,+-]+\]')
 
 
 def has_wildcard(text):
@@ -57,6 +62,14 @@ def trusted_matches(pattern, recursive=False):
     return found
 
 
+def _is_plain(word):
+    """True when `word` can be rewritten: apart from plain classes it holds
+    nothing in _NOT_PLAIN, it names no URL, and it starts with no wildcard,
+    `-` or `#`."""
+    return not (_NOT_PLAIN & set(_CLASS.sub('', word))
+                or word.startswith(('-', '#', '*', '?', '[')) or '://' in word)
+
+
 def _written_out(word, deletes):
     """The quoted file names bash puts in place of the unquoted `word`, or None
     to leave it as written. A word that starts with a wildcard stays: an
@@ -64,8 +77,7 @@ def _written_out(word, deletes):
     the call deletes, a word whose last part is only wildcards and plain classes
     (`dir/*`, `dir/[ab]`) names the folder too, since it may take everything
     there, so rm's own protections for that folder still apply."""
-    if (not has_wildcard(word) or _NOT_PLAIN & set(_CLASS.sub('', word))
-            or word.startswith(('-', '#', '*', '?', '[')) or '://' in word):
+    if not has_wildcard(word) or not _is_plain(word):
         return None
     if word.startswith('~'):
         home = bash_words('~')
@@ -117,6 +129,23 @@ def quote_fixed_start_wildcards(segment):
             return None
         return shlex.quote(text)
     return _rewrite_words(segment, quoted)
+
+
+def quote_negated_class_words(segment):
+    """(`segment` with each unquoted word holding a negated class quoted, those
+    words), for a program that expands a quoted pattern itself. A word stays as
+    written when it starts with `[` or `~`, or when the rest of it, with its
+    negated classes removed, fails _is_plain."""
+    quoted = []
+
+    def quote(word):
+        rest = NEGATED_CLASS.sub('', word)
+        if rest == word or word.startswith(('[', '~')) or not _is_plain(rest):
+            return None
+        quoted.append(word)
+        return shlex.quote(word)
+
+    return _rewrite_words(segment, quote), quoted
 
 
 def write_out_wildcards(segment):
