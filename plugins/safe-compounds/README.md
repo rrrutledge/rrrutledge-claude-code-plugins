@@ -296,7 +296,7 @@ safe_compounds/
   cloud.py               specs for cloud/container/infrastructure/database CLIs,
                          whose subcommands run several words deep
   wrappers.py            finds the commands env/timeout/xargs/find -exec/... run
-  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones
+  wildcards.py           writes out wildcards that match only trusted-location files; quotes `find`'s fixed-start ones and `node --test`'s negated classes
   unknown_flags.py       asks a program whether a flag exists, and blocks one it lacks
   procs.py               live Windows process-ancestry walk behind the taskkill and kill rules
   process_prompt.py      names what a refused taskkill would stop, for its prompt
