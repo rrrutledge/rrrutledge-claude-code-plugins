@@ -614,7 +614,7 @@ def rewrite_for_judging(cmd):
     return ''.join(rewritten), unsure or tok.in_quotes(), backgrounded
 
 
-def split_segments(cmd, process_substitution=False):
+def split_segments(cmd, process_substitution=False, boundaries=None):
     """Split a compound command into segments on &&, ||, ;, |, and bare newline
     operators, only when those operators appear outside quotes -- matching real
     bash, where an unquoted newline terminates a statement exactly like `;`.
@@ -628,7 +628,11 @@ def split_segments(cmd, process_substitution=False):
     `<(` or `>(` ends the split at that point with an untrusted segment, so the
     call prompts.  The text detectors in enforce.py keep the default, which
     leaves `<(...)` text in place, so a new caller that decides trust must pass
-    the flag."""
+    the flag.
+
+    A `boundaries` list gets `(start, end, operator)` for each `&&`, `||`, `;`
+    and newline of `cmd` itself, the places one command ends and the next
+    starts; a `|` joins the two sides of one pipeline, so it isn't one."""
     segments = []
     inner_segments = []
     current = []
@@ -668,11 +672,15 @@ def split_segments(cmd, process_substitution=False):
                 tok.advance(2)
                 continue
             if two in ('&&', '||'):
+                if boundaries is not None:
+                    boundaries.append((tok.pos, tok.pos + 2, two))
                 segments.append(''.join(current))
                 current = []
                 tok.advance(2)
                 continue
             if tok.peek() in (';', '|', '\n'):
+                if boundaries is not None and tok.peek() != '|':
+                    boundaries.append((tok.pos, tok.pos + 1, tok.peek()))
                 segments.append(''.join(current))
                 current = []
                 tok.advance()
