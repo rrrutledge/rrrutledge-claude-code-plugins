@@ -35,7 +35,7 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs, detect_program_run_as_module,
+    _launched_runs, detect_program_run_as_module, detect_missing_flake8,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
 from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
@@ -3547,3 +3547,48 @@ def test_python_m_runs_an_installed_module_of_a_programs_name(monkeypatch, tmp_p
     monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
     monkeypatch.setattr('importlib.util.find_spec', lambda name: object())
     assert detect_program_run_as_module('python -m tail') is None
+
+
+def test_python_m_of_a_program_blocks_with_a_redirect_and_wildcard(monkeypatch, tmp_path):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    assert detect_program_run_as_module('python -m tail src/*.py 2>&1') == ('tail', 'tail')
+
+
+def _install_only(monkeypatch, tmp_path, *modules):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr('importlib.util.find_spec', lambda name: object() if name in modules else None)
+
+
+@pytest.mark.parametrize('command', [
+    'python -m flake8 --max-line-length=130 src/*.py 2>&1 | head -20',
+    'python -m flake8',
+    'set -o pipefail; python -m flake8 src/phone[-_]*.py 2>&1 | head -20; git diff --stat',
+    'git diff --stat; timeout 60 python -m flake8 src',
+])
+def test_missing_flake8_blocks_and_names_pyflakes(monkeypatch, tmp_path, command):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    assert 'python -m pyflakes' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('command', [
+    '.venv/Scripts/python -m flake8 src',
+    'py -3.11 -m flake8 src',
+    'source .venv/bin/activate && python -m flake8 src',
+    'PATH=.venv/bin python -m flake8 src',
+    'PYTHONPATH=tools/vendor python -m flake8 src',
+    'pip install flake8 && python -m flake8 src',
+    'source env.sh && python -m flake8 src',
+    'uv sync && python -m flake8 src',
+    'py -m flake8 src',
+    'python3 -m flake8 src',
+    'python -m pyflakes src',
+])
+def test_flake8_block_leaves_other_interpreters_alone(monkeypatch, tmp_path, command):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    assert not detect_missing_flake8(command)
+
+
+@pytest.mark.parametrize('installed', [('flake8', 'pyflakes'), ()])
+def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, tmp_path, installed):
+    _install_only(monkeypatch, tmp_path, *installed)
+    assert not detect_missing_flake8('python -m flake8 src')
