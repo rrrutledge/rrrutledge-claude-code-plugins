@@ -462,7 +462,7 @@ GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
-    'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
     'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
     'workflow:list', 'workflow:view',
 }
@@ -616,6 +616,27 @@ GH_SPECIALS = {
 }
 
 
+def _gh_repo_clone_ok(seg):
+    """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
+    that git call, by git's spec. Any flag other than a bare help flag prompts,
+    since this check parses neither gh's flags nor the ones gh passes to git
+    after `--`; use `git clone` for flags. The answer is final, so the AI judge
+    can't approve what the spec refuses."""
+    from .engine import judge, segment_words  # engine imports this module
+    words = segment_words(seg)
+    if not words or 'clone' not in words:
+        return False
+    args = words[words.index('clone') + 1:]
+    if args in (['-h'], ['--help']):
+        return True
+    if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
+        return False
+    repo, *directory = args
+    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
+        repo = f'https://github.com/{repo}'
+    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+
+
 # gh global flags that consume the next token as their argument
 GH_GLOBAL_FLAGS_WITH_ARG = {'--repo', '-R', '--hostname', '--cwd'}
 
@@ -649,6 +670,8 @@ def is_gh_command_safe(seg):
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
+        if (group, action) == ('repo', 'clone'):
+            return _gh_repo_clone_ok(seg)
         if action in GH_TRUSTED_SUBCOMMANDS[group]:
             return True
         special = GH_SPECIALS.get(group, {}).get(action)

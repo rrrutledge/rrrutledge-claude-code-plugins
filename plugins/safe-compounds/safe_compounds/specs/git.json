@@ -2176,7 +2176,7 @@
    },
    "positionals": [
     {"name": "repository"},
-    {"name": "directory", "role": "new_repo", "default": ".", "why": "a new repository becomes a trusted location; with no directory it lands in this one"}
+    {"name": "directory", "role": "new_repo", "default": ".", "dev_checkout": true, "why": "a new repository becomes a trusted location, so it lands in the working directory, a trusted location, or ~/Dev/<owner>/<repo> for that GitHub repo"}
    ]
   },
   "update-ref": {
