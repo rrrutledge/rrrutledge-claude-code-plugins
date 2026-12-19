@@ -50,5 +50,7 @@ Follow all voice and reply-vs-fresh rules in `email-base.md`, then use these `ms
 
 - **Reply-all on the thread:** `node <ms-rest>/outlook-mail.js create-reply <messageId> --json <path>` - creates the reply draft in **Drafts** with the quoted original below the new text and all To+CC recipients preserved.
   Thread off the message `email-base.md` names.
+  `--exclude=<addr[,addr]>` drops those addresses from the reply-all draft's To and Cc.
+  `--sender-only` goes to the message's sender alone.
   JSON: `{ "comment": "<p>HTML body</p>" }`.
 - **Fresh note:** `node <ms-rest>/outlook-mail.js create-draft --json <path>` - JSON: `{ "subject", "body": "<p>HTML</p>", "to": ["addr"], "cc": [], "bodyType": "HTML" }`.

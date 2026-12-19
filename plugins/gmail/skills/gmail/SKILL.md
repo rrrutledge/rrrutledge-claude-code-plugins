@@ -118,17 +118,19 @@ Under `scripts/` (run with `node`):
   - List drafts: `node gmail.js --list-drafts [--top=30]` (each with its `draft-id`)
   - Show a draft: `node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]` - the draft as it stands in Drafts, edits made in Gmail included: headers, each inline image and attachment, and the HTML body.
     `--out-dir` saves those files there.
-  - Draft reply (never sends): `node gmail.js --reply-all --message-id=<id> --body-file=reply.md`, or `--reply` for a plain reply.
+  - Draft reply (never sends): `node gmail.js --reply-all --message-id=<id> --body-file=reply.md`
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
-    `--reply` goes to the sender of the message `<id>` names (its `Reply-To` when it has one), threading off that message.
-    `<id>` is looked up across **All Mail**, and `--reply-all` then resolves that message's thread and threads
+    The reply goes to everyone on the message, and `--reply` is the same command.
+    For a message meant for the sender alone, use `--reply --sender-only`: it goes to the sender of the message `<id>` names (its `Reply-To` when it has one), threading off that message.
+    Each reply prints the draft's `to:` and `cc:`.
+    `<id>` is looked up across **All Mail**, and a reply to everyone then resolves that message's thread and threads
     off the **newest non-draft, non-emoji-reaction message in it**, printing which one it chose (subject,
     sender, send time in Central). A search shows only the messages that match it, so a
-    correspondent-filtered `--search` hides later replies (including the user's own); the `<id>` for
-    `--reply-all` comes from `--thread=<threadId>` (oldest first, newest last) or from this resolution. Read the printed "threading off" line before reviewing the
+    correspondent-filtered `--search` hides later replies (including the user's own); that
+    `<id>` comes from `--thread=<threadId>` (oldest first, newest last) or from this resolution. Read the printed "threading off" line before reviewing the
     draft. `--exact-message` threads off the given id as-is.
     When the chosen message is the user's own, the reply keeps its recipients (To/CC)
-    instead of addressing back to the user (`--reply` keeps its To alone).
+    instead of addressing back to the user (`--sender-only` keeps its To alone).
     Gmail emoji-reaction emails (a bare 👍/❤️ sent via Gmail's in-app reaction feature) are skipped
     automatically: Gmail shows them blank when opened, so a reply threaded off one looks empty.
   - **`--body-file` is Markdown** - write the body in Markdown (`**bold**`, `[text](url)`, paragraphs,
@@ -158,7 +160,7 @@ Under `scripts/` (run with `node`):
     `--inline` combines with `--attach` for regular files.
     **Default to `--inline` for illustrative screenshots** - a screenshot that illustrates or proves a point the body text is making belongs next to that point.
   - **`--to=<addr>` (with `--reply` / `--reply-all`)** - override the computed recipient, for threading a reply off a no-reply relay whose real correspondent is in `Reply-To` (e.g. a Google "shared a file" notification) so the reply reaches the person, not the no-reply box.
-  - **`--exclude=<addr[,addr]>` (with `--reply-all`)** - remove those addresses from the computed To and CC, so a reply-all leaves those people off.
+  - **`--exclude=<addr[,addr]>` (with `--reply` / `--reply-all`)** - remove those addresses from the computed To and CC, so the reply leaves those people off.
     Matching is case-insensitive and uses the bare address, ignoring any display name.
   - **`--bcc=<addr[,addr]>` (with `--reply` / `--reply-all` / `--draft-new`)** - put those addresses on BCC.
     On a reply they also come off the computed To and CC.

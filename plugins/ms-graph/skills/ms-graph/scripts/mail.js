@@ -42,13 +42,13 @@
 //                (every message in the conversation across all folders, oldest first: id, from, fromMe,
 //                 sent time, isDraft. Read-only; the drainer's acknowledgement sweep reads it to see
 //                 whether Russell already wrote on the thread.)
-// Draft a reply: node mail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--exclude=a@x,b@y]
-//                (creates a DRAFT reply in the thread; never sends. --reply goes to the message's sender
-//                 alone, or to its To recipients when the message is the user's own; --reply-all goes to
-//                 everyone on it. --exclude, with --reply-all, drops those addresses
+// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--exclude=a@x,b@y | --sender-only]
+//                (creates a DRAFT reply in the thread; never sends. --reply and --reply-all are the same:
+//                 the reply goes to everyone on the message. --sender-only goes to its sender alone, or to
+//                 its To recipients when the message is the user's own. --exclude drops those addresses
 //                 from To and Cc (bare address, case-insensitive), for a reply to only some of the people
 //                 that stays in the conversation; prints
-//                 `draft-id: <id>`, the full id --send-draft takes. --body-file is Markdown -
+//                 `draft-id: <id>`, the full id --send-draft takes, and the draft's `to:` and `cc:`. --body-file is Markdown -
 //                 blank-line paragraphs, lists, **bold**, and links all render as HTML; raw HTML
 //                 passes through. --attach adds file attachments, same syntax as --draft-new.)
 // Draft new:     node mail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md \
@@ -618,34 +618,38 @@ async function reply(client) {
   if (args.exclude !== undefined && (typeof args.exclude !== 'string' || !args.exclude.trim())) {
     throw new Error('--exclude needs =<addr[,addr]>');
   }
-  const all = !!args['reply-all'];
-  if (all && args.reply) throw new Error('--reply and --reply-all each choose the recipients; pass one');
-  if (!all && args.exclude !== undefined) throw new Error('--exclude narrows a --reply-all');
+  const senderOnly = !!args['sender-only'];
+  if (senderOnly && (args['reply-all'] || args.exclude !== undefined)) {
+    throw new Error('--sender-only goes to the sender alone; drop --reply-all and --exclude');
+  }
   const raw = fs.readFileSync(args['body-file'], 'utf8');
   const { html, inline } = renderBody(raw, path.dirname(args['body-file']));
   const attachments = [...buildAttachments(args.attach), ...inline.map(i => i.attachment)];
   // Graph's createReply on the user's own message addresses the user, so that reply takes the
   // message's To recipients instead, as mail apps do.
   let ownTo;
-  if (!all) {
+  if (senderOnly) {
     const orig = await client.api(`/me/messages/${args['message-id']}`).select('from,toRecipients').get();
     if ((orig.from?.emailAddress?.address || '').toLowerCase() === await myAddress(client)) ownTo = orig.toRecipients;
   }
-  const create = all ? 'createReplyAll' : 'createReply';
+  const create = senderOnly ? 'createReply' : 'createReplyAll';
   const draft = await client.api(`/me/messages/${args['message-id']}/${create}`).post({});
   const quoted = draft.body?.content || '';
   const patch = { body: { contentType: 'html', content: html + quoted } };
   if (ownTo) Object.assign(patch, { toRecipients: ownTo, ccRecipients: [] });
-  // --exclude narrows the reply-all on the draft itself, so the reply stays in the conversation.
+  // --exclude narrows the reply on the draft itself, so the reply stays in the conversation.
   if (args.exclude !== undefined) {
     patch.toRecipients = withoutAddresses(draft.toRecipients, args.exclude);
     patch.ccRecipients = withoutAddresses(draft.ccRecipients, args.exclude);
   }
-  await client.api(`/me/messages/${draft.id}`).patch(patch);
+  const saved = await client.api(`/me/messages/${draft.id}`).patch(patch);
   await addAttachments(client, draft.id, attachments);
+  const list = (recipients) => (recipients || []).map(r => r.emailAddress.address).join(', ') || '(none)';
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : '';
   console.log(`Draft reply created in thread${extra} (id ${draft.id.slice(0, 20)}...). Review in Outlook Drafts.`);
   console.log(`draft-id: ${draft.id}`);
+  console.log(`to: ${list(saved.toRecipients)}`);
+  console.log(`cc: ${list(saved.ccRecipients)}`);
   printAttachmentLines(args.attach, inline);
 }
 

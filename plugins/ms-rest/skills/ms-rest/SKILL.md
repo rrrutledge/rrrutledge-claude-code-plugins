@@ -44,7 +44,7 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js <command
 | `delete <id>` | Moves the message to **Deleted Items** (reversible). |
 | `token [--force]` | Ensure/refresh the cached token; prints a one-line status. `--force` re-sniffs. |
 | `create-draft --json <path>` | Creates a NEW draft email. Prints `{draftId, webLink, folder:"Drafts", sent:false}`. |
-| `create-reply <id> --json <path>` | Creates a **reply draft** to `<id>` with the quoted original below the new text. Prints `{draftId, webLink, ...}`. |
+| `create-reply <id> --json <path> [--exclude=a@x,b@y \| --sender-only]` | Creates a **reply-all draft** to `<id>` with the quoted original below the new text. `--exclude` leaves those people off; `--sender-only` goes to the sender alone, or to the To recipients of the user's own message. Prints `{draftId, webLink, to, cc, ...}`. |
 | `send-draft <id> --yes` | **Sends** an existing draft. Gated - refuses without `--yes`. |
 
 `<id>` everywhere is the Outlook REST message id returned by `enumerate`/`get`.
