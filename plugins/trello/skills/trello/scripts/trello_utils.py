@@ -473,6 +473,27 @@ def _card_is_done(card, lists_by_id, done_substrs):
     return any(t in name for t in done_substrs)
 
 
+def _find_card(ref, by_shortlink, session):
+    """The card a shortlink or id names, or None when it can't be read. `by_shortlink` holds open
+    cards only, so an archived card is looked up on its own."""
+    if ref in by_shortlink:
+        return by_shortlink[ref]
+    try:
+        return trello_request('GET', f'/cards/{ref}', session, params={'fields': 'closed,idList,shortLink'})
+    except Exception:
+        return None
+
+
+def _all_blockers_done(blockers, by_shortlink, lists_by_id, done_substrs, session):
+    """True when every named blocker is archived or in a terminal list. One that can't be found
+    keeps the card blocked."""
+    for ref in blockers:
+        card = _find_card(ref, by_shortlink, session)
+        if card is None or not _card_is_done(card, lists_by_id, done_substrs):
+            return False
+    return True
+
+
 def cascade_unblock(board_id, finished_card_id, session,
                     blocked_label_substr='blocked',
                     done_substrs=('finished', 'abandoned', 'adopted', 'done')):
@@ -486,8 +507,8 @@ def cascade_unblock(board_id, finished_card_id, session,
     cards = get_board_cards(board_id, session, fields='all')
     lists_by_id = {l['id']: l['name'] for l in get_board_lists(board_id, session)}
     by_shortlink = {c.get('shortLink'): c for c in cards if c.get('shortLink')}
-    finished = next((c for c in cards if c.get('id') == finished_card_id
-                     or c.get('shortLink') == finished_card_id), None)
+    by_id = {c.get('id'): c for c in cards}
+    finished = by_id.get(finished_card_id) or _find_card(finished_card_id, by_shortlink, session)
     if not finished:
         return []
     finished_keys = {finished.get('id'), finished.get('shortLink')}
@@ -498,13 +519,7 @@ def cascade_unblock(board_id, finished_card_id, session,
         if not blockers or finished_keys.isdisjoint(blockers):
             continue
         # Only unblock once every blocker this card names is resolved (handles multi-blocker + chains).
-        all_done = True
-        for sl in blockers:
-            blk = by_shortlink.get(sl)
-            if blk is None or not _card_is_done(blk, lists_by_id, done_substrs):
-                all_done = False
-                break
-        if not all_done:
+        if not _all_blockers_done(blockers, by_shortlink, lists_by_id, done_substrs, session):
             continue
         for label in card.get('labels', []):
             if blocked_label_substr in (label.get('name') or '').lower():
@@ -519,10 +534,11 @@ def sweep_unblock(board_ids, session,
                    done_substrs=('finished', 'abandoned', 'adopted', 'done')):
     """Pull-unblock backstop across MULTIPLE boards: a blocker and the card it blocks are often on
     different boards (e.g. a resume-prep task on Personal Follow-Up blocking an application card on Job
-    Search Outreach) - cascade_unblock and a single-board sweep are both blind to that, since they only
-    look up shortlinks within one board's own card list. This does one combined pass over every board in
-    `board_ids` (2 read calls per board, not per blocker) and frees any card whose named blockers are ALL
-    already done, regardless of which board they live on or how/when they finished.
+    Search Outreach), and a single-board scan can't see another board's terminal lists, so it can't tell
+    that an open card there is finished. This does one combined pass over every board in `board_ids`
+    (2 read calls per board, plus one per blocker that isn't an open card on them) and frees any card
+    whose named blockers are ALL already done, regardless of which board they live on or how/when they
+    finished.
 
     cascade_unblock is a PUSH triggered at the moment a worker finishes a specific card; it's blind to an
     upstream card finished any other way (Russell moving it by hand in the Trello UI, a card closed
@@ -544,16 +560,12 @@ def sweep_unblock(board_ids, session,
         blockers = parse_blocked_by(card.get('desc'))
         if not blockers:
             continue
-        all_done = all(
-            by_shortlink.get(sl) is not None and _card_is_done(by_shortlink[sl], lists_by_id, done_substrs)
-            for sl in blockers
-        )
-        if not all_done:
-            continue
         blocked_labels = [l for l in card.get('labels', [])
                           if blocked_label_substr in (l.get('name') or '').lower()]
         if not blocked_labels:
             continue  # already unblocked (label previously stripped) - nothing to do
+        if not _all_blockers_done(blockers, by_shortlink, lists_by_id, done_substrs, session):
+            continue
         for label in blocked_labels:
             remove_label_from_card(card['id'], label['id'], session)
         update_card(card['id'], {'start': today}, session)

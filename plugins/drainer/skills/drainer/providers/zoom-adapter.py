@@ -77,46 +77,6 @@ class Provider(ProviderBase):
             token_cache = None
         self._zoom = ZoomClient(client_id=client_id, token_cache=token_cache, error_prefix=self.name)
 
-    def _config_block(self, repo):
-        """The indented body of `providers.<name>` in the repo's drainer.local.md."""
-        if not repo:
-            return ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                text = f.read()
-        except OSError:
-            return ""
-        out, in_block = [], False
-        for line in text.splitlines():
-            if re.match(rf"^  {re.escape(self.name)}\s*:\s*$", line):
-                in_block = True
-                continue
-            if in_block:
-                if re.match(r"^  \S", line) or re.match(r"^\S", line):
-                    break
-                out.append(line)
-        return "\n".join(out)
-
-    @staticmethod
-    def _int_knob(block, key, default):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\s*(?:#.*)?$", block, re.MULTILINE)
-        return int(m.group(1)) if m else default
-
-    @staticmethod
-    def _str_knob(block, key):
-        # The lazy `.+?` stops at the first point that lets the rest of the pattern match, which is
-        # right before a trailing ` # comment` - so an inline comment on a config line (every knob line
-        # in drainer.local.md's zoom block carries one) is never captured as part of the value.
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(.+?)\s*(?:#.*)?$", block, re.MULTILINE)
-        return m.group(1).strip().strip('"\'') if m else None
-
-    @staticmethod
-    def _list_knob(block, key):
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*$", block, re.MULTILINE)
-        if not m or not m.group(1).strip():
-            return []
-        return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
-
     @staticmethod
     def _age_seconds(obtained_at):
         try:
