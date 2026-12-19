@@ -40,6 +40,8 @@ PASS_OPTIONS = {"--delete", "--dry-run", "--tags", "--all", "--branches", "--mir
 # Words that run the command after them: `timeout 60 git push`, `then git push`.
 WRAPPERS = {"timeout", "env", "time", "nice", "nohup", "if", "elif", "while", "until", "then", "do",
             "else", "{", "!"}
+# The words that run the command after them with a repo's pinned tools.
+MISE_EXEC = (["mise", "x", "--"], ["mise", "exec", "--"])
 # A command that writes a comment or review to a PR, and how soon after it the post appears.
 POSTS_ON_PR = re.compile(r"\bgh (pr (comment|review)\b|api\b.*(comments|reviews|replies))")
 POST_LAG = datetime.timedelta(minutes=2)
@@ -68,10 +70,10 @@ def _command_words(segment):
         else:
             words.append(tok)
     wrapped = False
-    while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS
+    while words and (re.match(r"^\w+=", words[0]) or words[0] in WRAPPERS or words[:3] in MISE_EXEC
                      or (wrapped and re.match(r"^(-|\d+(\.\d+)?[smhd]?$)", words[0]))):
         wrapped = True
-        words = words[1:]
+        words = words[3 if words[:3] in MISE_EXEC else 1:]
     return words
 
 

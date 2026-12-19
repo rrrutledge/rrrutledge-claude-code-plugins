@@ -113,7 +113,8 @@ def test_cd_and_dash_c_find_the_repo(quiet, pr):
 
 
 @pytest.mark.parametrize("command", [
-    "timeout 60 git push", "env A=1 git push", "if true; then git push; fi"])
+    "timeout 60 git push", "env A=1 git push", "if true; then git push; fi",
+    "mise x -- git push", "timeout 60 mise exec -- git push"])
 def test_a_wrapper_does_not_hide_the_push(quiet, pr, command):
     commit(quiet, "two")
     assert blocked(quiet, command)

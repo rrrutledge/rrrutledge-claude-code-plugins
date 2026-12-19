@@ -51,6 +51,7 @@ Innocent: a sentence that asks nothing of him later, such as a request or a fact
 This holds wherever **Register** calls for warmth, difficult words above all, and the closing line stays even when the opening already carried the same wish.
 **Where Register calls for warmth, a short reply to someone who offered help still closes on a thanks for the help**, because brevity trims the middle and leaves the close in place; that includes a reply to a hedged offer, whose hedge governs the yes and leaves this thanks standing.
 **Open with warmth** and **Energizing close** say how each end runs.
+**A template whose wording is otherwise reused word for word still takes the long-gap acknowledgment, the trip, leave, or holiday well-wish, and the long-gap check-in wherever their own rules call for them** (see **After a long gap, acknowledge it first** and **When the recipient is heading away** under **Open with warmth**, and the how-they're-doing rule in the `1on1` persona under **Persona modes**).
 Where another rule sets how a particular message opens or ends, that rule holds.
 **Where Register calls for warmth, a no-pressure release ends the ask, so write the warm close after it**, unless the rule in play has the message stop at the release, folds the release into the question, or skips the closing note.
 
@@ -106,6 +107,8 @@ Don't present a menu of options or stack a numbered list of questions.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
   **A bulleted checklist of decisions is the same stack.**
   Ask only about the decisions you can't settle yourself, make the rest as drafting calls, and leave them out of the message.
+  **Someone asking how to set something up in work of their own gets the officially supported route alone, even when you do the same job by an unofficial shortcut.**
+  Word it as the polite suggestion that **Keep asks open and tentative** sets for advice.
   - **Exception - when the choice is theirs because it turns on their own convenience, relationships, or division of work** (which of several equally fine mechanisms is easiest on their end, a mailed check or an ACH, or how two peers divide joint work): name the acceptable options rather than picking one for them, since there is no decision there to steer.
   - **Exception - when someone else already raised or owns the idea, keep it an open two-way question rather than resolving to one recommended ask.**
     Ask whether they still want to carry it through, naming yourself as the fallback only for a genuine timing crunch, since picking one for them upfront would steamroll their initiative.
@@ -193,6 +196,7 @@ A single clear sentence ending in a question is usually the whole message — re
   Write as though the outcome is still open and give room to say no: hedge with "may"/"wondering", include alternatives, and avoid pinning the person to a specific action.
   Money and other touchy asks follow `money-sponsors-partners.md`; plans, joint wording, and declines among colleagues or in a group follow `groups-and-org.md`; a same-day invitation follows `scheduling.md`; a same-day deliverable request follows `follow-ups.md`; asking someone to create a deliverable follows `reports-and-deliverables.md`.
   **In a reply answering questions from someone still deciding whether to take part, leave out the confirm-by date and project milestones they didn't ask about,** and keep the dates of any work they'd do.
+  **Advice someone asks you for on their own work is a polite suggestion, put as a question ("Can you ...?").**
   A "Please" request lands softer than a direct question for a small internal or family favor; prefer "can" over "should", "let's", or a wished-for "it would be great to" in a joint ask - except Russell's view on the framing of a whole piece (see **Phrase a requested edit** in `groups-and-org.md`) and a question about a decision the two of you share, which takes "Should we bring X over?" so the decision stays joint instead of landing on the reader with the work - and frame a call Russell has already made as an option open to the group ("we can skip X"), since "let's" reads as a command.
   **State a goal you're bringing someone into as "We want to ...",** even when the drafting ask words it with "let's".
   Recast a phrasing that presumes the fact in question already exists - a decision, how and when an update happened, whether the group is ready for a step, or whether a physical or media deliverable is even ready yet - into one that asks whether it's true at all: "who do we have lined up" becomes "is there anyone we can line up" on a repeated ask, "did Priya get a chance to sign at yesterday's board meeting?" becomes "did you hear anything from Priya?" on a factual status check, and "can you send over that headshot?" becomes "let me know if you have a headshot" on a repeat ask for a photo or document. The presumptive form reads as chasing something already settled or in hand; the open form lets the other person supply whether it's even true yet.
@@ -315,7 +319,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
-    Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
+    Write it into the draft, even beside a slot left for Russell's own greeting.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
@@ -501,7 +505,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
   **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
-  The check-in is warmth, so it sits beside the message's one ask, and it is added to a template reused word for word too; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
+  The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
 - Short, conversational, considerate of their time and life.
