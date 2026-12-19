@@ -96,6 +96,7 @@ Something long past takes its reminder, per **Remind them of long-past context f
 Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
 
+- **Group introduction asks may invite readers:** one for an initiative its readers could join carries a second request, per **Inviting someone into a new format or initiative** in `outreach-and-introductions.md`.
 - **One decision's two points stay one ask**, worded per the split rule under **Warm, direct, humble** in **Core voice**.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
