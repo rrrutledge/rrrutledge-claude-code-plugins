@@ -51,6 +51,7 @@ Innocent: a sentence that asks nothing of him later, such as a request or a fact
 This holds wherever **Register** calls for warmth, difficult words above all, and the closing line stays even when the opening already carried the same wish.
 **Where Register calls for warmth, a short reply to someone who offered help still closes on a thanks for the help**, because brevity trims the middle and leaves the close in place; that includes a reply to a hedged offer, whose hedge governs the yes and leaves this thanks standing.
 **Open with warmth** and **Energizing close** say how each end runs.
+**A template whose wording is otherwise reused word for word still takes the long-gap acknowledgment, the trip, leave, or holiday well-wish, and the long-gap check-in wherever their own rules call for them** (see **After a long gap, acknowledge it first** and **When the recipient is heading away** under **Open with warmth**, and the how-they're-doing rule in the `1on1` persona under **Persona modes**).
 Where another rule sets how a particular message opens or ends, that rule holds.
 **Where Register calls for warmth, a no-pressure release ends the ask, so write the warm close after it**, unless the rule in play has the message stop at the release, folds the release into the question, or skips the closing note.
 
@@ -315,7 +316,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **After a long gap, acknowledge it first.**
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
-    Write it into the draft, even beside a slot left for Russell's own greeting, and add it to a template whose wording is otherwise reused word for word.
+    Write it into the draft, even beside a slot left for Russell's own greeting.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
@@ -501,7 +502,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
   **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
-  The check-in is warmth, so it sits beside the message's one ask, and it is added to a template reused word for word too; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
+  The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
 - Short, conversational, considerate of their time and life.
