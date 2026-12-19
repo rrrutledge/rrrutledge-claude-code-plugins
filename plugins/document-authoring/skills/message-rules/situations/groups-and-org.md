@@ -14,6 +14,8 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **When asking to change how something works, name who benefits and what friction goes away.**
   Add a plain sentence naming the concrete beneficiary and the obstacle being removed, even when the "why" seems inferable; a task handed to a teammate whose own wording already shows what it's for goes without it (the handing-a-task bullet below).
   This specifies the change's real-world effect — keep it separate from pitching why your cause deserves it.
+- **When a colleague needs background a group may hold, ask the whole group about any prior work,** saying that the colleague was asking about it.
+  Keep the ask to the whole group even when some members likely hold most of the background, which holds over **When specific people own the answer** under **Brevity**.
 - **When handing a teammate a task or a call to action, explain the purpose and the plan behind it in conversational sentences, not just the deliverable.**
   Say what the work is for, what has to happen first, and where the result will go, so the reader can act without guessing the strategy.
   **When the task's own wording already shows what it's for, leave out the case for doing it** (how much it matters, what's wrong today).
@@ -70,6 +72,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   "We" is for the org's standing processes, for work that shares the credit with others, and for saying where the org's own unfinished work stands; a discrete ad hoc task Russell did himself is "I", even in a message sent as the org, except in the shared-effort ask under **Core voice**'s own-good-news bullet.
   This covers confirming a completed institutional-onboarding action too - "we made you a new email address" reads as the org processing someone into it, not Russell personally handling it; contrast the next bullet's personal "I'll", which is for work that's Russell's own to do, not the org's standing process.
   Paying a vendor invoice is action taken on the org's behalf too, so it stays "we'll" - "we'll send that over" - regardless of whether Russell personally executes the transfer or fronts it himself for reimbursement; the recipient only needs to know the org is paying, not who personally sends it.
+- **When you introduce a colleague to the people who do the work they're joining, word their role as helping with it** ("is helping to manage it"), since ownership wording hands one person what the group shares.
 - **Disclosing a gap in the org's own records that predates Russell's tenure: attribute it to the time before he led it, not a flat statement of the gap.**
   Frame it as inherited context from before he took the role, even while speaking for the org's current position in the same breath.
 - **Sharing AI-generated meeting notes with someone else: say so plainly, and label by name.**
@@ -78,9 +81,10 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 ## Core voice
 
-- **Open groups with "Hey guys / folks / everyone"** - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it, along with any opening @-mentions of people already in that conversation (answering someone by name per **Persona modes** stays).
+- **Open groups with "Hey guys / folks / everyone"**, in place of opening @-mentions of individuals even when the post's thanks or ask is mostly for particular members - but skip the group greeting when replying to a specific quoted message, directly continuing an active conversation thread, or adding to a run of Russell's own recent posts of the same kind in the channel; the existing context replaces it, along with any opening @-mentions of people already in that conversation (answering someone by name per **Persona modes** stays).
   When replying or continuing a thread, only that opening address drops: **Open with warmth** still governs, so a short reaction to what they just said ("Sounds great!") still leads before the ask.
   A post that continues his own run opens per **Adding a new item mid-thread**.
+  A brand-new group chat connecting two people opens per **Connecting two people in a brand-new group chat** in `outreach-and-introductions.md`.
 - **Welcome a newcomer with one request:** when answering their introduction in a community channel, make the whole reply the welcome plus one "Let us know ..." request about the plan or goal they named.
 
 ## Persona mode: `1on1`
@@ -108,4 +112,5 @@ Each heading names the core section its rules extend, and a pointer to a section
   Name a genuine next step and add "let me know" only when there's a real one beyond the ask itself.
   A self-contained ask (a survey, a single request) is complete once stated with its link.
   The closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for still follows it.
+  **A post that asks the group for something ends on the ask or its closing thanks, holiday season included,** which holds over **Warm sandwich** and the core's holiday closing line.
 - *Sample:* "Hey folks, I'm working with Lee on a training curriculum for our engineers on code review… I prepared [Code Review Training - Session Agenda](URL) with a draft. Is anyone here interested in reviewing and sharing feedback?  Thank you!"

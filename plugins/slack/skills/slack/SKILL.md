@@ -109,8 +109,9 @@ Under `scripts/` (run with `node`):
     It reaches no one.
     The Send mrkdwn (`<url|anchor text>`, `<@U…>`) becomes real links and mentions; `<#C…>`, `<#G…>` (a private channel or group), `<!here>`, and `<!channel>` do too.
     The staged draft shows the channel name.
-    After saving, `--create-draft` re-reads the draft and, when any raw `<#…>`, `<@…>`, or bare channel/user id is still in its text, deletes it and fails instead of reporting success; `--list-drafts` flags such a draft with a `!! RAW` line (`rawTokens` in `--json`).
-    `*bold*`, `_italic_`, `~strike~`, and `:name:` emoji (custom ones included) render in the draft.
+    After saving, `--create-draft` re-reads the draft and, when any raw `<#…>`, `<@…>`, or bare channel/user id is still in its text outside code, deletes it and fails instead of reporting success; `--list-drafts` flags such a draft with a `!! RAW` line (`rawTokens` in `--json`).
+    `*bold*`, `_italic_`, `~strike~`, `` `code` ``, and `:name:` emoji (custom ones included) render in the draft.
+    So do `>` quote lines, `>>>`, and ``` code blocks.
     The writing-review gate requires a receipt on `--body-file`, the same as any other stage.
     Add `--broadcast` to a `--thread-ts` draft to stage the reply with "Also send to #channel" ticked; `--list-drafts` shows it as `+channel` (`broadcast: true` in `--json`).
     Slack keeps one draft per conversation and one per thread, so a second create fails with `attached_draft_exists`.
