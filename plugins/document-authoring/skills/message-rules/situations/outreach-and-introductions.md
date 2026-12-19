@@ -7,6 +7,9 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - **When asking an external party you're courting for something, lead with the want, not your own org's shortfall.**
   Naming an internal gap (a thin lineup, an unfilled slot) as the reason reads as recruiting a fallback rather than someone wanted.
+- **Match the headcount to the ask.**
+  An invitation for the reader to join gives how many have joined or shown interest so far, when a source shows it, so they feel they could miss out.
+  A request for referrals or introductions leaves the count out, even when the request also invites the reader, since a count can make the referral seem unimportant.
 
 ## Brevity (overrides everything but a bad-news response)
 
