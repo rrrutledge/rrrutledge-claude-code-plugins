@@ -10,7 +10,14 @@ Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix
 > This is the Web-API counterpart to the Gmail-REST `gmail-provider.md` / Graph `outlook-graph-provider.md`.
 
 ## Config (in `.claude/drainer.local.md` → `providers.slack`)
-No config - auth is by environment variables.
+- `skip_posts` (optional) - `[<user id>:<text prefix>, ...]`, for a bot post that never needs Russell while the rest of its channel does.
+  An unread message by that user whose text starts with the prefix never reaches triage or the digest.
+  The poller marks a channel, DM, or thread read when everything unread in it is skipped.
+  The prefix matches the message's raw `text`, as the Slack API returns it.
+  An item's **unread span** is every unread message apart from these matches, and the item is keyed to the newest of them.
+  A prefix holds no comma.
+
+Auth is by environment variables.
 Credentials: `SLACK_BOT_TOKEN` (the Slack API token - for a personal user token, the `xoxc-` value), `SLACK_COOKIE_D` (the `d` session cookie - required for a browser `xoxc` token, which is `invalid_auth` without it, and for the `client.*` endpoints), and `SLACK_TEAM_ID` (the workspace's team id) in the environment.
 
 The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `node`.
@@ -18,7 +25,7 @@ The `slack` `slack.js` lives at `<slack-skill>/scripts/slack.js` - run it with `
 ## What is an item
 - one **unread DM** (im) - keyed to its latest unread message,
 - one **unread group DM** (mpim) - keyed to its latest unread message,
-- one **unread channel** - keyed to its latest unread top-level message, its span holding every unread one, @-mentions of you included (subject format per the `slack` skill's `--list-unread`),
+- one **unread channel** - keyed to its latest unread top-level message, its item holding the unread span, @-mentions of you included (subject format per the `slack` skill's `--list-unread`),
 - one **subscribed thread with unread replies** - keyed to its latest unread reply (the `subject` notes whether it also @-mentions you).
 
 **Muted conversations are skipped** by enumerate for the first three kinds above - muting a channel/DM is the user's "stop" on ambient noise, so the drainer honors it.
@@ -47,7 +54,7 @@ Re-read the full surrounding context with `node slack.js --history --channel=<C>
 `--history` surfaces everything posted since, in both directions: the counterparty may have already replied, or - easy to miss - Russell may have posted his own follow-up that's still unanswered, which means the item is blocked on them, not ready to act on.
 Then apply worker-core §2's done test (an acknowledgement doesn't count, per "An acknowledgement is not a reply") and reply only to what is still open.
 
-A Slack item's body carries the **full unread span** (every unread message since Russell's last read, not just the newest), so apply worker-core §2's group-then-handle model to it: read the whole span and decide how many distinct asks it holds before you draft.
+A Slack item's body carries the **full unread span**, so apply worker-core §2's group-then-handle model to it: read the whole span and decide how many distinct asks it holds before you draft.
 
 ## READ-IN-CONTEXT (triage, the worker, and the digest all follow this)
 When a message does not make sense on its own, fetch the messages just before it and read it against them before judging it.
@@ -57,7 +64,7 @@ Never call a Slack item context-free, or surface it as such, until this fetch ha
 
 ## CAPTURE (the item shape the worker reads)
 The adapter writes these two files for each dispatched item (`slack-adapter.py` → `capture`); this is the shape the worker can rely on:
-- `items/<id>.slack.md` - header block (From, Channel, Received, Unread messages, Link, MessageRef) + the **full unread span**: every unread message since Russell's last read, oldest first, each labelled with its author and time (from the `unread` array `slack.js --list-unread --json` attaches to each item).
+- `items/<id>.slack.md` - header block (From, Channel, Received, Unread messages, Link, MessageRef) + the **full unread span**, oldest first, each labelled with its author and time (from the `unread` array `slack.js --list-unread --json` attaches to each item).
   The capture holds the unread messages only; earlier messages are fetched on demand (see READ-IN-CONTEXT above).
   A bot post with empty `text` shows its attachment/block content instead, so judge it by that.
   A single-message item falls back to that one message's text.
