@@ -30,7 +30,7 @@ import tempfile
 from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, terminal_tab
+from . import engine, rules, terminal_tab
 from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
 from .log import log_debug
 from .paths import (
@@ -338,6 +338,19 @@ def detect_wrapper_picks_script(command):
             if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
                 return True
     return False
+
+
+def detect_fed_file_names(command):
+    """The program, else None, that `xargs` or `find -exec` runs with arguments
+    the hook never sees, when its tool_rules.json rule approves it only by the
+    paths it names (`paths_inside_repo`). Those names decide where it writes
+    (`pdftotext` puts a text file beside each PDF), and the same files named in
+    the command are each checked."""
+    for run in _program_runs(command):
+        program = _program(run.tokens[0])
+        if run.appended and rules.load_rules().get(program, {}).get('paths_inside_repo'):
+            return program
+    return None
 
 
 def detect_stdin_script(command):
@@ -1687,6 +1700,12 @@ def enforce_bash(command, written=None):
                 'never sees those file names. Name each script as its own command instead, listing the files '
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
+
+    fed = detect_fed_file_names(command)
+    if fed:
+        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" file names the hook never sees, and it is '
+                f'approved by the paths it names. Run `{fed}` directly with each path written out, listing the '
+                'files first in a separate call if needed.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)

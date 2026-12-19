@@ -56,7 +56,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   A did-you-see-it nudge, touchy or favor, holds over this bullet.
   This covers asks the recipient has had time to answer; leave out one you raised in your own immediately-preceding message on the thread, since repeating it hours later reads as nagging rather than nudging.
   **Once the thread has gone quiet a long time and those open asks carry unequal weight, narrow to the single question actually blocking progress instead.** A long-silent nudge reads as getting one thing moving, not running a status audit; the rest can wait until that one clears.
-- **Broaden a narrow, named ask into an open one and add an explicit release** so the recipient isn't cornered into the original favor ("if not, that's fine too"). Reference only what they already know — cut any internal detail (a prior contact's name, an internal replacement) they were never told.
+- **Broaden a narrow, named ask into an open one and add an explicit release** so the recipient isn't cornered into the original favor ("if it doesn't work out, that's fine too"). Reference only what they already know — cut any internal detail (a prior contact's name, an internal replacement) they were never told.
   A genuine personal aside can open or close a broadened nudge.
   **A first nudge on a favor they haven't answered, with the original visible or quoted in the thread, is also a did-you-see-it nudge: ask only whether they saw it, add a short release, and close on a plain "Thank you!"**
   Add the pointing emoji for the original's position, per the repeat-nudge bullet above, and leave the ask unrestated, since the thread already holds it.

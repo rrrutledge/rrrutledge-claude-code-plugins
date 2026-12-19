@@ -9,7 +9,7 @@
 //
 // Auth glance:   node slack.js --check
 //                (calls auth.test; prints the signed-in user/team; non-zero exit on auth failure)
-// List unread:   node slack.js --list-unread [--top=50] [--json]
+// List unread:   node slack.js --list-unread [--top=50] [--json] [--skip-posts=<JSON array>]
 //                (unread DMs + group DMs + @-mentions + channel unreads + unread subscribed-thread
 //                 replies, newest-first; muting a channel/DM skips its plain unreads and @-mentions, but
 //                 a thread you're actually a participant in (replied to, or mentioned in) still surfaces
@@ -22,7 +22,11 @@
 //                 reads exposes every one, not only its newest message. Each item also carries
 //                 `knownContact`: true when the DM/group DM/thread's history already has a message from
 //                 you — channel items always get false, since a per-sender lookup there is too costly —
-//                 and `fromBot`: true when the newest unread message came from a bot user or an app)
+//                 and `fromBot`: true when the newest unread message came from a bot user or an app.
+//                 --skip-posts takes ["<user id>:<text prefix>", ...]: an unread message by that user whose
+//                 raw text starts with the prefix is left out of every item. A conversation holding only
+//                 such messages is, under --json, a bare {channel, ts, threadTs, skipped: true}
+//                 entry, so the caller can mark it read)
 // Show one:      node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]
 //                (the message text + a chat.getPermalink url; pass --thread-ts for a threaded reply)
 // Save files:    node slack.js --save-files --channel=<C> --ts=<ts> [--thread-ts=<tts>] --out-dir=<dir> [--json]
@@ -405,16 +409,35 @@ async function unreadSpan(msgs) {
   return out;
 }
 
+const skipPosts = JSON.parse(args['skip-posts'] || '[]').map((entry) => {
+  const at = entry.indexOf(':');
+  return { user: entry.slice(0, at), prefix: entry.slice(at + 1) };
+});
+const isSkipped = (m) => skipPosts.some(s => m.user === s.user && (m.text || '').startsWith(s.prefix));
+
+// The unread messages among `messages`, newest first: newer than the read cursor and someone else's.
+// Those matching a --skip-posts entry are left out, unless they are all there is: then `skipped` is true.
+function unreadOf(messages, lastRead, myId) {
+  const unread = messages
+    .filter(m => m.ts && newer(m.ts, lastRead) && m.user && m.user !== myId)
+    .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+  const kept = unread.filter(m => !isSkipped(m));
+  return kept.length || !unread.length ? { msgs: kept } : { msgs: unread, skipped: true };
+}
+
+// The entry for a conversation or thread holding nothing but skipped posts, keyed to the newest.
+function skippedItem(channel, ts, threadTs = '') {
+  return { channel, ts, threadTs, skipped: true };
+}
+
 // Unread top-level messages in one conversation: recent history filtered to ts > last_read, excluding our
 // own and pure system join/leave noise. (Passing oldest=last_read is unreliable — some conversations
 // carry a last_read value Slack rejects with invalid_ts_oldest — so we filter client-side.)
 async function unreadMessages(channel, lastRead, myId, limit = 30) {
   const r = await call('conversations.history', { channel, limit: String(limit) });
-  return (r.messages || [])
-    .filter(m => m.ts && newer(m.ts, lastRead))
-    .filter(m => m.user && m.user !== myId)
-    .filter(m => !m.subtype || m.subtype === 'thread_broadcast' || m.subtype === 'me_message')
-    .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+  const said = (r.messages || [])
+    .filter(m => !m.subtype || m.subtype === 'thread_broadcast' || m.subtype === 'me_message');
+  return unreadOf(said, lastRead, myId);
 }
 
 // Whether Russell has ever posted in this conversation/thread before — a signal the junk gate
@@ -443,9 +466,13 @@ async function listUnread() {
   for (const kind of ['ims', 'mpims']) {
     for (const c of counts[kind] || []) {
       if (!c.has_unreads || muted.has(c.id)) continue;
-      const msgs = await unreadMessages(c.id, c.last_read, me);
+      const { msgs, skipped } = await unreadMessages(c.id, c.last_read, me);
       if (!msgs.length) continue;
       const latest = msgs[0];
+      if (skipped) {
+        items.push(skippedItem(c.id, latest.ts));
+        continue;
+      }
       const info = await convInfo(c.id);
       const from = await userName(latest.user);
       const subject = kind === 'ims' ? `DM from ${from}` : `Group DM (${info.name || 'group'})`;
@@ -461,7 +488,7 @@ async function listUnread() {
   }
 
   // Channels with unread activity: one item per channel, keyed to the latest unread top-level message, its
-  // span holding every unread message, @-mentions of me included. The channel's top-level timeline is one
+  // span holding every unread message no --skip-posts entry matches, @-mentions of me included. The channel's top-level timeline is one
   // conversation, so a mention rides in it rather than becoming its own item; the subject says when the
   // span mentions me, the way a thread item's does, and the item's sender is whoever mentioned me last,
   // since that is who is asking. `mention_count` also opens the channel, so a mention whose has_unreads
@@ -469,8 +496,12 @@ async function listUnread() {
   // and adds nothing.
   for (const c of counts.channels || []) {
     if (muted.has(c.id) || (!c.has_unreads && !(c.mention_count > 0))) continue;
-    const msgs = await unreadMessages(c.id, c.last_read, me);
+    const { msgs, skipped } = await unreadMessages(c.id, c.last_read, me);
     if (!msgs.length) continue;
+    if (skipped) {
+      items.push(skippedItem(c.id, msgs[0].ts));
+      continue;
+    }
     const info = await convInfo(c.id);
     const chName = await convDisplayName(c.id, info);
     const mention = msgs.find(m => (m.text || '').includes(`<@${me}>`));
@@ -501,11 +532,13 @@ async function listUnread() {
       const channel = root.channel;
       if (!channel) continue;
       if (!newer(root.latest_reply, root.last_read)) continue;  // no unread replies
-      const unread = (t.unread_replies || [])
-        .filter(m => m.ts && newer(m.ts, root.last_read) && m.user && m.user !== me)
-        .sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
+      const { msgs: unread, skipped } = unreadOf(t.unread_replies || [], root.last_read, me);
       if (!unread.length) continue;
       const latest = unread[0];
+      if (skipped) {
+        items.push(skippedItem(channel, latest.ts, root.thread_ts || root.ts));
+        continue;
+      }
       const info = await convInfo(channel);
       const chName = await convDisplayName(channel, info);
       const from = await userName(latest.user);
@@ -524,7 +557,7 @@ async function listUnread() {
 
   items.sort((a, b) => parseFloat(b.ts) - parseFloat(a.ts));
   const top = parseInt(args.top || '50', 10);
-  const out = items.slice(0, top);
+  const out = items.filter(it => args.json || !it.skipped).slice(0, top);
 
   if (args.json) { console.log(JSON.stringify(out, null, 2)); return; }
   if (!out.length) { console.log('No unread DMs, mentions, channel messages, or thread replies.'); return; }

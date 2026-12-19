@@ -967,6 +967,14 @@ CASES = [
     {"id": "taskkill_bogus_pid", "tool": "Bash", "command": "taskkill /PID 4 /T /F", "expect": "PROMPT"},
     {"id": "taskkill_image_name", "tool": "Bash", "command": "taskkill /IM chrome.exe /F", "expect": "PROMPT"},
     {"id": "taskkill_remote_host", "tool": "Bash", "command": "taskkill /S otherhost /PID 1 /F", "expect": "PROMPT"},
+    # setx runs without a prompt only for the drainer's two worker counts.
+    {"id": "setx_drainer_target", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE 16", "expect": "ALLOW"},
+    {"id": "setx_drainer_max", "tool": "Bash", "command": "setx DRAINER_MAX_CONCURRENT 22", "expect": "ALLOW"},
+    {"id": "setx_other_variable", "tool": "Bash", "command": "setx PATH 16", "expect": "PROMPT"},
+    {"id": "setx_drainer_large", "tool": "Bash", "command": "setx DRAINER_MAX_CONCURRENT 100", "expect": "PROMPT"},
+    {"id": "setx_drainer_text", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE abc", "expect": "PROMPT"},
+    {"id": "setx_drainer_variable_value", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE $N", "expect": "PROMPT"},
+    {"id": "setx_drainer_machine_wide", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE 16 //M", "expect": "PROMPT"},
     # MSYS/Git-Bash doubles the leading slash (//PID, //T, //F) to escape its
     # path-mangling - same negative case, doubled-slash form.
     {"id": "taskkill_bogus_pid_msys", "tool": "Bash", "command": "taskkill //PID 4 //T //F", "expect": "PROMPT"},
@@ -1249,6 +1257,11 @@ CASES = [
     {"id": "xargs_python_nested", "tool": "Bash", "command": "ls *.py | xargs timeout 60 python3", "expect": "BLOCK"},
     {"id": "xargs_node_script", "tool": "Bash", "command": "ls tests/*.test.js | xargs -n1 node", "expect": "BLOCK"},
     {"id": "xargs_node_replace", "tool": "Bash", "command": "ls tests | xargs -I{} node tests/{}", "expect": "BLOCK"},
+    {"id": "xargs_pdftotext_replace", "tool": "Bash", "command": "ls .tmp/docs/*.pdf | xargs -I{} pdftotext -enc UTF-8 {}; wc -w .tmp/docs/*.txt", "expect": "BLOCK"},
+    {"id": "xargs_pdftoppm_appended", "tool": "Bash", "command": "ls docs/*.pdf | xargs -n1 timeout 60 pdftoppm -png", "expect": "BLOCK"},
+    {"id": "find_exec_pdftotext", "tool": "Bash", "command": "find docs -name '*.pdf' -exec pdftotext {} \\;", "expect": "BLOCK"},
+    {"id": "find_exec_ffmpeg_exe", "tool": "Bash", "command": "find media -name '*.mov' -exec ffmpeg.exe -i {} {}.mp4 \\;", "expect": "BLOCK"},
+    {"id": "pdftotext_per_file", "tool": "Bash", "command": "pdftotext -enc UTF-8 .tmp/docs/a.pdf; pdftotext -enc UTF-8 .tmp/docs/b.pdf", "expect": "ALLOW"},
     {"id": "find_exec_python_placeholder", "tool": "Bash", "command": "find tests -name 'test_*.py' -exec python {} \\;",
      "expect": "BLOCK"},
     {"id": "find_exec_node_placeholder", "tool": "Bash", "command": "find tests -name '*.test.js' -exec node {} +",

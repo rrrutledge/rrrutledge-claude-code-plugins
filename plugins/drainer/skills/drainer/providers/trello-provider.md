@@ -40,7 +40,7 @@ When an upstream card is finished (moved to a terminal/skip list or archived), c
 (Phase 2 will add a second trigger - an inbound reply resolving a ⏳ card - to this same cascade.)
 
 The push only fires when *a worker* finishes the upstream card through this flow, and only looks within that one board - it's blind to a blocker finished any other way (Russell moving it by hand in Trello, a session that forgot the call) or living on a *different* board than the card it blocks (a task on one board blocking a card on another).
-The poller adapter's `_enumerate` therefore also runs `trello_utils.sweep_unblock(board_ids, session)` **once per cycle across every board in the registry** (not per board) as a pull backstop: one combined scan (2 read calls per board, not one per blocker) that frees any card whose *every* named blocker is already done, wherever it lives.
+The poller adapter's `_enumerate` therefore also runs `trello_utils.sweep_unblock(board_ids, session)` **once per cycle across every board in the registry** (not per board) as a pull backstop: one combined scan that frees any card whose *every* named blocker is already done, wherever it lives.
 It's a no-op when nothing needs freeing, so a blocked card is guaranteed to resurface once its blockers finish - no one has to remember to call cascade_unblock, and cross-board blocking just works.
 
 ## CAPTURE (needs-you)
@@ -167,7 +167,7 @@ Then the card ends in exactly one of these:
    Do every part you can do alone first (worker-core step 3), then present what Russell needs to do now, in order ("review and merge PR #417, then let's do the bank logins together").
    Its Start stays put, and it never self-closes through worker-core §6a.
 4. **One of the listed events has set a later date that passes the Start test** - set Start to that date, and name in the comment what happened and when.
-   Only new activity in this list counts:
+   Only an event in this list counts:
    - a reply, or an outbound from Russell, that restarts the nudge cadence (what counts is set under "Nudge cadence")
    - an out-of-office or automatic reply, counted from its return date or, when it gives none, from its own date
    - a new date from the other party, such as a rescheduled interview or a stated turnaround
@@ -176,10 +176,11 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
+   - `business_days.py` printing a later day for the follow-up, with Start set to it, per worker-core §2's **`business_days.py` picks the day of every nudge**
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
-Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact is held (its held-ask bullet).
+Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact, or a later day printed by `business_days.py`, holds the follow-up (its held-ask and `business_days.py` bullets).
 
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
@@ -209,6 +210,7 @@ This applies to any board, not just outreach: a personal to-do that repeats ("ca
 
 On CLEAR, once the work for this occurrence is done - or launched and running on its own, as a spawned session that IS the occurrence's work - **do not** move a `Recurs:` card to Abandoned or Finished.
 Instead **bump its Start date forward by the stated cadence** (same mechanism as the ordinary **nudge** op above, just driven by the card's own marker instead of a reply-cadence tier) and post the usual dated comment.
+When this occurrence's Start was moved off its schedule, step forward by the cadence from the scheduled date its comment names, and set Start to the first date still ahead.
 The card goes quiet until that new Start arrives, then resurfaces as a fresh drainable item - the id scheme already stamps the Start into the card's id for exactly this reason (see `trello-queue-model.md`), so this occurrence and the next one are never confused in seen-state.
 
 **A missed occurrence is brought forward by a plain-code sweep.**
@@ -222,13 +224,17 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
-Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
+Every fixed tier below counts from the last written message on that wait, from either side, in calendar days unless the tier says business days.
 A contact's reply or Russell's later send restarts the count.
+
+**The script turns the interval into a date.**
+Set Start to the day `business_days.py` prints for the interval or date the rules below give, per worker-core §2's **`business_days.py` picks the day of every nudge**, and name the arguments you passed in the dated comment.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
 - **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
   The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
+  Pass the due date to `business_days.py` as `<date>` and the grace period as `<days>`.
   For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
