@@ -225,6 +225,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Announce work already done actively in the first person ("I drafted the posts"), not agent-less passive ("the posts are drafted"), except in the shared-effort ask that **Core voice**'s own-good-news bullet words as a piece being ready.
   **Exception - the step hangs on something the same message leaves open, or hands over a document still being made**: "I can" names his part in the plan without announcing it as settled, so it isn't a tail.
   The dependency is an open point in this message or the unfinished document itself; a deliverable tied to something the recipient or anyone else owes follows **Offer visibility, not a future action**.
+  **Check:** "I'm going to" or "I plan to" ahead of a step he has already decided on is the trigger; write "I'll".
 - **Never open an offer with "Happy to" — state it plainly instead.**
   "I can send you the file if that'd help", not "Happy to send you the file if that'd help." Russell doesn't talk this way; it reads as generic AI phrasing.
   **An offer whose delivery rests on a third party's willingness is hedged ("I may be able to introduce you").**
@@ -316,7 +317,7 @@ The specifics that most often separate a message that reads as Russell's from on
     **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** in `outreach-and-introductions.md`.
-  - **When the recipient is heading away (travel, leave) or a major holiday is close, the closing warm line is a short well-wish for the trip, leave, or holiday;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
+  - **When the recipient is heading away (travel, leave) or a major holiday is close, the closing warm line is a short well-wish for the trip, leave, or holiday, and only one even when more than one applies;** any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
   - **A closing compliment lands as real appreciation of what they're already doing** - most of all to someone Russell leads or a member of his community, not a generic welcome or a forward-looking invitation to do more.
   - **React to being asked before diving into the answer** - when someone is specifically asking for his own expertise or experience, "I'm honored that you'd want to hear from me" reads warmer than a transactional "glad to help."
   - **Your own genuine good news is the warm opener** - lead with it, ahead of any business question.
