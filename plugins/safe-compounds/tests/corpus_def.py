@@ -514,6 +514,9 @@ CASES = [
     {"id": "gh_api_disable_vulnerability_alerts_prompts", "tool": "Bash", "command": "gh api -X DELETE repos/o/r/vulnerability-alerts", "expect": "PROMPT"},
     {"id": "gh_api_security_switch_with_field_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/private-vulnerability-reporting -F enabled=false", "expect": "PROMPT"},
     {"id": "gh_api_security_switch_other_host_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/vulnerability-alerts --hostname example.com", "expect": "PROMPT"},
+    {"id": "gh_api_accept_repo_invitation", "tool": "Bash", "command": "gh api -X PATCH user/repository_invitations/12345", "expect": "ALLOW"},
+    {"id": "gh_api_decline_repo_invitation_prompts", "tool": "Bash", "command": "gh api -X DELETE user/repository_invitations/12345", "expect": "PROMPT"},
+    {"id": "gh_api_accept_invitation_other_host_prompts", "tool": "Bash", "command": "gh api -X PATCH user/repository_invitations/12345 --hostname example.com", "expect": "PROMPT"},
     {"id": "glab_api_discussions_read", "tool": "Bash", "command": "glab api projects/1/merge_requests/3/discussions", "expect": "ALLOW"},
 
     # --- glab mr merge ------------------------------------------------------
