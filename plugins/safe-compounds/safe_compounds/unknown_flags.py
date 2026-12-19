@@ -463,11 +463,11 @@ _HELP_FLAG = {'git': '-h', 'tofu': '-help', 'terraform': '-help', 'find': '-help
 # - npx: takes any flag as a config setting too, and a replay could run a package.
 # - xxd: reads `-seek -16` and `-s16` alike, and answers a rejected value with
 #   the same usage text as an unknown flag.
-# - fsutil, powercfg, reg, schtasks, wevtutil: take `/` switches.
+# - fsutil, powercfg, reg, schtasks, setx, wevtutil: take `/` switches.
 # - The rest aren't installed here to try; give each a check once one is.
 NOT_CHECKED = frozenset("""
     awk claude curl decktape ffmpeg iconv kill npm npx pip xxd
-    fsutil powercfg reg schtasks wevtutil
+    fsutil powercfg reg schtasks setx wevtutil
     aws az bq bun docker docker-compose docx2pdf gcloud grype gsutil heif-convert kubectl pnpm
     psql rg snyk trivy wmic yarn yt-dlp
 """.split())

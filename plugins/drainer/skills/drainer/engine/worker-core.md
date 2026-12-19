@@ -115,6 +115,21 @@ When it is closed, stage nothing, close the cards that only existed to wait on t
 When the check can't decide, ask Russell to look instead of assuming the role is open.
 A contact's earlier reply does not stand in for this check.
 
+**`business_days.py` picks the day of every nudge.**
+A nudge is any message that presses someone for something Russell has already asked them for or is already owed - a follow-up, a reminder, a check-in - on any channel and for any source.
+Run the script whenever you set a nudge's date, and again before you stage the nudge, and use the day it prints.
+`<date>` is the day the wait counts from: the last written message on it, unless the cadence names another day.
+
+- **The cadence sets the wait** - `python <skill>/scripts/business_days.py nudge-day <date> <days>`, with `--business` when the interval is in business days.
+- **Someone chose the date** - `python <skill>/scripts/business_days.py nudge-day <date> --on <chosen date>`.
+  For a `Recurs:` occurrence, or when no message started the wait, pass the scheduled or chosen date as both `<date>` and `<chosen date>`.
+
+When the printed day is later than today, run the checks above, and if they still lead to the nudge, stage nothing and move the item's next date to the printed day.
+Record the move the way the source's CLEAR records a re-date, naming the arguments you passed, so the next check reuses them.
+An item whose source keeps no next date waits on a Trello card with that Start.
+Other open work on the item goes ahead now, and its date moves once the nudge is all that's left.
+When the printed day falls past a deadline, an event, or the close of a stated window the nudge is about, bring the item to Russell with its date unchanged, and he decides what happens.
+
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
 
 **Search around before concluding.**
