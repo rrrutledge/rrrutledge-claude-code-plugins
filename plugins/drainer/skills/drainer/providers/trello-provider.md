@@ -111,7 +111,7 @@ Map the card's column onto the nearest phase by intent - boards name and sub-div
 
 - **Not yet aware → aware.**
   They don't know about it.
-  Action: send the first-contact intro - what it is, why it matters to them, an invite to talk.
+  Action: send the first-contact intro, per **A first contact builds trust first** (`message-rules`' `situations/outreach-and-introductions.md`) when they don't know Russell yet; otherwise what it is, why it matters to them, an invite to talk.
   (Sending it advances the card.)
 - **Aware → interested.**
   They've heard of it.
