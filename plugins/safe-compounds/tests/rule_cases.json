@@ -244,5 +244,131 @@
   "tool": "Bash",
   "command": "ffmpeg -y -i in.mp4 ../outside.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_1",
+  "tool": "Bash",
+  "command": "tailscale version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_2",
+  "tool": "Bash",
+  "command": "tailscale status",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_1",
+  "tool": "Bash",
+  "command": "tailscale down",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_2",
+  "tool": "Bash",
+  "command": "tailscale up",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_3",
+  "tool": "Bash",
+  "command": "tailscale logout",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_allow_1",
+  "tool": "Bash",
+  "command": "winget search editor",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_2",
+  "tool": "Bash",
+  "command": "winget show --id Vendor.App",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_3",
+  "tool": "Bash",
+  "command": "winget list",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_prompt_1",
+  "tool": "Bash",
+  "command": "winget install --id Vendor.App",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_2",
+  "tool": "Bash",
+  "command": "winget uninstall --id Vendor.App",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_3",
+  "tool": "Bash",
+  "command": "winget upgrade --all",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_set_allow_1",
+  "tool": "Bash",
+  "command": "set -o pipefail",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_set_allow_2",
+  "tool": "Bash",
+  "command": "set -eu",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_1",
+  "tool": "Bash",
+  "command": "ruff version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_2",
+  "tool": "Bash",
+  "command": "ruff rule E501",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_3",
+  "tool": "Bash",
+  "command": "ruff linter",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_prompt_1",
+  "tool": "Bash",
+  "command": "ruff check --fix in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_2",
+  "tool": "Bash",
+  "command": "ruff format in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_3",
+  "tool": "Bash",
+  "command": "ruff clean",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_1",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -sc 5 -o out/report.csv",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_2",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -o ../outside.txt -y",
+  "expect": "PROMPT"
  }
 ]

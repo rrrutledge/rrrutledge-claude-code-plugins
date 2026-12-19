@@ -38,5 +38,44 @@
       "--search-zip",
       "-z"
     ]
+  },
+  "ruff": {
+    "subcommands": [
+      "linter",
+      "rule",
+      "version"
+    ]
+  },
+  "tailscale": {
+    "subcommands": [
+      "ip",
+      "netcheck",
+      "status",
+      "version",
+      "whois"
+    ]
+  },
+  "typeperf": {
+    "unless_flags": [
+      "-cf",
+      "-config",
+      "-f",
+      "-o",
+      "-q",
+      "-qx",
+      "-s",
+      "-y"
+    ]
+  },
+  "winget": {
+    "subcommands": [
+      "list",
+      "search",
+      "show"
+    ],
+    "unless_flags": [
+      "--output",
+      "-o"
+    ]
   }
 }
