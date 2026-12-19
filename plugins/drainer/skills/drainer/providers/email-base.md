@@ -68,13 +68,13 @@ The stage command enforces this: your provider's reply or new-draft command refu
 
 Pick the mode by who the message goes to:
 
-- **Reply-all on the thread** (responding to inbound mail): use your provider's reply command, which goes to everyone by default.
+- **Reply-all on the thread** (responding to inbound mail): use your provider's reply-all command.
   Reply-all keeps every original To+CC recipient; the next two bullets cover replying to fewer.
   Include the quoted original below the new text.
   Pass the `messageId` of the message worker-core §2 says to thread off (the newest real message, even one the user sent).
-- **Sender-only reply** (the message is meant for one sender alone): add `--sender-only` to the reply command, with that sender's `messageId`.
+- **Plain reply** (the message is meant for one sender alone): use your provider's plain reply command with that sender's `messageId`.
   It stays in the conversation.
-- **Reply to some of the thread's people** (any other smaller set): add `--exclude=<every other address>` to the reply command, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
+- **Reply to some of the thread's people** (any other smaller set): use the reply-all command with `--exclude=<every other address>`, so the reply stays in the conversation, where Russell and the acknowledgement sweep both see it.
 - **Fresh note on a new topic** (no thread to answer): use your provider's `--draft-new` / create-draft command with explicit To/Subject/CC.
   It starts a new conversation.
 

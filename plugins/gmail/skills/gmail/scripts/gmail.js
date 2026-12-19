@@ -80,22 +80,22 @@
 //                (same as --save-attachments --content-only, fetched over IMAP by INBOX UID like
 //                 --show-imap, off the REST quota; the drainer's capture saves each item's attachments
 //                 this way.)
-// Draft a reply: node gmail.js --reply --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"] [--sender-only]
-//                (--reply and --reply-all are the same: the reply goes to everyone and threads off the
-//                 thread's newest message. --sender-only goes to the sender of the message named, threading
-//                 off it; on your own message, to its To recipients. Prints the draft's `to:` and `cc:`.
+// Draft a reply: node gmail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
+//                (--reply goes to the sender of the message named, threading off it; on your own message, to
+//                 its To recipients. --reply-all goes to everyone and threads off the thread's newest
+//                 message; --exclude goes only with it. Both print the draft's `to:` and `cc:`.
 //                 --subject replaces the default "Re: <original subject>" with the given text, used
 //                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
 //                 subject)"; the draft still threads on the original message's thread id and headers.)
 //                (stages a DRAFT reply in the thread; never sends; replaces any prior draft on the same
-//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail; a reply to
-//                 everyone then threads off the NEWEST non-draft, non-emoji-reaction message in that message's
+//                 thread; prints a draft-id for --send-draft. <id> is looked up across All Mail; --reply-all
+//                 then threads off the NEWEST non-draft, non-emoji-reaction message in that message's
 //                 thread (it prints which one: subject, sender, send time), so a stale id from a filtered
 //                 search is corrected; --exact-message threads off the given id as-is. A reply to the
 //                 user's own message keeps its recipients instead of self. --to overrides the computed recipient (for
 //                 threading off a no-reply relay whose real correspondent is in Reply-To, e.g. a Google
 //                 "shared a file" notification). --exclude=<addr[,addr]> removes those addresses from the
-//                 computed To and CC (case-insensitive, matched on the bare address), to reply
+//                 computed To and CC (case-insensitive, matched on the bare address), to reply-all
 //                 without someone. --bcc=<addr[,addr]> puts those addresses on BCC and takes them off
 //                 To and CC; for an email hand-off, --to=<new contact> --bcc=<introducer>.
 //                 --body-file is Markdown - bold, links, lists all work;
@@ -900,8 +900,9 @@ async function reply() {
   if (!args['message-id'] || !args['body-file']) {
     throw new Error('--reply and --reply-all require --message-id and --body-file');
   }
-  const senderOnly = !!args['sender-only'];
-  if (senderOnly && (args['reply-all'] || args.exclude)) throw new Error('--sender-only goes to the sender alone; drop --reply-all and --exclude');
+  const all = !!args['reply-all'];
+  if (all && args.reply) throw new Error('--reply and --reply-all each choose the recipients; pass one');
+  if (!all && args.exclude) throw new Error('--exclude narrows a --reply-all');
   const { html, inline: bodyImages } = renderBodyFile();
   let gid = await findMessageId(args['message-id']);
   if (!gid) throw new Error('Original message not found in inbox or All Mail.');
@@ -911,8 +912,8 @@ async function reply() {
   const acct = await account();
   // Thread off the newest real message in the thread, not the id handed in: a correspondent-filtered search
   // hides later messages (including our own), so the given id is often stale. --exact-message keeps the given id.
-  // --sender-only answers the message named, so it threads off that one.
-  if (!args['exact-message'] && !senderOnly) {
+  // --reply answers the message named, so it threads off that one.
+  if (!args['exact-message'] && all) {
     const t = await gmail.users.threads.get({ userId: USER_ID, id: threadId, format: 'full' });
     const latest = pickLatest(t.data.messages);
     if (latest && latest.id !== gid) {
@@ -936,7 +937,7 @@ async function reply() {
   const { own } = await sendAsAddresses(acct);
   const dropped = await dropDraftsInThread(threadId);
   const { to: toFinal, cc: ccFinal } = replyRecipients(orig, {
-    own, to: args.to, cc: args.cc, bcc: args.bcc, exclude: args.exclude, senderOnly,
+    own, to: args.to, cc: args.cc, bcc: args.bcc, exclude: args.exclude, senderOnly: !all,
   });
   const raw = await buildMime({
     to: toFinal, cc: ccFinal || undefined, bcc: args.bcc, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),

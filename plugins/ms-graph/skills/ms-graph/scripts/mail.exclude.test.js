@@ -1,8 +1,8 @@
-// Tests for who a reply goes to in mail.js - no network calls.
+// Test for the recipient filter behind --reply-all --exclude in mail.js - no network calls.
 // Run: node --test mail.exclude.test.js
 const { test } = require('node:test');
 const assert = require('node:assert');
-process.argv.push('--reply', '--message-id=orig', '--body-file=unused.md', '--exclude');
+process.argv.push('--reply-all', '--message-id=orig', '--body-file=unused.md', '--exclude');
 const { withoutAddresses, reply } = require('./mail');
 
 const who = (address) => ({ emailAddress: { address, name: address } });
@@ -23,7 +23,7 @@ test('a valueless --exclude fails before any draft is made', async () => {
   await assert.rejects(reply(client), /--exclude needs/);
 });
 
-test('a reply goes to everyone, and --sender-only to the sender, or the To of an own message', async (t) => {
+test('--reply-all replies to all, and --reply goes to the sender, or the To of an own message', async (t) => {
   const fs = require('node:fs');
   const { args } = require('./mail');
   t.mock.method(fs, 'readFileSync', () => 'Hi');
@@ -38,20 +38,19 @@ test('a reply goes to everyone, and --sender-only to the sender, or the To of an
   const printed = [];
   t.mock.method(console, 'log', (line) => printed.push(line));
   delete args.exclude;
-  await reply(client);
-  assert.ok(printed.includes('to: them@example.com') && printed.includes('cc: cc@example.com'));
+  delete args.reply;
   args['reply-all'] = true;
   await reply(client);
-  args['sender-only'] = true;
-  await assert.rejects(reply(client), /drop --reply-all and --exclude/);
+  assert.ok(printed.includes('to: them@example.com') && printed.includes('cc: cc@example.com'));
   delete args['reply-all'];
+  args.reply = true;
   await reply(client);
   from = 'me@example.com';
   await reply(client);
-  assert.deepStrictEqual(calls.map(u => u.split('/').pop()), ['createReplyAll', 'createReplyAll', 'createReply', 'createReply']);
-  assert.strictEqual(patches[2].toRecipients, undefined);
-  assert.deepStrictEqual(addresses(patches[3].toRecipients), ['to@example.com']);
-  assert.deepStrictEqual(patches[3].ccRecipients, []);
+  assert.deepStrictEqual(calls.map(u => u.split('/').pop()), ['createReplyAll', 'createReply', 'createReply']);
+  assert.strictEqual(patches[1].toRecipients, undefined);
+  assert.deepStrictEqual(addresses(patches[2].toRecipients), ['to@example.com']);
+  assert.deepStrictEqual(patches[2].ccRecipients, []);
   args.exclude = 'other@example.com';
-  await assert.rejects(reply(client), /drop --reply-all and --exclude/);
+  await assert.rejects(reply(client), /narrows a --reply-all/);
 });
