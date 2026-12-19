@@ -16,6 +16,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   Give the timeframe as a plain span in everyday words, not a formal date, and state the barrier firmly.
   The wish and the reopening carry the warmth.
   A decline that leaves the idea open follows the group-channel decline bullet in `groups-and-org.md` instead.
+- **Give only the reason they lack:** when the no rests on a mismatch between what was offered and Russell's situation, and the reader already knows his side, state the fact about the offer alone, which serves as the plain statement of the constraint in the bullet above.
 - **When Russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest.**
   State the limit plainly, say what they can still have, then close with the no-pressure release from **Core voice** and stop.
   Stopping there keeps the decline free of a new ask: a paid or formal alternative they didn't raise is an offer that hangs on their answer.

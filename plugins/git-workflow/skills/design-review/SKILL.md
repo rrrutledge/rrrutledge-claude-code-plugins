@@ -29,6 +29,8 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    - **The existing feature.** Any feature that already serves the same or a close need, and how the change joins it as one.
    - **The project's existing way.** How the project already does each technical job the change does, as the **Implementation** bullet in Step 1 of `design-reviewer-prompt.md` defines it, with the files that do it, and every other place the change has to refactor or migrate so the project still does that job one way, and every place holding its own copy of a job the change edits, merged into one function the edit goes in.
    - **The broader pattern.** The answer to the broader-pattern question in Step 1 of `design-reviewer-prompt.md`: the other cases foreseen and where the next one is added, or why none can be.
+   - **The names.** Each command, flag, option, setting, or label the change adds or edits, beside the name widely used tools of its kind give that behavior, settled by the rule on names in Step 1 of `design-reviewer-prompt.md`.
+     A clash with an existing name is recorded under the next item, per that rule.
    - **The existing rules the request goes against.** Each rule or default in the project that Russell's request goes against, quoted, with the rewording, or the separate exception, that Step 1 of `design-reviewer-prompt.md` calls for.
      Ask him about it per `writing-flow`'s Draft step before going on; a request that itself names the rule and asks for the change is already his answer.
    - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it, and what a later reader still has to work from once any cleanup the change schedules has run.
