@@ -1,7 +1,7 @@
-"""Tests for the 48-hour acknowledgement sweep (scripts/ack_sweep.py): the business-hours clock, the
-eligibility vetoes, the live-thread verdict and the ack ledger, the once-a-day sweep that writes the due
-list, the review's re-check / send / skip / hand-done steps, the worker's ledger lookup, the reserved
-seen.json key, and the digest launcher starting the review only when something is due.
+"""Tests for the 48-hour acknowledgement sweep (scripts/ack_sweep.py): the eligibility vetoes, the
+live-thread verdict and the ack ledger, the once-a-day sweep that writes the due list, the review's
+re-check / send / skip / hand-done steps, the worker's ledger lookup, the reserved seen.json key, and the
+digest launcher starting the review only when something is due.
 
 Run directly:
     python plugins/drainer/tests/test_ack_sweep.py
@@ -38,45 +38,6 @@ def check(name, got, want):
 def local(y, mo, d, h, mi=0):
     """A moment in the machine's local zone, the zone the clock counts business hours in."""
     return datetime(y, mo, d, h, mi).astimezone()
-
-
-# 2026-10-16 is a Friday.
-FRI_9 = local(2026, 10, 16, 9)
-
-
-# --- the business-hours clock --------------------------------------------------------------------------
-print("business-hours clock")
-check("Friday 9am to Tuesday 9am is 48 business hours",
-      round(ack_sweep.business_hours_between(FRI_9, local(2026, 10, 20, 9)), 3), 48.0)
-check("Friday 9am to Monday 9am is only 24 (the weekend doesn't count)",
-      round(ack_sweep.business_hours_between(FRI_9, local(2026, 10, 19, 9)), 3), 24.0)
-check("a Saturday-to-Sunday span counts nothing",
-      ack_sweep.business_hours_between(local(2026, 10, 17, 8), local(2026, 10, 18, 20)), 0.0)
-check("Wednesday 9am to Friday 9am is 48",
-      round(ack_sweep.business_hours_between(local(2026, 10, 14, 9), FRI_9), 3), 48.0)
-check("an end before the start is zero", ack_sweep.business_hours_between(FRI_9, FRI_9 - timedelta(hours=1)), 0.0)
-
-# Thanksgiving 2026 is Thursday Nov 26.
-TUE_11PM = local(2026, 11, 24, 23)
-check("a message from Tuesday 11pm before Thanksgiving reaches 48 business hours only the next Monday 11pm "
-      "(Thursday and Friday don't count)",
-      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 30, 23)), 3), 48.0)
-check("on the Saturday after Thanksgiving the Tuesday 11pm message has waited 25 business hours",
-      round(ack_sweep.business_hours_between(TUE_11PM, local(2026, 11, 28, 17)), 3), 25.0)
-check("2026's holidays, with Independence Day observed on Friday Jul 3 and two weeks off from Monday Dec 21",
-      sorted(d.isoformat() for d in ack_sweep.us_holidays(2026)),
-      ["2026-01-01", "2026-05-25", "2026-07-03", "2026-09-07", "2026-11-26", "2026-11-27"]
-      + [f"2026-12-{d}" for d in range(21, 32)] + ["2027-01-01", "2027-01-02", "2027-01-03"])
-check("Friday Jul 3, 2026 (Independence Day observed) doesn't count",
-      round(ack_sweep.business_hours_between(local(2026, 7, 2, 9), local(2026, 7, 6, 9)), 3), 24.0)
-check("a Sunday holiday is observed the Monday after (Jul 5, 2027)",
-      ack_sweep.business_hours_between(local(2027, 7, 5, 0), local(2027, 7, 6, 0)), 0.0)
-check("the clock runs on both sides of the weeks of Christmas and New Year's, Dec 21, 2026 through Jan 3, 2027",
-      round(ack_sweep.business_hours_between(local(2026, 12, 18, 0), local(2027, 1, 5, 0)), 3), 48.0)
-check("a Monday Christmas puts the week after it in January (Jan 5, 2024)",
-      ack_sweep.business_hours_between(local(2024, 1, 5, 0), local(2024, 1, 6, 0)), 0.0)
-check("a Sunday New Year's Day is observed the Monday after the two weeks (Jan 2, 2023)",
-      ack_sweep.business_hours_between(local(2023, 1, 2, 0), local(2023, 1, 3, 0)), 0.0)
 
 
 # --- a fake source -----------------------------------------------------------------------------------------

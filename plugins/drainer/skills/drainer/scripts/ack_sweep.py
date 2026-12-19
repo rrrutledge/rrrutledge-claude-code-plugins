@@ -6,7 +6,6 @@ What the sweep is for is in engine/ack-review.md. This module holds:
   message that isn't Russell's and isn't a chaser, no reply or reaction from Russell since, not already acked, not
   screen-flagged, not a self-email), with the deterministic vetoes that sit on top of triage's `sender`
   and `chaser` calls;
-- the business-hours clock, which skips weekends and the days `us_holidays` returns;
 - the once-a-day sweep the digest launcher runs before it starts the review, which writes the due list
   and nothing else. It covers a conversation whether its newest message is still held for a worker or a
   worker already took it, since a worker can close, or hand its work to another session, without Russell
@@ -34,7 +33,7 @@ import os
 import re
 import subprocess
 import sys
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SKILL_DIR = os.path.dirname(SCRIPT_DIR)
@@ -44,6 +43,7 @@ if SCRIPT_DIR not in sys.path:
 from provider_base import (load_ack_ledger, load_seen, received_dt, run_node, self_directed,  # noqa: E402
                            ProviderError, NO_WINDOW, _plugins_root)
 import pending  # noqa: E402
+from business_days import business_hours_between  # noqa: E402
 
 SEEN_STATE = os.path.join(SCRIPT_DIR, "seen-state.js")
 DUE_FILE = "ack-due.json"
@@ -73,51 +73,7 @@ _NO_REPLY_RX = re.compile(
 _LINKEDIN_THREAD_RX = re.compile(r"https?://(?:www\.)?linkedin\.com/comm/messaging/thread/[^\s\"'<>)\]]+", re.I)
 
 
-# ---------------------------------------------------------------------------- the clock
-
-def us_holidays(year):
-    """The days around `year`'s US holidays when nobody is expected to answer email: the holidays most US
-    offices close for, plus the whole week of Christmas and the whole week after it, which holds New Year's
-    Day of `year + 1`. Weeks start on Monday. A fixed-date holiday on a Saturday is observed the Friday
-    before and one on a Sunday the Monday after."""
-    def nth(month, weekday, n):
-        first = date(year, month, 1)
-        return first + timedelta(days=(weekday - first.weekday()) % 7 + 7 * (n - 1))
-
-    def observed(month, day):
-        actual = date(year, month, day)
-        return actual + timedelta(days={5: -1, 6: 1}.get(actual.weekday(), 0))
-
-    may_31 = date(year, 5, 31)
-    thanksgiving = nth(11, 3, 4)
-    christmas = date(year, 12, 25)
-    christmas_monday = christmas - timedelta(days=christmas.weekday())
-    return {
-        observed(1, 1),                            # New Year's Day
-        may_31 - timedelta(days=may_31.weekday()),  # Memorial Day
-        observed(7, 4),                            # Independence Day
-        nth(9, 0, 1),                              # Labor Day
-        thanksgiving,
-        thanksgiving + timedelta(days=1),
-        *(christmas_monday + timedelta(days=n) for n in range(14)),  # the weeks of Christmas and New Year's
-    }
-
-
-def business_hours_between(start, end):
-    """Hours between two moments counting business days only (weekdays outside `us_holidays`), in the
-    machine's local time zone."""
-    if not start or not end or end <= start:
-        return 0.0
-    cur = start.astimezone().replace(tzinfo=None)
-    stop = end.astimezone().replace(tzinfo=None)
-    total = 0.0
-    while cur < stop:
-        seg_end = min(stop, datetime.combine(cur.date() + timedelta(days=1), time()))
-        if cur.weekday() < 5 and cur.date() not in us_holidays(cur.year - 1) | us_holidays(cur.year):
-            total += (seg_end - cur).total_seconds() / 3600
-        cur = seg_end
-    return total
-
+# ---------------------------------------------------------------------------- times
 
 def _parse(ts):
     return received_dt({"received": ts}) if isinstance(ts, str) else None
