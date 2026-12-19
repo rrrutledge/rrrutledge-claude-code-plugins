@@ -43,7 +43,16 @@ WRAPPERS = {
     'nohup': (frozenset(), frozenset()),
     'nice': (_flags('-n --adjustment'), frozenset()),
     'time': (frozenset(), _flags('-p')),
+    'mise': (frozenset(), frozenset()),
 }
+# `mise` is a wrapper only as `mise x -- <command>` or `mise exec -- <command>`,
+# which runs the command with the tool versions and `[env]` the folder's mise
+# config names, installing a missing tool first. That config is trusted as the
+# folder's other content is, the trade a package install makes; its `[env]` is
+# not read. Every other `exec` form prompts: `-c` runs a shell string, `-C`
+# changes folder, a `tool@version` word installs a tool the config didn't pin,
+# and no flag is reviewed. Other mise subcommands are not wrappers.
+MISE_EXEC = frozenset({'x', 'exec'})
 FIND_RUNNERS = ('-exec', '-execdir', '-ok', '-okdir')
 # `find` tests that take exactly one value and only choose which files match.
 FIND_VALUE_TESTS = frozenset({'-maxdepth', '-mindepth', '-type', '-name', '-iname', '-path', '-ipath'})
@@ -124,6 +133,8 @@ def _unwrap(tokens, appended, env_set):
         return None
     if program == 'command' and tokens[1:2] in (['-v'], ['-V']):
         return []
+    if program == 'mise' and not _calls_mise_exec(tokens):
+        return None
     # Run by xargs, a wrapper naming no command runs what the input names.
     runs_input = appended
     appended = appended or program == 'xargs'
@@ -149,11 +160,22 @@ def _unwrap(tokens, appended, env_set):
     return _resolve(tokens[i:], appended, env_set)
 
 
+def _calls_mise_exec(tokens):
+    """True when a `mise` call runs `exec`, first or behind global flags."""
+    words = list(itertools.takewhile(lambda t: t != '--', tokens[1:]))
+    if words[:1] and words[0].startswith('-'):
+        return not MISE_EXEC.isdisjoint(words)
+    return bool(words) and words[0] in MISE_EXEC
+
+
 def wrapper_options(program, tokens):
     """Step over the options of `tokens`, a call of the wrapper `program`, and
     over `timeout`'s duration. Returns (index of the first word after them, the
     assignments `env` makes, the `xargs -I` replace string or None), or None for
     an option outside the wrapper's allowlist or a `timeout` with no duration."""
+    if program == 'mise':
+        exec_form = tokens[1:2] and tokens[1] in MISE_EXEC and tokens[2:3] == ['--']
+        return (3, (), None) if exec_form else None
     value_flags, bare_flags = WRAPPERS[program]
     env_set, replace, i = (), None, 1
     while i < len(tokens):

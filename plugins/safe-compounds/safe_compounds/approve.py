@@ -243,11 +243,13 @@ def has_own_checker(word):
     """True when the hook judges `word`, in any spelling Windows runs, with a
     checker of its own. A rule for such a program would let a spelling the
     checker's exact-name dispatch misses (`GIT.exe`) skip that checker, so the
-    hook never applies one and the rule proposer never proposes one."""
+    hook never applies one and the rule proposer never proposes one.
+    `mise` is left out: it is a wrapper only as `mise x --` (wrappers.py), which
+    is judged before any rule, and its other subcommands take rules."""
     name = word.lower().removesuffix('.exe')
     return bool(
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
-        or name in engine.PROGRAMS or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
+        or name in engine.PROGRAMS or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS.keys() - {'mise'}
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or name in program_forms.CHECKERS
         or archives.tool_name(word) or cloud_tool_name(word))

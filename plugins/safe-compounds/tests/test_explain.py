@@ -64,6 +64,8 @@ def bash_entry(command, segment=None):
     (bash_entry('node ../other/.tmp/run.js'), 'node run.js'),
     (bash_entry('foo -C/c/me/repo --token=s3cret run'), 'foo run --token -C'),
     (bash_entry('ls -la'), 'ls -a -l'),
+    (bash_entry('mise x -- ls -la'), 'ls -a -l'),
+    (bash_entry('mise x node@20 -- ls'), 'mise x'),
     (bash_entry('ls -l -a'), 'ls -a -l'),
     (bash_entry('rm -rfv /tmp/x'), 'rm -f -r -v'),
     (bash_entry('git commit -m "--force push to a client repo"'), 'git commit --force -m'),
