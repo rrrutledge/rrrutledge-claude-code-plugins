@@ -106,6 +106,8 @@ Don't present a menu of options or stack a numbered list of questions.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
   **A bulleted checklist of decisions is the same stack.**
   Ask only about the decisions you can't settle yourself, make the rest as drafting calls, and leave them out of the message.
+  **Someone asking how to set something up in work of their own gets the officially supported route alone, even when you do the same job by an unofficial shortcut.**
+  Put it as a question whether they can use it, since their needs may rule it out.
   - **Exception - when the choice is theirs because it turns on their own convenience, relationships, or division of work** (which of several equally fine mechanisms is easiest on their end, a mailed check or an ACH, or how two peers divide joint work): name the acceptable options rather than picking one for them, since there is no decision there to steer.
   - **Exception - when someone else already raised or owns the idea, keep it an open two-way question rather than resolving to one recommended ask.**
     Ask whether they still want to carry it through, naming yourself as the fallback only for a genuine timing crunch, since picking one for them upfront would steamroll their initiative.
