@@ -93,10 +93,9 @@
 //                (drafts.create of the reviewed body as an unsent draft in that conversation - it reaches
 //                 no one, and shows under Drafts & sent in Russell's own Slack for him to review and send.
 //                 Links written as Slack mrkdwn `<url|anchor text>` become real links, and `<@U...>`,
-//                 `<#C...>` (a private channel is `<#G...>`), `<!here>`, `<!channel>` become real mentions, and `*bold*`, `_italic_`,
-//                 `~strike~` spans become styled text (a lone `*`, snake_case_words, and anything inside
-//                 a URL or `code span` stay literal). Gated by the
-//                 writing-review receipt on <file>, the same as --send.
+//                 `<#C...>` (a private channel is `<#G...>`), `<!here>`, `<!channel>` become real mentions, and mrkdwn styles, quotes,
+//                 and code blocks render as rich text (see draft-body.js and rich-text-style.js). Gated
+//                 by the writing-review receipt on <file>, the same as --send.
 //                 --broadcast stages the thread reply with "Also send to <channel>" ticked. Slack allows
 //                 one draft per conversation and one per thread, so a second create fails with
 //                 attached_draft_exists unless --replace deletes the existing draft first.

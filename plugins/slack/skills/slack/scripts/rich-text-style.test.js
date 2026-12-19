@@ -27,8 +27,10 @@ test('markers inside a URL stay literal', () => {
   assert.deepStrictEqual(styledTextElements('see https://x.com/a_b_c/*d* now'), [plain('see https://x.com/a_b_c/*d* now')]);
 });
 
-test('markers inside a code span stay literal', () => {
-  assert.deepStrictEqual(styledTextElements('run `*glob* _x_` then *go*'), [plain('run `*glob* _x_` then '), styled('go', 'bold')]);
+test('a code span becomes code-styled text with its markers literal', () => {
+  assert.deepStrictEqual(styledTextElements('run `*glob* _x_` then *go*'), [
+    plain('run '), styled('*glob* _x_', 'code'), plain(' then '), styled('go', 'bold'),
+  ]);
 });
 
 const emoji = (name) => ({ type: 'emoji', name });
@@ -50,7 +52,7 @@ test('a numeric shortcode name converts', () => {
 });
 
 test('times, colon-joined words, code, URLs, and skin-toned emoji stay literal', () => {
-  const text = 'at 10:30:45, key:value:pair, std::vector::iterator, `:pray:`, ```\n[:alpha:]\n```, '
+  const text = 'at 10:30:45, key:value:pair, std::vector::iterator, ```\n[:alpha:]\n```, '
     + 'https://x.com/:pray: and :pray::skin-tone-3:';
   assert.deepStrictEqual(styledTextElements(text), [plain(text)]);
 });
