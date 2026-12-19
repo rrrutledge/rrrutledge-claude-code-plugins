@@ -17,7 +17,9 @@ providers:
       channels: [Email, Teams, Slack]
       features: ["<feature label>"]
       # any label not in channels/features is treated as a contact name
-  # Other shipped providers (gmail, outlook-rest, outlook-graph-junk, slack, zoom, physical-task) enable
+  # slack:                    # a Slack workspace (the slack skill's slack.js)
+  #   skip_posts: ["<bot user id>:<text prefix>"]
+  # Other shipped providers (gmail, outlook-rest, outlook-graph-junk, zoom, physical-task) enable
   # the same way; each provider's prose file names any config it reads.
 
 # Credentials never go here (docs/extending.md, "Credentials").
