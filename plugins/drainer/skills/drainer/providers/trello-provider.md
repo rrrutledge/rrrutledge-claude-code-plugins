@@ -176,11 +176,11 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
-   - a holiday holding the follow-up, with Start set per worker-core §2's **A holiday holds every nudge**; a `Recurs:` card also follows "Recurring tasks" below
+   - `business_days.py` printing a later day for the follow-up, with Start set to it, per worker-core §2's **`business_days.py` picks the day of every nudge**
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
-Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact, or a holiday, holds the follow-up (its held-ask and holiday bullets).
+Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact, or a later day printed by `business_days.py`, holds the follow-up (its held-ask and `business_days.py` bullets).
 
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
@@ -210,7 +210,7 @@ This applies to any board, not just outreach: a personal to-do that repeats ("ca
 
 On CLEAR, once the work for this occurrence is done - or launched and running on its own, as a spawned session that IS the occurrence's work - **do not** move a `Recurs:` card to Abandoned or Finished.
 Instead **bump its Start date forward by the stated cadence** (same mechanism as the ordinary **nudge** op above, just driven by the card's own marker instead of a reply-cadence tier) and post the usual dated comment.
-When a holiday moved this occurrence's Start, the comment recording that move names the date it was scheduled for, and the next Start is the first date still ahead on that original schedule.
+When this occurrence's Start was moved off its schedule, step forward by the cadence from the scheduled date its comment names, and set Start to the first date still ahead.
 The card goes quiet until that new Start arrives, then resurfaces as a fresh drainable item - the id scheme already stamps the Start into the card's id for exactly this reason (see `trello-queue-model.md`), so this occurrence and the next one are never confused in seen-state.
 
 **A missed occurrence is brought forward by a plain-code sweep.**
@@ -227,14 +227,14 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 Every fixed tier below counts from the last written message on that wait, from either side, in calendar days unless the tier says business days.
 A contact's reply or Russell's later send restarts the count.
 
-**The script counts the wait.**
-Set Start to the day worker-core §2's **A holiday holds every nudge** has `business_days.py` print for the interval the rules below give, and name the `<date>` and `<days>` you passed in the dated comment, so the check on that day reuses them.
-When holidays push that day past a deadline, an event, or a stated window's close, set Start to the last business day before that date.
+**The script turns the interval into a date.**
+Set Start to the day `business_days.py` prints for the interval or date the rules below give, per worker-core §2's **`business_days.py` picks the day of every nudge**, and name the arguments you passed in the dated comment.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
 - **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
   The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
+  Pass the due date to `business_days.py` as `<date>` and the grace period as `<days>`.
   For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.

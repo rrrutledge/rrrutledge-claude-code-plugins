@@ -87,7 +87,14 @@ for name, since, days, business, today, goes_out in [
          date(2026, 11, 30)),
         ("Independence Day on a Saturday is a holiday", date(2026, 7, 4), 0, False, date(2026, 7, 4), date(2026, 7, 6)),
         ("Independence Day on a Sunday is a holiday too", date(2027, 7, 4), 0, False, date(2027, 7, 4), date(2027, 7, 6))]:
-    check(name, business_days.nudge_day(since, days, business, today), goes_out)
+    check(name, business_days.nudge_day(since, days, business, today=today), goes_out)
+for name, since, on, goes_out in [
+        ("a chosen working day after the break stands", FRI_18, date(2027, 1, 5), date(2027, 1, 5)),
+        ("a chosen ordinary weekend day stands", FRI_18, date(2027, 1, 9), date(2027, 1, 9)),
+        ("a chosen day in the break keeps its wait", FRI_18, date(2026, 12, 28), date(2027, 1, 11)),
+        ("a chosen day in the break with nothing to count from goes out Monday Jan 4", date(2026, 12, 24),
+         date(2026, 12, 24), date(2027, 1, 4))]:
+    check(name, business_days.nudge_day(since, on=on, today=FRI_18), goes_out)
 
 
 def cli(*argv):
@@ -101,6 +108,8 @@ FAR = date.today() + timedelta(days=400)
 check("the CLI counts calendar days", cli("nudge-day", FAR.isoformat(), "20"), business_days.nudge_day(FAR, 20).isoformat())
 check("the CLI counts business days", cli("nudge-day", FAR.isoformat(), "20", "--business"),
       business_days.nudge_day(FAR, 20, True).isoformat())
+check("the CLI takes a chosen date", cli("nudge-day", FAR.isoformat(), "--on", (FAR + timedelta(days=9)).isoformat()),
+      business_days.nudge_day(FAR, on=FAR + timedelta(days=9)).isoformat())
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)
