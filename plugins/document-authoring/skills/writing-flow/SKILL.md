@@ -38,6 +38,8 @@ The middle step is the one that gets dropped under pressure, so carry all three 
 
 - **An outward message** - email, Slack, Teams, a Jira or GitHub comment - ends in **Stage**: put the reviewed text where it will be sent, and `document-authoring`'s **When a message sends** decides whether it goes out from there.
   Staging follows the review immediately and precedes showing the text: the reply shows the staged draft, per `document-authoring`'s **Draft text in chat**, and where it lives, and the only question for Russell is whether to send.
+  **An email reply's recipients come from the stage command's output.**
+  The command prints the draft's To and Cc: check them against who should get the reply, and tell Russell who it goes to from those lines.
   **A draft that carries a file shows Russell the file in that same reply.**
   When the staged draft carries any attachment or inline image, the reply that presents it also sends each of those files with the `SendUserFile` tool, so he judges what the recipient will see from whatever device he reads the session on.
   The Gmail, personal Outlook, and Slack stage commands print one `attachment: <absolute path>` line per file they staged; on any other staging path, the files are the ones the session attached.

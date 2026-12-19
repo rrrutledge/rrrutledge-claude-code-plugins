@@ -118,10 +118,11 @@ def test_reply_all_gated(tmp_path, script):
     assert decision(r.stdout) == "DENY"
 
 
-def test_ms_rest_json_space_form_gated(tmp_path):
+@pytest.mark.parametrize("verb", ["create-reply-all", "create-reply"])
+def test_ms_rest_json_space_form_gated(tmp_path, verb):
     receipts = str(tmp_path / "receipts")
     write_body(tmp_path, "d.json", '{"comment": "<p>reply prose</p>"}')
-    r = run([], stdin=bash_payload("node outlook-mail.js create-reply MSGID --json d.json"),
+    r = run([], stdin=bash_payload(f"node outlook-mail.js {verb} MSGID --json d.json"),
             cwd=str(tmp_path), receipt_dir=receipts)
     assert decision(r.stdout) == "DENY"
 
@@ -1023,7 +1024,7 @@ def test_teams_send_is_a_direct_send_stage(tmp_path):
 def test_outlook_work_reply_reads_recipient_and_scores_the_body(tmp_path):
     payload = {"comment": "<p>Happy to join on Thursday.</p>", "to": ["pat@corp.com"]}
     minted_body(tmp_path, "reply.json", json.dumps(payload))
-    r = run([], stdin=stage_payload("node outlook-mail.js create-reply AAMk123 --json reply.json"),
+    r = run([], stdin=stage_payload("node outlook-mail.js create-reply-all AAMk123 --json reply.json"),
             cwd=str(tmp_path), receipt_dir=str(tmp_path / "receipts"))
     assert decision(r.stdout) == "DEFER"
     s = sc_events(tmp_path, "staged")[0]

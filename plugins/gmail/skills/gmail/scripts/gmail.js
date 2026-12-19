@@ -83,7 +83,7 @@
 // Draft a reply: node gmail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
 //                (--reply goes to the sender of the message named, threading off it; on your own message, to
 //                 its To recipients. --reply-all goes to everyone and threads off the thread's newest
-//                 message; --exclude goes only with it.
+//                 message; --exclude goes only with it. Both print the draft's `to:` and `cc:`.
 //                 --subject replaces the default "Re: <original subject>" with the given text, used
 //                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
 //                 subject)"; the draft still threads on the original message's thread id and headers.)
@@ -947,6 +947,8 @@ async function reply() {
   const note = dropped ? ` (replaced ${dropped} prior draft on this thread)` : '';
   console.log(`Draft reply staged in Drafts (re: "${clean(subject).slice(0, 60)}")${note}. Review in Gmail; never sent.`);
   console.log(`draft-id: ${draftId}`);
+  console.log(`to: ${toFinal || '(none)'}`);
+  console.log(`cc: ${ccFinal || '(none)'}`);
   printAttachmentLines(bodyImages);
 }
 

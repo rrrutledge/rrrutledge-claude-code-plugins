@@ -1,7 +1,7 @@
 # outlook-rest provider - Outlook mail via the Outlook REST API
 
 A provider for an Outlook mailbox read and cleared through the **Outlook REST API** - no browser for reads.
-All mail mechanics go through the **`ms-rest`** skill's `outlook-mail.js` (don't reimplement the API here); it owns the bearer token sniffed from the live Outlook web session, the paged `enumerate`, `get`, `delete`, and the `create-reply` / `create-draft` compose calls.
+All mail mechanics go through the **`ms-rest`** skill's `outlook-mail.js` (don't reimplement the API here); it owns the bearer token sniffed from the live Outlook web session, the paged `enumerate`, `get`, `delete`, and the `create-reply-all` / `create-reply` / `create-draft` compose calls.
 Implements `../engine/provider.md`; classify by `../engine/triage.md`. id prefix: `outlook-rest-`; body file: `<id>.email.md`.
 
 > Two-file provider: the **reading** mechanics (enumerate, stable id, capture-writing) live in the sibling **`outlook-rest-adapter.py`** that the poller drives.
@@ -48,7 +48,9 @@ Describe the rule for the user to add via the Outlook Rules UI.
 ## DRAFT-MODE CLI commands
 Follow all voice and reply-vs-fresh rules in `email-base.md`, then use these `ms-rest` REST commands:
 
-- **Reply-all on the thread:** `node <ms-rest>/outlook-mail.js create-reply <messageId> --json <path>` - creates the reply draft in **Drafts** with the quoted original below the new text and all To+CC recipients preserved.
+- **Reply-all on the thread:** `node <ms-rest>/outlook-mail.js create-reply-all <messageId> --json <path>` - creates the reply draft in **Drafts** with the quoted original below the new text and all To+CC recipients preserved.
   Thread off the message `email-base.md` names.
+  `--exclude=<addr[,addr]>` drops those addresses from the draft's To and Cc.
+  `create-reply` is the plain reply, to the message's sender alone.
   JSON: `{ "comment": "<p>HTML body</p>" }`.
 - **Fresh note:** `node <ms-rest>/outlook-mail.js create-draft --json <path>` - JSON: `{ "subject", "body": "<p>HTML</p>", "to": ["addr"], "cc": [], "bodyType": "HTML" }`.
