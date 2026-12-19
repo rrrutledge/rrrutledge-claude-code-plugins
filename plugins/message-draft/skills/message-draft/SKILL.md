@@ -231,8 +231,9 @@ through the cache glob (run the newest if several are cached) from the repo root
    - New email: `{ "subject": "…", "body": "<p>…</p>", "to": ["a@b.com"], "cc": [] }`
 4. **Create the draft.**
    - Reply: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-reply <messageId> --json .tmp/outlook-draft.json`
+     It goes to everyone on the message; add `--sender-only` when the reply is meant for the sender alone.
    - New: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-draft --json .tmp/outlook-draft.json`
-   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`.
+   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`, and for a reply the draft's `to` and `cc` too.
 5. **Voice gate + read-back.** `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js get <draftId>` and confirm
    the body reads back correctly (greeting + body + clickable links; for a reply, the quoted original
    below the new text). Re-apply the `message-rules` Conversational rules; if anything was

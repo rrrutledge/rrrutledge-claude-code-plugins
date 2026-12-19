@@ -665,7 +665,7 @@ MCP_REDIRECT_REASON = (
     "the writing-review gate and the gmail skill's signature/threading handling. Stage "
     "through the gmail skill's gmail.js instead: write the body to a file, dispatch "
     "writing-review on it, mint a receipt, then "
-    "`node <gmail.js> --reply-all --message-id=<id> --body-file=<file>` (or --reply, --draft-new). "
+    "`node <gmail.js> --reply-all --message-id=<id> --body-file=<file>` (or --draft-new). "
     "Read-only Gmail lookups (search/get/list) stay fine through the connector."
 )
 

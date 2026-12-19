@@ -25,7 +25,11 @@
 //   node outlook-mail.js delete <id>             -> move to Archive (reversible, keeps it searchable)
 //   node outlook-mail.js token [--force]         -> ensure/refresh cached token, print status
 //   node outlook-mail.js create-draft --json <p> -> new draft email; prints {id, webLink}
-//   node outlook-mail.js create-reply <id> --json <p> -> reply draft (quoted original below); prints {id, webLink}
+//   node outlook-mail.js create-reply <id> --json <p> [--exclude=a@x,b@y | --sender-only]
+//                                                -> reply-all draft (quoted original below); prints
+//                                                   {draftId, webLink, to, cc}. --exclude drops those addresses;
+//                                                   --sender-only goes to the sender alone, or to the To
+//                                                   recipients of your own message
 //   node outlook-mail.js send-draft <id> --yes   -> SEND an existing draft (gated; needs --yes)
 //
 // Compose inputs come from a JSON file (--json <path>) so HTML bodies avoid shell escaping:
@@ -159,17 +163,27 @@ async function cmdCreateDraft(jsonPath) {
   process.stdout.write(JSON.stringify({ draftId: m.Id, webLink: m.WebLink, folder: 'Drafts', sent: false }) + '\n');
 }
 
-// create-reply: createreply yields a draft with the quoted original; we prepend our comment HTML on
+// create-reply: the API's reply action yields a draft with the quoted original; we prepend our comment HTML on
 // top so the new text sits above the quoted original (Russell's reply-draft format rule).
-async function cmdCreateReply(id, jsonPath) {
+async function cmdCreateReply(id, jsonPath, { senderOnly, exclude }) {
   if (!id) throw new Error('create-reply needs the source message <id>');
+  // A valueless --exclude would leave on the draft the person it was meant to drop.
+  const drop = (exclude || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
+  if (exclude !== undefined && !drop.length) throw new Error('--exclude needs =<addr[,addr]>');
+  if (exclude && senderOnly) throw new Error('--sender-only goes to the sender alone; drop --exclude');
   const spec = readJsonArg(jsonPath);
   const comment = spec.comment || spec.body || '';
   if (!comment) throw new Error('create-reply payload needs a "comment" (HTML new text)');
 
-  const mk = await apiCall('POST', `/me/messages/${enc(id)}/createreply`, {});
-  if (mk.status !== 201 && mk.status !== 200) throw new Error(`createreply HTTP ${mk.status}: ${mk.body.slice(0, 400)}`);
+  const recipients = senderOnly ? await ownMessageTo(id) : {};
+  const action = senderOnly ? 'createreply' : 'createreplyall';
+  const mk = await apiCall('POST', `/me/messages/${enc(id)}/${action}`, {});
+  if (mk.status !== 201 && mk.status !== 200) throw new Error(`${action} HTTP ${mk.status}: ${mk.body.slice(0, 400)}`);
   const draft = JSON.parse(mk.body);
+  if (exclude) {
+    const keep = (rs) => (rs || []).filter(r => !drop.includes((r.EmailAddress.Address || '').toLowerCase()));
+    Object.assign(recipients, { ToRecipients: keep(draft.ToRecipients), CcRecipients: keep(draft.CcRecipients) });
+  }
 
   // Fetch the draft body (the quoted original) and prepend our new text.
   const got = await apiCall('GET', `/me/messages/${enc(draft.Id)}?$select=Id,Body,WebLink`);
@@ -179,9 +193,26 @@ async function cmdCreateReply(id, jsonPath) {
   const merged = `${withDefaultFont(comment)}${original}`;
 
   const patch = await apiCall('PATCH', `/me/messages/${enc(draft.Id)}`,
-    { Body: { ContentType: 'HTML', Content: merged } });
+    { Body: { ContentType: 'HTML', Content: merged }, ...recipients });
   if (patch.status !== 200) throw new Error(`create-reply patch HTTP ${patch.status}: ${patch.body.slice(0, 400)}`);
-  process.stdout.write(JSON.stringify({ draftId: draft.Id, webLink: d.WebLink, folder: 'Drafts', sent: false }) + '\n');
+  const saved = JSON.parse(patch.body);
+  const list = (rs) => (rs || []).map(r => r.EmailAddress.Address);
+  process.stdout.write(JSON.stringify({ draftId: draft.Id, webLink: d.WebLink, folder: 'Drafts', sent: false,
+    to: list(saved.ToRecipients), cc: list(saved.CcRecipients) }) + '\n');
+}
+
+// The API's createreply on the user's own message addresses the user, so that reply takes the message's To
+// recipients instead, as mail apps do. Returns those as a patch, or {} for someone else's message.
+async function ownMessageTo(id) {
+  const read = async (urlPath) => {
+    const res = await apiCall('GET', urlPath);
+    if (res.status !== 200) throw new Error(`--sender-only lookup HTTP ${res.status}: ${res.body.slice(0, 400)}`);
+    return JSON.parse(res.body);
+  };
+  const orig = await read(`/me/messages/${enc(id)}?$select=From,ToRecipients`);
+  const me = (await read('/me?$select=EmailAddress')).EmailAddress;
+  const from = ((orig.From || {}).EmailAddress || {}).Address || '';
+  return from.toLowerCase() === me.toLowerCase() ? { ToRecipients: orig.ToRecipients, CcRecipients: [] } : {};
 }
 
 // send-draft: SENDS an existing draft. Gated - refuses without --yes. When a message may send is
@@ -199,13 +230,15 @@ async function cmdToken(force) {
   process.stdout.write(`Token OK ✅  aud=${meta.aud} exp=${meta.expISO}\n`);
 }
 
-module.exports = { withDefaultFont };
+module.exports = { withDefaultFont, cmdCreateReply };
 
 // --- Main --------------------------------------------------------------------
 if (require.main === module) (async () => {
   const [cmd, ...rest] = process.argv.slice(2);
   const has = (name) => rest.includes(name);
   const flagVal = (name) => { const i = rest.indexOf(name); return i >= 0 ? rest[i + 1] : undefined; };
+  // --name or --name=value, so a reply flag takes the same forms as in gmail.js and mail.js.
+  const opt = (name) => rest.find(a => a === name || a.startsWith(`${name}=`))?.slice(name.length + 1);
   const positional = rest.filter((a, i) => !a.startsWith('--') && rest[i - 1] !== '--json');
   try {
     switch (cmd) {
@@ -214,11 +247,12 @@ if (require.main === module) (async () => {
       case 'delete': await cmdDelete(positional[0]); break;
       case 'token': await cmdToken(has('--force')); break;
       case 'create-draft': await cmdCreateDraft(flagVal('--json')); break;
-      case 'create-reply': await cmdCreateReply(positional[0], flagVal('--json')); break;
+      case 'create-reply': await cmdCreateReply(positional[0], flagVal('--json'),
+        { senderOnly: opt('--sender-only') !== undefined, exclude: opt('--exclude') }); break;
       case 'send-draft': await cmdSendDraft(positional[0], has('--yes')); break;
       default:
         process.stderr.write('Usage: outlook-mail.js <enumerate|get <id>|delete <id>|token|'
-          + 'create-draft --json <p>|create-reply <id> --json <p>|send-draft <id> --yes> [--force]\n');
+          + 'create-draft --json <p>|create-reply <id> --json <p> [--exclude=<addrs>|--sender-only]|send-draft <id> --yes> [--force]\n');
         process.exit(1);
     }
   } catch (e) {
