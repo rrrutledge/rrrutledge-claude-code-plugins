@@ -49,6 +49,8 @@ A default is the outcome the project gives a case that no rule decides.
 Treat each existing rule or default as an earlier version of the design you are sketching, open to revision.
 When what Russell asks for goes against one, the sketch rewords the original so that a single statement gives the right result for his case and for the cases it still gets right, and removes the exceptions that wording absorbs.
 The sketch adds a separate exception only when no wording of the original covers both.
+Each command, flag, option, setting, or label the change adds or edits carries the name that widely used tools of its kind give that behavior, and means what that name means in them.
+When an existing name in the project already means something else, that meaning is an existing default the request goes against: the sketch gives the name its common meaning, gives the old behavior its own common name, and moves every use to match.
 Record a distinction when something downstream acts on it: when every consumer treats two categories alike, they are one category.
 A report, digest, or review list of what the automation did on its own, for Russell to read, joins the sketch only when his words say what he does with it; asking for the automation is asking to trust it.
 
@@ -70,6 +72,9 @@ Read the note, then report each of these:
   Name the existing way and the files that use it.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
   Name the docs and the files on each side.
+- **A name that differs from common use.** The design coins a name for a behavior that widely used tools already name, against Step 1's rule on names.
+  Name the common term and what it means in those tools.
+  When the project already uses that term for something else, report that under **An exception where the original should change** as well.
 - **The same edit made to several copies.** The design makes one edit in each of several places that repeat the same job, where your sketch merges them into one function and makes the edit there.
   Name the copies and the one function they become.
 - **One caller's data in shared code.** A script, skill, or doc that more than one feature uses holds values only one of those features needs.
@@ -95,4 +100,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, names each behavior the way widely used tools do, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that doesn't ship, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
