@@ -181,24 +181,19 @@ class Provider(ProviderBase):
             return
         self.repo = repo
         # Drainer knobs (skip_lists / label_vocab) - and legacy boards fallback - from drainer.local.md.
-        block = ""
-        try:
-            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
-                block = self._slice_trello_block(f.read())
-        except OSError:
-            pass
+        block = self._config_block(repo)
         if block:
-            skip = self._parse_inline_list(block, "skip_lists")
+            skip = self._list_knob(block, "skip_lists")
             if skip:
                 self.skip_lists = {s.lower() for s in skip}
-            skip_labels = self._parse_inline_list(block, "skip_labels")
+            skip_labels = self._list_knob(block, "skip_labels")
             if skip_labels:
                 self.skip_labels = {s.lower() for s in skip_labels}
-            status_labels = self._parse_inline_list(block, "status_labels")
+            status_labels = self._list_knob(block, "status_labels")
             if status_labels:
                 self.status_labels = {s.lower() for s in status_labels}
-            self.channels = self._parse_inline_list(block, "channels")
-            self.features = self._parse_inline_list(block, "features")
+            self.channels = self._list_knob(block, "channels")
+            self.features = self._list_knob(block, "features")
         # Boards: the shared registry is authoritative; drainer.local.md's boards block is the fallback.
         boards = []
         try:
@@ -247,22 +242,6 @@ class Provider(ProviderBase):
         return [b for b in boards if b.get("id")]
 
     @staticmethod
-    def _slice_trello_block(text):
-        """Return the lines under `  trello:` up to the next 2-space-indented provider key (or EOF)."""
-        lines = text.splitlines()
-        out, in_block = [], False
-        for line in lines:
-            if re.match(r"^  trello\s*:\s*$", line):
-                in_block = True
-                continue
-            if in_block:
-                # A new 2-space top-level key (sibling provider) or a non-indented line ends the block.
-                if re.match(r"^  \S", line) or re.match(r"^\S", line):
-                    break
-                out.append(line)
-        return "\n".join(out)
-
-    @staticmethod
     def _parse_boards(block):
         """Parse the `boards:` list of `{name, id}` from the trello block."""
         boards, cur = [], None
@@ -287,17 +266,6 @@ class Provider(ProviderBase):
         if cur:
             boards.append(cur)
         return [b for b in boards if b.get("id")]
-
-    @staticmethod
-    def _parse_inline_list(block, key):
-        """Parse an inline YAML list `key: [a, b, c]` from the block (returns [] if absent/empty)."""
-        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*$", block, re.MULTILINE)
-        if not m:
-            return []
-        inner = m.group(1).strip()
-        if not inner:
-            return []
-        return [x.strip().strip('"\'') for x in inner.split(",") if x.strip()]
 
     # --------------------------------------------------------------- label classification
     def _classify_labels(self, card):
@@ -529,7 +497,7 @@ class Provider(ProviderBase):
                     m = _FRONT_MATTER_RE.match(f.read())
             except OSError:
                 continue
-            lists = self._parse_inline_list(m.group(1), "hold_lists") if m else []
+            lists = self._list_knob(m.group(1), "hold_lists") if m else []
             if lists:
                 held[fn[:-3]] = {n.lower() for n in lists}
         return held
