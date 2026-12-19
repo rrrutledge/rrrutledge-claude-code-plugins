@@ -102,7 +102,8 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Tag @here or @channel when the ask needs the whole channel's eyes, not just whoever happens to be scrolling** — a favor-ask or call for volunteers is easy for busy members to miss otherwise.
 - State what you did or want, then a tight bulleted list of specifics if needed, then a low-pressure call for feedback.
 - **Preliminary, not-yet-final news is shared tentatively and lean** — hedge that it isn't official yet ("still going through the paperwork to make it official, but a positive direction!") and leave out the hard specifics (a sponsorship's dollar amount) and the individual name-credits that a finalized or public announcement would carry.
-  A running count of who has shown interest in something still forming is one of those specifics, in a request for help as much as in news.
+- **Leave the tally out of recruiting.**
+  A request to find more participants leaves out how many have joined or shown interest so far, since a count can read as already enough and readers stop looking, while some of those counted may still drop out.
 - **Close on the ask.**
   Name a genuine next step and add "let me know" only when there's a real one beyond the ask itself.
   A self-contained ask (a survey, a single request) is complete once stated with its link.
