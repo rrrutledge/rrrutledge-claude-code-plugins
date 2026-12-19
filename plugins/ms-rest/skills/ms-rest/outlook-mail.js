@@ -25,14 +25,17 @@
 //   node outlook-mail.js delete <id>             -> move to Archive (reversible, keeps it searchable)
 //   node outlook-mail.js token [--force]         -> ensure/refresh cached token, print status
 //   node outlook-mail.js create-draft --json <p> -> new draft email; prints {id, webLink}
-//   node outlook-mail.js create-reply <id> --json <p> -> reply draft (quoted original below); prints {id, webLink}
+//   node outlook-mail.js create-reply-all <id> --json <p> [--exclude=a@x,b@y] -> reply draft to everyone (quoted
+//                                                   original below), less the --exclude addresses; prints
+//                                                   {draftId, webLink, to, cc}
+//   node outlook-mail.js create-reply <id> --json <p> -> the same, to the sender alone
 //   node outlook-mail.js send-draft <id> --yes   -> SEND an existing draft (gated; needs --yes)
 //
 // Compose inputs come from a JSON file (--json <path>) so HTML bodies avoid shell escaping:
 //   create-draft: { "subject": "...", "body": "<html>", "to": ["a@b.com"], "cc": [], "bodyType": "HTML" }
-//   create-reply: { "comment": "<html new text>" }   // placed ABOVE the quoted original
+//   create-reply-all, create-reply: { "comment": "<html new text>" }   // placed ABOVE the quoted original
 //
-// create-draft/create-reply produce drafts. Sending requires send-draft --yes.
+// create-draft, create-reply-all and create-reply produce drafts. Sending requires send-draft --yes.
 // All commands auto-acquire/refresh the token. JSON goes to stdout (except `token`, a status line).
 // Errors go to stderr with a non-zero exit.
 
@@ -159,29 +162,43 @@ async function cmdCreateDraft(jsonPath) {
   process.stdout.write(JSON.stringify({ draftId: m.Id, webLink: m.WebLink, folder: 'Drafts', sent: false }) + '\n');
 }
 
-// create-reply: createreply yields a draft with the quoted original; we prepend our comment HTML on
-// top so the new text sits above the quoted original (Russell's reply-draft format rule).
-async function cmdCreateReply(id, jsonPath) {
-  if (!id) throw new Error('create-reply needs the source message <id>');
+// create-reply-all and create-reply: the API's reply action yields a draft with the quoted original; we
+// prepend our comment HTML on top so the new text sits above it (Russell's reply-draft format rule).
+async function cmdCreateReply(id, jsonPath, { all, exclude }) {
+  if (!id) throw new Error('a reply needs the source message <id>');
+  // A valueless --exclude would leave on the draft the person it was meant to drop.
+  const drop = (exclude || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean);
+  if (exclude !== undefined && !drop.length) throw new Error('--exclude needs =<addr[,addr]>');
+  if (exclude && !all) throw new Error('--exclude narrows a create-reply-all');
   const spec = readJsonArg(jsonPath);
   const comment = spec.comment || spec.body || '';
-  if (!comment) throw new Error('create-reply payload needs a "comment" (HTML new text)');
+  if (!comment) throw new Error('the reply payload needs a "comment" (HTML new text)');
 
-  const mk = await apiCall('POST', `/me/messages/${enc(id)}/createreply`, {});
-  if (mk.status !== 201 && mk.status !== 200) throw new Error(`createreply HTTP ${mk.status}: ${mk.body.slice(0, 400)}`);
+  const action = all ? 'createreplyall' : 'createreply';
+  const mk = await apiCall('POST', `/me/messages/${enc(id)}/${action}`, {});
+  if (mk.status !== 201 && mk.status !== 200) throw new Error(`${action} HTTP ${mk.status}: ${mk.body.slice(0, 400)}`);
   const draft = JSON.parse(mk.body);
+  const recipients = {};
+  if (exclude) {
+    const keep = (rs) => (rs || []).filter(r => !drop.includes((r.EmailAddress.Address || '').toLowerCase()));
+    recipients.ToRecipients = keep(draft.ToRecipients);
+    recipients.CcRecipients = keep(draft.CcRecipients);
+  }
 
   // Fetch the draft body (the quoted original) and prepend our new text.
   const got = await apiCall('GET', `/me/messages/${enc(draft.Id)}?$select=Id,Body,WebLink`);
-  if (got.status !== 200) throw new Error(`create-reply read-back HTTP ${got.status}: ${got.body.slice(0, 400)}`);
+  if (got.status !== 200) throw new Error(`${action} read-back HTTP ${got.status}: ${got.body.slice(0, 400)}`);
   const d = JSON.parse(got.body);
   const original = (d.Body || {}).Content || '';
   const merged = `${withDefaultFont(comment)}${original}`;
 
   const patch = await apiCall('PATCH', `/me/messages/${enc(draft.Id)}`,
-    { Body: { ContentType: 'HTML', Content: merged } });
-  if (patch.status !== 200) throw new Error(`create-reply patch HTTP ${patch.status}: ${patch.body.slice(0, 400)}`);
-  process.stdout.write(JSON.stringify({ draftId: draft.Id, webLink: d.WebLink, folder: 'Drafts', sent: false }) + '\n');
+    { Body: { ContentType: 'HTML', Content: merged }, ...recipients });
+  if (patch.status !== 200) throw new Error(`${action} patch HTTP ${patch.status}: ${patch.body.slice(0, 400)}`);
+  const saved = JSON.parse(patch.body);
+  const list = (rs) => (rs || []).map(r => r.EmailAddress.Address);
+  process.stdout.write(JSON.stringify({ draftId: draft.Id, webLink: d.WebLink, folder: 'Drafts', sent: false,
+    to: list(saved.ToRecipients), cc: list(saved.CcRecipients) }) + '\n');
 }
 
 // send-draft: SENDS an existing draft. Gated - refuses without --yes. When a message may send is
@@ -199,7 +216,7 @@ async function cmdToken(force) {
   process.stdout.write(`Token OK ✅  aud=${meta.aud} exp=${meta.expISO}\n`);
 }
 
-module.exports = { withDefaultFont };
+module.exports = { withDefaultFont, cmdCreateReply };
 
 // --- Main --------------------------------------------------------------------
 if (require.main === module) (async () => {
@@ -214,11 +231,15 @@ if (require.main === module) (async () => {
       case 'delete': await cmdDelete(positional[0]); break;
       case 'token': await cmdToken(has('--force')); break;
       case 'create-draft': await cmdCreateDraft(flagVal('--json')); break;
-      case 'create-reply': await cmdCreateReply(positional[0], flagVal('--json')); break;
+      case 'create-reply-all':
+      case 'create-reply': await cmdCreateReply(positional[0], flagVal('--json'), {
+        all: cmd === 'create-reply-all',
+        exclude: rest.find(a => /^--exclude(=|$)/.test(a))?.slice('--exclude='.length),
+      }); break;
       case 'send-draft': await cmdSendDraft(positional[0], has('--yes')); break;
       default:
         process.stderr.write('Usage: outlook-mail.js <enumerate|get <id>|delete <id>|token|'
-          + 'create-draft --json <p>|create-reply <id> --json <p>|send-draft <id> --yes> [--force]\n');
+          + 'create-draft --json <p>|create-reply-all <id> --json <p> [--exclude=<addrs>]|create-reply <id> --json <p>|send-draft <id> --yes> [--force]\n');
         process.exit(1);
     }
   } catch (e) {

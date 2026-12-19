@@ -629,7 +629,8 @@ def git_work_tree_top(path, keep_last=False):
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
-    into a work tree."""
+    into a work tree. `clone` may also make a GitHub repo's own checkout
+    (is_dev_checkout)."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     real = real_path_keep_last(path)
@@ -650,6 +651,26 @@ def git_work_tree_top(path, keep_last=False):
             or is_path_within_trusted_destination(folder)):
         return None
     return folder
+
+
+_GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                          r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
+
+
+def is_dev_checkout(path, source):
+    """True if `path` is where the GitHub repo at URL `source` gets checked
+    out: `~/Dev/<owner>/<repo>`, names matched without case, as GitHub matches
+    them. Links are followed, so a link leading elsewhere doesn't count. git
+    clones only into a new or empty folder, so a clone there replaces nothing."""
+    match = _GITHUB_REPO.fullmatch(source)
+    real = real_path_keep_last(path)
+    if not match or not real or match[2].endswith('.'):
+        return False
+    owner_folder, repo = os.path.split(os.path.realpath(real))
+    dev, owner = os.path.split(owner_folder)
+    home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
+    return (os.path.normcase(dev) == os.path.normcase(home_dev)
+            and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
 
 
 def is_in_git_work_tree(path, keep_last=False):

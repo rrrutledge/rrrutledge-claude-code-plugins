@@ -33,12 +33,15 @@ test('--reply-all replies to all, and --reply goes to the sender, or the To of a
   const client = { api: (url) => ({
     select: () => ({ get: async () => (url === '/me' ? { mail: 'Me@example.com' } : { from: who(from), toRecipients: [who('to@example.com')] }) }),
     post: async () => { calls.push(url); return { id: 'draft' }; },
-    patch: async (p) => { patches.push(p); },
+    patch: async (p) => { patches.push(p); return { toRecipients: [who('them@example.com')], ccRecipients: [who('cc@example.com')] }; },
   }) };
+  const printed = [];
+  t.mock.method(console, 'log', (line) => printed.push(line));
   delete args.exclude;
   delete args.reply;
   args['reply-all'] = true;
   await reply(client);
+  assert.ok(printed.includes('to: them@example.com') && printed.includes('cc: cc@example.com'));
   delete args['reply-all'];
   args.reply = true;
   await reply(client);

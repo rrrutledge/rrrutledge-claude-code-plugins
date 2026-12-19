@@ -102,7 +102,7 @@ TTL_SECONDS = 24 * 3600
 STAGE_SCRIPTS = {
     "gmail.js": {"verbs": {"--reply", "--reply-all", "--draft-new"}, "body_flag": "--body-file"},
     "mail.js": {"verbs": {"--reply", "--reply-all", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
-    "outlook-mail.js": {"verbs": {"create-draft", "create-reply"}, "body_flag": "--json"},
+    "outlook-mail.js": {"verbs": {"create-draft", "create-reply-all", "create-reply"}, "body_flag": "--json"},
     "slack.js": {"verbs": {"--send", "--create-draft"}, "body_flag": "--body-file"},
     "teams-chat.js": {"verbs": {"send"}, "body_flag": "--body-file"},
 }
@@ -794,7 +794,7 @@ def stage_meta(stage, payload):
     elif script == "outlook-mail.js":
         meta["body_format"] = "outlook-json"
         i = next(j for j, a in enumerate(args) if a.split("=", 1)[0] == verb)
-        if verb == "create-reply" and i + 1 < len(args) and not args[i + 1].startswith("-"):
+        if verb in ("create-reply-all", "create-reply") and i + 1 < len(args) and not args[i + 1].startswith("-"):
             meta["thread_ref"] = args[i + 1]
         try:
             to = json.loads(stage["text"]).get("to")

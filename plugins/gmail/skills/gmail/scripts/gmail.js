@@ -83,7 +83,7 @@
 // Draft a reply: node gmail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=a.pdf,b.png] [--inline=s1.png,s2.png] [--no-quote] [--subject="New subject"]
 //                (--reply goes to the sender of the message named, threading off it; on your own message, to
 //                 its To recipients. --reply-all goes to everyone and threads off the thread's newest
-//                 message; --exclude goes only with it.
+//                 message; --exclude goes only with it. Both print the draft's `to:` and `cc:`.
 //                 --subject replaces the default "Re: <original subject>" with the given text, used
 //                 verbatim, to start a related topic from an old thread, e.g. "New topic (was: Old
 //                 subject)"; the draft still threads on the original message's thread id and headers.)
@@ -153,7 +153,7 @@ const MailComposer = require('nodemailer/lib/mail-composer');
 const addressparser = require('nodemailer/lib/addressparser');
 const { withImap, exitIfStillRunningAfter } = require('./imap-client');
 const { getAuthedClient, assertAccountEmail, signInCommand, ACCOUNT_NAME } = require('./gmail-oauth');
-const { excludeAddresses } = require('./recipients');
+const { fromAccount, replyRecipients } = require('./recipients');
 const { isDraft, isReaction, pickLatest, unfoldThreadHeaders, isSingleEmoji } = require('./threading');
 const { pickTextPart, partAsMime } = require('./body-part');
 const { credential } = require('./credential-env');
@@ -814,48 +814,10 @@ async function dropDraftsInThread(threadId) {
   return stale.length;
 }
 
-const fromAccount = (orig, own) => !!(orig.from && orig.from.value.some(a => own.has((a.address || '').toLowerCase())));
-
 // Every address of the account: its primary one plus every send-as alias.
 async function sendAsAddresses(acct) {
   const sendAs = (await gmail.users.settings.sendAs.list({ userId: USER_ID })).data.sendAs || [];
   return { sendAs, own: new Set([acct, ...sendAs.map(s => (s.sendAsEmail || '').toLowerCase())]) };
-}
-
-// The To and CC a reply to `orig` goes to, picked by who wrote it:
-// - someone else's message: To = its sender; CC = its other To+CC recipients.
-// - our OWN sent message: keep its recipients, so a follow-up goes to the people we wrote to, not back to ourselves.
-// Only --reply-all and reactions keep that CC; --reply leaves it empty.
-// --to overrides To, --cc adds to CC, --exclude and --bcc drop addresses from both, and CC drops anyone in To.
-// A reaction passes reaction=true: it answers the person who wrote the message and the people it went to,
-// so Reply-To, --to, --cc, and --bcc are ignored. `own` is every address of the account, left out of CC.
-function replyRecipients(orig, acct, { reaction = false, own = new Set([acct]) } = {}) {
-  // A group address that is also a send-as alias sends other people's mail as its own From, with the
-  // writer in Reply-To, so a Reply-To outside the account marks the message as someone else's.
-  const fromSelf = fromAccount(orig, own) &&
-    !(orig.replyTo && orig.replyTo.value.some(a => a.address && !own.has(a.address.toLowerCase())));
-  // When From is a relay/group address (e.g. a Google "shared a file" notification, or Google Groups'
-  // "'X' via <Group>" rewrite of an external sender), the real correspondent is usually in Reply-To -
-  // prefer it automatically. --to still overrides both, for the cases a Reply-To doesn't catch.
-  const replyTo = !reaction && orig.replyTo && orig.replyTo.text;
-  const to = args.to && !reaction
-    ? args.to
-    : (fromSelf
-        // Bare addresses, group members included, so --bcc and --exclude match every one whatever its name holds.
-        ? (orig.to ? orig.to.value.flatMap(a => a.group || a).map(a => a.address).filter(Boolean).join(', ') : '')
-        : (replyTo || (orig.from ? orig.from.text : '')));
-  let ccSource = fromSelf
-    ? (orig.cc ? orig.cc.value : [])
-    : [...(orig.to ? orig.to.value : []), ...(orig.cc ? orig.cc.value : [])];
-  if (!args['reply-all'] && !reaction) ccSource = [];
-  const allRecips = ccSource
-    .map(a => a.address).filter(a => a && !own.has(a.toLowerCase()));
-  const ccList = args.cc && !reaction
-    ? [...new Set([args.cc, ...allRecips])].join(', ')
-    : allRecips.join(', ');
-  const drop = [args.exclude, !reaction && args.bcc].filter(Boolean).join(',');
-  const keptTo = excludeAddresses(to, drop);
-  return { to: keptTo, cc: excludeAddresses(ccList, [drop, keptTo].filter(Boolean).join(',')) };
 }
 
 // The account owner's display name, for a From line and the reaction fallback's "<name> reacted via Gmail".
@@ -915,7 +877,7 @@ async function react() {
     `<br><div class="gmail_quote"><div dir="ltr" class="gmail_attr">On ${escape(when)}, ${escape(origFrom)} wrote:<br></div>` +
     `<blockquote class="gmail_quote" style="margin:0 0 0 .8ex;border-left:1px #ccc solid;padding-left:1ex">` +
     `${orig.html || escape(orig.text || '').replace(/\n/g, '<br>')}</blockquote></div>`;
-  const { to, cc } = replyRecipients(orig, acct, { reaction: true, own });
+  const { to, cc } = replyRecipients(orig, { own, exclude: args.exclude, reaction: true });
   if (!to) throw new Error('--exclude removed the message\'s sender; a reaction goes to the person who wrote it.');
   const subject = /^re:/i.test(orig.subject || '') ? orig.subject : `Re: ${orig.subject || ''}`;
   const raw = await new MailComposer({
@@ -974,7 +936,9 @@ async function reply() {
   // Looked up before any earlier draft is deleted, so a failed lookup loses nothing.
   const { own } = await sendAsAddresses(acct);
   const dropped = await dropDraftsInThread(threadId);
-  const { to: toFinal, cc: ccFinal } = replyRecipients(orig, acct, { own });
+  const { to: toFinal, cc: ccFinal } = replyRecipients(orig, {
+    own, to: args.to, cc: args.cc, bcc: args.bcc, exclude: args.exclude, senderOnly: !all,
+  });
   const raw = await buildMime({
     to: toFinal, cc: ccFinal || undefined, bcc: args.bcc, subject, html: withSignature(html + inlineImagesHtml()) + (args['no-quote'] ? '' : quoted),
     inReplyTo: orig.messageId, references: refs, bodyImages,
@@ -983,6 +947,8 @@ async function reply() {
   const note = dropped ? ` (replaced ${dropped} prior draft on this thread)` : '';
   console.log(`Draft reply staged in Drafts (re: "${clean(subject).slice(0, 60)}")${note}. Review in Gmail; never sent.`);
   console.log(`draft-id: ${draftId}`);
+  console.log(`to: ${toFinal || '(none)'}`);
+  console.log(`cc: ${ccFinal || '(none)'}`);
   printAttachmentLines(bodyImages);
 }
 

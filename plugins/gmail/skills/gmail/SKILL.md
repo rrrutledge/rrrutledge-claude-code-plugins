@@ -118,9 +118,10 @@ Under `scripts/` (run with `node`):
   - List drafts: `node gmail.js --list-drafts [--top=30]` (each with its `draft-id`)
   - Show a draft: `node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]` - the draft as it stands in Drafts, edits made in Gmail included: headers, each inline image and attachment, and the HTML body.
     `--out-dir` saves those files there.
-  - Draft reply (never sends): `node gmail.js --reply-all --message-id=<id> --body-file=reply.md`, or `--reply` for a plain reply.
+  - Draft reply (never sends): `node gmail.js --reply-all --message-id=<id> --body-file=reply.md`, or `--reply` when the message is meant for the sender alone.
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
     `--reply` goes to the sender of the message `<id>` names (its `Reply-To` when it has one), threading off that message.
+    Each reply prints the draft's `to:` and `cc:`.
     `<id>` is looked up across **All Mail**, and `--reply-all` then resolves that message's thread and threads
     off the **newest non-draft, non-emoji-reaction message in it**, printing which one it chose (subject,
     sender, send time in Central). A search shows only the messages that match it, so a
@@ -173,8 +174,8 @@ Under `scripts/` (run with `node`):
     stages a Gmail emoji reaction to that message as a draft and prints its `draft-id`, which `--send-draft` takes.
     To react, follow `document-authoring`'s `send-confidence.md`, **Reactions**, which says when to run this command directly.
     The emoji defaults to 👍.
-    When to acknowledge with a reaction is `message-rules`' **Acknowledge with the channel's native 👍 reaction** rule.
-    A Gmail recipient sees it as the same "👍 1" chip on their message that Gmail's own reaction button produces.
+    When to acknowledge with a reaction, and with which emoji, is `message-rules`' **Acknowledge with the channel's native reaction** rule.
+    A Gmail recipient sees it as the same emoji chip on their message that Gmail's own reaction button produces.
     Outlook shows the fallback, a normal email with a large emoji, "`<name>` reacted via Gmail", and the quoted original.
     In the sending account's own Gmail the thread shows that same fallback as a separate message, because Gmail folds only reactions made in its own UI into the emoji chip there.
     It reacts to the exact message given and goes to its sender plus its other To and Cc recipients (`--exclude` drops some).

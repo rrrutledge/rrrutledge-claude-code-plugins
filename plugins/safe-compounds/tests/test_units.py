@@ -27,6 +27,7 @@ from safe_compounds.commands import (  # noqa: E402
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
+from safe_compounds import commands  # noqa: E402
 from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
 from safe_compounds import writes  # noqa: E402
 from safe_compounds import procs  # noqa: E402
@@ -521,6 +522,76 @@ class TestGitEngine:
         for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
+
+    @pytest.mark.parametrize('command', [
+        "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
+        "git clone https://github.com/Octo-Example/Widgets/ ~/Dev/octo-example/widgets",
+        "git clone git@github.com:octo-example/widgets.git ~/Dev/octo-example/widgets",
+        "git clone ssh://git@github.com/octo-example/.github ~/Dev/octo-example/.github",
+        "git -C ~/Dev clone https://github.com/octo-example/widgets octo-example/widgets",
+    ])
+    def test_clone_into_the_repos_dev_checkout(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision(command) == 'allow'
+
+    @pytest.mark.parametrize('command', [
+        "git clone https://github.com/octo-example/widgets ~/Dev/widgets",
+        "git clone https://github.com/octo-example/widgets ~/Dev/other/widgets",
+        "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/other",
+        "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets/deeper",
+        "git clone https://example.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git clone https://github.com/octo-example/.. ~/Dev/octo-example/..",
+        "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git clone -u x https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git init ~/Dev/octo-example/widgets",
+        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
+        "git -C ~/Documents clone",
+    ])
+    def test_other_clones_into_dev_prompt(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision(command) == 'prompt'
+
+    def test_a_dev_checkout_that_links_elsewhere_does_not_count(self, tmp_path, monkeypatch):
+        home = tmp_path / 'home'
+        (home / 'Dev' / 'o').mkdir(parents=True)
+        (tmp_path / 'elsewhere').mkdir()
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        url = 'https://github.com/o/r'
+        assert paths.is_dev_checkout('~/Dev/o/r', url)
+        _link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
+        assert not paths.is_dev_checkout('~/Dev/o/r', url)
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets .tmp/w",
+        "gh repo clone octo-example/widgets",
+        "gh repo clone widgets",
+        "gh repo clone --help",
+    ])
+    def test_gh_clone_passes_as_its_git_clone(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert commands.is_gh_command_safe(command)
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Documents/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
+        "gh repo clone -u origin octo-example/widgets .tmp/w -- --depth 1",
+        "gh repo clone octo-example/widgets ~/Documents/widgets --help=false",
+        "gh repo clone octo-example/widgets ~/Documents/widgets -h=false",
+        "gh repo clone octo-example/widgets -u -- -- -c core.sshCommand=x",
+        "gh repo clone octo-example/widgets .tmp/w -- --config core.hooksPath=h",
+        "gh repo clone octo-example/widgets .tmp/w -- -u x",
+        "gh repo clone octo-example/widgets .tmp/w -- --template=t",
+        "gh repo clone widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets -- ~/Documents/widgets",
+        "gh repo clone -u -h octo-example/widgets ~/Documents/widgets",
+    ])
+    def test_gh_clone_prompts_without_asking_the_judge(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setattr(commands, 'judge_command', lambda *args: True)
+        assert not commands.is_gh_command_safe(command)
 
     def test_apply_outside_a_work_tree_needs_a_report_option(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))

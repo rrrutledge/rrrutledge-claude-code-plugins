@@ -48,7 +48,7 @@
 //                 everyone on it. --exclude, with --reply-all, drops those addresses
 //                 from To and Cc (bare address, case-insensitive), for a reply to only some of the people
 //                 that stays in the conversation; prints
-//                 `draft-id: <id>`, the full id --send-draft takes. --body-file is Markdown -
+//                 `draft-id: <id>`, the full id --send-draft takes, and the draft's `to:` and `cc:`. --body-file is Markdown -
 //                 blank-line paragraphs, lists, **bold**, and links all render as HTML; raw HTML
 //                 passes through. --attach adds file attachments, same syntax as --draft-new.)
 // Draft new:     node mail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md \
@@ -641,11 +641,14 @@ async function reply(client) {
     patch.toRecipients = withoutAddresses(draft.toRecipients, args.exclude);
     patch.ccRecipients = withoutAddresses(draft.ccRecipients, args.exclude);
   }
-  await client.api(`/me/messages/${draft.id}`).patch(patch);
+  const saved = await client.api(`/me/messages/${draft.id}`).patch(patch);
   await addAttachments(client, draft.id, attachments);
+  const list = (recipients) => (recipients || []).map(r => r.emailAddress.address).join(', ') || '(none)';
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : '';
   console.log(`Draft reply created in thread${extra} (id ${draft.id.slice(0, 20)}...). Review in Outlook Drafts.`);
   console.log(`draft-id: ${draft.id}`);
+  console.log(`to: ${list(saved.toRecipients)}`);
+  console.log(`cc: ${list(saved.ccRecipients)}`);
   printAttachmentLines(args.attach, inline);
 }
 
