@@ -14,6 +14,7 @@ Code that does a technical job differently from the project's existing way, as t
 So is one edit repeated across several copies of the same job, per **The same edit made to several copies** in the design-reviewer prompt: name the copies and the one function the edit belongs in.
 So is a value only one caller needs inside code several callers share, per **One caller's data in shared code** in the design-reviewer prompt: name the value and the caller's home it moves to.
 So is code that handles one case of a broader pattern, per **A one-off where more are coming** in the design-reviewer prompt: name the pattern and where the next case is added.
+So is a name the code coins, per **A name that differs from common use** in the design-reviewer prompt: name the common term.
 When no note was given, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
 ## Check 2 - every added line is used
@@ -25,7 +26,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the rules its existing-rules item rewords, the copies Check 1 merges, nor the caller values Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the rules its existing-rules item rewords, the names its names item changes, the copies Check 1 merges, nor the caller values Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
 What handles a pattern the note names or Check 1 asks for is needed by the job, even while the pattern has one case.
 
 ## Check 4 - a wait ends on its event
