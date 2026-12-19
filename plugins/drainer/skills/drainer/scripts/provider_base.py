@@ -924,6 +924,47 @@ class ProviderBase:
         that drain user-configured targets (e.g. trello boards) override this; inbox adapters ignore it."""
         return None
 
+    def _config_block(self, repo, name=None):
+        """The indented body of `providers.<name>` (default: this provider's) in the repo's
+        drainer.local.md, or "" when there is no repo, file, or block."""
+        if not repo:
+            return ""
+        try:
+            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return ""
+        out, in_block = [], False
+        for line in text.splitlines():
+            if re.match(rf"^  {re.escape(name or self.name)}\s*:\s*$", line):
+                in_block = True
+                continue
+            if in_block:
+                if re.match(r"^  \S", line) or re.match(r"^\S", line):
+                    break
+                out.append(line)
+        return "\n".join(out)
+
+    @staticmethod
+    def _int_knob(block, key, default):
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\s*(?:#.*)?$", block, re.MULTILINE)
+        return int(m.group(1)) if m else default
+
+    @staticmethod
+    def _str_knob(block, key):
+        # The lazy `.+?` stops right before a trailing ` # comment`, so an inline comment is never
+        # captured as part of the value.
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(.+?)\s*(?:#.*)?$", block, re.MULTILINE)
+        return m.group(1).strip().strip('"\'') if m else None
+
+    @staticmethod
+    def _list_knob(block, key):
+        """An inline list `key: [a, b, c]` from the block, [] when absent or empty."""
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*$", block, re.MULTILINE)
+        if not m or not m.group(1).strip():
+            return []
+        return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
+
     def enumerate(self, limit):
         """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
         listing this cycle raises ListingSkipped rather than returning an empty list."""
