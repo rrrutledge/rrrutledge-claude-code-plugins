@@ -1,7 +1,7 @@
 # Proposing a reaction
 
 A reaction goes through send-confidence like a written draft, and the auto-send verdict decides whether it can go out without Russell (`send-confidence.md`, Reactions).
-Whether a message gets a reaction follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native 👍 reaction**; which emoji is the worker's call.
+Whether a message gets a reaction follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native reaction**, which also says what each emoji tells the sender; choose the emoji by it.
 The provider's REACTION-PROPOSAL section has the `propose` command, and the drainer's `reaction.py` script does everything after that.
 
 - **`auto_sent` true:** the auto-send test passed, and the script already added the reaction.

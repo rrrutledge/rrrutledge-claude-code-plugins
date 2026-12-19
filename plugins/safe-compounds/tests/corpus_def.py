@@ -514,6 +514,9 @@ CASES = [
     {"id": "gh_api_disable_vulnerability_alerts_prompts", "tool": "Bash", "command": "gh api -X DELETE repos/o/r/vulnerability-alerts", "expect": "PROMPT"},
     {"id": "gh_api_security_switch_with_field_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/private-vulnerability-reporting -F enabled=false", "expect": "PROMPT"},
     {"id": "gh_api_security_switch_other_host_prompts", "tool": "Bash", "command": "gh api -X PUT repos/o/r/vulnerability-alerts --hostname example.com", "expect": "PROMPT"},
+    {"id": "gh_api_accept_repo_invitation", "tool": "Bash", "command": "gh api -X PATCH user/repository_invitations/12345", "expect": "ALLOW"},
+    {"id": "gh_api_decline_repo_invitation_prompts", "tool": "Bash", "command": "gh api -X DELETE user/repository_invitations/12345", "expect": "PROMPT"},
+    {"id": "gh_api_accept_invitation_other_host_prompts", "tool": "Bash", "command": "gh api -X PATCH user/repository_invitations/12345 --hostname example.com", "expect": "PROMPT"},
     {"id": "glab_api_discussions_read", "tool": "Bash", "command": "glab api projects/1/merge_requests/3/discussions", "expect": "ALLOW"},
 
     # --- glab mr merge ------------------------------------------------------
@@ -1671,6 +1674,11 @@ CASES = [
      "expect": "PROMPT"},
     {"id": "git_clone_outside_trusted_prompts", "tool": "Bash",
      "command": "git clone https://example.com/r.git ~/Documents/r", "expect": "PROMPT"},
+    {"id": "git_clone_dev_checkout", "tool": "Bash",
+     "command": "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
+     "expect": "ALLOW"},
+    {"id": "gh_clone_outside_trusted_prompts", "tool": "Bash",
+     "command": "gh repo clone octo-example/widgets ~/Documents/widgets", "expect": "PROMPT"},
     {"id": "git_worktree_add_outside_trusted_prompts", "tool": "Bash",
      "command": "git worktree add ~/Documents/wt main", "expect": "PROMPT"},
     {"id": "marker_in_downloads_trusts_nothing", "tool": "Bash", "command": "echo x > ~/Downloads/notes/a.txt",

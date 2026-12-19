@@ -76,8 +76,11 @@ The roles:
                        them differently
     new_repo           the value, a folder the call makes a repo in, must sit
                        in the working directory or a trusted location; with
-                       `new_worktree`, it is noted as a worktree the session
-                       made (paths.note_new_worktree)
+                       `dev_checkout`, it may also be the checkout folder of
+                       the repo the first positional names
+                       (paths.is_dev_checkout); with `new_worktree`, it is
+                       noted as a worktree the session made
+                       (paths.note_new_worktree)
     deletes, forces    prompt, unless `check` passes
     sets_config        on an option, its `key=value` (a bare `key` sets it to
                        true) goes to the config rule; on a positional, the
@@ -131,7 +134,8 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import convert_msys_path_to_windows, is_in_trusted_location, is_path_within_cwd, note_new_worktree
+from .paths import (convert_msys_path_to_windows, is_dev_checkout, is_in_trusted_location, is_path_within_cwd,
+                    note_new_worktree)
 from .shell import EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -413,7 +417,9 @@ def _judge_form(spec, form, value, call, pending, kind):
     elif role == 'new_repo':
         if value is not None:
             path = call.located(value)
-            if not (is_path_within_cwd(path) or is_in_trusted_location(path)):
+            if not (is_path_within_cwd(path) or is_in_trusted_location(path)
+                    or (form.get('dev_checkout') and len(call.positional_words()) > 1
+                        and is_dev_checkout(path, call.positional_words()[0]))):
                 raise _Stop('prompt', f'{value} would make a repo outside the working directory and the '
                             'trusted locations')
             if form.get('new_worktree'):
