@@ -96,6 +96,7 @@ Something long past takes its reminder, per **Remind them of long-past context f
 Land on the single thing you actually need and ask for that.
 Don't present a menu of options or stack a numbered list of questions.
 
+- **Group introduction asks may invite readers:** one for an initiative its readers could join carries a second request, per **Inviting someone into a new format or initiative** in `outreach-and-introductions.md`.
 - **One decision's two points stay one ask**, worded per the split rule under **Warm, direct, humble** in **Core voice**.
 - **A long-gap check-in joins the ask** (see the long-gap rule in the `1on1` persona under **Persona modes**).
 - **Name the concrete need, not the options.**
@@ -519,7 +520,7 @@ Read every file below whose row matches the message, after this core; a message 
 
 | File | Read it when the message is |
 |---|---|
-| `situations/outreach-and-introductions.md` | a first touch, a reconnect after a long gap, a warm-intro request, an introduction, a reply to an offer to connect or help, a handoff to a new contact, someone copied in or added, an invitation into something new, a first ask to take on a commitment, an unsolicited update or shared resource or news, a follow-up in writing to a live conversation, or a LinkedIn connection note |
+| `situations/outreach-and-introductions.md` | a first touch, a reconnect after a long gap, a warm-intro request, an introduction, a reply to an offer to connect or help, a handoff to a new contact, someone copied in or added, an invitation into something new or to join an effort, a request for referrals, a first ask to take on a commitment, an unsolicited update or shared resource or news, a follow-up in writing to a live conversation, or a LinkedIn connection note |
 | `situations/follow-ups.md` | a follow-up on an open ask, a status check, a check-in, a reminder, or a same-day or short-notice request for a deliverable |
 | `situations/money-sponsors-partners.md` | anything to a sponsor or partner, any ask involving money, billing, invoices, or a negotiation, any other sizable or touchy ask (a real chunk of someone's time), or a commitment that waits on an outstanding fact |
 | `situations/declines-setbacks-feedback.md` | a decline either way, bad news, a mistake of Russell's, critical feedback, a doubt about the recipient's work, a problem report or closing out an inquiry about one, reporting a fix, or a delay |

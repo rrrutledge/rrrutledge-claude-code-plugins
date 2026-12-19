@@ -7,6 +7,9 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - **When asking an external party you're courting for something, lead with the want, not your own org's shortfall.**
   Naming an internal gap (a thin lineup, an unfilled slot) as the reason reads as recruiting a fallback rather than someone wanted.
+- **Match the headcount to the ask.**
+  An invitation for the reader to join gives how many have joined or shown interest so far, when a source shows it, so they feel they could miss out.
+  A request for referrals or introductions leaves the count out, even when the request also invites the reader, since a count can make the referral seem unimportant.
 
 ## Brevity (overrides everything but a bad-news response)
 
@@ -91,7 +94,8 @@ Each heading names the core section its rules extend, and a pointer to a section
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
-- Land on a single concrete question or request (see **Asks**).
+  **A group post asking for introductions to an initiative its readers could join also invites the readers:** right after describing it, ask them to say if it interests them, which takes the place of the closing what-do-they-think question and stands beside the introduction request despite **One concrete question or request per message**.
+- Land on a single concrete question or request (see **Asks**, its exceptions included).
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
 - Plain framing over clever phrasing — drop quoted catchphrases, and when you do state what a commitment costs, state it plainly rather than selling how small or easy it is.
 - **Don't pitch why someone or their org is a good fit when asking them to participate.**
