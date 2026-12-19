@@ -109,6 +109,15 @@ def test_ms_graph_body_file_gated(tmp_path):
     assert decision(r.stdout) == "DENY"
 
 
+@pytest.mark.parametrize("script", ["gmail.js", "mail.js"])
+def test_reply_all_gated(tmp_path, script):
+    receipts = str(tmp_path / "receipts")
+    write_body(tmp_path, "r.md", "Some real prose here.")
+    r = run([], stdin=bash_payload(f"node {script} --reply-all --message-id=X --body-file=r.md"),
+            cwd=str(tmp_path), receipt_dir=receipts)
+    assert decision(r.stdout) == "DENY"
+
+
 def test_ms_rest_json_space_form_gated(tmp_path):
     receipts = str(tmp_path / "receipts")
     write_body(tmp_path, "d.json", '{"comment": "<p>reply prose</p>"}')
