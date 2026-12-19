@@ -66,6 +66,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds import config, paths, session_mgr  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
+from safe_compounds.wrappers import wrapper_options  # noqa: E402
 from safe_compounds.prompts import (  # noqa: E402
     BRIEF_DIR, calls_dir, ledger_path, pending_dir, read_lines,
 )
@@ -173,6 +174,12 @@ def _option_names(words):
     return sorted(names)
 
 
+def _mise_exec_length(words):
+    """How many words the wrapper form of mise takes at the start of `words`, else 0."""
+    options = wrapper_options('mise', words) if words[:1] == ['mise'] else None
+    return options[0] if options else 0
+
+
 def shape_key(entry):
     """The command shape a call belongs to. For a Bash segment: the program, its
     subcommand, or for an interpreter the file name of the script it runs
@@ -192,7 +199,10 @@ def shape_key(entry):
         words = _words(entry.get('segment') or tool_input.get('command', ''))
         i = 0
         while i < len(words) and (re.match(r'^[A-Za-z_]\w*=', words[i]) or words[i] in WRAPPERS
-                                  or re.match(r'^\d+[smhd]?$', words[i])):
+                                  or re.match(r'^\d+[smhd]?$', words[i]) or _mise_exec_length(words[i:])):
+            if _mise_exec_length(words[i:]):
+                i += _mise_exec_length(words[i:])
+                continue
             i = _skip_options(words, i + 1) if words[i] in WRAPPERS else i + 1
         if i >= len(words):
             return 'Bash'

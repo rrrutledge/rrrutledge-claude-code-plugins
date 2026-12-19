@@ -190,6 +190,10 @@ CASES = [
     # A call approved by a live check runs alone.
     {"id": "git_push_delete_in_compound_blocks", "tool": "Bash", "command": "git branch -D feat && git push origin --delete feat", "expect": "BLOCK"},
     {"id": "git_push_delete_under_timeout_blocks", "tool": "Bash", "command": "timeout 5 git push origin --delete feat", "expect": "BLOCK"},
+    {"id": "git_push_delete_under_mise_blocks", "tool": "Bash", "command": "mise x -- git push origin --delete feat", "expect": "BLOCK"},
+    {"id": "mise_exec_tofu_fmt_check", "tool": "Bash", "command": "mise x -- tofu fmt -check -recursive .", "expect": "ALLOW"},
+    {"id": "mise_exec_tofu_apply", "tool": "Bash", "command": "mise exec -- tofu apply", "expect": "PROMPT"},
+    {"id": "mise_exec_tofu_test_that_plans", "tool": "Bash", "command": "mise x -- tofu -chdir=gw test", "files": {"gw/a.tftest.hcl": "run \"a\" {\n  command = plan\n}\n"}, "expect": "ALLOW"},
     # A wrapped call is judged on the words bash hands over, as it is alone.
     {"id": "git_quoted_brace_push_alone", "tool": "Bash", "command": "git push origin '{main,x}'", "expect": "ALLOW"},
     {"id": "git_quoted_brace_push_under_timeout", "tool": "Bash", "command": "timeout 5 git push origin '{main,x}'", "expect": "ALLOW"},

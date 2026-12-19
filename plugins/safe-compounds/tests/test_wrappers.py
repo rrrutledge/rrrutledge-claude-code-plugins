@@ -3,7 +3,7 @@ import os
 import pytest
 
 from safe_compounds import ai, writes
-from safe_compounds.approve import is_segment_trusted
+from safe_compounds.approve import has_own_checker, is_segment_trusted
 from safe_compounds.commands import is_output_redirection_safe, is_start_safe
 from safe_compounds.enforce import enforce_bash
 from safe_compounds.trust import SHELL_BUILTINS, TRUSTED_COMMANDS
@@ -66,6 +66,36 @@ def test_wrapper_judges_what_it_runs(command):
 ])
 def test_wrapper_around_a_safe_command_is_approved(command):
     assert is_segment_trusted(command, TRUSTED) is True
+
+
+@pytest.mark.parametrize('command', [
+    'ls -la', 'git status', 'git log -1', 'git push --force origin main', 'git push origin --delete feat',
+    'cp a.txt /etc/a.txt', 'rm -rf /etc', 'pwsh -c "Remove-Item x"', 'python -c "print(1)"', 'bash',
+    'tofu fmt -check', 'tofu apply', 'tofu show -json plan.out', 'gh repo delete owner/repo --yes',
+    'env -C .tmp git status', 'xargs rm', 'find . -exec cp {} /etc ;', './x.cmd', 'cmd //c dir',
+])
+def test_mise_exec_is_judged_like_any_wrapper(command):
+    wrapped = f'timeout 5 {command}'
+    for mise in (f'mise x -- {command}', f'mise exec -- {command}'):
+        assert is_segment_trusted(mise, TRUSTED) is is_segment_trusted(wrapped, TRUSTED)
+        assert enforce_bash(mise) == enforce_bash(wrapped)
+
+
+@pytest.mark.parametrize('command', [
+    'mise x -c "ls"', 'mise x -C /etc -- ls', 'mise x node@20 -- ls', 'mise x ls', 'mise exec --raw -- ls',
+    'mise -C /etc x -- ls', 'mise -y exec -- ls',
+])
+def test_other_mise_exec_forms_prompt(command):
+    assert is_segment_trusted(command, TRUSTED) is False
+
+
+@pytest.mark.parametrize('command', ['mise x -- ls', 'mise exec -- git status', 'timeout 5 mise x -- ls'])
+def test_mise_exec_around_a_safe_command_is_approved(command):
+    assert is_segment_trusted(command, TRUSTED) is True
+
+
+def test_mise_keeps_rules_for_its_other_subcommands():
+    assert has_own_checker('mise') is False
 
 
 @pytest.mark.parametrize('command', [

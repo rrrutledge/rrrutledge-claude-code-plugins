@@ -10,10 +10,18 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Match the headcount to the ask.**
   An invitation for the reader to join gives how many have joined or shown interest so far, when a source shows it, so they feel they could miss out.
   A request for referrals or introductions leaves the count out, even when the request also invites the reader, since a count can make the referral seem unimportant.
+- **A first contact builds trust first.**
+  When outreach courts someone who doesn't know Russell yet, any ask beyond meeting waits until they connect or reply, while business the reader's role already handles states its request.
+  Lead with what will earn that trust fastest and the reader can recognize, told in their terms.
+  For someone a mutual contact suggested, that is the contact's name, the concrete history Russell shares with the contact as it involved the reader's own organization, and what the contact actually suggested, such as meeting and staying in touch.
+  With no mutual contact, it is who Russell is, or the org he speaks for, and the tie a source shows between it and the reader's organization or community, or else the real reason he thought of them.
+  The message ends on the wish to meet and stay in touch, and what Russell wants them to join or do comes later with the ask.
+  An introduction the mutual contact has already made lends that trust, so **First introduction via an intermediary** and **When someone hands you off to a third party** set what that message asks and how it closes.
 
 ## Brevity (overrides everything but a bad-news response)
 
 - **First-touch outreach: keep the ask to one low-commitment thing, and warm the reference to their past work.**
+  This is for a reader who knows Russell; one who doesn't yet gets **A first contact builds trust first** under this file's **Asks**.
   After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words.
   Cut any salesy bridge before the ask.
   **When reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next.**
@@ -72,7 +80,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   When Russell's instructions don't show whether the contact's offer is firm or hedged, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Frame a proactive, unsolicited update - something new you're sending because you thought of the person - as a no-obligation share:** open on genuine personal warmth ("I was thinking of you today"), and close by naming it as just an update with a plain well-wish ("Anyway, thought I'd send the update. Hope you're doing well.") that asks nothing back, rather than pitching the update's usefulness up front or ending on a question that expects a reply.
 - **Delivering something you promised in a live conversation: open per Core voice's written-follow-up-to-a-live-discussion rule, and let the one-line gist tie the piece back to that conversation** (see the attached-document rule in `reports-and-deliverables.md`).
-- **First introduction via an intermediary**: use "Hello" (not "Hi"); refer to the mutual contact by their formal surname (add "-san" in Japanese business contexts); close on a short, warm, forward-looking line that commits neither side to anything further ("Looking forward to it!"), even after a question and while the recipient is still deciding.
+- **First introduction via an intermediary** (the mutual contact has made the introduction): use "Hello" (not "Hi"); refer to the mutual contact by their formal surname (add "-san" in Japanese business contexts); close on a short, warm, forward-looking line that commits neither side to anything further ("Looking forward to it!"), even after a question and while the recipient is still deciding.
   **Near a major holiday, the close is the holiday well-wish alone** (see **When the recipient is heading away** in the core).
   **Name the topic you want to discuss, not the specific angle it might fit** (a prospective event slot, a program tie-in) - save that detail for once the conversation's underway; a hand-off within a thread asks as **When someone hands you off to a third party** sets.
   Across a language gap, lead with the wish and a practical note ("hopefully you can translate this message"), not an apology.
@@ -95,18 +103,19 @@ Each heading names the core section its rules extend, and a pointer to a section
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
   **A group post asking for introductions to an initiative its readers could join also invites the readers:** right after describing it, ask them to say if it interests them, which takes the place of the closing what-do-they-think question and stands beside the introduction request despite **One concrete question or request per message**.
-- Land on a single concrete question or request (see **Asks**, its exceptions included).
+- Land on a single concrete question or request (see **Asks**, its exceptions included); in a first contact, that is the closing wish to meet.
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
 - Plain framing over clever phrasing — drop quoted catchphrases, and when you do state what a commitment costs, state it plainly rather than selling how small or easy it is.
 - **Don't pitch why someone or their org is a good fit when asking them to participate.**
   Trust the context; the ask stands on its own — cut the "your experience in A, B, C is exactly what we need" list.
 - **A first ask to take on a commitment opens soft, for a cold contact or one you know.**
+  For a cold contact it comes after the message **A first contact builds trust first** sets, under this file's **Asks**.
   Name the role and gauge interest ("is this of interest?", "can we talk?"), and leave the time it takes, the dates, and any change in the plan since they last heard of it for after they've engaged, even when your sources have them (the time case of the significant-ask bullet in `money-sponsors-partners.md`).
   Ask one thing, not a menu of next steps.
   The same softening governs pivoting an already-warm thread toward a commitment: keep it to one open "is that something we could explore together?" and cut both the concrete call-to-action and the list of benefits — then close with a no-pressure release per **Core voice**, same as any other ask.
   **When that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have.** Offering to handle the setup yourself and inviting them to contribute only if they already have something ready reads as an open door; asking them to take on a piece of it, even softened and released, still reads as an assignment.
-- **LinkedIn connection-request note: ≤200 characters, no name, one soft yes/no question.**
-  State who the org is, give one line of "why them" (community evidence), and land on a single soft participation question — drop any secondary "who should I talk to?" ask, and don't sign it.
+- **LinkedIn connection-request note: ≤200 characters, with no greeting by name and no signature.**
+  It follows **A first contact builds trust first** under this file's **Asks**, and names in it go unlinked; a note to someone who knows Russell follows **First-touch outreach**.
 - *Samples:*
   - "Jane Doe — here is the information on the internal API. You can use it for your use case: [API documentation](URL)."
   - "I made these feature specs based on our conversation yesterday. Take a look and see if they capture your scenarios?"
