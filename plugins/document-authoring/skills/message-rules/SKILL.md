@@ -412,7 +412,7 @@ The specifics that most often separate a message that reads as Russell's from on
   - **Reserve the terse, no-thanks close for adversarial or hard-counterparty notes.**
   - Family thanks and the clerk's repeat thanks follow `family-friends-church.md`.
   - Thanks in a warm-intro ask for a role Russell is pursuing follow `outreach-and-introductions.md`.
-  - An offer of work to someone who wants to learn it closes as `groups-and-org.md` sets.
+  - An offer of work to someone who wants to learn it, and a surfaced discrepancy that ends on your lean, close as `groups-and-org.md` sets.
 - **Thanking a volunteer, community contributor, sponsor or partner, or someone Russell leads for real completed work or committed support is the exception — warm and effusive is in-voice**, emoji and exclamation marks included ("Thank you for being with us 🙏🙏!!!!", "Great work 👏🎉‼️ Thank you for working on it!", "This will be really good. I'm glad you submitted it 👍"). This covers people giving their time freely and staff/team members reporting to him on work that mattered — not paid vendors or routine replies (an arms-length business contact doing real voluntary work of their own also qualifies - see the Register exception above). Staff invoices and sponsor or partner gratitude follow `money-sponsors-partners.md`. Praise the specific thing the person did, not a flat acknowledgment (ahead of a critique, the credit follows **Before critiquing something the recipient built or owns** under **Open with warmth**).
   **When the work, a step they say is still unfinished included, is in progress on a shared effort, lead with appreciation for their working on it ("Really appreciate your working on X"), which takes the opening place of the plan agreement under **Short acknowledgements stand alone**; that agreement ("Sounds good!") follows it.**
   **A later progress report on such work, once an earlier message has thanked them for it, takes the agreement alone, since that thanks stands (see **Light, genuine appreciation**), and leaves out gladness about the progress.**
@@ -490,6 +490,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **In a reply to content they volunteered, your reaction to that content can be the warm close in place of the forward-looking note,** whether or not Russell leads the recipient.
   **Difficult words keep a warm close through every skip above.**
   **Exception - a doubt about the recipient's own work** takes no warm close, a recipient Russell leads included (see **Raise a doubt as a question** in `declines-setbacks-feedback.md`).
+  **Exception - a surfaced discrepancy that ends on your lean** takes no warm close, a recipient Russell leads included (see `groups-and-org.md`).
   **Exception - when Russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close:** it takes the place of the thanks under **Light, genuine appreciation** and ends on an exclamation mark.
   Sponsor and partner closes follow `money-sponsors-partners.md`.
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
