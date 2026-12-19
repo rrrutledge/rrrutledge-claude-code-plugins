@@ -85,3 +85,54 @@ test('an @here draft keeps its broadcast in the posted text', () => {
 test('draftText reads a link as its anchor text', () => {
   assert.strictEqual(draftText(richTextBlocks('<https://x.test|here>')), 'here');
 });
+
+const parts = text => richTextBlocks(text)[0].elements;
+const said = e => [e.type.replace('rich_text_', ''), e.elements.map(x => x.text ?? x.type).join('')];
+
+test('a run of > lines is one quote, laid out as the composer saves it', () => {
+  assert.deepStrictEqual(parts('intro:\n\n> one\n>\n>two\n\nafter -> 2 > 1').map(said), [
+    ['section', 'intro:\n\n'], ['quote', 'one\n\ntwo'], ['section', '\nafter -> 2 > 1'],
+  ]);
+});
+
+test('links, mentions, emoji, and styles work inside a quote', () => {
+  assert.deepStrictEqual(parts('> *hi* <@U0123ABCD> :tada: <https://x.test|doc>')[0].elements, [
+    { type: 'text', text: 'hi', style: { bold: true } }, { type: 'text', text: ' ' }, { type: 'user', user_id: 'U0123ABCD' },
+    { type: 'text', text: ' ' }, { type: 'emoji', name: 'tada' }, { type: 'text', text: ' ' },
+    { type: 'link', url: 'https://x.test', text: 'doc' },
+  ]);
+});
+
+test('>>> quotes everything after it', () => {
+  assert.deepStrictEqual(parts('a\n>>> b\nc\n\nd').map(said), [['section', 'a\n'], ['quote', 'b\nc\n\nd']]);
+});
+
+test('a fence is a code block with its text as written', () => {
+  const blocks = richTextBlocks('run:\n```\n> *x* <!channel> <@U0123ABCD>\n```\ndone');
+  assert.deepStrictEqual(blocks[0].elements.map(said), [
+    ['section', 'run:\n'], ['preformatted', '> *x* <!channel> <@U0123ABCD>'], ['section', 'done'],
+  ]);
+  assert.deepStrictEqual(rawTokensIn(blocks), []);
+});
+
+test('a mention inside inline code stays code text', () => {
+  const blocks = richTextBlocks('never type `<!channel>` or `C0123ABCDE`');
+  assert.deepStrictEqual(blocks[0].elements[0].elements.map(e => [e.text, !!e.style]), [
+    ['never type ', false], ['<!channel>', true], [' or ', false], ['C0123ABCDE', true],
+  ]);
+  assert.deepStrictEqual(rawTokensIn(blocks), []);
+});
+
+test('quotes and code read back as the body was written', () => {
+  const body = 'intro `x`:\n> one\n> two\n\n```\ncode\n```\nafter';
+  assert.strictEqual(draftText(richTextBlocks(body)), body);
+  assert.strictEqual(draftPostParams(draft({ blocks: richTextBlocks(body) })).text, body);
+});
+
+test('a composer quote with a trailing newline reads back on its own lines', () => {
+  const t = text => ({ type: 'text', text });
+  const blocks = [{ type: 'rich_text', elements: [
+    { type: 'rich_text_quote', elements: [t('q\n')] }, { type: 'rich_text_section', elements: [t('after')] },
+  ] }];
+  assert.strictEqual(draftText(blocks), '> q\nafter');
+});
