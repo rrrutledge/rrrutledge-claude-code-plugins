@@ -370,5 +370,41 @@
   "tool": "Bash",
   "command": "typeperf Processor_Total -o ../outside.txt -y",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_allow_1",
+  "tool": "Bash",
+  "command": "mise version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_allow_2",
+  "tool": "Bash",
+  "command": "mise ls",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_allow_3",
+  "tool": "Bash",
+  "command": "mise current",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_prompt_1",
+  "tool": "Bash",
+  "command": "mise install node",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_prompt_2",
+  "tool": "Bash",
+  "command": "mise exec node -- node app.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_prompt_3",
+  "tool": "Bash",
+  "command": "mise run build",
+  "expect": "PROMPT"
  }
 ]

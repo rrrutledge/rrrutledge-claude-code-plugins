@@ -13,6 +13,25 @@
   "heif-convert": {
     "paths_inside_repo": true
   },
+  "mise": {
+    "subcommands": [
+      "config",
+      "current",
+      "doctor",
+      "env",
+      "list",
+      "ls",
+      "ls-remote",
+      "outdated",
+      "version",
+      "where",
+      "which"
+    ],
+    "unless_flags": [
+      "--install",
+      "-i"
+    ]
+  },
   "mktemp": {
     "paths_inside_repo": true
   },
