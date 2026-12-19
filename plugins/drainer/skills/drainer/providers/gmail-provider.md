@@ -67,7 +67,7 @@ Build it in the `gmail` skill, then wire it here the same way the outlook-graph 
 When a reaction fits, as `../engine/reaction-proposal.md` decides, propose it with this command, then follow the rest of that file:
 
 ```
-python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=👍 --permalink=<url> [--exclude=<addr[,addr]>]
+python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=<emoji> --permalink=<url> [--exclude=<addr[,addr]>]
 ```
 
 `--emoji` takes the emoji itself, and `--exclude` leaves the listed addresses off the reaction.

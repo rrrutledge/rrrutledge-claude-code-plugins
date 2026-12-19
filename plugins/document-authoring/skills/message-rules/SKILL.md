@@ -255,7 +255,7 @@ The specifics that most often separate a message that reads as Russell's from on
   Each kind of negative mention has its own form in `declines-setbacks-feedback.md`.
 - **Let the reply itself acknowledge their stated next step or a reported completed action.**
   They've said what they'll do, or that they already did it (or Russell saw it himself, like an accepted invite on the calendar); restating the specifics back to them, even positively, adds pressure and implies they needed reminding - for a reported completed action, a generic "thanks for doing it" carries the acknowledgment without the recap (a delivered favor that puts their name behind Russell takes the naming thanks in **Brevity**).
-  Whether the acknowledgment is typed or a 👍 reaction follows **Acknowledge with the channel's native 👍 reaction** below.
+  Whether the acknowledgment is typed or a reaction follows **Acknowledge with the channel's native reaction** below.
   Where you do respond to it, affirm in a way that removes the constraint, or hedge the callback so they're free to be where they actually are.
   **The same overreach rules out a closing "let me know"/"no rush" tail too** - once they've stated they'll circle back, appending a reminder to do so implies the same doubt as restating their specifics; close a typed reply on plain appreciation instead ("Really appreciate your help here.").
   **Exception - a news follow-up sent while they're waiting on someone else's answer for you** asks to hear it, per **Lead with a genuine fresh reason** in `follow-ups.md`.
@@ -266,12 +266,15 @@ The specifics that most often separate a message that reads as Russell's from on
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   **Exception - an ask that takes them up on that very offer opens on Russell's news that prompts it,** with the reminder of the offer (see **Remind them of long-past context first**) ahead of the ask in place of the thanks, and that news opener holds over the meeting opener below.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
-- **Acknowledge with the channel's native 👍 reaction when the next move is theirs and a thank-you is all Russell would write.**
+- **Acknowledge with the channel's native reaction when the next move is theirs and a thank-you is all Russell would write.**
   This matters most when they'll review, decide, or get back to him, and he'll want to nudge them if they go quiet.
-  The 👍 shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
+  The reaction shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
   It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
-  Use the 👍 too when you've nothing to add and any positive line would be over the top.
-  On Gmail, use the emoji-reaction reply: a bare 👍, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
+  Use a reaction too when you've nothing to add and any positive line would be over the top.
+  **The emoji says how Russell takes the news.**
+  👍 says he is happy with it, so it goes on good or routine news.
+  ✅ says he has seen it, so it goes on news he would rather have had turn out differently, a favor that came up empty included.
+  On Gmail, use the emoji-reaction reply: the bare emoji, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
   **Exception - the message asks Russell to act a reaction alone would leave it unanswered, and the act can't be finished before replying:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
   **Exception - a heartfelt message:** when they share what Russell, the relationship, or the time together has meant to them, it gets a written reply as personal as theirs, even when they ask nothing and the matter is closed.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
@@ -324,7 +327,7 @@ The specifics that most often separate a message that reads as Russell's from on
     This holds over the first-person openers elsewhere in this file.
   - **When the contact shows you warmth, return at least that level, in your own words, ahead of the business, even in a short reply** - the returned line survives the terse-reply rules, which shorten only what follows it.
     A contact who shows none gets the opener this section otherwise sets, and the neutral exceptions under **Register** move to warm on the signal that bullet names.
-    **Exception - a reply the 👍 rule settles as a 👍:** the 👍 is the returned warmth, per **Acknowledge with the channel's native 👍 reaction**.
+    **Exception - a reply the reaction rule settles as a reaction:** the reaction is the returned warmth, per **Acknowledge with the channel's native reaction**.
   - **"Great to talk with/meet you today" is the standing exception to the "great" amplifier caution in `authoring-rules`** — as a fixed opener idiom (post-call, post-meeting, or the "great to meet you!" of an emailed introduction), not a modifier chosen fresh, "great" stays; reserve "good" for the rest of that Check's cases.
   - **Before critiquing something the recipient built or owns, the warmth needs to be genuine credit for the work itself**, ahead of the flaws in it.
     When the ask supplied praise for the work, give that praise as the credit.
@@ -414,9 +417,9 @@ The specifics that most often separate a message that reads as Russell's from on
   **This warmth is register, not length:** it lifts the emoji cap and the enthusiasm, so a contributor who over-delivered on your ask still gets a reply whose length follows **Brevity** and **Short acknowledgements stand alone**.
   **A reply that gives an answer or status where the relationship earns warmth (see Register) also praises any good result someone's action produced, right after the answer; a bare or routine acknowledgement stays as those rules set it.**
 - **Short acknowledgements stand alone** — "correct", "Sounds good!", "Great work", "Me too", "Will reschedule ✅", "Great news!".
-  A contact's warmth is returned first, per **Open with warmth**, which holds the 👍 exception.
+  A contact's warmth is returned first, per **Open with warmth**, which holds the reaction exception.
   **A reply to an update that announces a plan, confirms something will happen, or asks for a change you'll make or work you'll hand in, where nothing was done for you yet, opens by agreeing to it ("Sounds good", "Sounds perfect!"), with the work-in-progress appreciation under **Thanking a volunteer** ahead of it - a thanks for effort the update never showed has no place in it.**
-  When **Acknowledge with the channel's native 👍 reaction** settles a reply as a 👍, the 👍 replaces this reply.
+  When **Acknowledge with the channel's native reaction** settles a reply as a reaction, the reaction replaces this reply.
   **When the reply answers a collaborator's open question or concern by stating what you are doing, end on one line saying your action covers their point, with the palette's ✅ - it settles their point and asks nothing further of them.**
   **When someone directly answers a question you asked — confirming a temporary or interim fix, handing back the specific information or multi-part answer you requested, or delivering on the favor you asked for — or when they resolve an open item on their own initiative and it lands favorably (they checked something on their own, unprompted, and it came back good) — the bare acknowledgment is the whole reply.**
   A delivered favor that puts their name behind Russell takes the naming thanks in **Brevity** as that acknowledgment.
@@ -446,7 +449,7 @@ His palette:
 |-------|-------------|
 | 🙁 / ☹️ / 😧 | Empathy or mild disappointment, right after an apology or bad news |
 | 👍 | Light acknowledgement, often after "Thanks" |
-| ✅ | Marking a logistics item handled: "Will reschedule ✅"; or closing a collaborator's open point as covered by your action |
+| ✅ | Marking a logistics item handled: "Will reschedule ✅"; or closing a collaborator's open point as covered by your action; or, as a reaction, acknowledging unwelcome news per **Acknowledge with the channel's native reaction** |
 | 👇 | Pointing at a link or recording just below; or, on a nudge, at an unanswered message below (e.g. a quoted email original) |
 | 👆 | On a nudge, pointing at an unanswered message above (e.g. earlier in a Slack/Teams or text-message thread) |
 | 🎉 / 👋 / 🔔 | Occasional: celebration, greeting wave, notify nudge |
