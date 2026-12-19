@@ -100,8 +100,8 @@ TTL_SECONDS = 24 * 3600
 # the receipt binds the reviewed bytes each one posts. slack.js --create-draft stages a server-side draft
 # from a body file, so it is gated like any other stage.
 STAGE_SCRIPTS = {
-    "gmail.js": {"verbs": {"--reply", "--draft-new"}, "body_flag": "--body-file"},
-    "mail.js": {"verbs": {"--reply", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
+    "gmail.js": {"verbs": {"--reply", "--reply-all", "--draft-new"}, "body_flag": "--body-file"},
+    "mail.js": {"verbs": {"--reply", "--reply-all", "--draft-new", "--send-self"}, "body_flag": "--body-file"},
     "outlook-mail.js": {"verbs": {"create-draft", "create-reply"}, "body_flag": "--json"},
     "slack.js": {"verbs": {"--send", "--create-draft"}, "body_flag": "--body-file"},
     "teams-chat.js": {"verbs": {"send"}, "body_flag": "--body-file"},
@@ -665,7 +665,7 @@ MCP_REDIRECT_REASON = (
     "the writing-review gate and the gmail skill's signature/threading handling. Stage "
     "through the gmail skill's gmail.js instead: write the body to a file, dispatch "
     "writing-review on it, mint a receipt, then "
-    "`node <gmail.js> --reply --message-id=<id> --body-file=<file>` (or --draft-new). "
+    "`node <gmail.js> --reply-all --message-id=<id> --body-file=<file>` (or --reply, --draft-new). "
     "Read-only Gmail lookups (search/get/list) stay fine through the connector."
 )
 
