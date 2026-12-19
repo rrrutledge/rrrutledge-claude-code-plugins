@@ -778,8 +778,27 @@ def _hostname_ok(args):
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 
+# ----------------------------------------------------------------- setx -------
+# The drainer's two worker-count settings. Each is a small number in the user's
+# own environment, undone by setting the old number again; raising one only
+# starts more local sessions.
+_SETX_TUNING_VARIABLES = {'DRAINER_TARGET_REVIEWABLE', 'DRAINER_MAX_CONCURRENT'}
+
+
+def _setx_ok(args):
+    """Approve `setx <drainer worker-count variable> <0-99>`.
+
+    Every other call prompts: another variable can hold something (`PATH`) whose
+    old value is lost once overwritten or cut off at 1024 characters, `/M` sets
+    it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
+    value read from the registry or a file, and `/X` with `/F` only lists a
+    file's fields, which is too rare to need a rule."""
+    return len(args) == 2 and args[0] in _SETX_TUNING_VARIABLES and re.fullmatch(r'[0-9]{1,2}', args[1]) is not None
+
+
 CHECKERS = {
     'rm': _rm_ok,
+    'setx': _setx_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,

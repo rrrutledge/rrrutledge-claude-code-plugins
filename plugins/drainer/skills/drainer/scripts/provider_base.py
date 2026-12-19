@@ -924,10 +924,56 @@ class ProviderBase:
         that drain user-configured targets (e.g. trello boards) override this; inbox adapters ignore it."""
         return None
 
+    def _config_block(self, repo, name=None):
+        """The indented body of `providers.<name>` (default: this provider's) in the repo's
+        drainer.local.md, or "" when there is no repo, file, or block."""
+        if not repo:
+            return ""
+        try:
+            with open(os.path.join(repo, ".claude", "drainer.local.md"), encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            return ""
+        out, in_block = [], False
+        for line in text.splitlines():
+            if re.match(rf"^  {re.escape(name or self.name)}\s*:\s*(?:#.*)?$", line):
+                in_block = True
+                continue
+            if in_block:
+                if re.match(r"^  \S", line) or re.match(r"^\S", line):
+                    break
+                out.append(line)
+        return "\n".join(out)
+
+    @staticmethod
+    def _int_knob(block, key, default):
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(\d+)\s*(?:#.*)?$", block, re.MULTILINE)
+        return int(m.group(1)) if m else default
+
+    @staticmethod
+    def _str_knob(block, key):
+        # The lazy `.+?` stops right before a trailing ` # comment`, so an inline comment is never
+        # captured as part of the value.
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*(.+?)\s*(?:#.*)?$", block, re.MULTILINE)
+        return m.group(1).strip().strip('"\'') if m else None
+
+    @staticmethod
+    def _list_knob(block, key):
+        """An inline list `key: [a, b, c]` from the block, [] when absent or empty."""
+        m = re.search(rf"^\s*{re.escape(key)}\s*:\s*\[(.*?)\]\s*(?:#.*)?$", block, re.MULTILINE)
+        if not m or not m.group(1).strip():
+            return []
+        return [x.strip().strip('"\'') for x in m.group(1).split(",") if x.strip()]
+
     def enumerate(self, limit):
         """Return a list of candidate item dicts (newest-first, up to `limit`). A provider that skips its
         listing this cycle raises ListingSkipped rather than returning an empty list."""
         raise NotImplementedError
+
+    def skipped(self):
+        """Items the last enumerate set aside as never to be read. They are in none of its results; a
+        live poll passes each to `clear`."""
+        return []
 
     # A self-throttle for a provider whose listing is too heavy to run every cycle: enumerate calls
     # skip_if_polled_within first, and mark_polled once a listing completes, so a failed listing is retried
@@ -1088,8 +1134,8 @@ class ProviderBase:
         poll-time archive (its CLEAR isn't a plain archive, or the source has no inbox), so its fyi/junk
         items stay put and the digest clears them on Russell's approval.
 
-        Called by the poller only AFTER the item is safely captured, queued for the digest, and recorded
-        seen, so a failed or absent clear never loses the item: an item whose clear fails just stays in
+        Called by the poller for a `skipped()` item as soon as it is listed, and for every other item only
+        AFTER it is safely captured, queued for the digest, and recorded seen, so a failed or absent clear never loses the item: an item whose clear fails just stays in
         the inbox until the digest, which still clears it on Russell's review."""
         return None
 

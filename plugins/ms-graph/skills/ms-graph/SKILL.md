@@ -29,7 +29,10 @@ Claude Code installs the script dependencies automatically from the plugin-root 
 
 ## Entra app registration
 
-A delegated app supporting "personal Microsoft accounts" with redirect URI (Web) `http://localhost:8080/callback` and delegated scopes `Mail.ReadWrite Mail.Send Calendars.ReadWrite MailboxSettings.ReadWrite Contacts.ReadWrite Files.Read Notes.Read User.Read offline_access`. The `consumers` authority targets the personal mailbox. Recreate the client secret in the portal before it expires and update `GRAPH_CLIENT_SECRET`. When a new scope is added to `SCOPES` in `graph-client.js`, add the matching Microsoft Graph delegated permission in the Entra app registration's API permissions, then re-run `auth.js` - the existing token cache won't carry the new scope until Russell re-consents.
+A delegated app supporting "personal Microsoft accounts" with redirect URI (Web) `http://localhost:8080/callback` and delegated scopes `Mail.ReadWrite Mail.Send Calendars.ReadWrite MailboxSettings.ReadWrite Contacts.ReadWrite Files.Read Notes.Read User.Read offline_access`.
+The `consumers` authority targets the personal mailbox.
+Where personal-ai-pod is set up, its daily credential check rotates the client secret itself, and the `graph-client-secret` entry in its `credentials/inventory.yaml` holds the runbook for a failed rotation; elsewhere, recreate the secret in the portal before it expires and update `GRAPH_CLIENT_SECRET`.
+When a new scope is added to `SCOPES` in `graph-client.js`, add the matching Microsoft Graph delegated permission in the Entra app registration's API permissions, then re-run `auth.js` - the existing token cache won't carry the new scope until Russell re-consents.
 
 ## Scripts
 

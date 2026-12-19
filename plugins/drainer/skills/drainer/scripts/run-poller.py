@@ -2366,6 +2366,9 @@ def main():
             print(f"{provider.name}: enumerate FAILED [unknown] - {e}. Skipping; other providers continue.")
             continue
         record_health_ok(health, provider.name)
+        if not args.dry_run:
+            for it in provider.skipped():  # never judged or queued; a failed clear lists again next cycle
+                provider.clear(it)
         if args.channel:
             # A thread item's channelType is "thread", so this keeps the DM's top level alone (the header
             # says where thread replies go).

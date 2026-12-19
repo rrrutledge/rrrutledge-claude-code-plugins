@@ -40,7 +40,8 @@ Under `scripts/` (run with `node`):
     exit on auth failure)
   - List unread: `node slack.js --list-unread [--top=50] [--json]` - unread **DMs**, **group DMs**, **unread channel messages (one item per channel, @-mentions of you included)**, and **unread replies in subscribed threads**, newest-first.
     **Muted conversations are skipped** (muting is the user's "stop").
-    `--json` emits a structured array; each item carries `id` (`<channel>:<ts>`), `channel`, `channelType` (`im`/`mpim`/`channel`/`thread`), `ts`, `threadTs` (set for thread items), `from`, `fromId`, `subject`, `channelName`, `received` (ISO), `preview`, `unreadCount`.
+    `--skip-posts='["<user id>:<text prefix>"]'` also leaves out that user's messages starting with the prefix; under `--json`, a conversation holding only those is a bare entry with `skipped: true`.
+    `--json` emits a structured array; each item other than a `skipped` one carries `id` (`<channel>:<ts>`), `channel`, `channelType` (`im`/`mpim`/`channel`/`thread`), `ts`, `threadTs` (set for thread items), `from`, `fromId`, `subject`, `channelName`, `received` (ISO), `preview`, `unreadCount`.
     Channel items: `subject` is `"@mention in #name"` when the unread messages mention you, with `from` the last person who mentioned you, else `"Unread in #name"`.
   - Show one: `node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]` — the message
     text plus a `chat.getPermalink` url. Pass `--thread-ts` to read a threaded reply. `--json` emits

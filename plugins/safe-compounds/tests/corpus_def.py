@@ -967,6 +967,14 @@ CASES = [
     {"id": "taskkill_bogus_pid", "tool": "Bash", "command": "taskkill /PID 4 /T /F", "expect": "PROMPT"},
     {"id": "taskkill_image_name", "tool": "Bash", "command": "taskkill /IM chrome.exe /F", "expect": "PROMPT"},
     {"id": "taskkill_remote_host", "tool": "Bash", "command": "taskkill /S otherhost /PID 1 /F", "expect": "PROMPT"},
+    # setx runs without a prompt only for the drainer's two worker counts.
+    {"id": "setx_drainer_target", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE 16", "expect": "ALLOW"},
+    {"id": "setx_drainer_max", "tool": "Bash", "command": "setx DRAINER_MAX_CONCURRENT 22", "expect": "ALLOW"},
+    {"id": "setx_other_variable", "tool": "Bash", "command": "setx PATH 16", "expect": "PROMPT"},
+    {"id": "setx_drainer_large", "tool": "Bash", "command": "setx DRAINER_MAX_CONCURRENT 100", "expect": "PROMPT"},
+    {"id": "setx_drainer_text", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE abc", "expect": "PROMPT"},
+    {"id": "setx_drainer_variable_value", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE $N", "expect": "PROMPT"},
+    {"id": "setx_drainer_machine_wide", "tool": "Bash", "command": "setx DRAINER_TARGET_REVIEWABLE 16 //M", "expect": "PROMPT"},
     # MSYS/Git-Bash doubles the leading slash (//PID, //T, //F) to escape its
     # path-mangling - same negative case, doubled-slash form.
     {"id": "taskkill_bogus_pid_msys", "tool": "Bash", "command": "taskkill //PID 4 //T //F", "expect": "PROMPT"},
