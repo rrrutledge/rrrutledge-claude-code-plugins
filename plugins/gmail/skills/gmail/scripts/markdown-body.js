@@ -32,17 +32,14 @@ function styleTables(html) {
   ].reduce((out, step) => step(out), html);
 }
 
-// Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
-// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The data-blank mark
-// tells htmlToPlainText which breaks to keep when it collapses the newlines that stacked tags leave.
-function keepBlankLines(marked) {
-  marked.use({ extensions: [{ name: 'space', renderer: t => '<br data-blank>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
-}
-
 // Returns the HTML for `markdown` using the `marked` parser passed in, tables with inline grid lines;
 // writes a stderr warning for pipe rows that did not render as a table.
 function renderBody(markdown, marked, warn = m => console.error(m)) {
-  keepBlankLines(marked);
+  // Markdown reads any run of blank lines as one paragraph break. Each blank line past the first that marked
+  // reports as a `space` token (after a paragraph, list or quote; a heading or table absorbs its own) renders
+  // as a <br>, so spacing above a sign-off name survives. The data-blank mark tells htmlToPlainText which
+  // breaks to keep when it collapses the newlines that stacked tags leave.
+  marked.use({ extensions: [{ name: 'space', renderer: t => '<br data-blank>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
   const html = marked.parse(markdown.trimEnd());
   if (looksLikeBrokenTable(markdown, html)) {
     warn('WARNING: the body has consecutive pipe-delimited lines but no table rendered. A Markdown table needs a header row, a separator row (|---|---|), and pipes at both ends of every row; otherwise the rows collapse into run-on text.');
