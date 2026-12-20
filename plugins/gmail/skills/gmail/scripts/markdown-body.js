@@ -33,13 +33,10 @@ function styleTables(html) {
 }
 
 // Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
-// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The <br> carries no
-// newline of its own, which keeps htmlToPlainText's line count equal to the source's.
-const spaced = new WeakSet();
+// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The data-blank mark
+// tells htmlToPlainText which breaks to keep when it collapses the newlines that stacked tags leave.
 function keepBlankLines(marked) {
-  if (spaced.has(marked)) return;
-  spaced.add(marked);
-  marked.use({ extensions: [{ name: 'space', renderer: t => '<br>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
+  marked.use({ extensions: [{ name: 'space', renderer: t => '<br data-blank>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
 }
 
 // Returns the HTML for `markdown` using the `marked` parser passed in, tables with inline grid lines;
@@ -109,6 +106,7 @@ function htmlToPlainText(html) {
     .replace(/<img\b[^>]*\ssrc\s*=\s*["']cid:([^"']*)["'][^>]*>/gi, (tag, cid) =>
       `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
     .replace(/<li(\s[^>]*)?>/gi, '- ')
+    .replace(/<br data-blank[^>]*>/gi, '\0')
     .replace(/<br\s*\/?>/gi, '\n')
     .replace(/<\/(p|div|blockquote|li|h[1-6])>/gi, '\n')
     .replace(/<[^>]+>/g, '')
@@ -119,7 +117,8 @@ function htmlToPlainText(html) {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/[ \t]+\n/g, '\n')
-    .replace(/\n{4,}/g, '\n\n\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/\0/g, '\n')
     .trim();
 }
 

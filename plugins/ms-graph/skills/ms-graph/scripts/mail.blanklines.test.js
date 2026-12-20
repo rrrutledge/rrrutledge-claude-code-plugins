@@ -24,12 +24,17 @@ async function roundTrip(body) {
 
 test('a second blank line survives in the HTML and the shown text', async () => {
   const { html, text } = await roundTrip('Merry Christmas!\n\n\nRuss\n\n\n');
-  assert.strictEqual(html.match(/<br>/g).length, 1);
+  assert.strictEqual(html.match(/<br data-blank>/g).length, 1);
   assert.strictEqual(text, 'Merry Christmas!\n\n\nRuss');
 });
 
 test('a single blank line stays a plain paragraph break', async () => {
   const { html, text } = await roundTrip('Hi\r\n\r\nRuss\r\n');
-  assert.doesNotMatch(html, /<br>/);
+  assert.doesNotMatch(html, /<br/);
   assert.strictEqual(text, 'Hi\n\nRuss');
+});
+
+test('tags that stack after a list or a quote add no blank line to the shown text', async () => {
+  const { text } = await roundTrip('- a\n\n> q\n\nRuss');
+  assert.doesNotMatch(text, /\n{3}/);
 });

@@ -108,8 +108,9 @@ const fs = require('fs');
 const path = require('path');
 const { marked } = require('marked');
 // Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
-// a <br>, so spacing the author wrote, such as above a sign-off name, survives.
-marked.use({ extensions: [{ name: 'space', renderer: t => '<br>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
+// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The data-blank mark
+// tells toText which breaks to keep when it collapses the newlines that stacked tags leave.
+marked.use({ extensions: [{ name: 'space', renderer: t => '<br data-blank>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
 const { getGraphClient } = require('./graph-client');
 const { contentFiles, savedNames, headerLines } = require('./content-files');
 
@@ -209,13 +210,14 @@ const strip = (html) => (html || '')
 
 // Multi-line plain-text view of an HTML body for --show: block boundaries (paragraphs, line breaks,
 // list items, table rows, headings, quoted-reply blocks) become newlines so a reader can see how the
-// message is paragraphed. Runs of blank lines collapse to two.
+// message is paragraphed. Runs of blank lines collapse to one, apart from the ones renderBody marked.
 const toText = (html) => (html || '')
   .replace(/<style[\s\S]*?<\/style>/gi, '')
+  .replace(/<br data-blank[^>]*>/gi, '\0')
   .replace(/<br\s*\/?>/gi, '\n')
   .replace(/<img\b[^>]*\ssrc\s*=\s*"cid:([^"]*)"[^>]*>/gi, (tag, cid) =>
     `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
-  .replace(/<\/(p|h[1-6]|blockquote|table)>\n?/gi, '\n\n')
+  .replace(/<\/(p|h[1-6]|blockquote|table)>/gi, '\n\n')
   .replace(/<\/(div|li|tr|ul|ol)>/gi, '\n')
   .replace(/<(hr)\b[^>]*>/gi, '\n')
   .replace(/<[^>]+>/g, '')
@@ -223,7 +225,7 @@ const toText = (html) => (html || '')
   .replace(/&quot;/g, '"').replace(/&#0*39;/g, "'")
   .replace(/\r/g, '')
   .replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n')
-  .replace(/\n{4,}/g, '\n\n\n').trim();
+  .replace(/\n{3,}/g, '\n\n').replace(/\0/g, '\n').trim();
 
 async function listUnread(client) {
   const data = await client.api('/me/mailFolders/inbox/messages')
