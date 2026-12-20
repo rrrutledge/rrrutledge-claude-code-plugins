@@ -268,7 +268,7 @@ The specifics that most often separate a message that reads as Russell's from on
   **Exception - a welcome to a newcomer** points back to their plan or goal in its one request, per **Welcome a newcomer with one request** in `groups-and-org.md`.
   **Exception - a question asking the person who stated a plan or fact to confirm it:** the question carries the plan or fact itself and omits any clause crediting them as its source ("per what you said"), since it asks them to verify rather than acknowledging a promise, and the rule above to name the owner of a plan speaks to messages addressed to someone else.
   **Reopening an old thread days or weeks later with a new, unrelated ask still opens on that acknowledgment** - thank them generically for the favor they came through on last time, rather than reusing the original message's greeting or well-wish verbatim, then move straight to the new ask.
-  A months-later job-lead check-back and a later repeat referral ask take no thanks, per `job-search.md`.
+  A months-later job-lead check-back takes no thanks, per `job-search.md`.
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   **Exception - an ask that takes them up on that very offer opens on Russell's news that prompts it,** with the reminder of the offer (see **Remind them of long-past context first**) ahead of the ask in place of the thanks, and that news opener holds over the meeting opener below.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
@@ -320,9 +320,7 @@ The specifics that most often separate a message that reads as Russell's from on
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
     Write it into the draft, even beside a slot left for Russell's own greeting.
-    A later repeat referral ask takes a well-wish instead, per `job-search.md`.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
-    A later repeat referral ask skips this, per `job-search.md`.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.

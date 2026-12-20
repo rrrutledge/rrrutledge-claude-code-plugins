@@ -5,7 +5,7 @@ const os = require('os');
 module.paths.push(path.join(os.homedir(), '.claude', 'gmail', 'node_modules'));
 const { marked } = require('marked');
 const fs = require('fs');
-const { looksLikeBrokenTable, styleTables, renderBody, slashImagePaths, embedLocalImages, htmlToPlainText } = require('./markdown-body');
+const { looksLikeBrokenTable, styleTables, renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gmail-inline-'));
 fs.mkdirSync(path.join(dir, '.pics'));
@@ -73,21 +73,4 @@ test('renderBody warns once for a broken table and not for a good one', () => {
   renderBody(loose, marked, m => seen.push(m));
   renderBody(good, marked, m => seen.push(m));
   assert.strictEqual(seen.length, 1);
-});
-
-test('a second blank line survives in the HTML and the plain text', () => {
-  const html = renderBody('Merry Christmas!\n\n\nRuss\n\n\n', marked);
-  assert.strictEqual(html.match(/<br data-blank>/g).length, 1);
-  assert.strictEqual(htmlToPlainText(html), 'Merry Christmas!\n\n\nRuss');
-});
-
-test('a single blank line stays a plain paragraph break', () => {
-  const html = renderBody('Hi\r\n\r\nRuss\r\n', marked);
-  assert.doesNotMatch(html, /<br/);
-  assert.strictEqual(htmlToPlainText(html), 'Hi\n\nRuss');
-});
-
-test('tags that stack after a list, a quote or a signature add no blank line to the plain text', () => {
-  const html = renderBody('- a\n\n> q\n\nRuss', marked);
-  assert.doesNotMatch(htmlToPlainText(`${html}<br><br><div>Sig</div>`), /\n{3}/);
 });

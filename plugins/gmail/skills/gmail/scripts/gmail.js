@@ -146,7 +146,7 @@ module.paths.push(path.join(os.homedir(), '.claude', 'gmail', 'node_modules'));
 const { google } = require('googleapis');
 const { simpleParser } = require('mailparser');
 const { marked } = require('marked');
-const { renderBody, slashImagePaths, embedLocalImages, htmlToPlainText } = require('./markdown-body');
+const { renderBody, slashImagePaths, embedLocalImages } = require('./markdown-body');
 const { DRAFT_BANNER, renderDraft } = require('./draft-view');
 const { contentFiles, savedNames, headerLines } = require('./content-files');
 const MailComposer = require('nodemailer/lib/mail-composer');
@@ -197,6 +197,38 @@ function withSignature(html) {
     : 'GMAIL_SIGNATURE_HTML';
   const sig = process.env[envVar];
   return sig ? `${html}<br><br>${sig}` : html;
+}
+
+// nodemailer's MailComposer auto-generates a plain-text alternative when a mail object carries only
+// `html`, and that auto-generated part has been observed to silently drop whole paragraphs on a body
+// containing a deeply nested quoted history (the common Outlook-style "From:/Date:/To:" chain embedded
+// as literal HTML inside a <blockquote>) - the HTML part staged correctly, but `--show` and any other
+// reader of `parsed.text` saw a truncated message. Deriving text explicitly from the same html string
+// this function already built removes the mismatch: both MIME parts trace back to one source.
+// A link keeps its URL in the text part as "text (url)", so a plain-text reader can still follow it;
+// a list item keeps a "- " marker so the list still reads as one.
+function htmlToPlainText(html) {
+  return (html || '')
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => {
+      const label = inner.replace(/<[^>]+>/g, '').trim();
+      return !label || label === href || /^mailto:/i.test(href) ? (label || href) : `${label} (${href})`;
+    })
+    .replace(/<img\b[^>]*\ssrc\s*=\s*["']cid:([^"']*)["'][^>]*>/gi, (tag, cid) =>
+      `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
+    .replace(/<li(\s[^>]*)?>/gi, '- ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|blockquote|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 const addr = (a) => a ? `${a.name || ''} <${a.address}>`.trim() : '?';

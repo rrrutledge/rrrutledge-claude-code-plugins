@@ -25,9 +25,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   The still-looking line may take a 😂, outside the core's emoji palette, to keep it light.
   **Its warm close is the long-gap check-in** (see **Persona modes**, `1on1`).
 
-- Under **Open with warmth**: **A later repeat referral ask**, sent weeks or months after the last one to that contact, opens on a well-wish for them, then says in a full sentence, as its own paragraph, that Russell found another role and at which company.
-  This takes the place of the `apply-for-job` repeat-ask template's opener, even where that skill would pick its catch-up form for the gap, and holds over **After a long gap, acknowledge it first**, over **Open on the latest personal tie** and its slot, over the reopened-thread thanks under **Let the reply itself acknowledge their stated next step**, and over the warm-intro templates rule under **Brevity** in `outreach-and-introductions.md`.
-
 ## Persona mode: `1on1`
 
 - Under **React to the specific thing they shared, and warm a rote close into genuine interest.**: When someone offers sympathy or help on the job search, give a real reason or a concrete ask, not a vague status: how firm the opening is, when Russell will hear a decision if the ask gives a date, and what he will do if it falls through.

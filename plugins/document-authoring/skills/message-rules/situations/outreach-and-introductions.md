@@ -42,7 +42,6 @@ Each heading names the core section its rules extend, and a pointer to a section
   **Name an introduction target by first name when the source gives only a surname initial.**
   **A warm-intro request to a name the contact may not already know earns its ask with real reasoning: what the target leads and why it's relevant, what's in it for the contact too (an expanded network, staying current on the space), and a real credibility link (an org site, an event).** Pair it with the standard no-pressure release (see **Core voice**'s explicit-release rule). When the contact already knows the target, the fixed phrasing alone carries the ask: "Do you know [person] well enough to make an introduction?" plus one sentence between the ask and that same release on what you want to discuss with the people to be introduced. Three or more such people go in a bulleted list ahead of the ask, since this is a full email and not a quick reply.
   **When the introduction is for a role Russell is pursuing, the `apply-for-job` skill's warm-intro templates set the whole ask, including whether it carries a release, a thank-you, or an emoji, in place of the warm-intro request rule above and of the core's release, thank-you, and emoji rules.**
-  A later repeat referral ask opens per `job-search.md` instead.
 
 ## Holding the voice
 
