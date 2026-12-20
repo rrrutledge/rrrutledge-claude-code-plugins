@@ -60,7 +60,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   A genuine personal aside can open or close a broadened nudge.
   **A first nudge on a favor they haven't answered, with the original visible or quoted in the thread, is also a did-you-see-it nudge: ask only whether they saw it, add a short release, and close on a plain "Thank you!"**
   Add the pointing emoji for the original's position, per the repeat-nudge bullet above, and leave the ask unrestated, since the thread already holds it.
-  The thanks takes the place of a warm well-wish, even when the original thanked them.
+  The thanks takes the place of a warm well-wish, even when the original thanked them; the core's holiday well-wish still follows it (see **When the recipient is heading away**).
   It holds over **Thank once per thread** and **Warm sandwich** in the core, and over the favor presumption below, the multi-ask pointer, and the nudge on all open asks.
   The release stays even when the ask is already phrased low-effort, since a nudge is the one case Core voice's low-effort skip-condition doesn't cover.
   With no original in view, soften the restated ask ("if you have time") and keep the same release.

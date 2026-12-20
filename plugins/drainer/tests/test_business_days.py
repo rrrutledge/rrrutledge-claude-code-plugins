@@ -95,6 +95,17 @@ for name, since, on, goes_out in [
         ("a chosen day in the break with nothing to count from goes out Monday Jan 4", date(2026, 12, 24),
          date(2026, 12, 24), date(2027, 1, 4))]:
     check(name, business_days.nudge_day(since, on=on, today=FRI_18), goes_out)
+for name, named, today, goes_out in [
+        ("a day the contact named inside the break is followed up the next day", date(2026, 12, 22), FRI_18,
+         date(2026, 12, 23)),
+        ("the day after a named Friday skips the weekend, still inside the break", date(2026, 12, 25), FRI_18,
+         date(2026, 12, 28)),
+        ("asking again on that day gives the same day", date(2026, 12, 22), date(2026, 12, 23), date(2026, 12, 23)),
+        ("checked a day late inside the break, it goes out that day", date(2026, 12, 22), date(2026, 12, 24),
+         date(2026, 12, 24)),
+        ("checked late on a weekend, it goes out Monday", date(2026, 12, 22), date(2026, 12, 26),
+         date(2026, 12, 28))]:
+    check(name, business_days.nudge_day(named, today=today, contact_named=True), goes_out)
 
 
 def cli(*argv):
@@ -110,6 +121,21 @@ check("the CLI counts business days", cli("nudge-day", FAR.isoformat(), "20", "-
       business_days.nudge_day(FAR, 20, True).isoformat())
 check("the CLI takes a chosen date", cli("nudge-day", FAR.isoformat(), "--on", (FAR + timedelta(days=9)).isoformat()),
       business_days.nudge_day(FAR, on=FAR + timedelta(days=9)).isoformat())
+check("the CLI takes a date the contact named", cli("nudge-day", FAR.isoformat(), "--contact-named"),
+      business_days.nudge_day(FAR, contact_named=True).isoformat())
+
+
+def rejects(*argv):
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):
+            cli(*argv)
+    except SystemExit as e:
+        return e.code == 2
+    return False
+
+
+check("the CLI rejects --business without <days>",
+      rejects("nudge-day", FAR.isoformat(), "--contact-named", "--business"), True)
 
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

@@ -15,7 +15,7 @@ So is one edit repeated across several copies of the same job, per **The same ed
 So is a value only one caller needs inside code several callers share, per **One caller's data in shared code** in the design-reviewer prompt: name the value and the caller's home it moves to.
 So is code that handles one case of a broader pattern, per **A one-off where more are coming** in the design-reviewer prompt: name the pattern and where the next case is added.
 So is a name the code coins, per **A name that differs from common use** in the design-reviewer prompt: name the common term.
-So is a test the diff adds that no CI job runs, in a repo with CI, per **The proof** in step 1 of the `SKILL.md` beside the design-reviewer prompt: name the job that should run it.
+So is a test or a CI job the diff adds that departs from **The proof** in step 1 of the `SKILL.md` beside the design-reviewer prompt: read the diff of the repo's CI config files for this one too, and name the test or job and the fix **The proof** calls for.
 When no note was given, sketch the smallest change the way Step 1 of the design-reviewer prompt does, and measure the diff's net lines added against that sketch.
 
 ## Check 2 - every added line is used

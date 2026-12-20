@@ -232,10 +232,10 @@ Set Start to the day `business_days.py` prints for the interval or date the rule
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
-- **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
-  The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
-  Pass the due date to `business_days.py` as `<date>` and the grace period as `<days>`.
-  For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
+- **Someone owes a dated step or undated work** - follow up once the miss is plain.
+  When the contact named the day they will reply or act, use worker-core §2's `--contact-named` form.
+  Otherwise pass the due date to `business_days.py` as `<date>` and a reasonable grace period as `<days>`.
+  The due date is a deadline the step carries or, for a piece of work beyond a reply with no date named, the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
 
