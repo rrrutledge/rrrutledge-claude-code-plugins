@@ -107,6 +107,9 @@
 const fs = require('fs');
 const path = require('path');
 const { marked } = require('marked');
+// Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
+// a <br>, so spacing the author wrote, such as above a sign-off name, survives.
+marked.use({ extensions: [{ name: 'space', renderer: t => '<br>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
 const { getGraphClient } = require('./graph-client');
 const { contentFiles, savedNames, headerLines } = require('./content-files');
 
@@ -149,7 +152,7 @@ function withDefaultFont(html) {
 // lose the separator before `.tmp`.
 function renderBody(md, baseDir = '.') {
   const slashed = md.replace(/(!\[[^\]\n]*\]\(\s*<?)([^)>\n]+)/g, (m, open, dest) => open + dest.replace(/\\/g, '/'));
-  return inlineImages(withDefaultFont(marked.parse(slashed)), baseDir);
+  return inlineImages(withDefaultFont(marked.parse(slashed.trimEnd())), baseDir);
 }
 
 // The image types mail clients show inline; any other file type arrives as a broken picture.
@@ -206,13 +209,13 @@ const strip = (html) => (html || '')
 
 // Multi-line plain-text view of an HTML body for --show: block boundaries (paragraphs, line breaks,
 // list items, table rows, headings, quoted-reply blocks) become newlines so a reader can see how the
-// message is paragraphed. Runs of blank lines collapse to one.
+// message is paragraphed. Runs of blank lines collapse to two.
 const toText = (html) => (html || '')
   .replace(/<style[\s\S]*?<\/style>/gi, '')
   .replace(/<br\s*\/?>/gi, '\n')
   .replace(/<img\b[^>]*\ssrc\s*=\s*"cid:([^"]*)"[^>]*>/gi, (tag, cid) =>
     `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
-  .replace(/<\/(p|h[1-6]|blockquote|table)>/gi, '\n\n')
+  .replace(/<\/(p|h[1-6]|blockquote|table)>\n?/gi, '\n\n')
   .replace(/<\/(div|li|tr|ul|ol)>/gi, '\n')
   .replace(/<(hr)\b[^>]*>/gi, '\n')
   .replace(/<[^>]+>/g, '')
@@ -220,7 +223,7 @@ const toText = (html) => (html || '')
   .replace(/&quot;/g, '"').replace(/&#0*39;/g, "'")
   .replace(/\r/g, '')
   .replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n')
-  .replace(/\n{3,}/g, '\n\n').trim();
+  .replace(/\n{4,}/g, '\n\n\n').trim();
 
 async function listUnread(client) {
   const data = await client.api('/me/mailFolders/inbox/messages')

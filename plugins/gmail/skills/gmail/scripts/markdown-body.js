@@ -1,5 +1,6 @@
 // Render a --body-file Markdown body to HTML with inline-bordered tables, warning when pipe-delimited rows were meant as a table but did not render as one.
 // Also embeds the body's local images inline at the spot they appear (slashImagePaths, embedLocalImages).
+// htmlToPlainText derives the plain-text reading of a message's HTML.
 // Run the tests: node --test markdown-body.test.js
 
 const fs = require('fs');
@@ -31,10 +32,21 @@ function styleTables(html) {
   ].reduce((out, step) => step(out), html);
 }
 
+// Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
+// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The <br> carries no
+// newline of its own, which keeps htmlToPlainText's line count equal to the source's.
+const spaced = new WeakSet();
+function keepBlankLines(marked) {
+  if (spaced.has(marked)) return;
+  spaced.add(marked);
+  marked.use({ extensions: [{ name: 'space', renderer: t => '<br>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
+}
+
 // Returns the HTML for `markdown` using the `marked` parser passed in, tables with inline grid lines;
 // writes a stderr warning for pipe rows that did not render as a table.
 function renderBody(markdown, marked, warn = m => console.error(m)) {
-  const html = marked.parse(markdown);
+  keepBlankLines(marked);
+  const html = marked.parse(markdown.trimEnd());
   if (looksLikeBrokenTable(markdown, html)) {
     warn('WARNING: the body has consecutive pipe-delimited lines but no table rendered. A Markdown table needs a header row, a separator row (|---|---|), and pipes at both ends of every row; otherwise the rows collapse into run-on text.');
   }
@@ -79,4 +91,36 @@ function embedLocalImages(html, baseDir) {
   return { html: out, inline: [...byPath.values()] };
 }
 
-module.exports = { looksLikeBrokenTable, styleTables, renderBody, slashImagePaths, embedLocalImages };
+// nodemailer's MailComposer auto-generates a plain-text alternative when a mail object carries only
+// `html`, and that auto-generated part has been observed to silently drop whole paragraphs on a body
+// containing a deeply nested quoted history (the common Outlook-style "From:/Date:/To:" chain embedded
+// as literal HTML inside a <blockquote>) - the HTML part staged correctly, but `--show` and any other
+// reader of `parsed.text` saw a truncated message. Deriving text explicitly from the same html string
+// this function already built removes the mismatch: both MIME parts trace back to one source.
+// A link keeps its URL in the text part as "text (url)", so a plain-text reader can still follow it;
+// a list item keeps a "- " marker so the list still reads as one.
+function htmlToPlainText(html) {
+  return (html || '')
+    .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<a\s[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi, (m, href, inner) => {
+      const label = inner.replace(/<[^>]+>/g, '').trim();
+      return !label || label === href || /^mailto:/i.test(href) ? (label || href) : `${label} (${href})`;
+    })
+    .replace(/<img\b[^>]*\ssrc\s*=\s*["']cid:([^"']*)["'][^>]*>/gi, (tag, cid) =>
+      `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
+    .replace(/<li(\s[^>]*)?>/gi, '- ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|blockquote|li|h[1-6])>/gi, '\n')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{4,}/g, '\n\n\n')
+    .trim();
+}
+
+module.exports = { htmlToPlainText, looksLikeBrokenTable, styleTables, renderBody, slashImagePaths, embedLocalImages };
