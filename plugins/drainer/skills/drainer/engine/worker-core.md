@@ -121,8 +121,9 @@ Run the script whenever you set a nudge's date, and again before you stage the n
 `<date>` is the day the wait counts from: the last written message on it, unless the cadence names another day.
 
 - **The cadence sets the wait** - `python <skill>/scripts/business_days.py nudge-day <date> <days>`, with `--business` when the interval is in business days.
-- **Someone chose the date** - `python <skill>/scripts/business_days.py nudge-day <date> --on <chosen date>`.
+- **Someone chose the day to nudge** (Russell picked it, or the contact asked to be pinged then) - `python <skill>/scripts/business_days.py nudge-day <date> --on <chosen date>`.
   For a `Recurs:` occurrence, or when no message started the wait, pass the scheduled or chosen date as both `<date>` and `<chosen date>`.
+- **The contact named the day they will reply or act** - `python <skill>/scripts/business_days.py nudge-day <named date> --contact-named`, passing the named day itself as `<named date>`.
 
 When the printed day is later than today, run the checks above, and if they still lead to the nudge, stage nothing and move the item's next date to the printed day.
 Record the move the way the source's CLEAR records a re-date, naming the arguments you passed, so the next check reuses them.

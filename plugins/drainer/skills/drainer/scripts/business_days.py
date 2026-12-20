@@ -5,6 +5,7 @@ The acknowledgement sweep's 48-hour wait and the day a nudge goes out both read 
 CLI (workers run it):
     python business_days.py nudge-day <date> <days> [--business]     # the day a nudge goes out, <days> after <date>
     python business_days.py nudge-day <date> --on <chosen date>      # the same, for a nudge someone picked a date for
+    python business_days.py nudge-day <date> --contact-named         # after <date>, which the contact named
 Dates are YYYY-MM-DD, and <date> is the day the wait counts from.
 """
 import argparse
@@ -47,18 +48,27 @@ def is_business_day(day):
     return day.weekday() < 5 and not is_holiday(day)
 
 
-def nudge_day(since, days=0, business=False, on=None, today=None):
+def nudge_day(since, days=0, business=False, on=None, today=None, contact_named=False):
     """The day a nudge goes out after a wait of `days` from `since`. A holiday counts as if it never
     happened; `business` leaves weekends out of the count too. A chosen date (`on`) stands unless it is a
     holiday, when the days from `since` to it are the wait. A wait already over gives today, or the first
-    business day after the holiday today falls in."""
+    business day after the holiday today falls in.
+
+    With `contact_named`, `since` is the day the contact said they would reply or act, and the nudge goes out
+    the first weekday after it, or today once that has passed, holiday or not."""
+    today = today or date.today()
+    if contact_named:
+        day = max(since + timedelta(days=1), today)
+        while day.weekday() >= 5:
+            day += timedelta(days=1)
+        return day
     if on:
         since, days = (since, (on - since).days) if is_holiday(on) else (on, 0)
     day = since
     while days > 0:
         day += timedelta(days=1)
         days -= is_business_day(day) if business else not is_holiday(day)
-    day = max(day, today or date.today())
+    day = max(day, today)
     if is_holiday(day):
         while not is_business_day(day):
             day += timedelta(days=1)
@@ -87,12 +97,14 @@ def main(argv=None):
     nudge.add_argument("since", type=date.fromisoformat, help="the date the wait counts from")
     wait = nudge.add_mutually_exclusive_group(required=True)
     wait.add_argument("days", type=int, nargs="?", help="how long the wait is")
-    wait.add_argument("--on", type=date.fromisoformat, help="the date someone chose")
+    wait.add_argument("--on", type=date.fromisoformat, help="the day someone chose to nudge")
+    wait.add_argument("--contact-named", action="store_true",
+                      help="<since> is the day the contact said they would reply or act")
     nudge.add_argument("--business", action="store_true", help="count business days")
     args = ap.parse_args(argv)
-    if args.on and args.business:
-        ap.error("--business goes with <days>, not --on")
-    print(nudge_day(args.since, args.days or 0, args.business, args.on))
+    if args.business and args.days is None:
+        ap.error("--business goes with <days>")
+    print(nudge_day(args.since, args.days or 0, args.business, args.on, contact_named=args.contact_named))
 
 
 if __name__ == "__main__":
