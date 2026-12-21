@@ -26,7 +26,7 @@ When part of that search can't run, pass the row over **Already resolved**, sort
 - **Draft already staged** (`hasDraft` true) - something is already in progress on the thread; list it with its link and draft nothing, so nothing overwrites it.
 - **Already resolved** - the search shows the matter has been settled since the person's waiting message.
   Draft nothing for it.
-- **Asks someone else** - every ask in the message goes to another recipient, and Russell is copied to stay informed.
+- **Asks someone else** - the message owes no reply by `triage.md`'s "Whose question it is".
   Draft nothing for it.
 - **Send by hand** (`sendPath` `by-hand`) - a relayed message with no programmatic reply path.
   Draft the ack for him to paste.
