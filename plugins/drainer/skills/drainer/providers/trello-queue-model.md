@@ -41,7 +41,9 @@ Read this when changing the adapter (`trello-adapter.py`), the queue policy (`pr
 ## ENUMERATE
 Via the `trello` skill, list cards across the configured boards that sit in an **active** list (not in `skip_lists`), are **not** wearing a `skip_labels` label (⛔ Blocked), are **not** on a list their initiative holds (see Initiative hold under Config), and are **startable** - Start now-or-earlier, or no Start at all.
 A future Start is the only per-card way to hold a card back.
-Rank a card by its **Start date** (its go-live), most recent first, and an undated card by its **creation date** (decoded from the card's ObjectId).
+Within its bands a card ranks by date, most recent first.
+A job application not yet in progress (a job-search card with no `👤 Contact` label, off its board's in-progress lists) ranks by the day on its `Posted: YYYY-MM-DD` desc line, read as noon UTC.
+Every other card, and an application with `Posted: unknown` or no such line, ranks by its **Start date** (its go-live), and an undated card by its **creation date** (decoded from the card's ObjectId).
 
 Rank is `(priority band, due rank, level band, referral band, date)`, all descending - due rank is zero everywhere but the due band, level breaks ties within a band, referral breaks ties within a band+level, date breaks ties within a band+level+referral.
 The order of the bands and the due rank is defined in exactly one place, `provider_base.band_rank`, which both this adapter's enumerate and the poller's cross-source sort call; to reorder the queue (e.g. put referral back ahead of level), change the tuple there.
@@ -53,19 +55,19 @@ A **P1 Director-or-above card** (desc level `Director/VP-level`) is pinned there
 A **P1 people-manager card whose posted pay reaches the floor** is pinned there as well: its desc carries `Manages people: yes` and its `Comp:` line's highest dollar figure is at least the adapter's `_PAY_BAND_FLOOR` ($250K).
 A P2/P3 Director or well-paid manager keeps its P-tier band, so it still waits behind the inbox and every P1 card, whatever its level or pay.
 A people manager with no posted pay, or pay under the floor, is not pinned: it keeps its P-tier band and sits at the neutral level, interleaved with email by date (see the level band below).
-An **application card** carries a **priority label** named exactly `P1`, `P2`, or `P3` (optionally with a 🎯 prefix), written by the job-board poller (personal-ai-pod `job-board-poll.js`): `P1` stays **at** the neutral band so a fresh top-fit role is caught the same day as email, while `P2`/`P3` sit **below** it.
+An **application card** carries a **priority label** named exactly `P1`, `P2`, or `P3` (optionally with a 🎯 prefix), written by the job-board poller (personal-ai-pod `job-board-poll.js`): `P1` stays **at** the neutral band, interleaved with email by date, while `P2`/`P3` sit **below** it.
 The bands, highest first, are the top band (the pins above), the **due band**, neutral (mail, Slack, ordinary cards, a plain P1), then P2, then P3.
 A card with a Due date that is not marked complete, a Start that has arrived, and a Due within one week from now is in the due band; the adapter reads the card's `due` and `dueComplete` fields.
 An overdue Due counts as within the week.
 A card whose Due is more than a week away ranks like a card with no Due.
 Cards in the due band run soonest Due first, an overdue card ahead of one due later.
 A card takes the highest band it qualifies for, so a top-band card with a Due date stays in the top band, and a plain P1 or P2/P3 role with a Due within the week moves up into the due band.
-A board without these labels, desc lines, or `in_progress_lists` orders purely by date.
+A board without these labels, desc lines, or `in_progress_lists` orders purely by Start or creation date.
 The band each tier maps to - and how to change it - is defined in one place, the adapter's `_PRIORITY_BAND`.
 
 A card's level band comes from its `desc`: `job-board-poll.js` writes a `Priority: P<n> · <category> · Director/VP-level` or `· IC-level` line into every Job Search Outreach card it scores, plus a `Manages people: yes` line when engineers or engineering managers report to the role and a `Comp: up to $<N>K/yr (posted)` line when the posting states pay.
 The poller only records these facts; this model alone decides what they rank.
-Level-0 is the shared neutral level email/Slack and ordinary Trello cards also carry, so a card whose desc contains `Director/VP-level` or `Manages people: yes` (or carries no priority line yet) resolves to that same neutral level and interleaves with today's mail by date; a P2/P3 `IC-level` card that manages no one drops to level -1 and waits behind its priority band's neutral-level items - see the adapter's `_level_band`.
+Level-0 is the shared neutral level email/Slack and ordinary Trello cards also carry, so a card whose desc contains `Director/VP-level` or `Manages people: yes` (or carries no priority line yet) resolves to that same neutral level and interleaves with mail by date; a P2/P3 `IC-level` card that manages no one drops to level -1 and waits behind its priority band's neutral-level items - see the adapter's `_level_band`.
 Every P1, individual contributors included, sits at level 0, so a P1 that is not pinned above the inbox interleaves with email by date.
 
 The referral band comes from a **`🤝 Referral` label** (a role at a company where someone in Russell's network will refer him): it breaks ties within a band+level, lifting a referral role ahead of a cold one of the **same level** - but a leadership role without a referral is still worked before an IC role even with one, because level leads referral.
