@@ -7,7 +7,7 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_on_inherited_path, is_one_trusted_folder,
+    is_admin_only_program, is_full_local_path, is_node_path_folder, is_on_inherited_path, is_one_trusted_folder,
     is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
@@ -186,6 +186,8 @@ def is_checked_folder_assignment(word):
     """True for an assignment whose name is in the code-loading set but whose
     every folder passes a check, so a script that runs unread may be given it:
 
+    - `NODE_PATH=<folder>` where is_node_path_folder passes the folder.
+
     - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
       so a name looked up on it finds only what an administrator installed,
       what the session could already find, or what runs unread anyway. A `;`
@@ -196,6 +198,8 @@ def is_checked_folder_assignment(word):
       (_is_trusted_value_folder), so a program loads its user config and
       modules from a trusted location."""
     name, _, value = word.partition('=')
+    if name == 'NODE_PATH':
+        return is_node_path_folder(value)
     if name == 'PATH':
         return ';' not in value and all(_is_path_entry(folder) for folder in value.split(':'))
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
@@ -376,8 +380,8 @@ def is_run_trusted(run, trusted, words):
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a PATH or
-    home folder variable that passes is_checked_folder_assignment, or one of
+    no interpreter reads reaches only it. It may also be given a NODE_PATH,
+    PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start

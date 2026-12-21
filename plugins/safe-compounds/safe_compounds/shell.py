@@ -204,21 +204,16 @@ def strip_command_prefixes(words):
     return words
 
 
-def _is_node_path_in_trusted_location(words):
+def _is_checked_node_path_export(words):
     """True for `export NODE_PATH=<one folder>`, full or relative to the
-    folder the command runs in, where it sits in a trusted location (paths.is_in_trusted_location, the one definition
-    the README's Trusted locations section gives). NODE_PATH only adds a place
-    node looks for modules, so a folder in a trusted location adds no code
-    from outside one. A value naming several folders (a `:` beyond a leading
-    drive letter, or a `;`, node's separator on Windows) can reach outside,
-    so it doesn't pass."""
+    folder the command runs in, where paths.is_node_path_folder passes it."""
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    from .paths import is_one_trusted_folder
-    return is_one_trusted_folder(value[0])
+    from .paths import is_node_path_folder
+    return is_node_path_folder(value[0])
 
 
 def _is_cd_to_cwd(segment):
@@ -239,8 +234,8 @@ def _is_cd_to_cwd(segment):
 
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it. `export NODE_PATH=<folder in a trusted
-    location>` doesn't count (_is_node_path_in_trusted_location), and neither
+    for the segments after it. `export NODE_PATH=<folder whose scripts run
+    unread>` doesn't count (_is_checked_node_path_export), and neither
     does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
     later python or node segment can still be read."""
@@ -249,7 +244,7 @@ def sets_variables(segment):
         return False
     if _is_cd_to_cwd(segment):
         return False
-    if _is_node_path_in_trusted_location(words):
+    if _is_checked_node_path_export(words):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
