@@ -825,15 +825,27 @@ def is_full_local_path(path):
                 or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path))
 
 
-def is_one_trusted_folder(folder):
+def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     """True when `folder`, an environment value as the program receives it,
-    names one folder and it sits in a trusted location. A `$`, `%` or leading
-    `~` is literal to the program while the location check expands it, and a
-    second `:` (beyond a drive letter's) or a `;` can name another folder, so
-    each fails."""
-    if re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder):
+    names one folder and `is_trusted` passes it (by default, it sits in a
+    trusted location). A `$`, `%` or leading `~` is literal to the program
+    while the location check expands it, and a second `:` (beyond a drive
+    letter's) or a `;`, node's separator on Windows, can name another folder,
+    so each fails. So does a `..` part: the location check follows a link
+    before it, while node drops it as text, so the two can read different
+    folders."""
+    if (re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder)
+            or '..' in re.split(r'[/\\]', folder)):
         return False
-    return is_in_trusted_location(folder)
+    return is_trusted(folder)
+
+
+def is_node_path_folder(folder):
+    """True when `folder`, a NODE_PATH value, names one folder whose scripts
+    run without a read of their contents (is_in_trusted_script_dir). NODE_PATH
+    only adds a place node looks for modules, so such a folder adds no code
+    that couldn't already run unread."""
+    return is_one_trusted_folder(folder, is_in_trusted_script_dir)
 
 
 def is_on_inherited_path(folder):
