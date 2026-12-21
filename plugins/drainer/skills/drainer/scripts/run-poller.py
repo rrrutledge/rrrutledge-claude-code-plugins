@@ -2985,7 +2985,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # `received` date, descending. Only job-search cards carry a non-neutral value
     # in any band; email/Slack, ordinary Trello cards, and cold Director/VP-level job cards all sit at the
     # shared neutral ranks, so within a priority band those interleave purely by `received` date (an inbox
-    # message's arrival time, a card's Start date, or a Start-less card's creation date). Because level
+    # message's arrival time, or a card's rank date - trello-adapter's _rank_dt). Because level
     # leads referral, an IC-level job card drops below that neutral level and waits (a leadership role
     # without a referral is worked before an IC role even with one); within a level a 🤝 Referral card
     # lifts above and leads.
