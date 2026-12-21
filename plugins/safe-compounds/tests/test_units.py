@@ -216,6 +216,32 @@ class TestRewriteForJudging:
         assert rewrite_for_judging(cmd)[1] is True
 
 
+class TestAfterAClosedGroup:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("(ls) & (pwd) & wait", "ls  ;  pwd  ; wait"),
+        ("( (ls) ) & pwd", "ls     ; pwd"),
+        ("# note\n( (ls) ) & pwd", "\n  ls     ; pwd"),
+    ])
+    def test_ampersand_is_read(self, cmd, rewritten):
+        text, unsure, backgrounded = rewrite_for_judging(cmd)
+        assert (text.split(), unsure, backgrounded) == (rewritten.split(), False, True)
+
+    @pytest.mark.parametrize("cmd", [
+        "(ls & pwd)",
+        "( (ls) & pwd )",
+        "(ls) | (pwd & ls)",
+        "x=$(ls) & pwd",
+        "((1)) & pwd",
+        "a=(b) & pwd",
+        "rm !(keep) & pwd",
+        "(echo ${x}) & pwd",
+        "(echo ${x:-)} & ls",
+        "[[ x =~ (a) ]] & pwd",
+    ])
+    def test_stays_unsure(self, cmd):
+        assert rewrite_for_judging(cmd)[1] is True
+
+
 class TestOpenGroups:
     @pytest.mark.parametrize("cmd, opened", [
         ("(ls && pwd)", "ls && pwd"),
@@ -231,6 +257,7 @@ class TestOpenGroups:
 
     @pytest.mark.parametrize("cmd", [
         "(python; true) < s.py",
+        "cat <\\\n(ls)",
         "( (ls); true ) < s.py",
         "(ls) > out.txt",
         "(ls) >/dev/nullx",
