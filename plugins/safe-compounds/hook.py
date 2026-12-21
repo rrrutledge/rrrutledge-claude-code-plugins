@@ -327,7 +327,9 @@ def handle_bash(command):
             deny(block)
         deny_if_unparseable(command)
         unsafe = scripts.get_unsafe_reason()
-        block = not backgrounded and find_split_block(judged)
+        # A split inside a group could move output out of the group's pipe.
+        grouped = judged != rewrite_for_judging(command, keep_groups=True)[0]
+        block = not backgrounded and not grouped and find_split_block(judged)
         if block:
             log_debug(f"DECISION: Deny (split into two calls): {block[:80]}")
             deny(block)

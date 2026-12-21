@@ -15,7 +15,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    expand_braces, has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
+    expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -214,6 +214,42 @@ class TestRewriteForJudging:
     ])
     def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestOpenGroups:
+    @pytest.mark.parametrize("cmd, opened", [
+        ("(ls && pwd)", "ls && pwd"),
+        ("a || (b; c) 2>&1 | d", "a ||  b; c  2>&1 | d"),
+        ("! (ls)", "!  ls"),
+        ("ls |& (grep x)", "ls |&  grep x"),
+        ("if ! (ls); then pwd; fi", "if !  ls ; then pwd; fi"),
+        ("( (ls) )", "ls"),
+        ("(echo ')')", "echo ')'"),
+    ])
+    def test_groups_are_opened(self, cmd, opened):
+        assert open_groups(cmd) == opened
+
+    @pytest.mark.parametrize("cmd", [
+        "(python; true) < s.py",
+        "( (ls); true ) < s.py",
+        "(ls) > out.txt",
+        "(ls) >/dev/nullx",
+        "(ls) <<< x",
+        "((i++))",
+        "echo $(ls)",
+        "diff <(ls) b",
+        "a=(x y)",
+        "rm -f !(keep)",
+        "rm -f \\\n!(keep)",
+        "rm \\; !(keep)",
+        "rm !\\\n(keep)",
+        "f() (ls)",
+        "case x in a) ls;; esac",
+        "(ls",
+        "find . '(' -name x ')'",
+    ])
+    def test_other_parentheses_stay(self, cmd):
+        assert open_groups(cmd) == cmd
 
 
 class TestAnsiQuoting:
