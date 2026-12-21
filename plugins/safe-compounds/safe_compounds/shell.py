@@ -747,7 +747,9 @@ def rewrite_for_judging(cmd, keep_groups=False):
     unsure = False
     backgrounded = False
     nested = False  # past an opener that leaves the rest of the command unsure
-    groups, group_openers = [], set()  # per open `(`: is it a group's; where the groups' are
+    # groups: for each open `(`, whether it opens a group.
+    # group_openers: the position of every group's `(` seen so far.
+    groups, group_openers = [], set()
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
