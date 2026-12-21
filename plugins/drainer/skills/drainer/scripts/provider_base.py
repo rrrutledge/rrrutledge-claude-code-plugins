@@ -893,11 +893,12 @@ def load_providers(provider_names, search_dirs, cfg=None, on_error=None):
 
 
 def received_dt(item):
-    """The `received` field of an enumerated item as a timezone-aware datetime, or None when it is
+    """When an enumerated item arrived, as a timezone-aware datetime: its `arrived` field where the
+    adapter sets one (its `received` is then a ranking date), else `received`. None when it is
     absent or not a real timestamp. A naive value is read as UTC; a trailing `Z` is accepted. Trello's
     `received` sentinel (`(no date)`) and any other non-timestamp string return None, so the backlog
     barometer's oldest-pending computation simply skips items that carry no real arrival time."""
-    ts = item.get("received")
+    ts = item.get("arrived") or item.get("received")
     if not ts or not isinstance(ts, str):
         return None
     try:

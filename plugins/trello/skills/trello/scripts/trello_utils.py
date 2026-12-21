@@ -188,7 +188,7 @@ def create_card(list_id, card_data, session):
         'name': card_data['title'],
         'desc': card_data.get('description', ''),
     }
-    # `start` is the only date the queue reads (the startable-task model): the "work-on-it / go-live"
+    # `start` alone decides when a card is startable (the startable-task model): the "work-on-it / go-live"
     # day. A card with no Start is startable at once. A bare YYYY-MM-DD is pinned to that morning.
     if card_data.get('start'):
         body['start'] = _start_at_central_midnight(card_data['start'])

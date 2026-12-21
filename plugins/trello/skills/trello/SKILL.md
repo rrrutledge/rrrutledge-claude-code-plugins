@@ -137,7 +137,7 @@ instructions: |-
   pickup on the very next drain cycle, which can race a session that's still actively working the same
   task it just created the card for.
 
-  **Give the card a real Start date at creation, every time** - Start is the one date the drainer reads,
+  **Give the card a real Start date at creation, every time** - Start is the date that decides when the drainer may pick a card up,
   the "work-on-it / go-live" day, for outreach follow-ups and task cards alike:
 
   - **If the true next-touch date is already known** (a stated deadline, a fixed cadence), use it
@@ -161,8 +161,8 @@ instructions: |-
 
   Trello cards carry two distinct native date fields - don't confuse them:
 
-  - **`start`** is the one date the drainer's queue reads (see the drainer's `trello-provider.md` for the
-    full model) - it's the "work-on-it / resurface" day. Every reschedule (a nudge, a hold-back, an
+  - **`start`** is the date that decides when the drainer may pick a card up (see the drainer's `trello-provider.md`
+    for the full model) - it's the "work-on-it / resurface" day. Every reschedule (a nudge, a hold-back, an
     advance, a Russell-requested date change) means setting `start`.
   - **`due`** is a separate deadline that ranks a card once its Start has arrived: a card with an
     incomplete `due` and a `start` in the past is worked soonest-due first, ahead of ordinary cards.
