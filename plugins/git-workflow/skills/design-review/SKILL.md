@@ -36,7 +36,9 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
    - **The reverse and what stays behind.** For each operation the change builds or documents, how someone undoes it, and what a later reader still has to work from once any cleanup the change schedules has run.
      Each is covered in the change or ruled out with a reason.
    - **The proof.** How the change is shown to work, and which tests ship in the diff; a check that others rely on to fail ships with the test that makes it fail.
-     In a repo with CI, name the CI job that runs each of those tests; where none does, the same diff makes one run it.
+     In a repo with CI meant to run every test, name the job that runs each of those tests, and have the same diff extend that job to any it would skip.
+     In any other repo, running them locally is enough: name the command.
+     Add a new CI job only when Russell asks for one, in its own PR, and have it run every test in the repo.
      Read the test tool's documented limits before planning on it, and name the ones that shape the tests.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.

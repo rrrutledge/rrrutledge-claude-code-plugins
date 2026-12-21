@@ -222,7 +222,7 @@ def test_priority_band_still_leads_referral_band():
 
 
 def test_startable_gate_start_is_the_only_date():
-    print("test: _startable - Start is the only date; a future Start is the sole way to defer a card")
+    print("test: _startable - only Start counts; a future Start is the sole way to defer a card")
     Provider = adapter_mod.Provider
     from datetime import datetime, timezone, timedelta
     now = datetime(2026, 8, 18, tzinfo=timezone.utc)
@@ -237,6 +237,38 @@ def test_startable_gate_start_is_the_only_date():
     check("Start exactly now -> startable", Provider._startable(now, now) is True)
     check("no Start -> startable immediately (hungry to start)",
           Provider._startable(None, now) is True)
+
+
+def test_rank_date():
+    print("test: _rank_dt - an application not in progress ranks by its Posted day, every other card by Start")
+    from datetime import datetime, timezone
+    Provider = adapter_mod.Provider
+    start = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    posted = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    cid = "65000000abcdefabcdefabcd"
+
+    def rank(desc, start_dt=start, in_progress=False, job_search=True, labels=None):
+        c = card(desc, labels)
+        c["id"] = cid
+        return Provider._rank_dt(c, start_dt, in_progress, job_search)
+
+    desc = "Priority: P1 · x · IC-level\nPosted: 2026-11-10 (41 days ago)\nComp: up to $200K/yr"
+    check("Posted day at noon UTC wins over a later Start", rank(desc) == posted, rank(desc))
+    check("Posted day wins with no Start", rank(desc, start_dt=None) == posted)
+    check("CRLF description still reads", rank(desc.replace("\n", "\r\n")) == posted)
+    check("in-progress list ranks by Start", rank(desc, in_progress=True) == start)
+    check("Contact card ranks by Start", rank(desc, labels=[{"name": "👤 Contact"}]) == start)
+    check("other initiative ranks by Start", rank(desc, job_search=False) == start)
+    check("Posted: unknown ranks by Start", rank("Posted: unknown") == start)
+    check("an impossible day ranks by Start", rank("Posted: 2026-13-40") == start)
+    check("no Posted line, no Start -> creation date", rank("notes", start_dt=None) == Provider._created_dt(cid))
+
+
+def test_backlog_age_reads_arrival():
+    print("test: received_dt reads `arrived` ahead of a ranking date in `received`")
+    it = {"arrived": "2026-12-20T00:00:00+00:00", "received": "2026-10-01T12:00:00+00:00"}
+    check("arrived wins", provider_base.received_dt(it).month == 12)
+    check("no arrived -> received", provider_base.received_dt({"received": it["received"]}).month == 10)
 
 
 def test_priority_band_still_leads_level_band():
@@ -359,6 +391,8 @@ if __name__ == "__main__":
     test_startable_gate_start_is_the_only_date()
     test_priority_band_still_leads_level_band()
     test_priority_band_still_leads_referral_band()
+    test_rank_date()
+    test_backlog_age_reads_arrival()
     print()
     if failures:
         print(f"{len(failures)} FAILED: {failures}")

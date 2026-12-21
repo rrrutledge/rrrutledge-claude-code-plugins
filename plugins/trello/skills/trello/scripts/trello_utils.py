@@ -117,7 +117,10 @@ def trello_request(method, path, session, params=None, body=None, upload=None):
         data = None
     else:
         url = f'{url}?{urllib.parse.urlencode(query)}'
-        data = urllib.parse.urlencode(body).encode() if body else b''
+        # The form encoding would send None as the text "None", which Trello rejects for a date
+        # (400 'invalid date') and stores literally in a text field. An empty string clears.
+        form = {k: '' if v is None else v for k, v in (body or {}).items()}
+        data = urllib.parse.urlencode(form).encode()
 
     headers = {}
     timeout = REQUEST_TIMEOUT
@@ -185,7 +188,7 @@ def create_card(list_id, card_data, session):
         'name': card_data['title'],
         'desc': card_data.get('description', ''),
     }
-    # `start` is the only date the queue reads (the startable-task model): the "work-on-it / go-live"
+    # `start` alone decides when a card is startable (the startable-task model): the "work-on-it / go-live"
     # day. A card with no Start is startable at once. A bare YYYY-MM-DD is pinned to that morning.
     if card_data.get('start'):
         body['start'] = _start_at_central_midnight(card_data['start'])
@@ -193,6 +196,8 @@ def create_card(list_id, card_data, session):
 
 
 def update_card(card_id, updates, session):
+    """`updates` uses Trello's field names (`name`, `desc`, `idList`, `start`, `due`, ...). A None value
+    clears the field."""
     if updates.get('start'):
         updates = {**updates, 'start': _start_at_central_midnight(updates['start'])}
     return trello_request('PUT', f'/cards/{card_id}', session, body=updates)
@@ -397,7 +402,7 @@ def create_label(board_id, name, color, session):
     return trello_request('POST', '/labels', session, body={
         'name': name,
         'color': color,
-        'idBoard': board_id,
+        'idBoard': resolve_board_id(board_id, session),
     })
 
 

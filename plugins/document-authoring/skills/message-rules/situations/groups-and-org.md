@@ -31,7 +31,8 @@ Each heading names the core section its rules extend, and a pointer to a section
   When their draft misses a decision the group already made, state the decision as a bare fact and ask whether the document should reflect it, so the gap is about the document and not their omission.
   Drop edit points the group has already settled or that don't change the document's outcome.
   For a next step you believe is ready, ask whether the group is ready for it (see the recast list under **Keep asks open and tentative**).
-  **When the change is to the framing of the whole piece and Russell has a view on it, state the view as his own ("I think that we should..."),** which holds with a peer too and takes the place of the question form and of preferring "can" over "should" (a superior gets the hedge under **Address someone who outranks you** in Core voice).
+  **When Russell has a view on the framing of the whole piece, or on something new of his own to add to it unasked, state the view as his own ("I think ..."),** which holds with a peer too and takes the place of the question form and of preferring "can" over "should" (a superior gets the hedge under **Address someone who outranks you** in Core voice).
+  With an addition, state the view and name the addition in one sentence, since they are one idea.
   Where the piece's own readers could take the new framing the wrong way, quote how it should read to them beside the reading to head off.
 
 ## Brevity (overrides everything but a bad-news response)
@@ -112,5 +113,5 @@ Each heading names the core section its rules extend, and a pointer to a section
   Name a genuine next step and add "let me know" only when there's a real one beyond the ask itself.
   A self-contained ask (a survey, a single request) is complete once stated with its link.
   The closing thanks that **A single closing "Thank you!" when nothing was thanked at the open** calls for still follows it.
-  **A post that asks the group for something ends on the ask or its closing thanks, holiday season included,** which holds over **Warm sandwich** and the core's holiday closing line.
+  **A post or threaded channel reply that asks for or proposes something, to the group or to one member, ends on that or its closing thanks, holiday season included,** which holds over **Warm sandwich** and the core's holiday closing line; a follow-up on an earlier ask closes as `follow-ups.md` sets.
 - *Sample:* "Hey folks, I'm working with Lee on a training curriculum for our engineers on code review… I prepared [Code Review Training - Session Agenda](URL) with a draft. Is anyone here interested in reviewing and sharing feedback?  Thank you!"

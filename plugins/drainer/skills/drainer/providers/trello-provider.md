@@ -3,7 +3,7 @@
 A provider for the **outreach** source.
 The card's **Start date IS the queue**: harvested on every run like any other source, it returns the cards that are startable now, not wearing a ⛔ Blocked label, and not on a list their initiative holds.
 A card is startable once its Start has arrived, or immediately when it has no Start; a future Start is the only per-card way to hold a card back - "not okay to begin until this day" - and an initiative can also hold its cards on named lists (see `trello-queue-model.md`, Initiative hold).
-Start is the one date the queue reads (see STARTABLE-TASK MODEL): the "work-on-it / go-live" day, whether the card is an outreach follow-up or a task.
+Start, the "work-on-it / go-live" day, decides when a card is startable (see STARTABLE-TASK MODEL), whether the card is an outreach follow-up or a task.
 It rides the single schedule with no special cadence.
 All Trello reads and mutations go through the **`trello`** skill's `trello_utils.py` - never the Trello REST API directly.
 The credentials sit in the environment, so a raw `curl` to `api.trello.com` is tempting; it skips the shared auth, timeout, and read-after-write verification, and a raw write is blocked by the safe-compounds hook, which points back to `trello_utils`.
@@ -19,8 +19,9 @@ If not, tell the user to set them and stop.
 
 ## STARTABLE-TASK MODEL
 The default posture is **hungry to start**: everything is startable now unless it's genuinely blocked.
-Start is the one date, alongside two labels + a description convention:
-- **Start date = "work-on-it / go-live"** - the day the card resurfaces for a step Russell or a worker takes there (the `trello` skill's Start test, in "Ending a card"), and the only date the queue reads.
+Start is the one date that holds a card back or brings it up, alongside two labels + a description convention:
+- **Start date = "work-on-it / go-live"** - the day the card resurfaces for a step Russell or a worker takes there (the `trello` skill's Start test, in "Ending a card").
+  Queue order also reads a job application's `Posted:` line (`trello-queue-model.md`, ENUMERATE).
   A startable-now card carries **no** Start; a future Start is the only per-card way to hold a card back until a chosen day; a ⏳ Waiting card's Start is its next step's day.
 - **⏳ Waiting** (label) = blocked on a **person's** reply.
   Surfaces on its Start like any card.
@@ -232,10 +233,10 @@ Set Start to the day `business_days.py` prints for the interval or date the rule
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
-- **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
-  The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
-  Pass the due date to `business_days.py` as `<date>` and the grace period as `<days>`.
-  For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
+- **Someone owes a dated step or undated work** - follow up once the miss is plain.
+  When the contact named the day they will reply or act, use worker-core §2's `--contact-named` form.
+  Otherwise pass the due date to `business_days.py` as `<date>` and a reasonable grace period as `<days>`.
+  The due date is a deadline the step carries or, for a piece of work beyond a reply with no date named, the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
 

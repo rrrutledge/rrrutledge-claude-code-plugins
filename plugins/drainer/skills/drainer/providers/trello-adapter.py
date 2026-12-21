@@ -1,10 +1,10 @@
 """trello poller adapter - outreach boards via the `trello` skill's trello_utils.py (Trello REST).
 
 All Trello mechanics live HERE. The prose describing this adapter's behavior - config parsing, the
-Start-date-as-queue enumerate, the ranking bands, and the `trello-<slug>-<last6>-<start|nodue>` id scheme - is the
+Start-gated enumerate, the ranking bands, and the `trello-<slug>-<last6>-<start|nodue>` id scheme - is the
 companion `trello-provider.md` sibling `trello-queue-model.md`; the worker-facing half (how to act on
 one card and CLEAR it) is `trello-provider.md`. This covers locating trello_utils.py, reading the
-`providers.trello` board config out of `.claude/drainer.local.md`, the Start-date-as-queue enumerate,
+`providers.trello` board config out of `.claude/drainer.local.md`, the Start-gated enumerate,
 the id scheme, and the captured item shape. The poller (`scripts/run-poller.py`) loads this adapter
 dynamically and drives it through the `ProviderBase` interface - it contains no Trello specifics.
 
@@ -16,13 +16,12 @@ per board). The drainer drains EVERY board in that registry. Per-drainer knobs (
 legacy `providers.trello.boards` block in drainer.local.md.
 
 The **Start date IS the queue** (startable-task model): the native Start date is a card's
-"work-on-it / go-live" date, and it is the only date the queue reads. enumerate returns cards in active
+"work-on-it / go-live" date, and it decides when a card is startable. enumerate returns cards in active
 lists that are startable and NOT wearing a ⛔ Blocked (skip) label. A card is startable once its Start
 has arrived, or immediately when it carries no Start; a future Start is the sole per-card way to defer
 a card - "not okay to begin until this day" (see _startable). An initiative doc can also hold its cards
-on named lists out of the queue (see _hold_lists). Cards rank by their Start (their go-live), most
-recent first; an undated card ranks by its creation date, decoded from the card's ObjectId, so it sorts
-by age. Blocked cards are suppressed until finishing their upstream runs trello_utils.cascade_unblock
+on named lists out of the queue (see _hold_lists). Cards rank by date, most recent first (see
+_rank_dt). Blocked cards are suppressed until finishing their upstream runs trello_utils.cascade_unblock
 (strips ⛔, sets Start=today). Credentials are TRELLO_API_KEY / TRELLO_TOKEN in the environment (read by
 trello_utils.get_trello_session).
 """
@@ -81,7 +80,7 @@ _CONTACT_RE = re.compile(r"^\s*👤 Contact\s*$")
 #   P2/P3 application card         → below neutral   worked once the neutral band is drained
 # The top-band pins and the due band live in _priority_band. A P2/P3 Director or well-paid manager keeps its
 # P-tier band, so it still waits behind the inbox and every P1 card, whatever its level or pay.
-# A P1 (top-fit) application stays AT neutral so a fresh strong-fit role is caught the same day as email;
+# A P1 (top-fit) application stays AT neutral, interleaved with email/Slack by its rank date;
 # P2/P3 drop below. Within a band, a people manager below the pay floor, or with no posted pay, sits at the
 # neutral level (see _level_band) and interleaves with email by date, as does every individual-contributor
 # P1; a P2/P3 individual contributor waits behind the same tier's Director-or-above roles and people
@@ -102,6 +101,9 @@ _MANAGES_PEOPLE_RE = re.compile(r"^Manages people:\s*yes\b", re.MULTILINE | re.I
 # A `Comp:` desc line's dollar figures: "$260K", "$262,500", "$262.5k".
 _COMP_LINE_RE = re.compile(r"^Comp:(.*)$", re.MULTILINE)
 _DOLLAR_RE = re.compile(r"\$\s*(\d[\d,]*(?:\.\d+)?)\s*([kK])?")
+
+# A `Posted:` desc line's day, written by the job-board poller: when the role was posted.
+_POSTED_RE = re.compile(r"^Posted:\s*(\d{4}-\d{2}-\d{2})\b", re.MULTILINE)
 
 # An initiative doc's front matter: the `---` block that opens `initiatives/<slug>.md`. Its
 # `hold_lists: [A, B]` line holds that initiative's cards on those lists out of the queue (see
@@ -405,7 +407,7 @@ class Provider(ProviderBase):
         (IC-level included), every non-job-search card, and a job-search card job-board-poll hasn't
         scored yet; -1 for a P2/P3 IC-level job-search card that manages no one. Level leads referral in band_rank, so within a fit tier the level decides
         before referral. Zero is the shared neutral level that email/Slack and ordinary Trello cards also
-        carry by default, so a people manager interleaves with today's mail by date within its priority
+        carry by default, so a people manager interleaves with mail by date within its priority
         band; a P2/P3 IC posting drops below and waits for that neutral level to clear. A P1 people manager
         at the pay floor, or a P1 Director-or-above, is lifted a whole band instead (see _priority_band)."""
         desc = card.get("desc") or ""
@@ -459,8 +461,28 @@ class Provider(ProviderBase):
             return None
 
     @staticmethod
+    def _posted_dt(card):
+        """The day on a card's `Posted:` desc line at noon UTC (how the poller stores a day with no time),
+        or None when there is no such line or it names no real day (`Posted: unknown`)."""
+        m = _POSTED_RE.search(card.get("desc") or "")
+        return Provider._parse_dt(f"{m.group(1)}T12:00:00+00:00") if m else None
+
+    @staticmethod
+    def _rank_dt(card, start_dt, in_progress, job_search):
+        """The date a card ranks by within its bands. A job application not yet in progress (a job-search
+        card that is neither on an in-progress list nor a 👤 Contact card) ranks by when the role was
+        posted, so a snooze or nudge that moves its Start leaves its place alone. Every other card, and an
+        application with no posted day, ranks by its Start (on an in-progress or person card, the day a
+        step with a person comes due), and an undated card by its creation date."""
+        if job_search and not in_progress and not Provider._is_contact_card(card):
+            posted = Provider._posted_dt(card)
+            if posted:
+                return posted
+        return start_dt or Provider._created_dt(card["id"])
+
+    @staticmethod
     def _startable(start_dt, now):
-        """Whether a card is in play now. Start is the only date the queue reads: a card is startable
+        """Whether a card is in play now. Start is the only date that decides this: a card is startable
         when it has no Start (start immediately) or its Start has arrived. A future Start is the sole
         per-card way to defer a card - it means "not okay to begin until this day". No other card field
         holds it back; an initiative hold works per list (see _hold_lists)."""
@@ -612,9 +634,6 @@ class Provider(ProviderBase):
             # (reconcile also counts held cards; see still_in_inbox_ids).
             for card, list_name, start_dt in self._startable_cards(board, now, my_id, held):
                 start_dt = self._sweep_recurring(card, start_dt, now)
-                # Sort rank / go-live: a card ranks by its Start (its resurface day); an undated card by
-                # its creation date (always in the past), so it sorts by age alongside email/Slack.
-                sort_dt = start_dt or self._created_dt(card["id"])
                 # The three band values; band_rank (provider_base) defines the order they sort in.
                 in_progress = list_name.lower() in self.board_in_progress_lists.get(bname, ())
                 due_dt = self._due_dt(card, start_dt, now)
@@ -622,10 +641,12 @@ class Provider(ProviderBase):
                 initiative = self._initiative(card, bname)
                 # Only a job-search card is lifted or demoted by the priority policy.
                 job_search = initiative == "job-search"
+                sort_dt = self._rank_dt(card, start_dt, in_progress, job_search)
                 priority_band = self._priority_band(card, in_progress, due_dt, job_search)  # see _PRIORITY_BAND
                 referral_band = self._referral_band(card) if job_search else 0  # see _referral_band
                 level_band = self._level_band(card) if job_search else 0         # see _level_band
                 who = ", ".join(contacts) if contacts else bname
+                arrived = start_dt or self._created_dt(card["id"])
                 items.append({
                     "cardId": card["id"],
                     "boardId": board["id"],
@@ -642,10 +663,12 @@ class Provider(ProviderBase):
                     # Triage payload fields (mirror the inbox adapters):
                     "from": who,
                     "subject": card.get("name", ""),
-                    # `received` carries the card's Start for the cross-source ordering; an undated card
-                    # uses its creation date, so it sorts by age alongside email/Slack.
+                    # `received` carries the card's rank date (_rank_dt) for the cross-source ordering.
                     "received": sort_dt.isoformat() if sort_dt else "(no date)",
                     "preview": f"[{bname} / {list_name}] {(card.get('desc') or '').strip()[:200]}",
+                    # When the card came into play, which the digest's backlog age reads in place of a
+                    # posting day.
+                    "arrived": arrived.isoformat() if arrived else None,
                     "_sort_dt": sort_dt,
                     "_priority_band": priority_band,
                     "_due_rank": self._due_rank(priority_band, due_dt),
@@ -653,9 +676,8 @@ class Provider(ProviderBase):
                     "_level_band": level_band,
                 })
         # Ranked by band_rank (priority, level, referral - the queue policy, defined in provider_base)
-        # then Start date, all descending: a card's Start (most-recent-first) breaks ties within a
-        # band+level+referral; an undated card uses its creation date (set above), or `now` if even that
-        # couldn't be derived.
+        # then the rank date (_rank_dt), all descending: most-recent-first breaks ties within a
+        # band+level+referral; a card with no derivable date sorts as `now`.
         items.sort(key=lambda it: (*band_rank(it), it["_sort_dt"] or now), reverse=True)
         # Return every eligible card, untruncated: get_board_cards() already fetched all of them
         # regardless, and the poller's cross-source band_rank sort against the worker buffer

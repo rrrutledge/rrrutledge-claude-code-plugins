@@ -36,22 +36,47 @@ instructions: |-
   The shared Trello client library. Import it from your `.tmp/` scripts:
 
   ```python
+  import sys
   sys.stdout.reconfigure(encoding='utf-8')  # required on Windows for Unicode output
   sys.path.insert(0, '<path-to-skill>/scripts')
   from trello_utils import (
       get_trello_session, trello_request,
       get_board_lists, get_board_cards, get_board_labels,
       create_card, update_card, delete_card, retire_card, add_comment, add_attachment,
-      create_label, add_label_to_card, get_or_create_list,
+      create_label, add_label_to_card, remove_label_from_card, get_or_create_list,
       find_card_by_name, create_card_from_template,
   )
   ```
 
-  `get_trello_session()` reads TRELLO_API_KEY and TRELLO_TOKEN from the environment - no credential handling needed in the script.
+  #### Signatures
 
-  `add_comment(card_id, text, session)` posts a card comment - the dated status comment every advance or nudge writes.
-  `add_attachment(card_id, file_path, name, session)` uploads a local file to a card as an attachment called `name`.
-  Anything without a typed wrapper (checklists, and any endpoint added later) goes through `trello_request(method, path, session, params=?, body=?)` directly, which still carries the shared session, base URL, and timeout.
+  `session` is what `get_trello_session()` returns.
+  Arguments are positional in the order shown.
+
+  ```python signatures
+  get_trello_session()
+  trello_request(method, path, session, params=None, body=None)
+  get_board_lists(board_id, session)     # [{'id', 'name', ...}]
+  get_board_cards(board_id, session, fields=None)  # open cards; pass fields='all' to get `start`
+  get_board_labels(board_id, session)    # [{'id', 'name', 'color'}]
+  create_card(list_id, card_data, session)  # card_data keys: 'title', 'description', 'start' (others are ignored; set 'due' with update_card); returns the card
+  update_card(card_id, updates, session)    # updates: Trello field names {'name', 'desc', 'idList', 'start', 'due'}
+  delete_card(card_id, session)
+  retire_card(card_id, reason, session, outcome='Abandoned')
+  add_comment(card_id, text, session)
+  add_attachment(card_id, file_path, name, session)  # uploads a local file as an attachment called `name`
+  create_label(board_id, name, color, session)
+  add_label_to_card(card_id, label_id, session)
+  remove_label_from_card(card_id, label_id, session)
+  get_or_create_list(board_id, list_name, session)  # returns the list id
+  find_card_by_name(board_id, name, session)        # the card, or None
+  create_card_from_template(list_id, template_card_id, name, session, keep='checklists')
+  ```
+
+  Read the board's real list names with `get_board_lists` (or `trello-boards.yaml`) before picking a list id.
+  `get_or_create_list` matches the name exactly and creates a new list on a miss.
+
+  Clear a date by passing None: `update_card(card_id, {'start': None}, session)`, and the same for `due`.
 
   `python <path-to-skill>/scripts/trello_utils.py related --board <id> [--board <id> ...] --name <text> [--desc <text>]` finds the cards on the same item or the same employer or person.
   Pass the item's employer, person, or title as `--name` and any text carrying its links as `--desc`.
@@ -112,7 +137,7 @@ instructions: |-
   pickup on the very next drain cycle, which can race a session that's still actively working the same
   task it just created the card for.
 
-  **Give the card a real Start date at creation, every time** - Start is the one date the drainer reads,
+  **Give the card a real Start date at creation, every time** - Start is the date that decides when the drainer may pick a card up,
   the "work-on-it / go-live" day, for outreach follow-ups and task cards alike:
 
   - **If the true next-touch date is already known** (a stated deadline, a fixed cadence), use it
@@ -136,8 +161,8 @@ instructions: |-
 
   Trello cards carry two distinct native date fields - don't confuse them:
 
-  - **`start`** is the one date the drainer's queue reads (see the drainer's `trello-provider.md` for the
-    full model) - it's the "work-on-it / resurface" day. Every reschedule (a nudge, a hold-back, an
+  - **`start`** is the date that decides when the drainer may pick a card up (see the drainer's `trello-provider.md`
+    for the full model) - it's the "work-on-it / resurface" day. Every reschedule (a nudge, a hold-back, an
     advance, a Russell-requested date change) means setting `start`.
   - **`due`** is a separate deadline that ranks a card once its Start has arrived: a card with an
     incomplete `due` and a `start` in the past is worked soonest-due first, ahead of ordinary cards.
@@ -176,7 +201,7 @@ instructions: |-
   ```python
   tpl = find_card_by_name(board_id, 'TEMPLATE: Sponsorship Renewal', session)
   card = create_card_from_template(list_id, tpl['id'], 'Acme Sponsorship Renewal 2027', session)
-  # keep defaults to 'checklists'; pass keep='checklists,labels,attachments' for more
+  # pass keep='checklists,labels,attachments' to copy more than the checklists
   ```
 
   Template cards are returned by `get_board_cards` like any other card (flagged `isTemplate`), so filter

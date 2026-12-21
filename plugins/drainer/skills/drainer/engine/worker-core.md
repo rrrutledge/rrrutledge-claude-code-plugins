@@ -121,8 +121,9 @@ Run the script whenever you set a nudge's date, and again before you stage the n
 `<date>` is the day the wait counts from: the last written message on it, unless the cadence names another day.
 
 - **The cadence sets the wait** - `python <skill>/scripts/business_days.py nudge-day <date> <days>`, with `--business` when the interval is in business days.
-- **Someone chose the date** - `python <skill>/scripts/business_days.py nudge-day <date> --on <chosen date>`.
+- **Someone chose the day to nudge** (Russell picked it, or the contact asked to be pinged then) - `python <skill>/scripts/business_days.py nudge-day <date> --on <chosen date>`.
   For a `Recurs:` occurrence, or when no message started the wait, pass the scheduled or chosen date as both `<date>` and `<chosen date>`.
+- **The contact named the day they will reply or act** - `python <skill>/scripts/business_days.py nudge-day <named date> --contact-named`, passing the named day itself as `<named date>`.
 
 When the printed day is later than today, run the checks above, and if they still lead to the nudge, stage nothing and move the item's next date to the printed day.
 Record the move the way the source's CLEAR records a re-date, naming the arguments you passed, so the next check reuses them.
@@ -190,7 +191,7 @@ Topic is what decides it, and the timestamps in the span are a useful tiebreaker
 You may end with one group or several - that grouping is your call, made from reading the span.
 Then handle **each group as its own unit**, exactly as you would a standalone message or email: do the work, draft any reply.
 On a Slack source, the Slack provider's DRAFT-MODE holds how each group's reply is targeted.
-The item is done only when **every** group is completed, staged as a draft/PR, or explicitly tracked on a follow-up card (per the host `context.md`), and your reply covers all of them.
+The item is done only when **every** group is completed, staged as a draft/PR, or explicitly tracked on a follow-up card (per the host `context.md`), or is accounted for as someone else's per §2c, and your reply covers all of his.
 An ask you leave for "a later item that'll come around" never comes around: the next section explains why clearing the item drops it for good.
 
 **Email is the same judgment with different mechanics.**
@@ -249,8 +250,13 @@ Lightweight triage can't read the body, so a `needs-you` item may turn out to be
 When you read the content and determine no action is needed and there's nothing for Russell to see, close per "Close silently" (after §2d), re-tagging `triage` to `"fyi"`.
 The digest is how he learns about it.
 
+A message that owes no reply by `triage.md`'s "Whose question it is" takes no draft.
+Judge that on the full thread, before any step 3 work.
+Where the outcome matters, track their answer per step 6's third-party wait; where that files no card, or the outcome doesn't matter, close as above.
+In a span that also holds asks of his, such an ask is accounted for once it is tracked or needs no tracking.
+
 ## 2d. Clear as soon as this item's scope is fully accounted for
-One rule, every source: **CLEAR the moment you can state the complete scope of what this item covers and every piece of that scope is accounted for** - done, staged as a draft, or tracked on a follow-up card.
+One rule, every source: **CLEAR the moment you can state the complete scope of what this item covers and every piece of that scope is accounted for** - done, staged as a draft, tracked on a follow-up card, or accounted for as someone else's per §2c.
 "Accounted for" is not "fully resolved" - a staged draft counts, a tracker card counts.
 Don't wait for step 6 by default; clear as soon as that bar is met, whichever step of this file you're actually on when it happens.
 
@@ -456,7 +462,7 @@ If you drafted a reply in step 4 but step 3's underlying work isn't done yet, ST
 
 **Never clear while an un-handled open ask remains in the unread span.**
 For a conversation captured as one item (§2's multi-ask case), clearing (advancing the read cursor / marking the conversation read) drops **every** still-unread message under the one you're keyed to, including asks you haven't touched, and they will not resurface.
-So before you CLEAR, confirm every ask you grouped out of the span in §2 is completed, staged, or tracked on a follow-up card.
+So before you CLEAR, confirm every ask you grouped out of the span in §2 is completed, staged, or tracked on a follow-up card, or is accounted for as someone else's per §2c.
 If any remains open, do not clear: handle or track it first, or leave the item un-cleared so it comes back around.
 Clearing is the last act after the whole span is handled, never a per-message step.
 

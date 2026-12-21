@@ -204,21 +204,16 @@ def strip_command_prefixes(words):
     return words
 
 
-def _is_node_path_in_trusted_location(words):
+def _is_checked_node_path_export(words):
     """True for `export NODE_PATH=<one folder>`, full or relative to the
-    folder the command runs in, where it sits in a trusted location (paths.is_in_trusted_location, the one definition
-    the README's Trusted locations section gives). NODE_PATH only adds a place
-    node looks for modules, so a folder in a trusted location adds no code
-    from outside one. A value naming several folders (a `:` beyond a leading
-    drive letter, or a `;`, node's separator on Windows) can reach outside,
-    so it doesn't pass."""
+    folder the command runs in, where paths.is_node_path_folder passes it."""
     if len(words) != 2 or words[0] != 'export' or not words[1].startswith('NODE_PATH='):
         return False
     value = bash_words(words[1].partition('=')[2])
     if value is None or len(value) != 1:
         return False
-    from .paths import is_one_trusted_folder
-    return is_one_trusted_folder(value[0])
+    from .paths import is_node_path_folder
+    return is_node_path_folder(value[0])
 
 
 def _is_cd_to_cwd(segment):
@@ -239,8 +234,8 @@ def _is_cd_to_cwd(segment):
 
 def sets_variables(segment):
     """True when `segment` can set or clear a variable, or change the folder,
-    for the segments after it. `export NODE_PATH=<folder in a trusted
-    location>` doesn't count (_is_node_path_in_trusted_location), and neither
+    for the segments after it. `export NODE_PATH=<folder whose scripts run
+    unread>` doesn't count (_is_checked_node_path_export), and neither
     does a `cd` into the current folder (_is_cd_to_cwd): it stays there and sets
     no variable that loads code (OLDPWD is already treated as unknown), so a
     later python or node segment can still be read."""
@@ -249,7 +244,7 @@ def sets_variables(segment):
         return False
     if _is_cd_to_cwd(segment):
         return False
-    if _is_node_path_in_trusted_location(words):
+    if _is_checked_node_path_export(words):
         return False
     word = first_word(' '.join(words))
     if word == 'printf':
@@ -666,9 +661,72 @@ def expand_braces(cmd):
     return ''.join(pieces) + cmd[last:]
 
 
-def rewrite_for_judging(cmd):
+# What may follow a group's `)`: blanks, redirects that only discard or merge
+# output, then the end of the command, an operator or an outer group's `)`.
+_AFTER_GROUP = re.compile(
+    r'(?:[ \t]*(?:2>&1|[12&]?>[ \t]*/dev/null(?![^ \t\r\n;|&)])))*[ \t\r]*(?=$|\n|;|&&|\||\))')
+
+
+def _starts_command(before, group_openers):
+    """True when a command can start right after `before`: at the start, or
+    after an operator, a shell keyword, or the `(` of a group. A `(` glued to
+    `!?*+@` is an extended glob (`rm !(keep)`), never a group."""
+    if before.replace('\\\n', '').endswith(('!', '?', '*', '+', '@')):
+        return False
+    head = before.rstrip(' \t\r')
+    if not head or head.endswith(('\n', ';', '&&', '|', '|&')) or len(head) - 1 in group_openers:
+        return True
+    return head.split()[-1] in SHELL_BODY_KEYWORDS
+
+
+def open_groups(cmd):
+    """`cmd` with the parentheses of its `( ... )` subshell groups blanked, so
+    each command inside is judged as written without them. A group runs its
+    commands with the rights they have alone, and what they change in the shell
+    ends with the group, so judging those changes as if they outlasted it errs
+    toward refusing.
+
+    All or nothing: `cmd` comes back unchanged when its parentheses don't pair,
+    or a group is followed by anything _AFTER_GROUP leaves out, such as an
+    input redirect, which would feed every command inside, while the opened
+    text attaches it to the last command only. `((`, `$(`, `<(`, a function's `()` and an array's `=(` open
+    no group. A command with a here-document or a `$'` string stays unchanged."""
+    if '(' not in cmd or '<<' in cmd or "$'" in cmd:
+        return cmd
+    tok = ShellTokenizer(cmd)
+    stack, group_openers, blank = [], set(), []
+    while not tok.at_end():
+        if tok.consume_escape():
+            continue
+        if tok.update_quote_state():
+            tok.advance()
+            continue
+        ch, pos = tok.peek(), tok.pos
+        if not tok.in_quotes() and ch == '(':
+            if tok.peek(1) != '(' and _starts_command(cmd[:pos], group_openers):
+                group_openers.add(pos)
+            stack.append(pos)
+        elif not tok.in_quotes() and ch == ')':
+            if not stack:
+                return cmd
+            opener = stack.pop()
+            if opener in group_openers:
+                if not _AFTER_GROUP.match(cmd, pos + 1):
+                    return cmd
+                blank += [opener, pos]
+        tok.advance()
+    if stack or not blank:
+        return cmd
+    chars = list(cmd)
+    for i in blank:
+        chars[i] = ' '
+    return ''.join(chars).strip()
+
+
+def rewrite_for_judging(cmd, keep_groups=False):
     """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with brace
-    expansions written out (expand_braces, unless unsure), comments removed and each `&` control operator, which backgrounds the command before
+    expansions written out (expand_braces) and subshell groups opened
+    (open_groups, unless `keep_groups`), both unless unsure, comments removed and each `&` control operator, which backgrounds the command before
     it, written as `;`. Quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
@@ -713,7 +771,11 @@ def rewrite_for_judging(cmd):
         prev = ch
         tok.advance()
     text, unsure = ''.join(rewritten), unsure or tok.in_quotes()
-    return text if unsure else expand_braces(text), unsure, backgrounded
+    if not unsure:
+        text = expand_braces(text)
+        if not keep_groups:
+            text = open_groups(text)
+    return text, unsure, backgrounded
 
 
 def split_segments(cmd, process_substitution=False, boundaries=None):
