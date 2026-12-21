@@ -168,7 +168,7 @@ class TestRewriteForJudging:
         ("node a.js & node b.js & wait", "node a.js ; node b.js ; wait"),
         ("npm run dev &", "npm run dev ;"),
         ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
-        ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
+        ("ls \\\n& shutdown /s", "ls ; shutdown /s"),
         ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
         ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
         ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
@@ -240,6 +240,19 @@ class TestAfterAClosedGroup:
     ])
     def test_stays_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestLineContinuations:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("echo $\\\n(ls)", "echo $(ls)"),
+        ('echo "a\\\nb"', 'echo "ab"'),
+        ("echo 'a\\\nb'", "echo 'a\\\nb'"),
+        ("echo $'a\\\nb'", "echo $'a\\\nb'"),
+        ("ls # a\\\npwd", "ls \npwd"),
+        ("ls &\\\n& pwd", "ls && pwd"),
+    ])
+    def test_dropped_where_bash_drops_them(self, cmd, rewritten):
+        assert rewrite_for_judging(cmd)[0] == rewritten
 
 
 class TestOpenGroups:
