@@ -278,11 +278,12 @@ The specifics that most often separate a message that reads as Russell's from on
   **A big piece of work your sent messages show Russell hasn't yet properly thanked takes a real thanks before any new business,** on any thread and in place of the generic one, in a line of its own that says how much work it was where a source shows that.
   A passing thanks already sent doesn't count, which is an exception to **Thank once per thread**.
   **Register**'s exceptions to warm and the no-thanks cases from `job-search.md` above still hold.
-- **Acknowledge with the channel's native reaction when the next move is theirs and a thank-you is all Russell would write.**
-  This matters most when they'll review, decide, or get back to him, and he'll want to nudge them if they go quiet.
-  The reaction shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
-  It takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
-  Use a reaction too when you've nothing to add and any positive line would be over the top.
+- **Acknowledge with the channel's native reaction when Russell is saving his written reply for a follow-up he expects to send, or when any written line would be over the top.**
+  He expects to follow up when they'll review, decide, or get back to him on something he'll chase if they go quiet.
+  There the reaction shows he saw it and returns routine thanks and pleasantries, so lean toward it.
+  When they say they'll be the one to reach out and he plans no follow-up, this reply is where his words go, so a short line is in proportion: write it.
+  Write one too when they're unsure about what he sent or proposed: the personal tie carries the exchange while the content is still open, and written words are far more personal than an emoji.
+  The choice takes judgment each time: when he has something significant to tell them now, something that matters before they act, write it, since a reaction can't carry it.
   **The emoji says how Russell takes the news.**
   👍 says he is happy with it, so it goes on good or routine news.
   ✅ says he has seen it, so it goes on news he would rather have had turn out differently, a favor that came up empty included.
