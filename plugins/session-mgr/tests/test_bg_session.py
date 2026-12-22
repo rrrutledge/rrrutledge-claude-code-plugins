@@ -530,6 +530,23 @@ def test_claude_agents_merges_accounts():
             shutil.which = saved_which
 
 
+def test_list_agents_placeholder_token():
+    print("test: a listing runs under its account with a placeholder token, and a launch never carries it")
+    with sandbox(stdout="[]") as s:
+        check("an empty list is a list, not a failure", bg_session.list_agents(s.backup) == [])
+        env = s.calls[-1][1]["env"]
+        check("runs under the account", env.get("CLAUDE_CONFIG_DIR") == s.backup, env.get("CLAUDE_CONFIG_DIR"))
+        placeholder = env.get("CLAUDE_CODE_OAUTH_TOKEN")
+        check("carries a placeholder token", bool(placeholder), placeholder)
+        check("this process's environment is untouched", os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") != placeholder)
+        bg_session.spawn_bg("x", "m", s.tmp, "n")
+        check("a launch never carries it", s.calls[-1][1]["env"].get("CLAUDE_CODE_OAUTH_TOKEN") != placeholder)
+    for label, outcome in (("nonzero exit", dict(returncode=1, stdout="[]")), ("not JSON", dict(stdout="oops")),
+                           ("not a list", dict(stdout="{}"))):
+        with sandbox(**outcome):
+            check(f"{label} -> None", bg_session.list_agents(None) is None)
+
+
 def test_is_background_session():
     print("test: is_background_session reads the job dir's state.json")
     with tempfile.TemporaryDirectory() as job:
@@ -599,6 +616,7 @@ if __name__ == "__main__":
     test_launch_cwd_uses_on_disk_case()
     test_write_receipt()
     test_claude_agents_merges_accounts()
+    test_list_agents_placeholder_token()
     test_is_background_session()
     test_ensure_session_cli()
     print()

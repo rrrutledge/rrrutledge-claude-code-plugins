@@ -195,18 +195,23 @@ def test_rm_refusal_falls_back_to_stop():
     check("then stopped by short id", ["claude", "stop", "6997ef2f"] in calls, calls)
 
 
-def _blocker_with(linked, porcelain, agents, pause=False):
-    """Run the real removal_blocker with git and `claude agents` answers stubbed."""
-    real_git, real_linked, real_run = end_session._git, end_session.in_linked_worktree, end_session.subprocess.run
+def _blocker_with(linked, porcelain, agents, pause=False, asked=None):
+    """Run the real removal_blocker with git and the session listing stubbed. `asked`, when given,
+    collects the account each listing was for."""
+    real_git, real_linked, real_list = end_session._git, end_session.in_linked_worktree, end_session.list_agents
     end_session._git = lambda args: porcelain
     end_session.in_linked_worktree = lambda: linked
-    end_session.subprocess.run = lambda argv, **kw: types.SimpleNamespace(
-        returncode=0, stdout=json.dumps(agents), stderr="")
+
+    def list_agents(config_dir):
+        if asked is not None:
+            asked.append(config_dir)
+        return agents
+    end_session.list_agents = list_agents
     try:
         return end_session.removal_blocker("6997ef2f-1111", pause)
     finally:
         end_session._git, end_session.in_linked_worktree = real_git, real_linked
-        end_session.subprocess.run = real_run
+        end_session.list_agents = real_list
 
 
 def test_removal_blocker_rules():
@@ -220,6 +225,17 @@ def test_removal_blocker_rules():
     check("clean unshared linked worktree is removable", _blocker_with(True, "", me_only) is None)
     check("main checkout ignores dirt and peers (rm deletes no worktree there)",
           _blocker_with(False, "?? x", peer) is None)
+    check("an unreadable listing doesn't block", _blocker_with(True, "", None) is None)
+    saved, asked = os.environ.get("CLAUDE_CONFIG_DIR"), []
+    os.environ["CLAUDE_CONFIG_DIR"] = "C:/x/.claude-backup"
+    try:
+        _blocker_with(True, "", me_only, asked=asked)
+    finally:
+        if saved is None:
+            del os.environ["CLAUDE_CONFIG_DIR"]
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = saved
+    check("the listing is for this session's own account", asked == ["C:/x/.claude-backup"], asked)
 
 
 def test_rm_failure_is_not_silent():
