@@ -1404,6 +1404,8 @@ CASES = [
     {"id": "start_titled_pythonw_blocks", "tool": "Bash", "command": 'start "My server" pythonw serve.py',
      "expect": "BLOCK"},
     {"id": "start_node_blocks", "tool": "Bash", "command": 'start "" node server.js', "expect": "BLOCK"},
+    {"id": "start_spaced_interpreter_path_blocks", "tool": "Bash",
+     "command": 'start "" "C:/Program Files/nodejs/node.exe" server.js', "expect": "BLOCK"},
     {"id": "start_direct_form_allows", "tool": "Bash", "command": 'python "C:/repo/.tmp/serve.py" &',
      "expect": "ALLOW"},
     {"id": "start_claude_prefill", "tool": "Bash", "command": 'start "claude://code/new?q=hello%20world"', "expect": "ALLOW"},

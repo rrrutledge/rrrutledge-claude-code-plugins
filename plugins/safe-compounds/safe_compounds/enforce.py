@@ -1468,10 +1468,9 @@ def detect_full_path_program(command):
     return None
 
 
-# Interpreters `start` may be handed, each beside the one to run directly in its
-# place: the windowless ones drop the output a session needs.
-_STARTED_INTERPRETERS = {'python': 'python', 'python3': 'python3', 'py': 'py', 'pythonw': 'python', 'pyw': 'py',
-                         'node': 'node'}
+# Script interpreters `start` may be handed. The ones ending in `w` are
+# windowless and drop the output a session needs, so the direct form drops it.
+_STARTED_INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node'}
 
 
 def detect_start_interpreter(command):
@@ -1480,22 +1479,20 @@ def detect_start_interpreter(command):
     `start` hides the script from the checks a direct call gets. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
     not a background task, which the harness can stop when memory runs low.
-    A first word holding a space is a window title, so the program follows it.
-    A URL or folder named like an interpreter only opens, so it passes."""
+    A first word holding a space, unless it names an interpreter, is a window
+    title, so the program follows it. A URL or folder named like an interpreter,
+    with nothing after it, only opens, so it passes."""
     for words in _program_words(command):
         if words[0].lower() != 'start':
             continue
         targets = start_positionals(words[1:])
-        if targets and re.search(r'\s', targets[0]):
-            targets = targets[1:] or targets
-        if not targets or is_launch_target_safe(targets[0]):
+        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _STARTED_INTERPRETERS:
+            targets = targets[1:]
+        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
             continue
-        name = _program(targets[0])
-        if name in _STARTED_INTERPRETERS:
-            path = targets[0].replace('\\', '/')
-            folder = path[:path.rfind('/') + 1]
-            direct = folder + _STARTED_INTERPRETERS[name]
-            return targets[0], f'"{direct}"' if folder else direct
+        if _program(targets[0]) in _STARTED_INTERPRETERS:
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            return targets[0], f'"{direct}"' if '/' in direct else direct
     return None
 
 
@@ -1575,7 +1572,8 @@ def enforce_bash(command, written=None):
     if started:
         written, direct = started
         return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check the script. Run it directly: '
-                f'`{direct} <the same arguments> &` keeps it running after the call returns. To be notified when it '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns (give the script\'s '
+                'full path if `start //d` set its folder). To be notified when it '
                 'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
                 'memory runs low, so use `&` for a server that has to stay up.')
 
