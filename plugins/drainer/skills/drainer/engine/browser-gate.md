@@ -7,6 +7,7 @@ Read it too when a page staged for Russell's final press expires before he reach
 Any browser-chauffeur work this session drives - resolving a pointer's real content (`engine/pointers.md`), doing the item's work (worker-core step 3), staging a draft via message-draft (worker-core step 4), or a provider's browser-driven CLEAR - can hit a gate browser-chauffeur's own contract already defines (see browser-chauffeur's SKILL.md, **User Intervention** and **Running in a subagent → The return contract**).
 
 Before reporting, apply browser-chauffeur's **Email-delivered MFA codes** and **Readable mailboxes**.
+Its **A human check on a site that asks agents to identify themselves** ends the browser run, so give Russell the page's link and what is left to do, and keep this session open for him.
 
 **A gate that remains goes through phone mode first.**
 Check it against session-mgr's `/session-mgr:phone-mode`, the switch included, and when phone mode parks it, follow that skill's park steps.
