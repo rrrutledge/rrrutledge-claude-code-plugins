@@ -500,12 +500,13 @@ def read_api_call(args, short_names, readable):
     return given.get('--method', default).upper(), positionals[0] if positionals else '', flags, options
 
 
-def _parse_api_call(args, short_names, valued, switches, readable=None):
+def _parse_api_call(args, short_names, valued, switches, readable=None, neutral=()):
     """`read_api_call`, for approving a call: returns (method, endpoint,
     flags), or None for a flag outside `valued` and `switches`, the flags the
-    approval tables know how to judge."""
+    approval tables know how to judge. An option in `neutral`, a (name, value)
+    pair, passes too."""
     method, endpoint, flags, options = read_api_call(args, short_names, readable or valued)
-    if any(name not in valued | switches for name, _ in options):
+    if any(name not in valued | switches and (name, value) not in neutral for name, value in options):
         return None
     return method, endpoint, flags
 
@@ -693,7 +694,8 @@ def is_gh_command_safe(seg):
 # The `glab api` flags read here. The rest stay unlisted, so they prompt:
 # --input, --form, --placeholder and --header can put text in a request, or
 # change how it is read, in a way the checks below don't see, and --hostname
-# sends it to another server.
+# sends it to another server. `--hostname gitlab.com`, GitLab's own public
+# server, is the exception `is_glab_command_safe` passes.
 _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--output'})
@@ -781,10 +783,10 @@ GLAB_API_WRITES = compile_api_rules([
 ], GLAB_API_PLACEHOLDERS)
 
 
-def parse_glab_api(args):
+def parse_glab_api(args, neutral=()):
     """_parse_api_call with glab's flags."""
     return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES,
-                           _GLAB_API_READ_VALUE_FLAGS)
+                           _GLAB_API_READ_VALUE_FLAGS, neutral)
 
 
 def read_glab_api(args):
@@ -1014,7 +1016,9 @@ def _glab_endpoint_question_mark(words):
 
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows;
-    other `glab api` writes prompt. A subcommand in `GLAB_COMMANDS` is approved
+    other `glab api` writes prompt. `--hostname gitlab.com` changes neither
+    answer, and any other host prompts, since the request, and possibly a
+    token, goes to it. A subcommand in `GLAB_COMMANDS` is approved
     in the forms its entry allows, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -1052,7 +1056,7 @@ def is_glab_command_safe(seg):
     words, endpoint_glob = _glab_endpoint_question_mark(words)
     if words is None:
         return False
-    parsed = parse_glab_api(words[2:])
+    parsed = parse_glab_api(words[2:], neutral={('--hostname', 'gitlab.com')})
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
