@@ -51,6 +51,8 @@ Everything needed comes from the session's own environment:
                              PowerShell profile when the tab launched
     CLAUDE_PID             - the session's own claude process pid, set by
                              Claude Code for its child processes
+    CLAUDE_CONFIG_DIR      - the session's account, whose sessions the
+                             shared-directory check lists (unset for main)
 
 If it is none of these, the exit code is 1: nothing is killed, the session
 keeps running, and the real SessionEnd fires whenever it actually ends.
@@ -62,7 +64,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bg_session import is_background_session, record_pause, record_resume  # noqa: E402
+from bg_session import is_background_session, list_agents, record_pause, record_resume  # noqa: E402
 
 PLUGIN_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                            "..", "..", ".."))
@@ -146,13 +148,8 @@ def in_linked_worktree():
 
 
 def other_live_session_here(session_id):
-    """True when another live session (`claude agents --json`) shares this working directory."""
-    try:
-        res = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True,
-                             timeout=30, check=False)
-        agents = json.loads(res.stdout or "[]")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return False
+    """True when another live session on this session's account shares this working directory."""
+    agents = list_agents(os.environ.get("CLAUDE_CONFIG_DIR")) or []
     here = _norm(os.getcwd())
     return any(isinstance(a, dict) and a.get("sessionId") != session_id
                and a.get("cwd") and _norm(a["cwd"]) == here for a in agents)
