@@ -13,6 +13,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   **When Russell asks for the link up front, still ask whether they would like to connect,** with the link inside that question or after it, conditional on their yes.
   For anyone outside those cases whose meeting is already agreed or requested, include the link the first time a call is proposed on a thread; drop it on later nudges per "Don't re-paste" in `follow-ups.md`.
   **A meeting that others besides Russell must attend asks the recipient to propose times:** name everyone attending and ask the recipient to propose times from their availability, since the booking page shows only Russell's.
+- **Someone asking to move a call they booked through a self-serve scheduler** - offer a time Russell is free, and point out that they are also free to pick another time themselves, anchored on the reschedule link from the existing invite.
 
 ## Brevity (overrides everything but a bad-news response)
 
