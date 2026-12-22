@@ -284,6 +284,7 @@
     "tool": "mcp__claude_ai_Google_Drive__share_file",
     "fields": {"fileId": "id", "emailAddress": "email", "chatSpaceId": "name", "permissionId": "name",
                "role": "text", "expirationTime": "text"},
+    "email_by_name": true,
     "tier": "standard"
   },
   "google calendar delete_event": {
