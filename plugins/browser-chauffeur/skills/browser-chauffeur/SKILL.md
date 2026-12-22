@@ -46,7 +46,7 @@ A browser subagent ends by returning one of two structured results, and it never
 
 - **`DONE`** - the task finished.
   Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, the paths of the staged-state screenshots and of every file the flow uploaded or attached (staged as below).
-- **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA, MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
+- **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA (except as **A human check on a site that asks agents to identify themselves** says), MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
   Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
   Leave the tab open on the correct page.
   Return `HELP_NEEDED` for such a gate whatever the brief says about asking the user, because returning it is how a subagent asks.
@@ -83,7 +83,7 @@ When they confirm, the orchestrator continues the subagent via SendMessage; the 
 If the subagent cannot be continued, the orchestrator spawns a fresh continuation subagent seeded with "the login is done; resume the flow at step N on the tab matching <predicate>", and the persistent tab makes either path work.
 
 An orchestrator splitting work across several browser subagents builds every brief from the whole spawn brief below.
-The orchestrator's final report lists a page as not read for one reason: the subagent's `DONE` named a cause no one can fix.
+The orchestrator's final report lists a page as not read for one of two reasons: the subagent's `DONE` named a cause no one can fix, or a stop under **A human check on a site that asks agents to identify themselves**.
 
 ### When one task runs very long
 
@@ -131,7 +131,7 @@ const { connectBrowser, openTab, findTab, closeTab } = (() => {
 
 ## Phase 0: Browser Launch (do this before Phase 1)
 
-**Reuse the persistent browser if one is already running.** A single dedicated browser stays open across tasks - each task gets its own tab, and logins survive between tasks. This is separate from the user's personal browser so their tabs are never disturbed.
+**Reuse the persistent browser if one is already running.** A dedicated browser stays open across tasks - each task gets its own tab, and logins survive between tasks. This is separate from the user's personal browser so their tabs are never disturbed.
 
 **Step 1 - Ensure the persistent browser is running**
 
@@ -140,6 +140,16 @@ python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py
 ```
 
 Adjust the path to wherever your skill is mounted.
+
+**A site that asks agents to identify themselves has its own persistent browser.**
+Amazon is one; `templates/sites.json` lists them as `requiresAgentLabel`.
+Launch or reuse that browser with `--site`, and use the port it prints for that site alone, since its label goes to every site it loads:
+
+```bash
+python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --site amazon.com
+```
+
+Its logins are its own, so the user signs in there once.
 
 **Automatic tab sweep.** When reusing an existing browser, this script keeps the tab count low. Reclaiming is driven by idleness; ownership just lets it clean up promptly. Three layers: (1) **owner reap** - a tab whose owning Claude session has ended is closed right away. Each tab is tied to the session that opened it (its `CLAUDE_PID`), not the short-lived script (a session fires many scripts), so a tab stays alive as long as its session runs and is cleaned up when that session ends. (2) **Idle age-out** - any tab idle longer than the TTL (default 12h, override with `BROWSER_CHAUFFEUR_TAB_TTL`) is closed, regardless of owner, catching genuinely abandoned tabs. (3) **Count cap** - if more than `MAX_TABS` (default 15, override with `BROWSER_CHAUFFEUR_MAX_TABS`) remain, close the least-recently-active until back under it. Activity is tracked automatically - a tab created or reused via `openTab`/`findTab`, or one whose URL/title the sweep sees change between runs, counts as recently active, so an in-use tab is never the one closed. It never closes the browser's last page. Layers 2–3 also cover tabs opened without the `openTab` helper (which have no owner to reap). This keeps `connectOverCDP` fast and reliable and stops the browser accumulating enough tabs to crash (see **Resilient Connection**). It's automatic - you don't invoke it directly.
 
@@ -399,7 +409,7 @@ Some SPAs (Articulate Rise, OpenSesame, content platforms) load page sections as
 
 ### Sites that answer bursts with a human check
 
-Some sites put up a human check (see **User Intervention**) after a run of back-to-back page loads.
+Some sites put up a human check after a run of back-to-back page loads (**User Intervention** says what to do when one appears).
 Keep the page count on those sites low:
 
 - **Get data from outside the browser first.**
@@ -407,7 +417,8 @@ Keep the page count on those sites low:
 - **Pace a click that loads a page.**
   Call `waitForSiteSlot(url)` per `HELPERS.md`.
 - **Budget the wait in the run's timeout.**
-  A load on a paced site waits its turn behind every session's loads (`templates/site-pacing.js` holds each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
+  A load on a paced site waits its turn behind every session's loads (`gapMs` in `templates/sites.json` is each site's gap), so size the Bash timeout of a script with several such loads to that gap per load.
+
 ---
 
 ## Phase 3: Wrap Up
@@ -428,7 +439,7 @@ Keep the page count on those sites low:
    **Why:** Other Claude sessions may be using other tabs. The user may need to review the results. Only close tabs you explicitly created for this specific task. `openTab`/`closeTab` bundle registration so it can't be forgotten: if this script crashes before `finally`, the Phase 0 **Automatic tab sweep** reclaims the orphaned tab once its session ends. `closeTab` also parks on `about:blank` instead of closing when it's the last tab, so it never exits the persistent browser. The `script-template.js` reference already wires this in.
    
    **When to leave tabs open:**
-   - User needs to log in or clear a human check (can't automate) - once they have, the tab closes when its work is done, after the read in **After the user resolves the blocker**
+   - User needs to log in or clear a human check that **User Intervention** hands to them - once they have, the tab closes when its work is done, after the read in **After the user resolves the blocker**
    - User needs to review/approve something
    - User asked you to "open" something for them
    - Tab was already open when you started (you found it, didn't create it)
@@ -438,11 +449,11 @@ Keep the page count on those sites low:
    ```bash
    python plugins/browser-chauffeur/skills/browser-chauffeur/templates/chauffeur.py --close-owned
    ```
-   It closes only tabs owned by this session (matched on its `CLAUDE_PID`) - never another session's, never the user's, never the browser's last page. This is the ideal: sessions clean up after themselves, so the sweep stays the rare backstop it's meant to be. Keep open only the tabs the list above names.
+   It closes only tabs owned by this session (matched on its `CLAUDE_PID`), in every persistent browser - never another session's, never the user's, never a browser's last page. This is the ideal: sessions clean up after themselves, so the sweep stays the rare backstop it's meant to be. Keep open only the tabs the list above names.
 
 3. **Leave the browser running.** The persistent browser stays open for future tasks - this is how logins survive across tasks. **NEVER** kill all browser processes (e.g., `taskkill //IM msedge.exe`, `Get-Process msedge | Stop-Process`, `pkill msedge`) - that destroys both the persistent chauffeur browser and the user's personal browser sessions.
-   The persistent profile at `~/.claude/browser-chauffeur/profile/` stores the user's logins and sessions, so it stays in place too.
-   A reset (`cleanup-browser.py --reset`) kills the browser for every concurrent session and wipes every login, so it is the user's call: escalate per **User Intervention** with the reasons in **Profile Management**, and run it only after they say to.
+   Each persistent browser's profile (**Profile Management**) stores the user's logins and sessions, so it stays in place too.
+   A reset (`cleanup-browser.py --reset`) kills the regular browser for every concurrent session and wipes its logins, so it is the user's call: escalate per **User Intervention** with the reasons in **Profile Management**, and run it only after they say to.
 
 4. Report what was accomplished to the user. Base your report on what you read from the final page state - do not summarize from memory or inference. If specific values were requested (a title, a field value, a count), quote them directly from the page content.
 
@@ -452,7 +463,9 @@ Keep the page count on those sites low:
 
 ## Profile Management
 
-The persistent profile at `~/.claude/browser-chauffeur/profile/` stores all logins, cookies, and browser state. Over time, this can grow large (1GB+). Use the cleanup utility when needed:
+The regular persistent browser's profile at `~/.claude/browser-chauffeur/profile/` stores its logins, cookies, and browser state; a `--site` browser keeps its own in `profile-<site>/` beside it.
+The regular profile can grow large over time (1GB+).
+Use the cleanup utility, which covers that profile alone, when needed:
 
 ```bash
 # Check profile size
@@ -461,7 +474,7 @@ python plugins/browser-chauffeur/skills/browser-chauffeur/templates/cleanup-brow
 # Clean up old temporary profiles from .tmp/ (from before persistent mode)
 python plugins/browser-chauffeur/skills/browser-chauffeur/templates/cleanup-browser.py --clean-old
 
-# Reset the persistent browser (kill it and delete the profile) - forces fresh login on next use
+# Reset the regular browser (kill it and delete its profile) - forces fresh login on next use
 python plugins/browser-chauffeur/skills/browser-chauffeur/templates/cleanup-browser.py --reset
 
 # All of the above
@@ -483,6 +496,7 @@ After reset, the next task will launch a fresh browser and the user will need to
 ## User Intervention - Proper Alerting (MANDATORY)
 
 Sometimes the browser hits a blocker that only a human can resolve. These all fall into one category: **the user needs to go do something in the browser window.** Whether it's a CAPTCHA, a login page, an MFA prompt, or a cookie consent wall that can't be auto-dismissed - the response is the same.
+**A human check on a site that asks agents to identify themselves** is the exception, with its own section below.
 
 **NEVER just log to the terminal and hope the user sees it.** The user may not be watching terminal output, especially during long-running batch scripts. Every escalation in this skill reaches the user as a visible, blocking prompt, by one of two routes:
 - **Inline** (this skill runs in the session talking to the user) - prompt with `AskUserQuestion`, per **Required `AskUserQuestion` pattern** below.
@@ -491,9 +505,20 @@ Sometimes the browser hits a blocker that only a human can resolve. These all fa
 ### What triggers user intervention
 
 - **CAPTCHAs / human verification** - Cloudflare "Verify you are human", Zillow "Press & Hold", reCAPTCHA, hCaptcha, Arkose Labs. Cannot be solved programmatically, so escalate immediately rather than retrying.
+  On a site that asks agents to identify themselves, follow the next section.
 - **Login pages** - no account is signed in, or the session expired mid-run (a signed-in wrong account is covered by **Wrong account - switch it yourself**). Escalate immediately.
 - **MFA prompts requiring the user's phone or authenticator app** - an SMS code, a push notification, a TOTP app. Nothing you can reach; escalate.
 - **Unresolvable consent/terms walls** - cookie banners or terms pages that can't be auto-dismissed by the overlay dismissal pattern.
+
+### A human check on a site that asks agents to identify themselves
+
+The check is there to tell people from agents, so it ends the run for the agent.
+Return `DONE` with a fail outcome naming the check, and tell the user what was left to do, with the page's link, so they can finish it by hand in their own browser.
+The check stays unanswered in the agent's browser, by the user too, since clearing it there would pass the agent off as a person.
+A `HUMAN CHECK` error is this case.
+Answer any question the site asks about whether a person or a computer is there truthfully.
+
+On a `SITE REFUSED AGENTS` error, tell the user what the page said and leave the decision to lift the stop to them.
 
 ### Email-delivered MFA codes - fetch them yourself, don't escalate
 
@@ -582,6 +607,7 @@ Read the full output and categorize:
 
 - **Explicit success** - `Verification passed`, `✅`, `All checks passed` (the lines `script-quality-standards.md` **Verification Code** requires) AND no error patterns → proceed to reporting.
 - **Human action required** - diagnostic screenshot shows a CAPTCHA, login page, or MFA prompt whose code goes somewhere unreachable (see **Email-delivered MFA codes**); or output contains `CAPTCHA DETECTED` or similar → escalate immediately per **User Intervention**, without an autonomous retry.
+- **Site stop** - output contains `HUMAN CHECK` or `SITE REFUSED AGENTS` → follow **A human check on a site that asks agents to identify themselves**, without a retry.
 - **Explicit failure** - `Verification FAILED`, `VERIFY FAIL:`; error counts (`5 errors`, `3 collision(s)`, `12 errors remain`); error keywords (`Error:`, `still present`, `not found`, `timeout`, `could not`); or items reported as "still present" or "not moved/deleted" → trigger autonomous recovery (Step 2).
 - **Ambiguous (missing verification)** - no "Verification passed" or "Verification FAILED" in output, but has completion indicators (`Done`, `Summary:`, task-specific output) → likely an older script without verification. If output looks clean (no errors/exceptions), treat as success. If output contains exceptions or is suspiciously short (< 50 chars), investigate.
 - **Crashed/incomplete** - exception stack trace in output, output ends mid-step (no completion message), or very short output with no summary → trigger autonomous recovery (Step 2).
