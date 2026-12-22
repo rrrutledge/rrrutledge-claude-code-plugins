@@ -1264,6 +1264,11 @@ CASES = [
     {"id": "subshell_backgrounded_then_untrusted", "tool": "Bash", "command": "(ls) & shutdown /s", "expect": "PROMPT"},
     {"id": "subshell_ampersand_inside", "tool": "Bash", "command": "(ls & pwd)", "expect": "PROMPT"},
     {"id": "subshell_case_ampersand_inside", "tool": "Bash", "command": "(case x in x) ls & pwd;; esac)", "expect": "PROMPT"},
+    # bash drops a backslash-newline before it reads tokens (shell.rewrite_for_judging).
+    {"id": "continued_command_substitution", "tool": "Bash", "command": "echo $\\\n(shutdown /s)", "expect": "BLOCK"},
+    {"id": "continued_command_substitution_after_heredoc_text", "tool": "Bash", "command": "echo \"<<\"; echo $\\\n(shutdown /s)", "expect": "BLOCK"},
+    {"id": "continuation_in_single_quotes", "tool": "Bash", "command": "echo '$\\\n(shutdown /s)'", "expect": "ALLOW"},
+    {"id": "continuation_ending_a_comment", "tool": "Bash", "command": "ls # note \\\nshutdown /s", "expect": "PROMPT"},
     {"id": "subshell_untrusted_inside", "tool": "Bash", "command": "(ls && shutdown /s)", "expect": "PROMPT"},
     {"id": "subshell_input_redirect", "tool": "Bash", "command": "(python; true) < script.py", "expect": "BLOCK"},
     {"id": "subshell_outer_input_redirect", "tool": "Bash", "command": "( (ls); true ) < script.py", "expect": "BLOCK"},
