@@ -275,6 +275,9 @@ The specifics that most often separate a message that reads as Russell's from on
   This holds the same way for a standing offer they made but haven't yet acted on (e.g. "let me know if I can connect you with anyone") - open with a brief generic thanks for the offer, not a callback that quotes their own words back to them, then move straight to the new ask.
   **Exception - an ask that takes them up on that very offer opens on Russell's news that prompts it,** with the reminder of the offer (see **Remind them of long-past context first**) ahead of the ask in place of the thanks, and that news opener holds over the meeting opener below.
   A meeting in person that counts under **Open on the latest personal tie** (see **Open with warmth**) takes the opener ahead of either thanks, told as that bullet describes.
+  **A big piece of work your sent messages show Russell hasn't yet properly thanked takes a real thanks before any new business,** on any thread and in place of the generic one, in a line of its own that says how much work it was where a source shows that.
+  A passing thanks already sent doesn't count, which is an exception to **Thank once per thread**.
+  **Register**'s exceptions to warm and the no-thanks cases from `job-search.md` above still hold.
 - **Acknowledge with the channel's native reaction when the next move is theirs and a thank-you is all Russell would write.**
   This matters most when they'll review, decide, or get back to him, and he'll want to nudge them if they go quiet.
   The reaction shows he saw it, returns routine thanks and pleasantries, and saves his next email for that nudge, so lean toward it.
@@ -323,15 +326,13 @@ The specifics that most often separate a message that reads as Russell's from on
     Say that it's been a while, since going straight to the business reads as a cold call.
     This holds for **Register**'s neutral exceptions too, and any other opener follows it.
     Write it into the draft, even beside a slot left for Russell's own greeting.
-    A later repeat referral ask takes a well-wish instead, per `job-search.md`, and an upkeep ask to a past contributor acknowledges the gap with the question its bullet below sets.
+    A later repeat referral ask takes a well-wish instead, per `job-search.md`.
   - **Open on the latest personal tie** a source shows when starting a new exchange: a meeting in person since you last wrote, told in your own first person, otherwise the thing they're working on now.
-    A later repeat referral ask skips this, per `job-search.md`, as does an upkeep ask to a past contributor, which opens as its bullet below sets.
+    A later repeat referral ask skips this, per `job-search.md`.
     After a long quiet, your last meeting in person counts even when you wrote to each other after it.
     **After a long gap, when no source you can read shows a meeting in person or what they're working on now, leave a `[CONFIRM: …]` slot in the opener for Russell's own personal line,** since he can read sources that are closed to you.
     Your own genuine good news takes precedence as the opener, after any long-gap acknowledgment (see **Your own genuine good news is the warm opener** below), and a reopened thread that follows a favor or a standing offer opens as **Let the reply itself acknowledge their stated next step** sets.
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** in `outreach-and-introductions.md`.
-  - **An ask whose only purpose is keeping your own systems or records in order, sent after a long quiet to someone who once contributed their own work, still opens on them:** ask how they've been, praise that work in a line of its own, concrete as **First-touch outreach** in `outreach-and-introductions.md` sets for past work, then lead into the business by saying why you're writing.
-    The question is both the long-gap acknowledgment and the long-gap check-in, and this opening stands in for the personal tie and its slot.
   - **When the recipient is heading away (travel, leave), a major holiday is close, or the message reaches them over a holiday weekend or break, the end-of-year one included, the closing warm line is a short well-wish for the trip, leave, or holiday, and only one even when more than one applies;** a holiday wish also acknowledges that you're writing into their time off, so a business or favor ask takes it too, and any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
     **Wish a holiday the recipient observes:** Christmas and the end of the year are marked in much of the world, while a national holiday, a US one included, is wished only to someone in that country.
     **An ask that already leaves the next step until after the holiday takes no holiday wish,** since the words putting it after the holiday already acknowledge their time off and close the message.
@@ -418,6 +419,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Light, genuine appreciation** — "Thanks!", "Thank you!", not "Thank you so much!!!". Thank once per thread, not once per message: if an earlier message on the same thread already thanked them for this favor, a later follow-up skips the thanks even though that later message itself opens with none.
   The first nudge on an unanswered favor with the original in view closes on its own thanks, per the broaden-and-release bullet in `follow-ups.md`.
   Thank once per thing, whether a second thanks would land in the opening line or at the close; a value-acknowledgment ("Good question.") counts as that thing's thanks.
+  A big piece of past work that got only a passing thanks is thanked again, as set under **Reopening an old thread**.
   The credit ahead of a critique (see **Open with warmth**) counts as one thanks, its effort line included.
   **Exception - the ask that wraps up a run of asks to a peer (a fresh ask, not a nudge on an unanswered one):** close with one short sentence that acknowledges the repeated asks and thanks them for this last one, in place of the bare small-favor thank-you in Brevity and even when an earlier message thanked them; the plain ask alone reads as taking their help for granted.
   **A requested offer of help that serves as the warm close takes the place of any closing thanks** (see the offer exception under **Energizing close**).
@@ -516,7 +518,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   Respond to the concrete detail they mentioned (where they're job-hunting, what they're building) rather than a generic well-wish, and swap "let me know how it goes" for real forward-looking interest when you care how it turns out — especially in a follow-up, where the latest message may already name the forward path.
   With nothing new to react to, a business note to a long-standing warm contact still closes on a genuine personal check-in ("Let me know how you're doing.") rather than a transactional "let me know if you have any questions" - and never on an outcome they haven't confirmed yet.
   A reply that wraps up a rare exchange closes as **When the reply wraps up a rare exchange** below sets.
-  **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it (first, where **Open with warmth** opens an upkeep ask on them), how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
+  **Where Register calls for warmth, a message to someone Russell hasn't talked with in a long time asks, somewhere in it, how they're doing in words that invite their news; when Russell has met them in person, it also reacts to any news they shared, in one short line of his own words ahead of the close.**
   The check-in is warmth, so it sits beside the message's one ask; where that ask is already the open question about where things stand (**First-touch outreach** in `outreach-and-introductions.md`), that question is the check-in, and in a proactive update (see `outreach-and-introductions.md`) the check-in goes ahead of the close.
   The news reaction goes in even where **Brevity** and **Energizing close** keep the reply to the thanks; its content follows **React to the specific thing they shared**.
   **When the reply wraps up a rare exchange with such a person, where Register calls for warmth, and arranges nothing next, end it, after any closing thanks, on a hope that your paths cross again,** since it may be a long time before they do; this closing line takes the place of any how-are-you check-in.
