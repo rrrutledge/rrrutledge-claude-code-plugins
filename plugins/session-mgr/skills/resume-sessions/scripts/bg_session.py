@@ -17,7 +17,8 @@ Two facts about background sessions shape this module:
     credentials among them, from the registry (_launch_env).
   - There is one daemon per Claude account (CLAUDE_CONFIG_DIR), and `claude agents` lists only the
     sessions of the account it runs under. So a launch passes the current account explicitly
-    (_launch_env), and anything counting or checking sessions reads every account (claude_agents).
+    (_launch_env), and anything counting or checking sessions across the machine reads every account
+    (claude_agents). list_agents reads one account.
 
 Stdlib only: the drainer imports it straight from the installed plugin, and session-mgr's hook and
 scripts import it from their own tree.
@@ -385,27 +386,35 @@ def _wake_account(session_guid):
     return d if state and _flags_whole(state.get("respawnFlags")) else False
 
 
+def list_agents(config_dir):
+    """One account's `claude agents --json` list, or None when it can't be read. `config_dir` is the
+    account's CLAUDE_CONFIG_DIR, None for main.
+
+    The listing needs no sign-in, but on an account whose access token has expired it starts a token
+    refresh anyway. It can exit before the refresh finishes, which leaves a
+    `.oauth_refresh.lock.owner.tmp.*` file in the account's config dir. The placeholder token, set for this call alone, keeps it from
+    refreshing. No daemon can pick the placeholder up, since a listing starts none, even on an account
+    with none running (both measured on Claude Code 2.1.356)."""
+    env = {**_account_env(config_dir), "CLAUDE_CODE_OAUTH_TOKEN": "placeholder-listing-needs-no-sign-in"}
+    try:
+        res = run_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
+                          creationflags=NO_WINDOW)
+        agents = json.loads(res.stdout or "[]") if res.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return agents if isinstance(agents, list) else None
+
+
 def claude_agents():
     """Every Claude session on this machine across every account: the merged `claude agents --json`
     lists, each entry carrying `id` (the short id, background sessions only), `sessionId` (the full
     guid), `kind` (interactive/background), `cwd`, `name`, `pid`/`status` while running, plus
     `configDir` (the account's CLAUDE_CONFIG_DIR, None for main). None when no account's list could
     be read, so a caller can tell "nothing running" from "couldn't look"."""
-    claude = shutil.which("claude") or "claude"
     merged, seen, any_ok = [], set(), False
     for d in account_config_dirs():
-        try:
-            res = run_bounded([claude, "agents", "--json"], timeout=30, env=_account_env(d),
-                              creationflags=NO_WINDOW)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if res.returncode != 0:
-            continue
-        try:
-            data = json.loads(res.stdout or "[]")
-        except ValueError:
-            continue
-        if not isinstance(data, list):
+        data = list_agents(d)
+        if data is None:
             continue
         any_ok = True
         for a in data:
