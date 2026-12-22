@@ -22,7 +22,7 @@ Each heading names the core section its rules extend, and a pointer to a section
 
 - **First-touch outreach: keep the ask to one low-commitment thing, and warm the reference to their past work.**
   This is for a reader who knows Russell; one who doesn't yet gets **A first contact builds trust first** under this file's **Asks**.
-  After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words.
+  After a long gap, ask for a single easy yes rather than stacking asks, and affirm that their earlier contribution still matters in plain words (a big one Russell never properly thanked takes the core's fuller thanks under **Reopening an old thread** instead).
   Cut any salesy bridge before the ask.
   **When reconnecting with someone whose current situation you don't know, the single easy ask is an open question about where things stand, and the answer decides whether a call comes next.**
   **An opener that recalls shared history with them (a role of theirs, an event you both run) is one sentence:** the next sentence goes to the ask, or to the favor naming below where one applies, and a line restating what that history gives you is the **Brevity** restatement to cut.
