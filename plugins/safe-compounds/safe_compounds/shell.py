@@ -728,10 +728,11 @@ def open_groups(cmd):
 
 
 def rewrite_for_judging(cmd, keep_groups=False):
-    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with brace
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
+    continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
     expansions written out (expand_braces) and subshell groups opened
-    (open_groups, unless `keep_groups`), both unless unsure, comments removed and each `&` control operator, which backgrounds the command before
-    it, written as `;`. Quoted and escaped text is kept as it is, and so are the
+    (open_groups, unless `keep_groups`), all three unless unsure, comments removed and each `&` control operator, which backgrounds the command before
+    it, written as `;`. Other quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
     rewritten.
@@ -750,6 +751,7 @@ def rewrite_for_judging(cmd, keep_groups=False):
     # groups: for each open `(`, whether it opens a group.
     # group_openers: the position of every group's `(` seen so far.
     groups, group_openers = [], set()
+    joins = []  # where each backslash-newline that bash drops starts
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
@@ -758,6 +760,8 @@ def rewrite_for_judging(cmd, keep_groups=False):
             # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
+            elif not tok.in_ansi:
+                joins.append(tok.pos - 2)
             continue
         ch = tok.peek()
         tok.update_quote_state()
@@ -776,7 +780,7 @@ def rewrite_for_judging(cmd, keep_groups=False):
             elif ch == ')' and groups:
                 groups.pop()
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
-            background = (ch == '&' and tok.peek(1) not in ('&', '>')
+            background = (ch == '&' and cmd[tok.pos + 1:].replace('\\\n', '')[:1] not in ('&', '>')
                           and prev not in ('<', '>', '|', ';', '&'))
             if (comment or background) and (nested or any(groups) or (comment and prev in (')', '|', '<', '>'))):
                 unsure = True
@@ -790,7 +794,11 @@ def rewrite_for_judging(cmd, keep_groups=False):
                 backgrounded = True
         prev = ch
         tok.advance()
-    text, unsure = ''.join(rewritten), unsure or tok.in_quotes()
+    unsure = unsure or tok.in_quotes()
+    if not unsure:
+        for start in joins:
+            rewritten[start:start + 2] = '', ''
+    text = ''.join(rewritten)
     if not unsure:
         text = expand_braces(text)
         if not keep_groups:
