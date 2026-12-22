@@ -31,7 +31,8 @@ from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, terminal_tab
-from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
+from .commands import (CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, is_launch_target_safe,
+                       sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -1467,6 +1468,37 @@ def detect_full_path_program(command):
     return None
 
 
+# Interpreters `start` may be handed, each beside the one to run directly in its
+# place: the windowless ones drop the output a session needs.
+_STARTED_INTERPRETERS = {'python': 'python', 'python3': 'python3', 'py': 'py', 'pythonw': 'python', 'pyw': 'py',
+                         'node': 'node'}
+
+
+def detect_start_interpreter(command):
+    """`(interpreter, direct)` for the first script interpreter `command` hands
+    to `start`, else None: the word as written, and what to run instead.
+    `start` hides the script from the checks a direct call gets. `&` is the
+    form that stands in for `start`: the process outlives the call, and it is
+    not a background task, which the harness can stop when memory runs low.
+    A first word holding a space is a window title, so the program follows it.
+    A URL or folder named like an interpreter only opens, so it passes."""
+    for words in _program_words(command):
+        if words[0].lower() != 'start':
+            continue
+        targets = start_positionals(words[1:])
+        if targets and re.search(r'\s', targets[0]):
+            targets = targets[1:] or targets
+        if not targets or is_launch_target_safe(targets[0]):
+            continue
+        name = _program(targets[0])
+        if name in _STARTED_INTERPRETERS:
+            path = targets[0].replace('\\', '/')
+            folder = path[:path.rfind('/') + 1]
+            direct = folder + _STARTED_INTERPRETERS[name]
+            return targets[0], f'"{direct}"' if folder else direct
+    return None
+
+
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1538,6 +1570,14 @@ def enforce_bash(command, written=None):
     table_block = block_message(list(_launched_runs(command)))
     if table_block:
         return table_block
+
+    started = detect_start_interpreter(command)
+    if started:
+        written, direct = started
+        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check the script. Run it directly: '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns. To be notified when it '
+                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+                'memory runs low, so use `&` for a server that has to stay up.')
 
     as_module = detect_program_run_as_module(command)
     if as_module:

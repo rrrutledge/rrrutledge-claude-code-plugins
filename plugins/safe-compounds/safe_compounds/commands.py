@@ -1145,11 +1145,10 @@ START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', '
 START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
 
 
-def is_start_safe(seg):
-    """Judge the one thing start opens. An empty "" first positional is the
-    window title, so the target follows it; anything more is the target's own
-    arguments, which a viewable file never takes, so it prompts."""
-    tokens = shell_tokenize(seg)[1:]
+def start_positionals(tokens):
+    """The words after `start` that aren't its own switches, an empty ""
+    window title dropped: what it launches, then that target's arguments."""
+    tokens = list(tokens)
     positionals = []
     while tokens:
         tok = tokens.pop(0)
@@ -1163,6 +1162,13 @@ def is_start_safe(seg):
         positionals.append(tok)
     if positionals[:1] == ['']:
         positionals = positionals[1:]
+    return positionals
+
+
+def is_start_safe(seg):
+    """Judge the one thing start opens. Anything after the target is its own
+    arguments, which a viewable file never takes, so it prompts."""
+    positionals = start_positionals(shell_tokenize(seg)[1:])
     return len(positionals) == 1 and is_launch_target_safe(positionals[0])
 
 
