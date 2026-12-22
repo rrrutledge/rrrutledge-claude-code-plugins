@@ -342,15 +342,36 @@ def detect_wrapper_picks_script(command):
 
 def detect_fed_file_names(command):
     """The program, else None, that `xargs` or `find -exec` runs with arguments
-    the hook never sees, when its tool_rules.json rule approves it only by the
-    paths it names (`paths_inside_repo`). Those names decide where it writes
-    (`pdftotext` puts a text file beside each PDF), and the same files named in
-    the command are each checked."""
-    for run in _program_runs(command):
-        program = _program(run.tokens[0])
-        if run.appended and rules.load_rules().get(program, {}).get('paths_inside_repo'):
-            return program
-    return None
+    the hook never sees, when approving it depends on reading them. Typed out,
+    the same call can be checked.
+
+    - A program whose tool_rules.json rule has `paths_inside_repo`: the file
+      names decide where it writes (`pdftotext` puts a text file beside each
+      PDF).
+    - A program with a spec (`git`): its spec judges the whole call, the folder
+      `-C` names included.
+
+    Both are also found behind a second wrapper under `xargs` that `unwrap`
+    can't read (`xargs -I{} timeout 30 git -C {} status`)."""
+    fed = [_program(run.tokens[0]) for run in _program_runs(command) if run.appended]
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if unwrap(tokens) is False and any(_program(token) == 'xargs' for token in tokens):
+            fed.append(_program(_word_past_wrappers(tokens)))
+    return next((program for program in fed
+                 if program in engine.PROGRAMS or rules.load_rules().get(program, {}).get('paths_inside_repo')),
+                None)
+
+
+def _word_past_wrappers(tokens):
+    """The first word after `tokens`' leading wrappers and their options, else ''."""
+    i = 0
+    while i < len(tokens) and _program(tokens[i]) in WRAPPERS:
+        options = wrapper_options(_program(tokens[i]), tokens[i:])
+        if options is None:
+            return ''
+        i += options[0]
+    return tokens[i] if i < len(tokens) else ''
 
 
 def detect_stdin_script(command):
@@ -1703,9 +1724,10 @@ def enforce_bash(command, written=None):
 
     fed = detect_fed_file_names(command)
     if fed:
-        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" file names the hook never sees, and it is '
-                f'approved by the paths it names. Run `{fed}` directly with each path written out, listing the '
-                'files first in a separate call if needed.')
+        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" arguments the hook never sees, so it can\'t '
+                f'check what "{fed}" would do. Run `{fed}` directly with every argument written out, one command '
+                'per line, listing the files or folders first in a separate call if needed. The output comes '
+                'back to you, so no script or pipe is needed to collect it.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
