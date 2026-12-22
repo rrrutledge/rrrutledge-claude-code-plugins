@@ -331,6 +331,7 @@ The specifics that most often separate a message that reads as Russell's from on
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** in `outreach-and-introductions.md`.
   - **When the recipient is heading away (travel, leave), a major holiday is close, or the message reaches them over a holiday weekend or break, the end-of-year one included, the closing warm line is a short well-wish for the trip, leave, or holiday, and only one even when more than one applies;** a holiday wish also acknowledges that you're writing into their time off, so a business or favor ask takes it too, and any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
     **Wish a holiday the recipient observes:** Christmas and the end of the year are marked in much of the world, while a national holiday, a US one included, is wished only to someone in that country.
+    **An ask that already leaves the next step until after the holiday takes no holiday wish,** since the words putting it after the holiday already acknowledge their time off and close the message.
     A group post or threaded channel reply that asks for or proposes something closes as **Close on the ask** in `groups-and-org.md` sets.
   - **A closing compliment lands as real appreciation of what they're already doing** - most of all to someone Russell leads or a member of his community, not a generic welcome or a forward-looking invitation to do more.
   - **React to being asked before diving into the answer** - when someone is specifically asking for his own expertise or experience, "I'm honored that you'd want to hear from me" reads warmer than a transactional "glad to help."
@@ -350,6 +351,7 @@ The specifics that most often separate a message that reads as Russell's from on
   This holds over every rule that cuts restatement, leaves context to the thread, or keeps their own earlier words out, even with the original quoted below.
   Word it as past news that holds them to nothing, and leave out any specific another rule withholds.
   It follows any long-gap acknowledgment and comes ahead of what leans on it.
+  **A reminder of a meeting or call says what was discussed there and what it's meant to lead to.**
   **Something you know from anywhere but their own telling, their automated messages included, also goes ahead of what leans on it, along with how you know it,** since they have no memory of telling you.
   A remark of theirs that reached you through someone else is worded as something that person mentioned to you.
 - **In an email's paragraphs, write emphasis with word choice and placement.**
@@ -521,7 +523,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
 ### When unsure
 
 Default to `1on1` warmth for individuals and `announcement` structure for groups.
-If you'd have to invent a personal detail (including a fact about Russell's own history or accounts, or his own verdict on how an event went, which parts he felt strong or weak on, and what happens next), or a reason for someone else's behavior the ask never gave, or a claim about what others in the reader's group or community have done (who led or started a piece of work included), or a claim about Russell's future scope or intent that the ask never gave (a "for now", an "everything else stays as is"), or a stance on a question the ask left to him, or settle a logistic the ask left open (a time or meeting of your own choosing for going over work included, even when the reader asked for one), leave it out, or insert a placeholder like `[CONFIRM: …]` where the recipient can't act without it or another rule here calls for one, instead of fabricating.
+If you'd have to invent a personal detail (including a fact about Russell's own history or accounts, or his own verdict on how an event went, which parts he felt strong or weak on, and what happens next), or a reason for someone else's behavior the ask never gave, or a claim about what others in the reader's group or community have done (who led or started a piece of work included), or a claim about Russell's future scope or intent that the ask never gave (a "for now", an "everything else stays as is"), or a stance on a question the ask left to him, or settle a logistic the ask left open (a time, date, part of a month, or meeting of your own choosing for going over work included, even when the reader asked for one), leave it out, or insert a placeholder like `[CONFIRM: …]` where the recipient can't act without it or another rule here calls for one, instead of fabricating.
 
 ---
 
