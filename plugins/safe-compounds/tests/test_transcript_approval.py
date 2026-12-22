@@ -638,6 +638,45 @@ def test_share_file_approves_each_listed_file_once(ai_on, tmp_path):
     assert ta.approves(share(path, "1AbcDocId2345")) is False
 
 
+def named_share(tmp_path, asked, listed_by="calendar"):
+    """A session that showed a domain in a tool result, then Russell's ask."""
+    listing = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "t1", "name": "search", "input": {"query": listed_by}}]}}
+    found = {"type": "user", "uuid": "r1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "Plan doc, id 1AbcDocId2345; owner: me@example.org"}]}}
+    return write_transcript(tmp_path, [human("u1", "find the doc"), listing, found,
+                                       claude("Share it with Pat only?"), human("u2", asked)])
+
+
+@pytest.mark.parametrize("email", ["pat@example.org", "pat.lee@example.org"])
+def test_share_file_approves_a_recipient_named_by_name(ai_on, tmp_path, email):
+    ai_on["text"] = 'AUTHORIZED: "share it with Pat"'
+    path = named_share(tmp_path, "Yes, share it with Pat.")
+    assert ta.approves(share(path, "1AbcDocId2345", email)) is True
+    assert "Russell named a person" in ai_on["prompts"][0][0]
+
+
+@pytest.mark.parametrize("asked, email, listed_by", [
+    ("Yes, share it with Pat.", "sam@example.org", "calendar"),
+    ("Yes, share it with Pat.", "pat@other.example", "calendar"),
+    ("Yes, share it with Pat.", "pat@example.org", "me@example.org"),
+    ("Yes, share it.", "pat@example.org", "calendar"),
+    ("Yes, share it with all of them.", "all@example.org", "calendar"),
+    ("Yes, share it with Pat.", "pat@gmail.com", "calendar"),
+    ("Yes, share it with Pat.", "sam+pat@example.org", "calendar"),
+])
+def test_share_file_prompts_when_the_name_or_domain_is_missing(ai_on, tmp_path, asked, email, listed_by):
+    path = named_share(tmp_path, asked, listed_by=listed_by)
+    assert ta.approves(share(path, "1AbcDocId2345", email)) is False
+    assert ai_on["prompts"] == []
+
+
+def test_a_public_mail_address_needs_to_be_shown_whole():
+    shown = [("output", "pat@gmail.com", "{}")]
+    assert ta.named_by_person("pat@gmail.com", "Send it to Pat", shown)
+    assert not ta.named_by_person("pat.lee@gmail.com", "Send it to Pat", shown)
+
+
 def test_email_target_is_a_whole_address():
     assert ta.target_named("pat@example.org", "email", "share with <pat@example.org>.")
     for longer in ("john+pat@example.org", "o'pat@example.org", "pat@example.org.au"):
