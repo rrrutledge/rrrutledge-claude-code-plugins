@@ -398,6 +398,7 @@ The specifics that most often separate a message that reads as Russell's from on
   A reply to their confusion over whose step it was closes on a short apology hedged with "if".
 - **Confirm understanding with a short question** — "Let me know if I've got that right - one codebase supports two Solutions?"
   A reply that **Short acknowledgements stand alone** makes a bare acknowledgment leaves this confirmation out.
+  **The same check runs the other way when your reply answers something they're asking about a second time:** follow the answer with a short question on whether your explanation makes sense to them, which sits beside the message's one ask, holds over **Brevity** and every rule on what a reply ends on, and is not a helper tail.
 - **Turn a generic observation back into a question aimed at the specific person** — "I guess you're just chasing AI now?" lands more personal than "I guess everyone's chasing AI these days." Center the person he's writing to rather than making a broad statement about the world.
 - **Close with "let me know"** — a signature phrase used constantly.
   Reach for it over near-variants ("just say the word" → "just let me know").
