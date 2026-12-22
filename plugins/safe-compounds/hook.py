@@ -321,7 +321,7 @@ def handle_bash(command):
         # the fallback.
         block = (scripts.get_block_reason() or find_unquoted_url_block(non_empty)
                  or find_test_beside_change_block(non_empty, trusted)
-                 or ('||' not in command and find_unknown_flag_block(non_empty)))
+                 or ('||' not in judged and find_unknown_flag_block(non_empty)))
         if block:
             log_debug(f"DECISION: Deny (script, URL or flag check): {block[:80]}")
             deny(block)

@@ -667,13 +667,17 @@ _AFTER_GROUP = re.compile(
     r'(?:[ \t]*(?:2>&1|[12&]?>[ \t]*/dev/null(?![^ \t\r\n;|&)])))*[ \t\r]*(?=$|\n|;|&&|\||\))')
 
 
-def _starts_command(before, group_openers):
-    """True when a command can start right after `before`: at the start, or
-    after an operator, a shell keyword, or the `(` of a group. A `(` glued to
-    `!?*+@` is an extended glob (`rm !(keep)`), never a group."""
-    if before.replace('\\\n', '').endswith(('!', '?', '*', '+', '@')):
+def _opens_group(cmd, pos, before, group_openers):
+    """True when the `(` at cmd[pos] opens a subshell group. `before` is the
+    text ahead of it, and `group_openers` holds the positions in `before` of the
+    groups already opened. A group's `(` stands where a command can start: at
+    the start, or after an operator, a shell keyword, or another group's `(`.
+    `((` is arithmetic, and a `(` glued to `!?*+@` is an extended glob
+    (`rm !(keep)`)."""
+    if cmd[pos + 1:pos + 2] == '(' or before.replace('\\\n', '').endswith(('!', '?', '*', '+', '@')):
         return False
-    head = before.rstrip(' \t\r')
+    # A backslash-newline joins two lines: in `<\<newline>(`, the `(` follows `<`.
+    head = re.sub(r'(?:[ \t\r]|\\\n)+$', '', before)
     if not head or head.endswith(('\n', ';', '&&', '|', '|&')) or len(head) - 1 in group_openers:
         return True
     return head.split()[-1] in SHELL_BODY_KEYWORDS
@@ -703,7 +707,7 @@ def open_groups(cmd):
             continue
         ch, pos = tok.peek(), tok.pos
         if not tok.in_quotes() and ch == '(':
-            if tok.peek(1) != '(' and _starts_command(cmd[:pos], group_openers):
+            if _opens_group(cmd, pos, cmd[:pos], group_openers):
                 group_openers.add(pos)
             stack.append(pos)
         elif not tok.in_quotes() and ch == ')':
@@ -724,22 +728,30 @@ def open_groups(cmd):
 
 
 def rewrite_for_judging(cmd, keep_groups=False):
-    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with brace
+    """Return `(text, unsure, backgrounded)`, where `text` is `cmd` with the line
+    continuations bash drops removed (so `$\\<newline>(` reads as `$(`), brace
     expansions written out (expand_braces) and subshell groups opened
-    (open_groups, unless `keep_groups`), both unless unsure, comments removed and each `&` control operator, which backgrounds the command before
-    it, written as `;`. Quoted and escaped text is kept as it is, and so are the
+    (open_groups, unless `keep_groups`), all three unless unsure, comments removed and each `&` control operator, which backgrounds the command before
+    it, written as `;`. Other quoted and escaped text is kept as it is, and so are the
     other operators spelled with `&`: `&&`, `|&`, `;&`, and the redirects
     (`2>&1`, `<&0`, `&>file`). `backgrounded` is True when at least one `&` was
     rewritten.
 
     `unsure` is True when this scan can't tell how bash reads the command: a `#`
     right after `)`, `|`, `<`, or `>`; any `#` or `&` that follows a `$`,
-    backtick, `(`, `[`, or `{`, which open syntax with its own rules; or a quote
-    left open. A `#` or `&` in doubt stays as written."""
+    backtick, `[`, `{`, or a `(` that opens no subshell group, each of which
+    opens syntax with its own rules; a `#` or `&` inside a subshell group; or a
+    quote left open. A `#` or `&` in doubt stays as written. A `case` pattern's
+    `)` inside a group reads as the group's end; the call still prompts, since
+    `case` is untrusted."""
     rewritten = list(cmd)
     unsure = False
     backgrounded = False
-    nested = False  # past an opener that the `unsure` cases above list
+    nested = False  # past an opener that leaves the rest of the command unsure
+    # groups: for each open `(`, whether it opens a group.
+    # group_openers: the position of every group's `(` seen so far.
+    groups, group_openers = [], set()
+    joins = []  # where each backslash-newline that bash drops starts
     tok = ShellTokenizer(cmd)
     prev = ' '
     while not tok.at_end():
@@ -748,17 +760,29 @@ def rewrite_for_judging(cmd, keep_groups=False):
             # A backslash-newline joins two lines, so `prev` keeps the character before it.
             if escaped != '\\\n':
                 prev = escaped
+            elif not tok.in_ansi:
+                joins.append(tok.pos - 2)
             continue
         ch = tok.peek()
         tok.update_quote_state()
         if not tok.in_single and ch in ('$', '`'):
             nested = True
         if not tok.in_quotes():
-            nested = nested or ch in ('(', '[', '{')
+            nested = nested or ch in ('[', '{')
+            if ch == '(':
+                # A removed comment is empty strings here; blanks keep the positions.
+                before = ''.join(c or ' ' for c in rewritten[:tok.pos])
+                groups.append(_opens_group(cmd, tok.pos, before, group_openers))
+                if groups[-1]:
+                    group_openers.add(tok.pos)
+                else:
+                    nested = True
+            elif ch == ')' and groups:
+                groups.pop()
             comment = ch == '#' and prev in (' ', '\t', '\n', ';', '&', '(', ')', '|', '<', '>')
-            background = (ch == '&' and tok.peek(1) not in ('&', '>')
+            background = (ch == '&' and cmd[tok.pos + 1:].replace('\\\n', '')[:1] not in ('&', '>')
                           and prev not in ('<', '>', '|', ';', '&'))
-            if (comment or background) and (nested or (comment and prev in (')', '|', '<', '>'))):
+            if (comment or background) and (nested or any(groups) or (comment and prev in (')', '|', '<', '>'))):
                 unsure = True
             elif comment:
                 while not tok.at_end() and tok.peek() != '\n':
@@ -770,7 +794,11 @@ def rewrite_for_judging(cmd, keep_groups=False):
                 backgrounded = True
         prev = ch
         tok.advance()
-    text, unsure = ''.join(rewritten), unsure or tok.in_quotes()
+    unsure = unsure or tok.in_quotes()
+    if not unsure:
+        for start in joins:
+            rewritten[start:start + 2] = '', ''
+    text = ''.join(rewritten)
     if not unsure:
         text = expand_braces(text)
         if not keep_groups:
