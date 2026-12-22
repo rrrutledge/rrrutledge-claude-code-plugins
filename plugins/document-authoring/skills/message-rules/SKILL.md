@@ -502,6 +502,7 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **Difficult words keep a warm close through every skip above.**
   **Exception - a doubt about the recipient's own work** takes no warm close, a recipient Russell leads included (see **Raise a doubt as a question** in `declines-setbacks-feedback.md`).
   **Exception - a surfaced discrepancy that ends on your lean** takes no warm close, a recipient Russell leads included (see `groups-and-org.md`).
+  **Exception - a stated constraint or caveat from a recipient Russell doesn't lead** takes no warm close (see **A stated constraint or caveat** in `declines-setbacks-feedback.md`).
   **Exception - when Russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close:** it takes the place of the thanks under **Light, genuine appreciation** and ends on an exclamation mark.
   Sponsor and partner closes follow `money-sponsors-partners.md`.
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
