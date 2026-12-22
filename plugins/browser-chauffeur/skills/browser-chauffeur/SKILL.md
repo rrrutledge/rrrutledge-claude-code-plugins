@@ -233,6 +233,8 @@ Three layers keep this reliable:
    Scripts connect through `connectBrowser(cdpPort)` from `browser-chauffeur-helpers` (`script-quality-standards.md` **Browser Connection**; `HELPERS.md` says what it does on a stall).
    A connect it cannot recover throws a `connectOverCDP did not complete within ...ms` error listing each hung tab, followed by the `chauffeur.py --hung-tabs` command that closes them.
 
+When the user has just cleared a gate in one of your tabs, read that tab before either step below (**After the user resolves the blocker**).
+
 **If the error names hung tabs:** run the `--hung-tabs` command it printed.
 It gives each tab one verdict:
 
@@ -426,11 +428,11 @@ Keep the page count on those sites low:
    **Why:** Other Claude sessions may be using other tabs. The user may need to review the results. Only close tabs you explicitly created for this specific task. `openTab`/`closeTab` bundle registration so it can't be forgotten: if this script crashes before `finally`, the Phase 0 **Automatic tab sweep** reclaims the orphaned tab once its session ends. `closeTab` also parks on `about:blank` instead of closing when it's the last tab, so it never exits the persistent browser. The `script-template.js` reference already wires this in.
    
    **When to leave tabs open:**
-   - User needs to log in or clear a human check (can't automate) - once they have, the tab closes when its work is done
+   - User needs to log in or clear a human check (can't automate) - once they have, the tab closes when its work is done, after the read in **After the user resolves the blocker**
    - User needs to review/approve something
    - User asked you to "open" something for them
    - Tab was already open when you started (you found it, didn't create it)
-   - The run ended in a failure that needs the user (Phase 4 escalation) - the script's `finally` closed its own tab, so open the failure page with `openTab` and leave it for them to see and act on
+   - The run ended in a failure that needs the user (Phase 4 escalation) - leave the failure page for them to see and act on, opening it with `openTab` when the script's `finally` closed its tab
 
    **Closing all your session's tabs at the end (level-1 self-cleanup).** `closeTab` handles the tab one script opened. When a whole **session** is finished with the browser - every task done and the user no longer needs any staged tab open - close everything it opened in one call:
    ```bash
@@ -561,7 +563,11 @@ When running a batch script that may encounter these blockers mid-run:
   A new tab starts a fresh page that may show signed-out even though the user's tab is mid-sign-in.
 - Judge the state of that tab: past the gate, or on the next step of the sign-in.
   A user who signs in often lands on an emailed-code prompt and reports "I signed in" without noticing; treat that prompt as the next step to clear per **Email-delivered MFA codes**, then continue the flow in the same tab.
-- Re-run or continue the script - the browser session should now be past the blocker
+- Keep that tab open until its result has been read, ahead of anything that can close it: your script's cleanup, `--close-owned`, `--hung-tabs`, and a `chauffeur.py` re-run, which sweeps tabs.
+  When `connectOverCDP` stalls, read it with `node plugins/browser-chauffeur/skills/browser-chauffeur/templates/read-tab.js --cdp-port=<port> --url-contains=<part of the URL only your tab has>`.
+  When the tab cannot be read, or what you read shows no result either way, ask the user what it shows.
+- Continue the flow from what the tab shows - the browser session should now be past the blocker.
+  Redo the gated action only when the tab shows it did not go through.
 - If the same blocker reappears, escalate again
 
 ---
@@ -604,6 +610,7 @@ When errors are detected, **you are the debugger**. Do not show the user an erro
 4. **Fix the script** - edit the failing section based on what you diagnosed. Don't guess - base every fix on what you actually saw in the screenshot or page state.
 
 5. **Re-run the script** - execute it again and verify it passes the point that previously failed.
+   When the failure came after a gate the user cleared, **After the user resolves the blocker** decides what the re-run may redo.
 
 6. **Repeat** through the loop until verification passes OR you've exhausted options (3+ iterations with different approaches, or you've dismissed every visible overlay). Then escalate per **User Intervention**, explaining what you found and what you need.
 
@@ -611,7 +618,7 @@ When errors are detected, **you are the debugger**. Do not show the user an erro
 
 **Only report to user when:**
 - ✅ **100% success achieved** → "Fixed N issues: [brief summary]. Verification now passing."
-- ❌ **Exhausted all recovery options** → **Open the failure state with `openTab` and leave it visible** (Phase 3, **Tab cleanup**) and tell the user to look at the browser window - the visible page often makes the issue obvious at a glance, faster than any diagnostic summary. Then show your diagnostics, explain what you tried and what you found, and ask for help.
+- ❌ **Exhausted all recovery options** → **Leave the failure state visible** (Phase 3, **Tab cleanup**) and tell the user to look at the browser window - the visible page often makes the issue obvious at a glance, faster than any diagnostic summary. Then show your diagnostics, explain what you tried and what you found, and ask for help.
 
 **Rule:** Never tell the user "the script failed." Always read the diagnostic screenshot, diagnose, fix, and retry at least once before involving the user.
 
