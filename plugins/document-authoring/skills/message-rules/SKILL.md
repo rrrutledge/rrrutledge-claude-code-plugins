@@ -502,9 +502,9 @@ The `outreach` persona is in `outreach-and-introductions.md`, `meeting-invite` i
   **Difficult words keep a warm close through every skip above.**
   **Exception - a doubt about the recipient's own work** takes no warm close, a recipient Russell leads included (see **Raise a doubt as a question** in `declines-setbacks-feedback.md`).
   **Exception - a surfaced discrepancy that ends on your lean** takes no warm close, a recipient Russell leads included (see `groups-and-org.md`).
-  **Exception - a stated constraint or caveat from a recipient Russell doesn't lead** takes no warm close (see **A stated constraint or caveat** in `declines-setbacks-feedback.md`).
   **Exception - when Russell asks for an offer of help with work you're handing someone, and it ends the message, the offer is the warm close:** it takes the place of the thanks under **Light, genuine appreciation** and ends on an exclamation mark.
   Sponsor and partner closes follow `money-sponsors-partners.md`.
+  **On a choice that affects Russell as well as the recipient, end on the answer or a line that counts him in,** since the outcome is shared; this holds over every warm close about that choice, a recipient Russell leads included.
 - **React to the specific thing they shared, and warm a rote close into genuine interest.**
   **In a reply that only looks back warmly on your history together, with no ask or news to carry, keep your memories of them to the broad work you shared:** singling out one incidental thing they did reads as patronizing.
   Respond to the concrete detail they mentioned (where they're job-hunting, what they're building) rather than a generic well-wish, and swap "let me know how it goes" for real forward-looking interest when you care how it turns out — especially in a follow-up, where the latest message may already name the forward path.
