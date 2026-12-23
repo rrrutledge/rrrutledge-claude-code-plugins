@@ -42,7 +42,7 @@ from .paths import (
     stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, writer_outputs
-from .unknown_flags import _find, _run
+from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
@@ -1396,6 +1396,46 @@ def detect_missing_flake8(command):
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
+def detect_native_process_substitution(command):
+    """Return the name of a native Windows program `command` hands a `<(...)`
+    or `>(...)` path as an argument, else None.
+
+    Git Bash writes such a group as `/proc/<pid>/fd/<n>`, which only its own
+    MSYS programs (`<git>/usr/bin`) can open, so the call fails as written.
+    A program counts as native when `_find` or `_which` locates it anywhere
+    else. A builtin, a function, a name that isn't found or a program given by
+    relative path is left alone, and so is a substitution fed to stdin
+    (`jq . < <(...)`), which any program reads, or one that belongs to a
+    wrapper (`xargs -a <(...)`)."""
+    if os.name != 'nt':
+        return None
+    for body in process_substitution_bodies(command):
+        inner = detect_native_process_substitution(body)
+        if inner:
+            return inner
+        # Emptied, so what is inside neither splits the command around it
+        # nor reads as the outer program's own argument.
+        command = command.replace(f'({body})', '()', 1)
+    for seg in command_segments(command):
+        if not process_substitution_bodies(seg):
+            continue
+        root = _git_root()
+        if not root:
+            return None
+        msys = os.path.normcase(os.path.join(root, 'usr', 'bin'))
+        for words in _launched_runs(seg):
+            if not any('<(' in word or '>(' in word for word in words[1:]):
+                continue
+            if _is_relative_path(words[0]):
+                continue
+            name = _program(words[0])
+            # `_which` also finds a `.cmd` or `.bat` shim, which is as native as an `.exe`.
+            found = _find(name) or _which(name)
+            if found and os.path.normcase(os.path.dirname(found)) != msys:
+                return name
+    return None
+
+
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
 # The `#!` lines treated as running `py`'s default python. `env python3` is one,
 # though `py` searches PATH for `python3` on it, so a different `python3` first
@@ -1610,6 +1650,15 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '
                 'naming the files or using a plain `*` wildcard. It takes no flake8 options and does not '
                 'check line length.')
+
+    native = detect_native_process_substitution(command)
+    if native:
+        return (f'BLOCKED: `{native}` is a native Windows program, and it cannot open the `/proc/...` path Git '
+                'Bash makes for `<(...)` or `>(...)`, so this call fails. Pipe the data instead: '
+                f'`producer | {native} ...` (with `-` where {native} needs it to read stdin), or '
+                f'`{native} ... | consumer` in place of `>(...)`. To compare two outputs, `diff <(a) <(b)` '
+                'works. Where one pipe cannot carry the data, have the producing program write a file in .tmp/ with '
+                'its own output option, or do both steps in a .tmp/ Python script.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
