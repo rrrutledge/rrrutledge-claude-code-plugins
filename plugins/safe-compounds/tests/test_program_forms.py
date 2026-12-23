@@ -327,3 +327,24 @@ def test_no_name_with_a_rule_is_on_the_trusted_list():
 ])
 def test_blank_awk_literals_keeps_division_and_code(program, blanked):
     assert program_forms._blank_awk_literals(program) == blanked
+
+
+@pytest.mark.parametrize('command, ok', [
+    ('claude plugin marketplace update listed', True),
+    ('claude plugins marketplace update listed --json', True),
+    ('claude plugin update tool@listed', True),
+    ('claude plugin update tool@listed -s user', True),
+    ('claude plugin update tool@listed --scope=local --json', True),
+    ('claude plugin marketplace update', False),
+    ('claude plugin marketplace update other', False),
+    ('claude plugin update tool', False),
+    ('claude plugin update tool@other', False),
+    ('claude plugin update tool@listed --yes', False),
+    ('claude plugin update tool@listed --accept-command abc', False),
+    ('claude plugin update tool@listed other@other', False),
+    ('claude plugin marketplace add listed', False),
+    ('claude plugin install tool@listed', False),
+])
+def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+    monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
+    assert program_forms._claude_ok(command.split()[1:]) is ok
