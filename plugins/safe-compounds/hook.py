@@ -70,6 +70,7 @@ from safe_compounds.commands import describe_taskkill, set_written_beside  # noq
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
+from safe_compounds.program_forms import note_lead_segment  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
     SHELL_RESERVED_WORDS, first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change,
     sets_variables, split_segments, strip_command_prefixes,
@@ -260,6 +261,7 @@ def prepare_segments(judged):
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
     set_written_beside(files_written_by(non_empty[1:]))
+    note_lead_segment(non_empty)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()

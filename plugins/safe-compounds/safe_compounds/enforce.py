@@ -375,6 +375,44 @@ def _word_past_wrappers(tokens):
     return tokens[i] if i < len(tokens) else ''
 
 
+# The git subcommands `xargs` commonly feeds revisions to, each with the
+# `git log` words that print the same thing while reading those revisions from
+# stdin, where git refuses options.
+_STDIN_REVISION_FORMS = {
+    'log': '`git log --stdin` for the history from those revisions, or `git log --no-walk=unsorted --stdin` for '
+           'just those commits (in place of `-1`)',
+    'show': '`git log --no-walk=unsorted --stdin --cc` (`--cc` covers merge commits; add `-p` unless a flag such '
+            'as `--stat` or `-s` already picks the output)',
+}
+
+
+def detect_xargs_git_revisions(command):
+    """The subcommand in `_STDIN_REVISION_FORMS`, else None, of a `git` call
+    that `xargs` hands revisions to: appended at the end, or put where the `-I`
+    replace string is a word of its own. An input line such as `--output=<file>`
+    would then write a file. A written `--` before those words makes them paths,
+    and a replace string inside a longer word (`{}..main`) has no stdin form, so
+    both are left to prompt."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        for run in unwrap(words) or []:
+            tokens = list(run.tokens)
+            wrapping = words[:len(words) - len(tokens)]
+            xargs = next((i for i, word in enumerate(wrapping) if _program(word) == 'xargs'), None)
+            if xargs is None or words[len(wrapping):] != tokens or _program(tokens[0]) != 'git':
+                continue
+            index = engine.read_global_options(engine.load('git'), tokens)
+            if index >= len(tokens) or tokens[index] not in _STDIN_REVISION_FORMS:
+                continue
+            args = tokens[index + 1:]
+            options = wrapper_options('xargs', words[xargs:])
+            replace = options[2] if options else None
+            written = args[:args.index('--')] if '--' in args else args
+            if (replace in written) if replace else ('--' not in args):
+                return tokens[index]
+    return None
+
+
 def detect_stdin_script(command):
     """Return the interpreter a segment runs on code read from stdin (`python -`,
     `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
@@ -1835,6 +1873,16 @@ def enforce_bash(command, written=None):
                 f'check what "{fed}" would do. Run `{fed}` directly with every argument written out, one command '
                 'per line, listing the files or folders first in a separate call if needed. The output comes '
                 'back to you, so no script or pipe is needed to collect it.')
+
+    subcommand = detect_xargs_git_revisions(command)
+    if subcommand:
+        return (f'BLOCKED: `xargs` is handing `git {subcommand}` words the hook never sees, and one such as '
+                '`--output=<file>` would write a file. Pipe the revisions, one per line, to '
+                f'{_STDIN_REVISION_FORMS[subcommand]}, keeping your other flags. That runs unprompted. It reads '
+                'every line in one walk, so when each line needs its own run (a `git log -n` above 1, a `-1` filtered by a '
+                'path,`--grep` or `--author`, a range, a file or blob to show), run one call per line with the value '
+                'written out. If the input is file paths, keep `xargs` and put `--` before them. If it is a '
+                'flag\'s value, attach it to the flag (`-S{}`, `--grep={}`).')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
