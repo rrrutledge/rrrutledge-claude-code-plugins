@@ -99,9 +99,11 @@ _GIT_SUBCOMMANDS = frozenset("""
     'stash': 'apply branch clear drop export import pop push save',
     'worktree': 'add list lock move prune remove repair unlock',
 }.items() for child in children.split())
-# Real flags git rejects when asked alone: `diff --merge-base` needs a commit,
-# and `log` and `show` know the others only with `=value` attached.
-_GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents'}
+# Real flags git rejects as asked: `diff --merge-base` needs a commit, `log` and
+# `show` know `--format`, `--max-parents` and `--min-parents` only with `=value`
+# attached, and `--no-walk` takes only `=sorted` or `=unsorted`, not the `=1` the
+# flag lookup puts in place of a written value.
+_GIT_NEEDS_MORE = {'--merge-base', '--format', '--max-parents', '--min-parents', '--no-walk'}
 # Git's parser for these two never names the flag it rejects: it prints usage.
 _GIT_USAGE_ONLY = frozenset({'revert', 'cherry-pick'})
 
