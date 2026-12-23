@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.27.0] - 2026-12-22
+
+### Added
+- **Amazon opens in a browser that says it is an agent.**
+  `chauffeur.py --site amazon.com` launches or reuses a separate persistent browser whose every request carries `Agent/<name>`, as Amazon's terms ask, with the name from `BROWSER_CHAUFFEUR_AGENT`.
+  A script that tries amazon.com in any other browser gets an error naming the right command.
+  The launcher also makes amazon.com, apart from AWS, unreachable in every other browser it starts; the running one picks this up on its next launch.
+- **A human check or a refusal stops the run.**
+  A script that meets Amazon's human check loads nothing more there, and the user finishes the task by hand.
+  A page telling the agent to stay out stops every session until the user lifts it.
+
+### Changed
+- **Amazon page loads are at least 30 s apart, up from 8 s.**
+  The per-site settings live in `templates/sites.json`.
+
+### Fixed
+- **Tabs in a second browser keep their owner.**
+  The sweep, `--close-owned`, and `--hung-tabs` cover every persistent browser, where a sweep of one used to drop the records of tabs open in another.
+
 ## [1.26.0] - 2026-12-03
 
 ### Changed

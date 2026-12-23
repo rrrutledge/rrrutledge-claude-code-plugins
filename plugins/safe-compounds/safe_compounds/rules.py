@@ -25,8 +25,8 @@ it carries passes:
   A word after `--`, and a dash with no flag letter after it (`-/../x`), count
   as paths.
   A plain word counts as a file name in the working directory, which is harmless.
-  `xargs` or `find -exec` adding names to such a program is BLOCKed
-  (enforce.detect_fed_file_names).
+  `xargs` or `find -exec` adding names to such a program, or to one with a
+  spec, is BLOCKed (enforce.detect_fed_file_names).
 
 A command a rule doesn't pass goes to the AI, which judges that one call
 (commands.is_unknown_command_safe).

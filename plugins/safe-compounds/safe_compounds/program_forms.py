@@ -779,21 +779,37 @@ def _hostname_ok(args):
 
 
 # ----------------------------------------------------------------- setx -------
-# The drainer's two worker-count settings. Each is a small number in the user's
-# own environment, undone by setting the old number again; raising one only
-# starts more local sessions.
-_SETX_TUNING_VARIABLES = {'DRAINER_TARGET_REVIEWABLE', 'DRAINER_MAX_CONCURRENT'}
+# The settings of this repo's plugins that tune how the drainer and the browser
+# run, each mapped to the values it takes. A change stays in the user's own
+# environment and is undone by setting the old value again. A variable that
+# holds a credential, or that switches a send or safety check, stays out.
+_SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
+_SETX_TUNING_VARIABLES = {
+    'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
+    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
+    'DRAINER_SELF_NAME': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
+    'BROWSER_CHAUFFEUR_AGENT': _SETX_NAME,
+    # The browser's three have floors: a low value closes tabs that are in use,
+    # or cuts off ordinary scripts.
+    'BROWSER_CHAUFFEUR_MAX_TABS': r'[1-9][0-9]',  # 10 or more
+    'BROWSER_CHAUFFEUR_TAB_TTL': r'[1-9][0-9]{4,6}',  # seconds, 10000 or more
+    'BROWSER_CHAUFFEUR_SCRIPT_TIMEOUT_MS': r'[3-9][0-9]{5}|[1-9][0-9]{6,7}',  # 5 minutes or more
+}
 
 
 def _setx_ok(args):
-    """Approve `setx <drainer worker-count variable> <0-99>`.
+    """Approve `setx <tuning variable> <value>`, the value in that variable's form.
 
     Every other call prompts: another variable can hold something (`PATH`) whose
     old value is lost once overwritten or cut off at 1024 characters, `/M` sets
     it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
     value read from the registry or a file, and `/X` with `/F` only lists a
     file's fields, which is too rare to need a rule."""
-    return len(args) == 2 and args[0] in _SETX_TUNING_VARIABLES and re.fullmatch(r'[0-9]{1,2}', args[1]) is not None
+    if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
+        return False
+    return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
 
 
 CHECKERS = {
@@ -843,6 +859,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
+    # setx stores what it is handed, so an expanded variable could copy a
+    # credential into a tuning setting.
+    if name == 'setx' and '$' in rest:
+        return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])

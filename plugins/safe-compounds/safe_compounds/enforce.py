@@ -31,7 +31,8 @@ from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, terminal_tab
-from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
+from .commands import (CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, is_launch_target_safe,
+                       sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -342,15 +343,36 @@ def detect_wrapper_picks_script(command):
 
 def detect_fed_file_names(command):
     """The program, else None, that `xargs` or `find -exec` runs with arguments
-    the hook never sees, when its tool_rules.json rule approves it only by the
-    paths it names (`paths_inside_repo`). Those names decide where it writes
-    (`pdftotext` puts a text file beside each PDF), and the same files named in
-    the command are each checked."""
-    for run in _program_runs(command):
-        program = _program(run.tokens[0])
-        if run.appended and rules.load_rules().get(program, {}).get('paths_inside_repo'):
-            return program
-    return None
+    the hook never sees, when approving it depends on reading them. Typed out,
+    the same call can be checked.
+
+    - A program whose tool_rules.json rule has `paths_inside_repo`: the file
+      names decide where it writes (`pdftotext` puts a text file beside each
+      PDF).
+    - A program with a spec (`git`): its spec judges the whole call, the folder
+      `-C` names included.
+
+    Both are also found behind a second wrapper under `xargs` that `unwrap`
+    can't read (`xargs -I{} timeout 30 git -C {} status`)."""
+    fed = [_program(run.tokens[0]) for run in _program_runs(command) if run.appended]
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if unwrap(tokens) is False and any(_program(token) == 'xargs' for token in tokens):
+            fed.append(_program(_word_past_wrappers(tokens)))
+    return next((program for program in fed
+                 if program in engine.PROGRAMS or rules.load_rules().get(program, {}).get('paths_inside_repo')),
+                None)
+
+
+def _word_past_wrappers(tokens):
+    """The first word after `tokens`' leading wrappers and their options, else ''."""
+    i = 0
+    while i < len(tokens) and _program(tokens[i]) in WRAPPERS:
+        options = wrapper_options(_program(tokens[i]), tokens[i:])
+        if options is None:
+            return ''
+        i += options[0]
+    return tokens[i] if i < len(tokens) else ''
 
 
 def detect_stdin_script(command):
@@ -1507,6 +1529,34 @@ def detect_full_path_program(command):
     return None
 
 
+# Script interpreters `start` may be handed. The ones ending in `w` are
+# windowless and drop the output a session needs, so the direct form drops it.
+_STARTED_INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node'}
+
+
+def detect_start_interpreter(command):
+    """`(interpreter, direct)` for the first script interpreter `command` hands
+    to `start`, else None: the word as written, and what to run instead.
+    `start` hides the script from the checks a direct call gets. `&` is the
+    form that stands in for `start`: the process outlives the call, and it is
+    not a background task, which the harness can stop when memory runs low.
+    A first word holding a space, unless it names an interpreter, is a window
+    title, so the program follows it. A URL or folder named like an interpreter,
+    with nothing after it, only opens, so it passes."""
+    for words in _program_words(command):
+        if words[0].lower() != 'start':
+            continue
+        targets = start_positionals(words[1:])
+        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _STARTED_INTERPRETERS:
+            targets = targets[1:]
+        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
+            continue
+        if _program(targets[0]) in _STARTED_INTERPRETERS:
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            return targets[0], f'"{direct}"' if '/' in direct else direct
+    return None
+
+
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1578,6 +1628,15 @@ def enforce_bash(command, written=None):
     table_block = block_message(list(_launched_runs(command)))
     if table_block:
         return table_block
+
+    started = detect_start_interpreter(command)
+    if started:
+        written, direct = started
+        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check the script. Run it directly: '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns (give the script\'s '
+                'full path if `start //d` set its folder). To be notified when it '
+                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+                'memory runs low, so use `&` for a server that has to stay up.')
 
     as_module = detect_program_run_as_module(command)
     if as_module:
@@ -1752,9 +1811,10 @@ def enforce_bash(command, written=None):
 
     fed = detect_fed_file_names(command)
     if fed:
-        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" file names the hook never sees, and it is '
-                f'approved by the paths it names. Run `{fed}` directly with each path written out, listing the '
-                'files first in a separate call if needed.')
+        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" arguments the hook never sees, so it can\'t '
+                f'check what "{fed}" would do. Run `{fed}` directly with every argument written out, one command '
+                'per line, listing the files or folders first in a separate call if needed. The output comes '
+                'back to you, so no script or pipe is needed to collect it.')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
