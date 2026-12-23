@@ -1824,6 +1824,7 @@ CASES = [
     {"id": "python_m_grep_xargs_blocked", "tool": "Bash",
      "command": "cat files.txt | xargs python -m grep -n x", "expect": "BLOCK"},
     {"id": "claude_rm_session_ok", "tool": "Bash", "command": "claude rm 6d173417", "expect": "ALLOW"},
+    {"id": "claude_rm_discard_no_record_prompts", "tool": "Bash", "command": "claude rm 6d173417 --discard-unpushed 0123456789012345678901234567890123456789@0123456789abcdef0123456789abcdef", "expect": "PROMPT"},
     {"id": "claude_stop_session_ok", "tool": "Bash", "command": "claude stop 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_session_ok", "tool": "Bash", "command": "claude respawn 6d173417", "expect": "ALLOW"},
     {"id": "claude_respawn_all_blocked", "tool": "Bash", "command": "claude respawn --all", "expect": "BLOCK"},
