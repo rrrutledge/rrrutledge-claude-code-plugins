@@ -17,9 +17,9 @@ write itself.
 
 A write that would create a file or folder directly in the home folder or a
 drive root is BLOCKed (paths.stray_root_entry gives the reason). So is a write
-into a folder named for throwaway work that is outside every approved folder,
-`trusted_script_dirs` and `recoverable_delete_dirs`, unless the session is working
-in that folder. A trusted
+that would create a folder anywhere outside a git work tree, a temp folder, a
+trusted destination dir and the folders is_in_trusted_script_dir names, even
+where an Edit/Write allow rule covers it. A trusted
 destination dir takes new and existing files alike; the reason sits beside
 that check in decide_write_edit.
 """
@@ -30,8 +30,8 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    is_in_recoverable_delete_dir, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
-    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
+    file_exists, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, local_script_path, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
 TEMP_FILE_NAME_PATTERNS = [
@@ -44,24 +44,15 @@ TEMP_FILE_NAME_PATTERNS = [
 ]
 
 
-# A folder named for throwaway work: its name is `tmp`, `temp` or `scratch`, or ends in `tmp` or
-# `scratch` after `_`, `.` or `-`. A trailing `temp` often means temperature (`cpu-temp`), and
-# `staging` often names a deploy environment, so neither counts.
-TEMP_FOLDER_NAME_PATTERN = re.compile(r'(^|[_.-])(tmp|scratch)$|^temp$', re.IGNORECASE)
-
-
-def temp_named_folder(path, cwd):
-    """The first folder above `path` that is named for throwaway work, or None.
-    A folder that holds the home folder or `cwd` belongs to the user's home or current work, so its
-    name doesn't count."""
-    folders = path.split('/')[:-1]
-    homes = (os.path.expanduser('~'), cwd)
-    for index, part in enumerate(folders):
-        folder = '/'.join(folders[:index + 1])
-        if TEMP_FOLDER_NAME_PATTERN.search(part) and not any(
-                path_under(base, folder, resolve_cwd=False) for base in homes):
-            return part
-    return None
+def first_new_folder(path):
+    """The highest folder that writing `path` would create, or None."""
+    local = local_script_path(os.path.expanduser(path))
+    if local is None:
+        return None
+    new, folder = None, os.path.dirname(local)
+    while not file_exists(folder) and os.path.dirname(folder) != folder:
+        new, folder = folder, os.path.dirname(folder)
+    return new
 
 
 def looks_like_temp_file_by_name(file_path):
@@ -163,6 +154,19 @@ def _blocked_dir_reason(file_path, entry):
     )
 
 
+def _creates_folder_outside_repos(new_folder):
+    """True if `new_folder` would be made outside every git repo, judged by the existing folder that
+    takes it. A repo's `.git` folder counts, since it is part of the repo though outside its work tree."""
+    existing = os.path.dirname(new_folder)
+    if '.git' in existing.replace('\\', '/').lower().split('/'):
+        return False
+    # git_work_tree_top answers None for a name bash would expand, which a Write path holds literally
+    # (`app/[id]`), so ask about the nearest folder above without one.
+    while re.search(r'[$%*?\[{`]', existing) and os.path.dirname(existing) != existing:
+        existing = os.path.dirname(existing)
+    return not is_in_git_work_tree(existing)
+
+
 def decide_write_edit(file_path):
     """Return ('allow'|'block'|'prompt', reason_or_None) for a Write/Edit path."""
     for entry in BLOCKED_CLAUDE_DIRS:
@@ -207,24 +211,24 @@ def decide_write_edit(file_path):
     if (is_in_git_repo(cwd) and is_path_within_cwd(file_path)) or is_in_git_work_tree(file_path):
         return 'allow', None
 
+    # A new folder outside these places is where scratch work lands when it skips `.tmp/`, and an
+    # allow rule as wide as a whole projects folder covers it too, so this runs ahead of the grants.
+    new_folder = first_new_folder(file_path)
+    if new_folder and _creates_folder_outside_repos(new_folder) and not (
+            is_path_within_trusted_destination(file_path) or is_in_trusted_script_dir(file_path)):
+        return 'block', (
+            f'BLOCKED: This would create the folder "{os.path.basename(new_folder)}" outside a git repo, a temp '
+            'folder and ~/Downloads. Write the file to .tmp/ in your working repo instead. If the user named '
+            'this exact path, tell them it needs to go somewhere else or that they should create the folder '
+            'themselves.'
+        )
+
     # The same places cp/mv/ln/mkdir may write outside the repo. A dir the user already covered with an
     # Edit/Write allow rule is theirs to have granted. A trusted destination dir (~/Downloads plus
     # config extras) takes a Write or Edit of a file that already exists as well as a new one:
     # cp and mv may already overwrite a file there, so a Write or Edit is as reversible as they are.
     if is_path_within_allowed_edits(file_path) or is_path_within_trusted_destination(file_path):
         return 'allow', None
-
-    # A script in a folder that is only named like a temp folder runs with the AI check of its contents,
-    # so redirect the file while it is being written. A folder in `trusted_script_dirs`,
-    # `recoverable_delete_dirs` or the Claude config folder keeps the prompt.
-    folder = temp_named_folder(resolved, cwd)
-    if folder and not (is_in_trusted_script_dir(file_path) or is_in_recoverable_delete_dir(file_path)):
-        base = os.path.basename(resolved)
-        return 'block', (
-            f'BLOCKED: "{base}" would go in "{folder}", a scratch folder outside every place this hook '
-            'trusts. Write it to .tmp/ in your working repo instead. If the user named this exact path, '
-            'tell them it needs to go somewhere else or that they should create it themselves.'
-        )
 
     if ask_ai_if_temp_file(file_path):
         return 'block', _temp_redirect_reason(file_path)

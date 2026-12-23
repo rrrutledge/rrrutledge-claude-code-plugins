@@ -119,7 +119,8 @@ def allow():
 def deny(reason):
     # Claude Code itself can refuse a write to .tmp/, so each message that sends work there also names a
     # place outside the checkout.
-    if '.tmp/' in reason and 'scratchpad' not in reason:
+    # The subprocess block judges only scripts in `.tmp/`, so naming another folder there would route around it.
+    if '.tmp/' in reason and 'scratchpad' not in reason and 'subprocess' not in reason:
         temp = tempfile.gettempdir().replace('\\', '/')
         reason += (
             ' If Claude Code refuses a write to .tmp/ because a background job has no worktree yet, use the '
