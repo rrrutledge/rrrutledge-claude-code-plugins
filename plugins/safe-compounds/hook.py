@@ -115,7 +115,19 @@ def allow():
     sys.exit(0)
 
 
+# Many block reasons send the caller to `.tmp/`, which Claude Code itself refuses
+# to write in a background session that has no worktree yet. Without a named way
+# to get a writable .tmp/, an agent improvises a scratch folder that prompts on cleanup.
+UNISOLATED_TMP_NOTE = (
+    ' If a write to .tmp/ is refused because this session has not isolated, run '
+    '`git worktree add --detach "<repo root>/.claude/worktrees/<task>"` and use that worktree\'s .tmp/ by its '
+    'full path. When done, delete the files you put there and run `git worktree remove` on that worktree.'
+)
+
+
 def deny(reason):
+    if '.tmp/' in reason:
+        reason += UNISOLATED_TMP_NOTE
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
         'permissionDecisionReason': reason}}))

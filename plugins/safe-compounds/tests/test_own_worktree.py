@@ -1,6 +1,9 @@
 """Which `.tmp` folders may be deleted whole: the session's own worktrees'."""
+import json
+
 import pytest
 
+import hook
 from safe_compounds import engine, prompts, trust
 from safe_compounds.approve import is_segment_trusted
 from test_units import set_config
@@ -118,4 +121,22 @@ def test_submodule_tmp_prompts(trees):
 def test_tmp_holding_a_repo_prompts(trees):
     (trees['own'] / '.tmp' / 'clone' / '.git').mkdir(parents=True)
     assert _rm_approved('rm -rf .tmp') is False
+
+
+def _denial(reason, capsys):
+    with pytest.raises(SystemExit):
+        hook.deny(reason)
+    return json.loads(capsys.readouterr().out)['hookSpecificOutput']['permissionDecisionReason']
+
+
+def test_a_block_sending_to_tmp_says_how_to_reach_one(trees, capsys):
+    text = _denial('BLOCKED: write it to .tmp/ instead.', capsys)
+    command = text.split('`')[1].replace('<repo root>', trees['main'].as_posix()).replace('<task>', 'errand')
+    trees['work_in'](trees['main'])
+    assert command.startswith('git worktree add --detach ')
+    assert _git(command) == 'allow'
+
+
+def test_a_block_that_never_mentions_tmp_is_unchanged(capsys):
+    assert _denial('BLOCKED: use the Write tool.', capsys) == 'BLOCKED: use the Write tool.'
 
