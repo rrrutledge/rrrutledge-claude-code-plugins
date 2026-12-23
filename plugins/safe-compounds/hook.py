@@ -57,6 +57,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -116,6 +117,14 @@ def allow():
 
 
 def deny(reason):
+    # Claude Code itself can refuse a write to .tmp/, so each message that sends work there also names a
+    # place outside the checkout.
+    if '.tmp/' in reason and 'scratchpad' not in reason:
+        temp = tempfile.gettempdir().replace('\\', '/')
+        reason += (
+            ' If Claude Code refuses a write to .tmp/ because a background job has no worktree yet, use the '
+            f'session scratchpad or a folder under {temp}/, and write its path out in full.'
+        )
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
         'permissionDecisionReason': reason}}))

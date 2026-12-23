@@ -16,7 +16,10 @@ and approval settings without a hook prompt. Claude Code may still confirm that
 write itself.
 
 A write that would create a file or folder directly in the home folder or a
-drive root is BLOCKed (paths.stray_root_entry gives the reason). A trusted
+drive root is BLOCKed (paths.stray_root_entry gives the reason). So is a write
+into a folder named for throwaway work that is outside every approved folder,
+`trusted_script_dirs` and `recoverable_delete_dirs`, unless the session is working
+in that folder. A trusted
 destination dir takes new and existing files alike; the reason sits beside
 that check in decide_write_edit.
 """
@@ -27,7 +30,7 @@ from . import ai
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, is_in_git_repo, is_in_git_work_tree, is_in_temp_location,
-    is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
+    is_in_recoverable_delete_dir, is_in_trusted_script_dir, is_new_loose_project_file, is_path_within_allowed_edits, is_path_within_cwd, is_path_within_trusted_destination,
     is_within_claude_jobs_dir, is_within_alt_job_tmp_dir, path_under, resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 
@@ -39,6 +42,26 @@ TEMP_FILE_NAME_PATTERNS = [
     re.compile(r'[_.-][Ss][Cc][Rr][Aa][Tt][Cc][Hh]$'),
     re.compile(r'[_.-][Ss][Tt][Aa][Gg][Ii][Nn][Gg]$'),
 ]
+
+
+# A folder named for throwaway work: its name is `tmp`, `temp` or `scratch`, or ends in `tmp` or
+# `scratch` after `_`, `.` or `-`. A trailing `temp` often means temperature (`cpu-temp`), and
+# `staging` often names a deploy environment, so neither counts.
+TEMP_FOLDER_NAME_PATTERN = re.compile(r'(^|[_.-])(tmp|scratch)$|^temp$', re.IGNORECASE)
+
+
+def temp_named_folder(path, cwd):
+    """The first folder above `path` that is named for throwaway work, or None.
+    A folder that holds the home folder or `cwd` belongs to the user's home or current work, so its
+    name doesn't count."""
+    folders = path.split('/')[:-1]
+    homes = (os.path.expanduser('~'), cwd)
+    for index, part in enumerate(folders):
+        folder = '/'.join(folders[:index + 1])
+        if TEMP_FOLDER_NAME_PATTERN.search(part) and not any(
+                path_under(base, folder, resolve_cwd=False) for base in homes):
+            return part
+    return None
 
 
 def looks_like_temp_file_by_name(file_path):
@@ -69,8 +92,7 @@ def _temp_redirect_reason(file_path):
     base = os.path.basename(file_path.replace('\\', '/'))
     return (
         f'BLOCKED: "{base}" looks like a temporary file but is not in .tmp/. '
-        'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt). '
-        'Per CLAUDE.md, .tmp/ is the only location for temporary staging files.'
+        'Write it to .tmp/ instead (e.g. .tmp/commit-msg.txt).'
     )
 
 
@@ -191,6 +213,18 @@ def decide_write_edit(file_path):
     # cp and mv may already overwrite a file there, so a Write or Edit is as reversible as they are.
     if is_path_within_allowed_edits(file_path) or is_path_within_trusted_destination(file_path):
         return 'allow', None
+
+    # A script in a folder that is only named like a temp folder runs with the AI check of its contents,
+    # so redirect the file while it is being written. A folder in `trusted_script_dirs`,
+    # `recoverable_delete_dirs` or the Claude config folder keeps the prompt.
+    folder = temp_named_folder(resolved, cwd)
+    if folder and not (is_in_trusted_script_dir(file_path) or is_in_recoverable_delete_dir(file_path)):
+        base = os.path.basename(resolved)
+        return 'block', (
+            f'BLOCKED: "{base}" would go in "{folder}", a scratch folder outside every place this hook '
+            'trusts. Write it to .tmp/ in your working repo instead. If the user named this exact path, '
+            'tell them it needs to go somewhere else or that they should create it themselves.'
+        )
 
     if ask_ai_if_temp_file(file_path):
         return 'block', _temp_redirect_reason(file_path)

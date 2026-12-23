@@ -2473,6 +2473,26 @@ CASES = [
     {"id": "write_home_repo_prompts", "tool": "Write", "file_path": "{HOME}/projects/data.json",
      "home_files": {".git/HEAD": "x", "projects/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
 
+    # Scratch-named folders: which writes are redirected (the writes.py docstring gives the rule).
+    {"id": "write_scratch_folder", "tool": "Write", "file_path": "{HOME}/Dev/site-scratch/read.js",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "BLOCK"},
+    {"id": "edit_scratch_folder_nested", "tool": "Edit", "file_path": "{HOME}/Dev/scratch/a/read.js",
+     "home_files": {"Dev/scratch/a/read.js": "x"}, "cwd": "plain", "expect": "BLOCK"},
+    {"id": "write_downloads_scratch_folder", "tool": "Write", "file_path": "{HOME}/Downloads/x-scratch/a.js",
+     "cwd": "plain", "expect": "ALLOW"},
+    {"id": "write_repo_scratch_folder", "tool": "Write", "file_path": "{CWD}/x-scratch/a.js",
+     "cwd": "git", "expect": "ALLOW"},
+    {"id": "write_staging_folder_prompts", "tool": "Write", "file_path": "{HOME}/Dev/infra-staging/main.tf",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_temperature_folder_prompts", "tool": "Write", "file_path": "{HOME}/Dev/cpu-temp/main.py",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_temp_prefix_folder_prompts", "tool": "Write", "file_path": "{HOME}/Dev/temp-sensor/main.py",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_claude_config_scratch_folder", "tool": "Write", "file_path": "{HOME}/.claude/x-scratch/a.js",
+     "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_scratch_folder_beside_cwd", "tool": "Write", "file_path": "{CWD}/../site-scratch/a.js",
+     "cwd": "plain", "expect": "BLOCK"},
+
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]

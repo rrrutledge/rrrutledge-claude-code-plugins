@@ -313,6 +313,12 @@ def test_write_climbing_out_of_tmp_is_judged_where_it_lands():
     assert writes.decide_write_edit('C:/Windows/.tmp/../evil.txt')[0] == 'prompt'
 
 
+def test_scratch_folder_the_session_works_in_does_not_count():
+    assert writes.temp_named_folder('D:/work/site-scratch/a.js', 'D:/work/site-scratch') is None
+    assert writes.temp_named_folder('D:/work/site-scratch/a.js', 'D:/work/repo') == 'site-scratch'
+    assert writes.temp_named_folder('/d/work/site-scratch/a.js', 'D:/work/site-scratch') is None
+
+
 def test_write_inside_tmp_is_approved(cwd):
     assert writes.decide_write_edit('.tmp/a/../b.txt') == ('allow', None)
     assert writes.decide_write_edit(os.path.join(os.path.expanduser('~'), '.x', '.tmp', 'y.txt')) == ('allow', None)

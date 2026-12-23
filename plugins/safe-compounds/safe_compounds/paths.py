@@ -142,7 +142,7 @@ def stray_root_reason(entry):
     temp = tempfile.gettempdir().replace('\\', '/')
     return (
         f'BLOCKED: This would create "{os.path.basename(entry)}" directly in your home folder or a drive root. '
-        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full); '
+        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full), such as the session scratchpad; '
         'otherwise put it inside a git repo. '
         'If the user named this exact path, tell them it needs to go somewhere else or that they should create it themselves.'
     )
