@@ -227,9 +227,7 @@ instructions: |-
     work until the registry has enough history built up.
   - `scripts/end-session.py` (next to the launcher) is the correct way for a session to close
     itself: it fires this plugin's SessionEnd hooks with the same payload the harness would send,
-    then ends the session. A background session removes itself with `claude rm` (the
-    removal-versus-stop rules are in `commands/close.md`); a session Russell started by hand in a
-    terminal has its hosting tab's process tree killed. Anything that instructs a session to self-close should route through it (the
+    then ends the session (its header says how, for each kind of session). Anything that instructs a session to self-close should route through it (the
     drainer forwards via its own thin resolver, `close-session.py`), since a raw `taskkill` skips
     SessionEnd and strands a registry entry.
   - `/close` runs `scripts/end-session.py` on demand, for a session that's done and wants to close
