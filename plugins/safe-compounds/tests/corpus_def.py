@@ -606,6 +606,18 @@ CASES = [
     {"id": "negated_xargs_wrapped_sh_c", "tool": "Bash", "command": "! xargs -I{} timeout 5 sh -c 'echo {}'", "expect": "BLOCK"},
     {"id": "bash_exe_uppercase_c", "tool": "Bash", "command": "bash.EXE -c 'ls'", "expect": "BLOCK"},
     {"id": "bash_rcfile_no_c","tool": "Bash", "command": "bash --rcfile settings run-tool", "expect": "PROMPT"},
+    # --- xargs feeding git log/show revisions: rewrite to `git log --stdin` -----
+    {"id": "xargs_git_log", "tool": "Bash", "command": "cat .tmp/revs | xargs git log --no-walk=unsorted --format=\"%h %s\" | cut -c1-120", "expect": "BLOCK"},
+    {"id": "xargs_git_log_one_each", "tool": "Bash", "command": "cat .tmp/revs | xargs -n1 git log -1 --oneline", "expect": "BLOCK"},
+    {"id": "xargs_git_log_replace", "tool": "Bash", "command": "cat .tmp/revs | xargs -I{} git log -1 --oneline {}", "expect": "BLOCK"},
+    {"id": "xargs_git_show", "tool": "Bash", "command": "cat .tmp/revs | timeout 60 xargs git -C .tmp/repo show --stat", "expect": "BLOCK"},
+    {"id": "xargs_git_log_range", "tool": "Bash", "command": "cat .tmp/revs | xargs -I{} git log --oneline {}..main", "expect": "PROMPT"},
+    {"id": "xargs_git_log_attached_value", "tool": "Bash", "command": "cat .tmp/patterns | xargs -I{} git log --oneline -S{}", "expect": "PROMPT"},
+    {"id": "xargs_git_log_paths", "tool": "Bash", "command": "cat .tmp/files | xargs git log --oneline --", "expect": "PROMPT"},
+    {"id": "xargs_git_log_replace_path", "tool": "Bash", "command": "cat .tmp/files | xargs -I{} git log --oneline -- {}", "expect": "PROMPT"},
+    {"id": "xargs_git_status", "tool": "Bash", "command": "cat .tmp/files | xargs git status", "expect": "PROMPT"},
+    {"id": "find_exec_git_log", "tool": "Bash", "command": "find . -name \"*.py\" -exec git log -1 --oneline {} +", "expect": "PROMPT"},
+    {"id": "git_log_stdin", "tool": "Bash", "command": "cat .tmp/revs | git log --no-walk=unsorted --format=\"%h %s\" --stdin", "expect": "ALLOW"},
     {"id": "glab_xargs_picks_subcommand", "tool": "Bash", "command": "echo ci trace | xargs glab", "expect": "PROMPT"},
 
     # --- glab issue create --------------------------------------------------
