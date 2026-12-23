@@ -358,17 +358,77 @@ def _saved_flags_ok(short_id):
     return True if state is None else _flags_whole(state.get("respawnFlags"))
 
 
-def _service_command(verb, short_id, config_dir):
+def _service_command(verb, short_id, config_dir, *flags, timeout=60):
     try:
-        run_bounded(["claude", verb, short_id], timeout=60, env=_account_env(config_dir, _launch_env()),
-                    creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        return run_bounded(["claude", verb, short_id, *flags], timeout=timeout,
+                           env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(["claude", verb, short_id], 1, "", str(e))
 
 
 def stop_session(short_id, config_dir):
-    """`claude stop <short_id>` on the account holding the job. Best effort."""
-    _service_command("stop", short_id, config_dir)
+    """`claude stop <short_id>` on the account holding the job. Best effort: returns None, or the error
+    when it failed."""
+    res = _service_command("stop", short_id, config_dir)
+    return (res.stdout + res.stderr).strip() or f"exit {res.returncode}" if res.returncode else None
+
+
+REMOVE_TIMEOUT = 900  # seconds; deleting one worktree took over 45 on a loaded machine
+# The command a `claude rm` refused over unpushed commits offers: group 1 its argument, group 2 the commit.
+_DISCARD_RE = re.compile(r"--discard-unpushed (([0-9a-f]{40})@\S+)")
+
+
+def _already_merged(commit, worktree):
+    """True when `worktree` has no uncommitted work and `commit` is the head of a merged PR. A squash
+    merge that deletes the remote branch leaves the commits on no remote, so `claude rm` calls them
+    unpushed though main holds the work."""
+    try:
+        status = run_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
+                             creationflags=NO_WINDOW)
+        if status.returncode or status.stdout.strip():
+            return False
+        prs = run_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
+                          timeout=60, cwd=worktree, creationflags=NO_WINDOW)
+        return prs.returncode == 0 and any(pr["headRefOid"] == commit for pr in json.loads(prs.stdout))
+    except (OSError, ValueError):
+        return False
+
+
+def session_worktree(job):
+    """The worktree `claude rm` deletes with the session whose job record is `job`, wherever its shell is
+    now, or None. A session launched inside an existing worktree has no worktreePath, only its cwd."""
+    path = job.get("worktreePath") or (linked_worktree(job.get("cwd") or os.getcwd()) or (None,))[0]
+    return path if path and os.path.isdir(path) else None
+
+
+def remove_session(short_id):
+    """`claude rm <short_id>` on the account holding the job: ends the session, drops its job record, and
+    deletes its worktree. A refusal over commits a merged PR already holds (_already_merged) is
+    answered with the discard command it offers; any other refusal stops the session instead. Returns
+    None once the session and its worktree are gone, else why the worktree is still there.
+
+    Run it from a process outside the session: `claude rm` ends the session before it deletes the
+    worktree, so as the session's own child it dies in between."""
+    config_dir, job = find_job(short_id)
+    if not job:  # an unreadable record: the closing session's own account, which this process inherited
+        config_dir, job = os.environ.get("CLAUDE_CONFIG_DIR"), {}
+    worktree = session_worktree(job)
+
+    def rm(*flags):
+        res = _service_command("rm", short_id, config_dir, *flags, timeout=REMOVE_TIMEOUT)
+        return res.returncode, _ANSI_RE.sub("", res.stdout + res.stderr).strip()
+
+    code, output = rm()
+    offer = _DISCARD_RE.search(output)
+    if code and offer and worktree and _already_merged(offer[2], worktree):
+        code, output = rm("--discard-unpushed", offer[1])
+    if code:
+        reason = output or f"`claude rm` exited {code}"
+        error = stop_session(short_id, config_dir)
+        return f"{reason}\nThe session may still be running, since `claude stop` failed too: {error}" if error else reason
+    if worktree and os.path.isdir(worktree):
+        return f"`claude rm` reported success, but {worktree} is still there"
+    return None
 
 
 def respawn_session(short_id, config_dir):
@@ -1176,6 +1236,31 @@ def orphan_wake_note(agents):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
     before-you-start section against `agents` (a `claude agents` scan), then ORPHAN_WAKE_OUTCOMES."""
     return ORPHAN_WAKE_INTRO + duplicate_check_section(agents) + ORPHAN_WAKE_OUTCOMES
+
+
+def linked_worktree(path):
+    """`(worktree root, main checkout)` when the folder `path` is in a linked git worktree, else None."""
+    try:
+        res = run_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                           "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
+    except OSError:
+        return None
+    if res.returncode:
+        return None
+    root, git_dir, common = (os.path.normpath(line) for line in res.stdout.splitlines())
+    return None if _norm(git_dir) == _norm(common) else (root, os.path.dirname(common))
+
+
+def outside_worktree(seed_file):
+    """`seed_file`, or, when it sits in a linked worktree, its copy in `<main checkout>/.tmp/<worktree
+    name>/`: the launching session's close deletes its worktree, and the new session reads the file
+    after that. The file alone is copied, as it is."""
+    tree = linked_worktree(os.path.dirname(seed_file))
+    if not tree:
+        return seed_file
+    dest = os.path.join(tree[1], ".tmp", os.path.basename(tree[0]))
+    os.makedirs(dest, exist_ok=True)
+    return shutil.copy(seed_file, dest)
 
 
 def prompt_seed(prompt_file, lead=""):
