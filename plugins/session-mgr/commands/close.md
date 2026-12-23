@@ -7,8 +7,6 @@ Close this Claude Code session the same way a drainer worker self-closes when it
 First, when Russell gave this session the state of a contact or task a Trello card tracks - by a screenshot, pasted text, or his own account of what happened - and the card's comments don't yet record it, write it to that card as a dated comment, per the `trello-outreach` skill's "Keep a tracked card current with what only Russell can see".
 The conversation ends with the close, and the card is what a later session reads.
 
-Next, for a plain close (without `--pause`) from a worktree, copy any file in its `.tmp/` that is still needed to the main checkout's `.tmp/`, because that close deletes the worktree and everything in it.
-
 Then run, via the Bash tool:
 
 ```bash
