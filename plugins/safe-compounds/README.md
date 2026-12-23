@@ -153,6 +153,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+| `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_update_target` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -284,7 +285,7 @@ safe_compounds/
   prompts.py             records each deferred call and starts its investigation when it prompts
   transcript_approval.py approves an eligible call you asked for in the current turn
   transcript_approvable.json  the shapes it may approve
-  session_mgr.py         finds session-mgr's scripts for background work
+  session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
   engine.py              the shape engine: judges a program by its spec in specs/

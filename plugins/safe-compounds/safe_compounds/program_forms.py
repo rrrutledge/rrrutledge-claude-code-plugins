@@ -15,6 +15,7 @@ import os
 import re
 
 from . import procs
+from .config import get_config
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
@@ -675,6 +676,7 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
+#                                           (an update from a `trusted_marketplaces` marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -707,6 +709,37 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
+def plugin_update_target(args):
+    """The marketplace a `claude` call updates from, given its words after the program: `plugin
+    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
+    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
+    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
+    this reads."""
+    if args[:1] not in (['plugin'], ['plugins']):
+        return None
+    if args[1:3] == ['marketplace', 'update']:
+        rest, valued = args[3:], ()
+    elif args[1:2] == ['update']:
+        rest, valued = args[2:], ('-s', '--scope')
+    else:
+        return None
+    names = []
+    words = iter(rest)
+    for word in words:
+        if word in valued:
+            next(words, None)
+        elif word.startswith('-'):
+            if word != '--json' and not (valued and word.startswith('--scope=')):
+                return None
+        else:
+            names.append(word)
+    if len(names) != 1:
+        return None
+    if not valued:
+        return names[0]
+    return names[0].partition('@')[2] or None
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
@@ -716,6 +749,9 @@ def _claude_ok(args):
     outside the write areas prompts, since the log could land in a shell startup
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
+    trusted = get_config().get('trusted_marketplaces')
+    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+        return True
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')
@@ -779,21 +815,37 @@ def _hostname_ok(args):
 
 
 # ----------------------------------------------------------------- setx -------
-# The drainer's two worker-count settings. Each is a small number in the user's
-# own environment, undone by setting the old number again; raising one only
-# starts more local sessions.
-_SETX_TUNING_VARIABLES = {'DRAINER_TARGET_REVIEWABLE', 'DRAINER_MAX_CONCURRENT'}
+# The settings of this repo's plugins that tune how the drainer and the browser
+# run, each mapped to the values it takes. A change stays in the user's own
+# environment and is undone by setting the old value again. A variable that
+# holds a credential, or that switches a send or safety check, stays out.
+_SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
+_SETX_TUNING_VARIABLES = {
+    'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
+    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
+    'DRAINER_SELF_NAME': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
+    'BROWSER_CHAUFFEUR_AGENT': _SETX_NAME,
+    # The browser's three have floors: a low value closes tabs that are in use,
+    # or cuts off ordinary scripts.
+    'BROWSER_CHAUFFEUR_MAX_TABS': r'[1-9][0-9]',  # 10 or more
+    'BROWSER_CHAUFFEUR_TAB_TTL': r'[1-9][0-9]{4,6}',  # seconds, 10000 or more
+    'BROWSER_CHAUFFEUR_SCRIPT_TIMEOUT_MS': r'[3-9][0-9]{5}|[1-9][0-9]{6,7}',  # 5 minutes or more
+}
 
 
 def _setx_ok(args):
-    """Approve `setx <drainer worker-count variable> <0-99>`.
+    """Approve `setx <tuning variable> <value>`, the value in that variable's form.
 
     Every other call prompts: another variable can hold something (`PATH`) whose
     old value is lost once overwritten or cut off at 1024 characters, `/M` sets
     it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
     value read from the registry or a file, and `/X` with `/F` only lists a
     file's fields, which is too rare to need a rule."""
-    return len(args) == 2 and args[0] in _SETX_TUNING_VARIABLES and re.fullmatch(r'[0-9]{1,2}', args[1]) is not None
+    if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
+        return False
+    return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
 
 
 CHECKERS = {
@@ -843,6 +895,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
+    # setx stores what it is handed, so an expanded variable could copy a
+    # credential into a tuning setting.
+    if name == 'setx' and '$' in rest:
+        return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])
