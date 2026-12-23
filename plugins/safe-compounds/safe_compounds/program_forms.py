@@ -11,18 +11,21 @@ write (commands._dest_allowed): the working directory, a trusted location, a
 worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
 own set, in _rm_ok.
 """
+import json
 import os
 import re
 
 from . import procs
 from .config import get_config
+from .checks import _git_read
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
+    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
-from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
+from .process_prompt import _claude_dir
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
 
@@ -662,7 +665,8 @@ _CLAUDE_FLAG_GATED = {
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
-# Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
+# Approved with one session id and no flag (`rm` also with `--discard-unpushed`, as
+# _discards_only_commits says). The conversation is kept, and a session stopped or restarted
 # mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
 # holding unpushed or uncommitted work unless a flag says to.
 # Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
@@ -740,6 +744,83 @@ def plugin_update_target(args):
     return names[0].partition('@')[2] or None
 
 
+_CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
+_CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
+
+
+_lead_words = []
+
+
+def note_lead_segment(segments):
+    """Hold the words of the command's first segment, the one call that runs on
+    the files as the hook reads them. A command that discards twice holds none,
+    since the second call would match the first's words."""
+    global _lead_words
+    once = sum('--discard-unpushed' in segment for segment in segments) == 1
+    _lead_words = bash_words((strip_redirections(segments[0]) or '').strip()) or [] if once else []
+
+
+def _leads_command(args):
+    return bool(_lead_words) and checked_program(_lead_words[0]) == 'claude' and _lead_words[1:] == args
+
+
+def _discards_only_commits(job, value):
+    """True when `claude rm <job> --discard-unpushed <commit>@<worktree-id>`
+    can lose nothing but commits that `git branch <name> <commit>` brings back
+    until git prunes them, the loss `git branch -D` is approved with. Read live
+    from the job's record and its worktree:
+
+    - the worktree is a linked one, checked out at the commit the call names
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the worktree's
+      git folder and go with it
+    - the job's branch, if it still exists, holds no commit the named one lacks
+    - no ref private to the worktree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`), which goes with it
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+
+    Ignored files go with the worktree, as under a plain `claude rm`, and so
+    does its HEAD reflog, which lists only commits HEAD has already left."""
+    commit = _CLAUDE_DISCARD_VALUE.fullmatch(value)
+    if not commit or not _CLAUDE_JOB_ID.fullmatch(job):
+        return False
+    try:
+        with open(os.path.join(_claude_dir(), 'jobs', job, 'state.json'), encoding='utf-8') as f:
+            record = json.load(f)
+        folder, branch = record['worktreePath'], record['worktreeBranch']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not (isinstance(folder, str) and isinstance(branch, str) and os.path.isabs(folder) and branch):
+        return False
+    # git runs the programs a repository's own config names while it reads (checks.py).
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False
+    found = (_git_read(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir', 'HEAD') or '').splitlines()
+    if len(found) != 3:
+        return False
+    top, git_dir, head = found
+    if (os.path.realpath(top) != os.path.realpath(folder) or head != commit[1]
+            or os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees'
+            or any(os.path.lexists(os.path.join(git_dir, name))
+                   for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH'))):
+        return False
+    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if changes != '' or index is None:
+        return False
+    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    if _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') != '':
+        return False
+    ref = f'refs/heads/{branch}'
+    held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
+    return held is not None and (ref not in held.splitlines()
+                                 or _git_read(folder, 'merge-base', '--is-ancestor', ref, commit[1]) is not None)
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
@@ -752,6 +833,9 @@ def _claude_ok(args):
     trusted = get_config().get('trusted_marketplaces')
     if isinstance(trusted, list) and plugin_update_target(args) in trusted:
         return True
+    if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
+        # An earlier segment could put a file in the worktree after this check.
+        return _leads_command(args) and _discards_only_commits(args[1], args[3])
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')
