@@ -30,7 +30,7 @@ import tempfile
 from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, rules, terminal_tab
+from . import engine, rules, session_mgr, terminal_tab
 from .commands import (CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, is_launch_target_safe,
                        sed_has_inplace_flag, start_positionals)
 from .log import log_debug
@@ -41,7 +41,7 @@ from .paths import (
     is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, writer_outputs
+from .program_forms import WRITER_SPECS, plugin_update_target, writer_outputs
 from .unknown_flags import _find, _run
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
@@ -1517,6 +1517,20 @@ def detect_start_interpreter(command):
     return None
 
 
+# This repo's marketplace, whose updates go through ship-plugin's sync.
+_OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
+
+
+def detect_own_marketplace_update(command):
+    """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
+    it by hand, else None. None too where ship-plugin isn't installed."""
+    if not any(_program(words[0]) == 'claude' and plugin_update_target(words[1:]) == _OWN_MARKETPLACE
+               for words in _launched_runs(command)):
+        return None
+    path = session_mgr.plugin_file('ship-plugin', os.path.join('skills', 'ship-plugin', 'scripts', 'ship.py'))
+    return path and os.path.normpath(path).replace('\\', '/')
+
+
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1588,6 +1602,12 @@ def enforce_bash(command, written=None):
     table_block = block_message(list(_launched_runs(command)))
     if table_block:
         return table_block
+
+    sync_script = detect_own_marketplace_update(command)
+    if sync_script:
+        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
+                f'`python "{sync_script}" --sync-only` as its own command: it '
+                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
 
     started = detect_start_interpreter(command)
     if started:

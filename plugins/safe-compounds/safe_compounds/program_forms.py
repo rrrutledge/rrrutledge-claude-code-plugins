@@ -15,6 +15,7 @@ import os
 import re
 
 from . import procs
+from .config import get_config
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
@@ -675,6 +676,7 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
+#                                           (an update from a `trusted_marketplaces` marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -707,6 +709,37 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
+def plugin_update_target(args):
+    """The marketplace a `claude` call updates from, given its words after the program: `plugin
+    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
+    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
+    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
+    this reads."""
+    if args[:1] not in (['plugin'], ['plugins']):
+        return None
+    if args[1:3] == ['marketplace', 'update']:
+        rest, valued = args[3:], ()
+    elif args[1:2] == ['update']:
+        rest, valued = args[2:], ('-s', '--scope')
+    else:
+        return None
+    names = []
+    words = iter(rest)
+    for word in words:
+        if word in valued:
+            next(words, None)
+        elif word.startswith('-'):
+            if word != '--json' and not (valued and word.startswith('--scope=')):
+                return None
+        else:
+            names.append(word)
+    if len(names) != 1:
+        return None
+    if not valued:
+        return names[0]
+    return names[0].partition('@')[2] or None
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
@@ -716,6 +749,9 @@ def _claude_ok(args):
     outside the write areas prompts, since the log could land in a shell startup
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
+    trusted = get_config().get('trusted_marketplaces')
+    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+        return True
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')

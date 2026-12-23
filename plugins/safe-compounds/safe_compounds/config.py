@@ -58,6 +58,11 @@ back. An `rm` that removes only files is approved there (flags and exceptions:
 `program_forms._rm_ok`). List a folder only when you accept the folder's
 recovery window.
 
+`trusted_marketplaces` names plugin marketplaces whose updates run without a
+prompt (`program_forms.plugin_update_target` gives the forms). An update installs
+whatever the marketplace holds now, hooks included, so list one only when you
+trust everyone who can change it.
+
 `auto_explain_repo` is your local checkout of this repo. Setting it turns on
 investigations of the calls the hook defers to a prompt (prompts.py says how);
 it needs the session-mgr plugin.
@@ -81,6 +86,7 @@ _DEFAULTS = {
     "trusted_destination_dirs": [],
     "recoverable_delete_dirs": [],
     "auto_explain_repo": "",
+    "trusted_marketplaces": [],
     "transcript_approval_general": "off",
 }
 
