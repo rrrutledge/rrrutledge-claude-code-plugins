@@ -1380,10 +1380,11 @@ def detect_native_process_substitution(command):
 
     Git Bash writes such a group as `/proc/<pid>/fd/<n>`, which only its own
     MSYS programs (`<git>/usr/bin`) can open, so the call fails as written.
-    A program counts as native when `_find` locates it anywhere else. A
-    builtin, a function or a name that isn't found is left alone, and so is a
-    substitution fed to stdin (`jq . < <(...)`), which any program reads, or
-    one that belongs to a wrapper (`xargs -a <(...)`)."""
+    A program counts as native when `_find` or `_which` locates it anywhere
+    else. A builtin, a function, a name that isn't found or a program given by
+    relative path is left alone, and so is a substitution fed to stdin
+    (`jq . < <(...)`), which any program reads, or one that belongs to a
+    wrapper (`xargs -a <(...)`)."""
     if os.name != 'nt':
         return None
     for body in process_substitution_bodies(command):
@@ -1597,7 +1598,7 @@ def enforce_bash(command, written=None):
                 'Bash makes for `<(...)` or `>(...)`, so this call fails. Pipe the data instead: '
                 f'`producer | {native} ...` (with `-` where {native} needs it to read stdin), or '
                 f'`{native} ... | consumer` in place of `>(...)`. To compare two outputs, `diff <(a) <(b)` '
-                'works. Where one pipe cannot carry it, have the producing program write a file in .tmp/ with '
+                'works. Where one pipe cannot carry the data, have the producing program write a file in .tmp/ with '
                 'its own output option, or do both steps in a .tmp/ Python script.')
 
     spec_block = detect_spec_block(command)
