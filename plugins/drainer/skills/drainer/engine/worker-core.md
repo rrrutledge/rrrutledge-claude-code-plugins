@@ -129,7 +129,8 @@ When the printed day is later than today, run the checks above, and if they stil
 Record the move the way the source's CLEAR records a re-date, naming the arguments you passed, so the next check reuses them.
 An item whose source keeps no next date waits on a Trello card with that Start.
 Other open work on the item goes ahead now, and its date moves once the nudge is all that's left.
-When the printed day falls past a deadline, an event, or the close of a stated window the nudge is about, bring the item to Russell with its date unchanged, and he decides what happens.
+When the printed day falls past a cutoff the nudge has to beat - a deadline someone set, an event, or the close of a stated window - bring the item to Russell with its date unchanged, and he decides what happens.
+Otherwise move the date to the printed day without asking, whether the earlier day was chosen for the follow-up itself or worked out from a cadence, a grace period, or your judgment of when the work should be done.
 
 For an unknown mechanism internal to the user's organization, consult the user's designated internal knowledge source first (if their `context.md` names one) before asking the user directly.
 
