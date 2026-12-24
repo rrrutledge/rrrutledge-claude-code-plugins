@@ -104,7 +104,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
 | A call that would prompt, though the hook would approve it as two calls | BLOCKs it, asking for two calls | `find_split_block` in `hook.py` |
-| Write and Edit | Approves trusted locations, and redirects stray temp files to `.tmp/` | `writes.py` |
+| Write and Edit | Approves trusted locations, redirects stray temp files to `.tmp/`, and blocks creating a folder outside the places it names | `writes.py` |
 | MCP tools | Approves read-only and reversible verbs | `mcp.py` |
 | Workflow | Approves saved workflows you name, and has the AI read an inline script's prompts | `workflow.py` |
 | EnterWorktree and ExitWorktree | Approves a new worktree and a leave that loses no work | `worktree_tool.py` |
@@ -148,7 +148,7 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, and which `NODE_PATH` may name |
+| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir`, `unzip -n` and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
