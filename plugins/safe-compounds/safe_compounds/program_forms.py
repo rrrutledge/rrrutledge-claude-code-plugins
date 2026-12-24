@@ -932,6 +932,24 @@ def _setx_ok(args):
     return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
 
 
+# ------------------------------------------------------------- notepad -------
+def _notepad_ok(args):
+    """Approve Notepad opening one local file of any type: it shows the file as
+    text and changes nothing until the user saves.
+
+    A switch prompts (`/p` and `/pt` print, `/.SETUP` changes file
+    associations), and so does a network path (`\\\\server`, `\\??\\UNC`) or URL,
+    since opening one can send the Windows sign-in to that server. So a leading
+    `-` or `\\` never passes, and a leading `/` passes only as a folder path
+    (`/c/x`). A `"` prompts, since Windows could strip it off a hidden `\\\\`."""
+    if len(args) != 1:
+        return False
+    path = args[0].lstrip()
+    if not path or path[0] in '-\\' or '"' in path or '://' in path:
+        return False
+    return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
+
+
 CHECKERS = {
     'rm': _rm_ok,
     'setx': _setx_ok,
@@ -950,6 +968,7 @@ CHECKERS = {
     'date': _date_ok,
     'hostname': _hostname_ok,
     'npx': _npx_ok,
+    'notepad': _notepad_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 

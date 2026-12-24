@@ -1567,29 +1567,31 @@ def detect_full_path_program(command):
     return None
 
 
-# Script interpreters `start` may be handed. The ones ending in `w` are
-# windowless and drop the output a session needs, so the direct form drops it.
-_STARTED_INTERPRETERS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node'}
+# Programs with their own argument rules, which `start` may be handed: script
+# interpreters and Notepad. The ones ending in `w` are windowless and drop the
+# output a session needs, so the direct form drops it.
+_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
 
 
-def detect_start_interpreter(command):
-    """`(interpreter, direct)` for the first script interpreter `command` hands
-    to `start`, else None: the word as written, and what to run instead.
-    `start` hides the script from the checks a direct call gets. `&` is the
+def detect_start_direct_only(command):
+    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
+    hands to `start`, else None: the word as written, and what to run instead.
+    `start` hides the arguments from the checks a direct call gets, and looks
+    in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
     not a background task, which the harness can stop when memory runs low.
-    A first word holding a space, unless it names an interpreter, is a window
-    title, so the program follows it. A URL or folder named like an interpreter,
+    A first word holding a space, unless it names such a program, is a window
+    title, so the program follows it. A URL or folder named like one,
     with nothing after it, only opens, so it passes."""
     for words in _program_words(command):
         if words[0].lower() != 'start':
             continue
         targets = start_positionals(words[1:])
-        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _STARTED_INTERPRETERS:
+        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _DIRECT_ONLY_PROGRAMS:
             targets = targets[1:]
         if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
             continue
-        if _program(targets[0]) in _STARTED_INTERPRETERS:
+        if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
             return targets[0], f'"{direct}"' if '/' in direct else direct
     return None
@@ -1687,12 +1689,12 @@ def enforce_bash(command, written=None):
                 f'`python "{sync_script}" --sync-only` as its own command: it '
                 'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
 
-    started = detect_start_interpreter(command)
+    started = detect_start_direct_only(command)
     if started:
         written, direct = started
-        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check the script. Run it directly: '
-                f'`{direct} <the same arguments> &` keeps it running after the call returns (give the script\'s '
-                'full path if `start //d` set its folder). To be notified when it '
+        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
+                'paths if `start //d` set the folder). To be notified when it '
                 'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
                 'memory runs low, so use `&` for a server that has to stay up.')
 
