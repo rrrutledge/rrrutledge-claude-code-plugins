@@ -2525,6 +2525,26 @@ CASES = [
     {"id": "write_home_repo_prompts", "tool": "Write", "file_path": "{HOME}/projects/data.json",
      "home_files": {".git/HEAD": "x", "projects/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
 
+    # A write that would create a folder outside every approved place is redirected, grant or not.
+    {"id": "write_new_folder_in_granted_dir", "tool": "Write", "file_path": "{HOME}/Dev/site-work/read.js",
+     "home_files": {"Dev/keep": "x", ".claude/settings.json": '{"permissions": {"allow": ["Edit(~/Dev/**)"]}}'},
+     "cwd": "plain", "expect": "BLOCK"},
+    {"id": "write_existing_folder_in_granted_dir", "tool": "Write", "file_path": "{HOME}/Dev/site-work/read.js",
+     "home_files": {"Dev/site-work/keep": "x", ".claude/settings.json": '{"permissions": {"allow": ["Edit(~/Dev/**)"]}}'},
+     "cwd": "plain", "expect": "ALLOW"},
+    {"id": "write_new_folder_ungranted", "tool": "Write", "file_path": "{HOME}/Dev/a/b/main.tf",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "BLOCK"},
+    {"id": "write_new_folder_in_downloads", "tool": "Write", "file_path": "{HOME}/Downloads/x/a.js",
+     "cwd": "plain", "expect": "ALLOW"},
+    {"id": "write_new_folder_in_claude_config", "tool": "Write", "file_path": "{HOME}/.claude/x/a.js",
+     "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_new_folder_under_bracket_folder", "tool": "Write", "file_path": "{CWD}/../other/app/[id]/edit/page.tsx",
+     "files": {"../other/.git/HEAD": "x", "../other/app/[id]/keep": "x"}, "cwd": "plain", "expect": "PROMPT"},
+    {"id": "write_new_git_folder_outside_repo", "tool": "Write", "file_path": "{HOME}/Dev/newthing/.git/HEAD",
+     "home_files": {"Dev/keep": "x"}, "cwd": "plain", "expect": "BLOCK"},
+    {"id": "write_new_bracket_folder_in_other_repo", "tool": "Write", "file_path": "{CWD}/../other/app/[id]/page.tsx",
+     "files": {"../other/.git/HEAD": "x"}, "cwd": "plain", "expect": "PROMPT"},
+
     # --- PowerShell tool ----------------------------------------------------
     {"id": "powershell_tool", "tool": "PowerShell", "command": "Get-Process", "expect": "BLOCK"},
 ]
