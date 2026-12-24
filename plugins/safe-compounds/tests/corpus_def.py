@@ -1503,6 +1503,21 @@ CASES = [
      "command": "wt new-tab rm -rf x", "expect": "PROMPT"},
     # The retired tab launch of a Claude session (full-path wt.exe running
     # launch-session.ps1) no longer gets a special auto-approval.
+    {"id": 'notepad_opens_a_file', "tool": "Bash", "command": 'notepad "C:\\\\Users\\\\me\\\\app\\\\secrets.properties"', "expect": "ALLOW"},
+    {"id": 'notepad_opens_in_background', "tool": "Bash", "command": 'notepad app.properties &', "expect": "ALLOW"},
+    {"id": 'notepad_posix_path', "tool": "Bash", "command": 'notepad.exe /c/Users/me/.env', "expect": "ALLOW"},
+    {"id": 'notepad_two_files', "tool": "Bash", "command": 'notepad a.txt b.txt', "expect": "PROMPT"},
+    {"id": 'notepad_print', "tool": "Bash", "command": 'notepad //p notes.txt', "expect": "PROMPT"},
+    {"id": 'notepad_print_quoted', "tool": "Bash", "command": "notepad '/p C:/x/a.txt'", "expect": "PROMPT"},
+    {"id": 'notepad_setup', "tool": "Bash", "command": 'notepad /.SETUP', "expect": "PROMPT"},
+    {"id": 'notepad_dash_switch', "tool": "Bash", "command": 'notepad -p', "expect": "PROMPT"},
+    {"id": 'notepad_network_path', "tool": "Bash", "command": "notepad '\\\\server\\share\\a.txt'", "expect": "PROMPT"},
+    {"id": 'notepad_nt_unc_path', "tool": "Bash", "command": "notepad '\\??\\UNC\\server\\share\\a.txt'", "expect": "PROMPT"},
+    {"id": 'notepad_quoted_network_path', "tool": "Bash", "command": "notepad '\"\\\\server\\a.txt\"'", "expect": "PROMPT"},
+    {"id": 'notepad_url', "tool": "Bash", "command": 'notepad http://server/a.txt', "expect": "PROMPT"},
+    {"id": 'notepad_glob', "tool": "Bash", "command": 'notepad *.txt', "expect": "PROMPT"},
+    {"id": 'start_notepad_blocks', "tool": "Bash", "command": 'start "" notepad "C:\\\\Users\\\\me\\\\app\\\\secrets.properties"', "expect": "BLOCK"},
+    {"id": 'start_notepad_exe_folder_switch_blocks', "tool": "Bash", "command": 'start //d . notepad.exe a.txt', "expect": "BLOCK"},
     {"id": "wt_exe_fullpath_launch_session", "tool": "Bash",
      "command": ('"{HOME}/AppData/Local/Microsoft/WindowsApps/wt.exe" -w 0 new-tab -d "{CWD}" '
                  '--title "x" powershell -NoExit -NoProfile -File '
