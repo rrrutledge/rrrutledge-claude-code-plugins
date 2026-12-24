@@ -31,8 +31,8 @@ from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
-from .commands import (CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, is_launch_target_safe,
-                       sed_has_inplace_flag, start_positionals)
+from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, _dest_allowed, _gh_find_group,
+                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -1573,6 +1573,16 @@ def detect_full_path_program(command):
 _DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
 
 
+def _start_targets(args):
+    """What `start` launches, then that target's arguments. A first word holding
+    a space, unless it names one of _DIRECT_ONLY_PROGRAMS, is a window title, so
+    the program follows it."""
+    targets = start_positionals(args)
+    if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _DIRECT_ONLY_PROGRAMS:
+        return targets[1:]
+    return targets
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
@@ -1580,20 +1590,39 @@ def detect_start_direct_only(command):
     in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
     not a background task, which the harness can stop when memory runs low.
-    A first word holding a space, unless it names such a program, is a window
-    title, so the program follows it. A URL or folder named like one,
-    with nothing after it, only opens, so it passes."""
+    A URL or folder named like one, with nothing after it, only opens, so it
+    passes."""
     for words in _program_words(command):
         if words[0].lower() != 'start':
             continue
-        targets = start_positionals(words[1:])
-        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _DIRECT_ONLY_PROGRAMS:
-            targets = targets[1:]
+        targets = _start_targets(words[1:])
         if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
             return targets[0], f'"{direct}"' if '/' in direct else direct
+    return None
+
+
+def detect_start_image(command):
+    """`(opener, image)` for the first image `command` opens with `start` or
+    `explorer`, else None. Each one leaves a Photos window running until
+    someone closes it. Only the thing opened counts, not a program's arguments.
+    A web URL opens in the browser, and `explorer /select,<image>` only shows
+    the file in its folder. The extension is read from the whole word, so
+    `shot#1.png` counts."""
+    for words in _program_words(command):
+        opener = words[0].lower().removesuffix('.exe')
+        if opener == 'start':
+            targets = _start_targets(words[1:])[:1]
+        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+            targets = words[1:]
+        else:
+            continue
+        for target in targets:
+            if (not re.match(r'(?i)https?://', target)
+                    and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
+                return opener, target
     return None
 
 
@@ -1697,6 +1726,13 @@ def enforce_bash(command, written=None):
                 'paths if `start //d` set the folder). To be notified when it '
                 'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
                 'memory runs low, so use `&` for a server that has to stay up.')
+
+    image = detect_start_image(command)
+    if image:
+        opener, target = image
+        return (f'BLOCKED: `{opener}` would open the image "{target}" in a Photos window that stays open and '
+                'keeps using CPU. Send it with the SendUserFile tool (display `render`) instead, with its path '
+                'beside it. In a session without SendUserFile, give the path alone.')
 
     as_module = detect_program_run_as_module(command)
     if as_module:
