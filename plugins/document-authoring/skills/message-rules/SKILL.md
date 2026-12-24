@@ -103,6 +103,8 @@ Don't present a menu of options or stack a numbered list of questions.
 - **Name the concrete need, not the options.**
   State the specific gap and what the help would actually involve, rather than thinking out loud about possible approaches.
   **When what you want from the reader is help, say you want their help and what it's for.**
+  **When the reader has no part in a decision your side has yet to make, money above all, ask for their help getting clearer on the subject of that decision, and ask them what the answer should be when the drafting ask says to.**
+  This holds over the recommend-one rule below and the read-on-open-work rule under **When asking someone to do something**.
 - **If you have options to resolve, pick the one you'd recommend and ask about that** — let the reader counter if they disagree.
   This applies even to a single sentence with an embedded "or"; cut it to the one ask you actually want and let them redirect.
   **A bulleted checklist of decisions is the same stack.**
