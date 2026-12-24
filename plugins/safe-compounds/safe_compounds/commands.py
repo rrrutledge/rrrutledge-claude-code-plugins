@@ -1119,11 +1119,14 @@ def is_pkg_manager_safe(seg, manager):
 
 
 # --------------------------------------------------------------- start --------
-START_SAFE_EXTENSIONS = {
+# Raster images, which Windows opens in Photos. enforce.py blocks opening one
+# (detect_start_image).
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+                    '.tif', '.tiff', '.heic'}
+START_SAFE_EXTENSIONS = IMAGE_EXTENSIONS | {
     '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.rtf', '.odt',
     '.md', '.txt', '.csv', '.tsv', '.json', '.log', '.xml', '.yaml', '.yml',
-    '.html', '.htm',
-    '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.tiff',
+    '.html', '.htm', '.svg',
     '.mp4', '.mov', '.webm', '.mp3', '.wav',
 }
 
