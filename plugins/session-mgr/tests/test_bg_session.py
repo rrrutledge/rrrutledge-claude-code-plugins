@@ -1,6 +1,6 @@
 """Test for scripts/bg_session.py (the one session launcher) and ensure-session.py (its CLI).
 
-Every subprocess call is stubbed (bg_session.run_bounded, shutil.which), the registry read is
+Every subprocess call but git's is stubbed (bg_session.run_bounded, shutil.which), the registry read is
 stubbed (bg_session._user_env), and the Claude accounts are fake dirs in a temp dir, so no real
 claude ever launches and no real account is read.
 Run directly: python plugins/session-mgr/tests/test_bg_session.py
@@ -49,7 +49,11 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
     registry = dict(registry or {})
     calls = []
 
+    real_run = bg_session.run_bounded
+
     def fake_run(args, timeout, **kw):
+        if args[0] == "git":  # linked_worktree's read-only lookup
+            return real_run(args, timeout, **kw)
         calls.append((list(args), kw))
         return subprocess.CompletedProcess(args, returncode, stdout, stderr)
 

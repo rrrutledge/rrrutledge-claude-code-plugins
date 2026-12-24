@@ -32,8 +32,9 @@ Every step checks the PR's current state first, so rerunning after any stop resu
      holds commits the merged PR lacks. Steps 4 and 8 delete
      branches only for a PR whose head branch is in the PR's own repo, since a fork's branch name can
      match an unrelated branch here.
-  9. In the plugins repo, refresh the marketplace and `claude plugin update` each installed plugin at
-     its recorded scope whose installed version differs from the marketplace's (a scope whose records
+  9. In the plugins repo, for every Claude account on this machine (the main one and each
+     CLAUDE_CONFIG_DIR one session-mgr knows), refresh the marketplace and `claude plugin update` each
+     plugin that account has installed, at its recorded scope whose installed version differs from the marketplace's (a scope whose records
      all hold the current version is skipped, since each update costs a CLI start; an update refused
      because the install record belongs to another directory is skipped), then run the plugin-specific post-steps (Node deps, browser-chauffeur shim,
      drainer launcher) and install Node dependencies in the local clone, where the drainer hands
@@ -53,6 +54,7 @@ directory's repo.
 Exit codes: 0 shipped, 1 a line starting `ERR` needs attention, 3 `EXIT_WORKTREE` (see step 5).
 """
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -83,10 +85,10 @@ class ShipError(Exception):
     """A stop that needs attention; its message is printed after `ERR: `."""
 
 
-def run(cmd, cwd=None, timeout=None):
+def run(cmd, cwd=None, timeout=None, env=None):
     # gh and git emit UTF-8 (PR bodies carry emoji); the Windows default code page would fail to decode it.
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace',
-                          timeout=timeout)
+                          timeout=timeout, env=env)
 
 
 def last_line(r):
@@ -117,11 +119,12 @@ def newest_version_dir(base):
     return max(versions, key=lambda p: version_key(p.name)) if versions else None
 
 
-def newest_cached_file(plugin, relative):
-    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None."""
-    base = CACHE / plugin
-    hits = [p for p in base.glob('*/' + relative)] if base.exists() else []
-    return max(hits, key=lambda p: version_key(p.relative_to(base).parts[0])) if hits else None
+def newest_cached_file(plugin, relative, caches=()):
+    """The copy of `relative` inside the newest cached version of `plugin` that has one, or None. Looks
+    in `caches`, else in the main account's cache."""
+    hits = [(version_key(p.relative_to(cache / plugin).parts[0]), p)
+            for cache in caches or [CACHE] for p in (cache / plugin).glob('*/' + relative)]
+    return max(hits, key=lambda hit: hit[0])[1] if hits else None
 
 
 def wait_for(probe, timeout, what):
@@ -407,16 +410,16 @@ def installed_targets(data):
     return out
 
 
-def marketplace_version(name):
+def marketplace_version(name, plugins_home):
     """The version of `name` in the refreshed local marketplace clone, or None when it can't be read."""
-    manifest = PLUGINS_HOME / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
+    manifest = plugins_home / 'marketplaces' / MARKETPLACE / 'plugins' / name / '.claude-plugin' / 'plugin.json'
     try:
         return json.loads(manifest.read_text(encoding='utf-8')).get('version')
     except (OSError, ValueError):
         return None
 
 
-def current_scopes(data):
+def current_scopes(data, plugins_home):
     """{(qualified key, scope)} whose every install record already holds the marketplace's version, so
     updating that scope would change nothing. A record without a version, or a plugin whose marketplace
     version can't be read, is never current."""
@@ -424,7 +427,7 @@ def current_scopes(data):
     for key, records in data.get('plugins', {}).items():
         if not key.endswith('@' + MARKETPLACE):
             continue
-        wanted = marketplace_version(key.split('@', 1)[0])
+        wanted = marketplace_version(key.split('@', 1)[0], plugins_home)
         for scope in {rec.get('scope', 'user') for rec in records}:
             if wanted and all(rec.get('version') == wanted for rec in records if rec.get('scope', 'user') == scope):
                 out.add((key, scope))
@@ -460,7 +463,7 @@ def npm_install(cwd):
     return r.returncode == 0, last_line(r)
 
 
-def ensure_node_deps(name):
+def ensure_node_deps(name, cache):
     """Install the Node dependencies of a freshly updated plugin, since the cache update lays down new
     source but never runs the skill's install step - without this, a bump that touched a dependency
     leaves the tool dying with `Cannot find module`.
@@ -468,7 +471,7 @@ def ensure_node_deps(name):
     A package.json with a setup.js beside it bootstraps its own per-user store, so setup.js runs; one
     without resolves deps by Node's upward node_modules walk, so npm install runs there.
     Both are idempotent. Returns a short status, or None when the plugin declares no Node deps."""
-    cache_dir = newest_version_dir(CACHE / name)
+    cache_dir = newest_version_dir(cache / name)
     if not cache_dir:
         return None
     statuses = []
@@ -501,22 +504,22 @@ def ensure_checkout_node_deps(repo):
     return rows
 
 
-def browser_chauffeur_reshim():
+def browser_chauffeur_reshim(caches):
     """browser-chauffeur's scripts resolve helpers through a shim that hardcodes a version path, so re-run
     the newest cached setup.js to re-point it at the new version."""
-    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js')
+    setup = newest_cached_file('browser-chauffeur', 'skills/browser-chauffeur/templates/setup.js', caches)
     if not setup:
         return None
     r = run(['node', str(setup)])
     return 'ok' if r.returncode == 0 else 'ERR (re-run browser-chauffeur setup.js manually)'
 
 
-def drainer_redeploy_launcher():
+def drainer_redeploy_launcher(caches):
     """The drainer's scheduled task runs a version-independent copy of launch-drainer.py in
     ~/.claude/drainer/, so re-copy the newest cached launcher there. Skipped when the drainer isn't set
     up on this machine."""
     stable_dir = HOME / '.claude' / 'drainer'
-    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py')
+    launcher = newest_cached_file('drainer', 'skills/drainer/scripts/launch-drainer.py', caches)
     if not stable_dir.exists() or not launcher:
         return None
     try:
@@ -532,37 +535,91 @@ POST_STEPS = {
 }
 
 
-def sync():
-    """Refresh the marketplace and update every installed plugin from it at its recorded scope. Returns
-    (plugin, scope-or-step, status) rows."""
-    if not INSTALLED.exists():
-        return [('-', '-', f'ERR: no installed_plugins.json at {INSTALLED}')]
-    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE])
-    rows = [] if r.returncode == 0 else [('marketplace', '-', f'ERR: {last_line(r)}')]
+def account_dirs():
+    """Every Claude account's config dir, None for the main one first, from session-mgr's list of
+    accounts. Without session-mgr, the main account and the one this process runs under."""
+    script = newest_cached_file('session-mgr', 'skills/resume-sessions/scripts/bg_session.py')
+    if script:
+        spec = importlib.util.spec_from_file_location('bg_session', script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.account_config_dirs()
+    current = os.environ.get('CLAUDE_CONFIG_DIR')
+    return [None, current] if current and Path(current).resolve() != (HOME / '.claude').resolve() else [None]
+
+
+def account_env(config_dir):
+    env = {k: v for k, v in os.environ.items() if k != 'CLAUDE_CONFIG_DIR'}
+    if config_dir:
+        env['CLAUDE_CONFIG_DIR'] = config_dir
+    return env
+
+
+def has_marketplace(plugins_home):
+    try:
+        known = json.loads((plugins_home / 'known_marketplaces.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return False
+    return MARKETPLACE in known
+
+
+def sync_account(config_dir):
+    """Refresh the marketplace and update every plugin one account has installed from it, at its recorded
+    scope. Returns (rows, names updated, that account's cache of the marketplace)."""
+    plugins_home = Path(config_dir) / 'plugins' if config_dir else PLUGINS_HOME
+    installed = plugins_home / 'installed_plugins.json' if config_dir else INSTALLED
+    cache = plugins_home / 'cache' / MARKETPLACE if config_dir else CACHE
+    where = f' in {Path(config_dir).name}' if config_dir else ''
+    if not installed.exists():
+        rows = [] if config_dir else [('-', '-', f'ERR: no installed_plugins.json at {installed}')]
+        return rows, set(), cache
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    if config_dir and not installed_targets(data) and not has_marketplace(plugins_home):
+        return [], set(), cache
+    env = account_env(config_dir)
+    r = run(['claude', 'plugin', 'marketplace', 'update', MARKETPLACE], env=env)
+    rows = [] if r.returncode == 0 else [('marketplace', f'-{where}', f'ERR: {last_line(r)}')]
     updated = set()
-    data = json.loads(INSTALLED.read_text(encoding='utf-8'))
-    current = current_scopes(data)
+    data = json.loads(installed.read_text(encoding='utf-8'))
+    current = current_scopes(data, plugins_home)
     for key, name, scope in installed_targets(data):
         if (key, scope) in current:
             continue
-        r = run(['claude', 'plugin', 'update', key, '--scope', scope])
+        r = run(['claude', 'plugin', 'update', key, '--scope', scope], env=env)
         note = last_line(r)
         if r.returncode != 0 and 'not found' in note.lower():
-            rows.append((name, scope, 'skipped (not in marketplace)'))
+            rows.append((name, scope + where, 'skipped (not in marketplace)'))
             continue
         if r.returncode != 0 and 'is not installed at scope' in note.lower():
-            rows.append((name, scope, 'skipped (no install record for this directory)'))
+            rows.append((name, scope + where, 'skipped (no install record for this directory)'))
             continue
         if r.returncode == 0:
             updated.add(name)
-        rows.append((name, scope, 'ok' if r.returncode == 0 else f'ERR: {note}'))
+        rows.append((name, scope + where, 'ok' if r.returncode == 0 else f'ERR: {note}'))
     for name in sorted(updated):
-        deps = ensure_node_deps(name)
+        deps = ensure_node_deps(name, cache)
         if deps:
-            rows.append((name, 'node-deps', deps))
+            rows.append((name, f'node-deps{where}', deps))
+    return rows, updated, cache
+
+
+def sync():
+    """Sync every account's plugins, then run the machine-wide post-steps once for each plugin any of
+    them updated. Returns (plugin, scope-or-step, status) rows."""
+    rows, updated, caches = [], set(), []
+    for config_dir in account_dirs():
+        try:
+            account_rows, names, cache = sync_account(config_dir)
+        except (OSError, ValueError) as e:
+            rows.append(('-', f'in {Path(config_dir or HOME / ".claude").name}', f'ERR: {e}'))
+            continue
+        rows += account_rows
+        updated |= names
+        caches.append(cache)
+    for name in sorted(updated):
         if name in POST_STEPS:
             label, step = POST_STEPS[name]
-            status = step()
+            status = step(caches)
             if status:
                 rows.append((name, label, status))
     return rows
@@ -643,8 +700,9 @@ def ship(number, repo_arg, admin):
     print('live: after a restart of Claude Code or /reload-plugins')
     updated = {(name, scope) for name, scope, status in rows if status == 'ok'}
     for name in touched:
-        if (name, 'user') not in updated and updated & {(name, 'local'), (name, 'project')}:
-            print(f'note: {name} updated only for individual projects, so it takes effect only in those')
+        for where in sorted({''.join(scope.partition(' in ')[1:]) for _, scope in updated}):
+            if (name, 'user' + where) not in updated and updated & {(name, 'local' + where), (name, 'project' + where)}:
+                print(f'note: {name} updated only for individual projects{where}, so it takes effect only in those')
     return 1 if conclusion != 'success' or off_base or any(s.startswith('ERR') for _, _, s in rows) else 0
 
 
@@ -669,8 +727,9 @@ def main(argv=None):
             repo, slug, _ = resolve_repo(args.repo)
         except ShipError:
             repo = slug = None
-        print_sync(sync() + (ensure_checkout_node_deps(repo) if slug == PLUGINS_REPO else []))
-        return 0
+        rows = sync() + (ensure_checkout_node_deps(repo) if slug == PLUGINS_REPO else [])
+        print_sync(rows)
+        return 1 if any(s.startswith('ERR') for _, _, s in rows) else 0
     try:
         return ship(args.pr, args.repo, args.admin)
     except ShipError as e:

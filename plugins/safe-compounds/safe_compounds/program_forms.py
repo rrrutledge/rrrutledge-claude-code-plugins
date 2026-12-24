@@ -11,17 +11,21 @@ write (commands._dest_allowed): the working directory, a trusted location, a
 worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
 own set, in _rm_ok.
 """
+import json
 import os
 import re
 
 from . import procs
+from .config import get_config
+from .checks import _git_read
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
+    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
-from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
+from .process_prompt import _claude_dir
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
 
@@ -661,7 +665,8 @@ _CLAUDE_FLAG_GATED = {
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
-# Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
+# Approved with one session id and no flag (`rm` also with `--discard-unpushed`, as
+# _discards_only_commits says). The conversation is kept, and a session stopped or restarted
 # mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
 # holding unpushed or uncommitted work unless a flag says to.
 # Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
@@ -675,6 +680,7 @@ _CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
+#                                           (an update from a `trusted_marketplaces` marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -707,6 +713,114 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
+def plugin_update_target(args):
+    """The marketplace a `claude` call updates from, given its words after the program: `plugin
+    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
+    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
+    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
+    this reads."""
+    if args[:1] not in (['plugin'], ['plugins']):
+        return None
+    if args[1:3] == ['marketplace', 'update']:
+        rest, valued = args[3:], ()
+    elif args[1:2] == ['update']:
+        rest, valued = args[2:], ('-s', '--scope')
+    else:
+        return None
+    names = []
+    words = iter(rest)
+    for word in words:
+        if word in valued:
+            next(words, None)
+        elif word.startswith('-'):
+            if word != '--json' and not (valued and word.startswith('--scope=')):
+                return None
+        else:
+            names.append(word)
+    if len(names) != 1:
+        return None
+    if not valued:
+        return names[0]
+    return names[0].partition('@')[2] or None
+
+
+_CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
+_CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
+
+
+_lead_words = []
+
+
+def note_lead_segment(segments):
+    """Hold the words of the command's first segment, the one call that runs on
+    the files as the hook reads them. A command that discards twice holds none,
+    since the second call would match the first's words."""
+    global _lead_words
+    once = sum('--discard-unpushed' in segment for segment in segments) == 1
+    _lead_words = bash_words((strip_redirections(segments[0]) or '').strip()) or [] if once else []
+
+
+def _leads_command(args):
+    return bool(_lead_words) and checked_program(_lead_words[0]) == 'claude' and _lead_words[1:] == args
+
+
+def _discards_only_commits(job, value):
+    """True when `claude rm <job> --discard-unpushed <commit>@<worktree-id>`
+    can lose nothing but commits that `git branch <name> <commit>` brings back
+    until git prunes them, the loss `git branch -D` is approved with. Read live
+    from the job's record and its worktree:
+
+    - the worktree is a linked one, checked out at the commit the call names
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the worktree's
+      git folder and go with it
+    - the job's branch, if it still exists, holds no commit the named one lacks
+    - no ref private to the worktree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`), which goes with it
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+
+    Ignored files go with the worktree, as under a plain `claude rm`, and so
+    does its HEAD reflog, which lists only commits HEAD has already left."""
+    commit = _CLAUDE_DISCARD_VALUE.fullmatch(value)
+    if not commit or not _CLAUDE_JOB_ID.fullmatch(job):
+        return False
+    try:
+        with open(os.path.join(_claude_dir(), 'jobs', job, 'state.json'), encoding='utf-8') as f:
+            record = json.load(f)
+        folder, branch = record['worktreePath'], record['worktreeBranch']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not (isinstance(folder, str) and isinstance(branch, str) and os.path.isabs(folder) and branch):
+        return False
+    # git runs the programs a repository's own config names while it reads (checks.py).
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False
+    found = (_git_read(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir', 'HEAD') or '').splitlines()
+    if len(found) != 3:
+        return False
+    top, git_dir, head = found
+    if (os.path.realpath(top) != os.path.realpath(folder) or head != commit[1]
+            or os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees'
+            or any(os.path.lexists(os.path.join(git_dir, name))
+                   for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH'))):
+        return False
+    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if changes != '' or index is None:
+        return False
+    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    if _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') != '':
+        return False
+    ref = f'refs/heads/{branch}'
+    held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
+    return held is not None and (ref not in held.splitlines()
+                                 or _git_read(folder, 'merge-base', '--is-ancestor', ref, commit[1]) is not None)
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
@@ -716,6 +830,12 @@ def _claude_ok(args):
     outside the write areas prompts, since the log could land in a shell startup
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
+    trusted = get_config().get('trusted_marketplaces')
+    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+        return True
+    if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
+        # An earlier segment could put a file in the worktree after this check.
+        return _leads_command(args) and _discards_only_commits(args[1], args[3])
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')
@@ -779,21 +899,37 @@ def _hostname_ok(args):
 
 
 # ----------------------------------------------------------------- setx -------
-# The drainer's two worker-count settings. Each is a small number in the user's
-# own environment, undone by setting the old number again; raising one only
-# starts more local sessions.
-_SETX_TUNING_VARIABLES = {'DRAINER_TARGET_REVIEWABLE', 'DRAINER_MAX_CONCURRENT'}
+# The settings of this repo's plugins that tune how the drainer and the browser
+# run, each mapped to the values it takes. A change stays in the user's own
+# environment and is undone by setting the old value again. A variable that
+# holds a credential, or that switches a send or safety check, stays out.
+_SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
+_SETX_TUNING_VARIABLES = {
+    'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
+    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
+    'DRAINER_SELF_NAME': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
+    'BROWSER_CHAUFFEUR_AGENT': _SETX_NAME,
+    # The browser's three have floors: a low value closes tabs that are in use,
+    # or cuts off ordinary scripts.
+    'BROWSER_CHAUFFEUR_MAX_TABS': r'[1-9][0-9]',  # 10 or more
+    'BROWSER_CHAUFFEUR_TAB_TTL': r'[1-9][0-9]{4,6}',  # seconds, 10000 or more
+    'BROWSER_CHAUFFEUR_SCRIPT_TIMEOUT_MS': r'[3-9][0-9]{5}|[1-9][0-9]{6,7}',  # 5 minutes or more
+}
 
 
 def _setx_ok(args):
-    """Approve `setx <drainer worker-count variable> <0-99>`.
+    """Approve `setx <tuning variable> <value>`, the value in that variable's form.
 
     Every other call prompts: another variable can hold something (`PATH`) whose
     old value is lost once overwritten or cut off at 1024 characters, `/M` sets
     it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
     value read from the registry or a file, and `/X` with `/F` only lists a
     file's fields, which is too rare to need a rule."""
-    return len(args) == 2 and args[0] in _SETX_TUNING_VARIABLES and re.fullmatch(r'[0-9]{1,2}', args[1]) is not None
+    if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
+        return False
+    return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
 
 
 CHECKERS = {
@@ -843,6 +979,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
+    # setx stores what it is handed, so an expanded variable could copy a
+    # credential into a tuning setting.
+    if name == 'setx' and '$' in rest:
+        return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
                               lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])

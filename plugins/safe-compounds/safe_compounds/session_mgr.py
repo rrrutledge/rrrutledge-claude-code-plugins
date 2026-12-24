@@ -1,4 +1,4 @@
-"""Finds session-mgr's scripts, which start this plugin's background work.
+"""Finds a sibling plugin's scripts, above all session-mgr's, which start this plugin's background work.
 
 safe-compounds works without session-mgr; the work that needs it (an
 investigation session for a call that prompted, the rule proposer's background
@@ -16,10 +16,14 @@ _SCRIPTS = os.path.join("skills", "resume-sessions", "scripts")
 
 def script_path(name):
     """The path of session-mgr's `<name>`, or None when no session-mgr has it."""
-    tail = os.path.join(_SCRIPTS, name)
+    return plugin_file("session-mgr", os.path.join(_SCRIPTS, name))
+
+
+def plugin_file(plugin, tail):
+    """The path of `<tail>` in the sibling plugin `plugin`, or None when no copy has it."""
     root = glob.escape(PLUGIN_DIR)
-    found = (glob.glob(os.path.join(root, "..", "session-mgr", tail))
-             or glob.glob(os.path.join(root, "..", "..", "session-mgr", "*", tail)))
+    found = (glob.glob(os.path.join(root, "..", plugin, tail))
+             or glob.glob(os.path.join(root, "..", "..", plugin, "*", tail)))
     if not found:
         return None
     return max(found, key=lambda p: [int(n) for n in re.findall(r"\d+", p[:-len(tail)])])
