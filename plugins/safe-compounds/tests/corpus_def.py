@@ -997,7 +997,14 @@ CASES = [
      "command": "chrome {https://example.com,--load-extension=ext}", "expect": "PROMPT"},
     {"id": "chrome_open_other_path", "tool": "Bash", "command": "./chrome about:blank", "expect": "PROMPT"},
 
-    # --- taskkill (self-close-my-own-tab only; anything else prompts) -------
+    # --- taskkill (own processes and viewer programs; anything else prompts) -
+    {"id": "taskkill_viewer", "tool": "Bash", "command": "taskkill //F //IM Photos.exe", "expect": "ALLOW"},
+    {"id": "taskkill_viewer_then_list", "tool": "Bash", "command": "taskkill /T /F /IM photos.exe; tasklist //FI \"IMAGENAME eq Photos.exe\"", "expect": "ALLOW"},
+    {"id": "taskkill_viewer_wildcard", "tool": "Bash", "command": "taskkill //F //IM \"Photos*\"", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_and_other", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //IM chrome.exe", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_and_foreign_pid", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //PID 4", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_filter", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //FI \"STATUS eq RUNNING\"", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_remote", "tool": "Bash", "command": "taskkill //S otherhost //F //IM Photos.exe", "expect": "PROMPT"},
     # A real self-target ALLOW depends on the live process tree at test time
     # (not a static literal), so it's covered by test_units.py's
     # TestTaskkill/TestSelfTabHostPid instead - these cases pin the negative
