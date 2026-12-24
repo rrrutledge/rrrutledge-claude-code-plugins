@@ -35,31 +35,55 @@ from .wildcards import write_out_wildcards
 #   whatever the job does, which its name can't show, so it runs when Russell asks for it in the turn
 #   (its entry in `transcript_approvable.json`).
 # - `view` can run, retry and cancel.
+# The `gh` entries only print or open a browser page under every flag they have.
+# `ls` is gh's own alias of `list`. Unseen input can reach the server as a search
+# term or a `-R` repository, an exposure accepted for these reads.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
     'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
     'tail', 'test', 'true', 'wc',
     'glab ci trace', 'glab ci get', 'glab ci list', 'glab ci status',
+    'gh pr list', 'gh pr ls', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr status',
+    'gh issue list', 'gh issue ls', 'gh issue view', 'gh issue status',
+    'gh run list', 'gh run ls', 'gh run view', 'gh run watch',
+    'gh repo list', 'gh repo ls', 'gh repo view',
+    'gh release list', 'gh release ls', 'gh release view',
+    'gh workflow list', 'gh workflow ls', 'gh workflow view',
+    'gh label list', 'gh label ls',
+    'gh search code', 'gh search commits', 'gh search issues', 'gh search prs', 'gh search repos',
 })
 
 
-def _read_only_entry(seg):
-    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with, else None.
+def _match_read_only(seg):
+    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with and the words
+    that choose the command it runs (the program, any global flags, the entry's
+    words), else None.
     The program is read as `first_word` reads it (a path or `.exe` dropped,
     leading assignments and redirections ignored); an entry of several words
     then needs each later word to match exactly, so a quoted word holding
-    spaces never stands for several."""
+    spaces never stands for several. `gh` may take its global flags
+    (`-R owner/repo`) ahead of them."""
     program = first_word(seg)
     _, body = split_leading_assignments(strip_redirections(seg) or seg)
-    words = shell_tokenize(body)[1:]
-    return next((entry for entry in READ_ONLY_FOR_UNSEEN_ARGS
-                 if entry.split()[0] == program and words[:len(entry.split()) - 1] == entry.split()[1:]), None)
+    words = shell_tokenize(body)
+    start = commands._gh_find_group(words)[0] if program == 'gh' else 1
+    for entry in READ_ONLY_FOR_UNSEEN_ARGS:
+        name, *rest = entry.split()
+        if name == program and words[start:start + len(rest)] == rest:
+            return entry, [words[0], *words[1:start:2], *rest]
+    return None
+
+
+def _read_only_entry(seg):
+    """The entry `_match_read_only` finds, else None."""
+    match = _match_read_only(seg)
+    return match and match[0]
 
 
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
-    return _read_only_entry(seg) is not None
+    return _match_read_only(seg) is not None
 
 
 # A file name that means the same to bash and to Python: relative, with no
@@ -388,7 +412,9 @@ def is_run_trusted(run, trusted, words):
     with an entry of READ_ONLY_FOR_UNSEEN_ARGS and isn't a script that takes
     them unread (takes_appended_args_unread), and so does any program run by
     its path in a trusted location, whatever its name says it reads
-    (`find -execdir` also resolves its path in another folder).
+    (`find -execdir` also resolves its path in another folder). So does an
+    `xargs -I` call whose replace string sits in the program, a global flag or
+    the entry's words, where input would choose the command.
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
@@ -418,7 +444,14 @@ def is_run_trusted(run, trusted, words):
     if run.appended:
         if takes_appended_args_unread(run):
             return True
-        if not takes_unseen_args(text) or is_trusted_location_program(text):
+        match = _match_read_only(text)
+        if not match or is_trusted_location_program(text):
+            return False
+        # The replace string is taken from bash's reading, since shlex reads `$'list'` as `$list`.
+        # A wildcard in it matches no word here, yet bash may expand it to one.
+        if run.replace and (words is None or not words.replace
+                            or any(EXPANSIONS[char] in words.replace for char in '*?[')
+                            or any(words.replace in word for word in match[1])):
             return False
     return is_segment_trusted(text, trusted)
 

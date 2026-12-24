@@ -17,7 +17,8 @@ Two facts about background sessions shape this module:
     credentials among them, from the registry (_launch_env).
   - There is one daemon per Claude account (CLAUDE_CONFIG_DIR), and `claude agents` lists only the
     sessions of the account it runs under. So a launch passes the current account explicitly
-    (_launch_env), and anything counting or checking sessions reads every account (claude_agents).
+    (_launch_env), and anything counting or checking sessions across the machine reads every account
+    (claude_agents). list_agents reads one account.
 
 Stdlib only: the drainer imports it straight from the installed plugin, and session-mgr's hook and
 scripts import it from their own tree.
@@ -357,17 +358,77 @@ def _saved_flags_ok(short_id):
     return True if state is None else _flags_whole(state.get("respawnFlags"))
 
 
-def _service_command(verb, short_id, config_dir):
+def _service_command(verb, short_id, config_dir, *flags, timeout=60):
     try:
-        run_bounded(["claude", verb, short_id], timeout=60, env=_account_env(config_dir, _launch_env()),
-                    creationflags=NO_WINDOW)
-    except (OSError, subprocess.SubprocessError):
-        pass
+        return run_bounded(["claude", verb, short_id, *flags], timeout=timeout,
+                           env=_account_env(config_dir, _launch_env()), creationflags=NO_WINDOW)
+    except (OSError, subprocess.SubprocessError) as e:
+        return subprocess.CompletedProcess(["claude", verb, short_id], 1, "", str(e))
 
 
 def stop_session(short_id, config_dir):
-    """`claude stop <short_id>` on the account holding the job. Best effort."""
-    _service_command("stop", short_id, config_dir)
+    """`claude stop <short_id>` on the account holding the job. Best effort: returns None, or the error
+    when it failed."""
+    res = _service_command("stop", short_id, config_dir)
+    return (res.stdout + res.stderr).strip() or f"exit {res.returncode}" if res.returncode else None
+
+
+REMOVE_TIMEOUT = 900  # seconds; deleting one worktree took over 45 on a loaded machine
+# The command a `claude rm` refused over unpushed commits offers: group 1 its argument, group 2 the commit.
+_DISCARD_RE = re.compile(r"--discard-unpushed (([0-9a-f]{40})@\S+)")
+
+
+def _already_merged(commit, worktree):
+    """True when `worktree` has no uncommitted work and `commit` is the head of a merged PR. A squash
+    merge that deletes the remote branch leaves the commits on no remote, so `claude rm` calls them
+    unpushed though main holds the work."""
+    try:
+        status = run_bounded(["git", "-C", worktree, "status", "--porcelain"], timeout=120,
+                             creationflags=NO_WINDOW)
+        if status.returncode or status.stdout.strip():
+            return False
+        prs = run_bounded(["gh", "pr", "list", "--state", "merged", "--search", commit, "--json", "headRefOid"],
+                          timeout=60, cwd=worktree, creationflags=NO_WINDOW)
+        return prs.returncode == 0 and any(pr["headRefOid"] == commit for pr in json.loads(prs.stdout))
+    except (OSError, ValueError):
+        return False
+
+
+def session_worktree(job):
+    """The worktree `claude rm` deletes with the session whose job record is `job`, wherever its shell is
+    now, or None. A session launched inside an existing worktree has no worktreePath, only its cwd."""
+    path = job.get("worktreePath") or (linked_worktree(job.get("cwd") or os.getcwd()) or (None,))[0]
+    return path if path and os.path.isdir(path) else None
+
+
+def remove_session(short_id):
+    """`claude rm <short_id>` on the account holding the job: ends the session, drops its job record, and
+    deletes its worktree. A refusal over commits a merged PR already holds (_already_merged) is
+    answered with the discard command it offers; any other refusal stops the session instead. Returns
+    None once the session and its worktree are gone, else why the worktree is still there.
+
+    Run it from a process outside the session: `claude rm` ends the session before it deletes the
+    worktree, so as the session's own child it dies in between."""
+    config_dir, job = find_job(short_id)
+    if not job:  # an unreadable record: the closing session's own account, which this process inherited
+        config_dir, job = os.environ.get("CLAUDE_CONFIG_DIR"), {}
+    worktree = session_worktree(job)
+
+    def rm(*flags):
+        res = _service_command("rm", short_id, config_dir, *flags, timeout=REMOVE_TIMEOUT)
+        return res.returncode, _ANSI_RE.sub("", res.stdout + res.stderr).strip()
+
+    code, output = rm()
+    offer = _DISCARD_RE.search(output)
+    if code and offer and worktree and _already_merged(offer[2], worktree):
+        code, output = rm("--discard-unpushed", offer[1])
+    if code:
+        reason = output or f"`claude rm` exited {code}"
+        error = stop_session(short_id, config_dir)
+        return f"{reason}\nThe session may still be running, since `claude stop` failed too: {error}" if error else reason
+    if worktree and os.path.isdir(worktree):
+        return f"`claude rm` reported success, but {worktree} is still there"
+    return None
 
 
 def respawn_session(short_id, config_dir):
@@ -385,27 +446,35 @@ def _wake_account(session_guid):
     return d if state and _flags_whole(state.get("respawnFlags")) else False
 
 
+def list_agents(config_dir):
+    """One account's `claude agents --json` list, or None when it can't be read. `config_dir` is the
+    account's CLAUDE_CONFIG_DIR, None for main.
+
+    The listing needs no sign-in, but on an account whose access token has expired it starts a token
+    refresh anyway. It can exit before the refresh finishes, which leaves a
+    `.oauth_refresh.lock.owner.tmp.*` file in the account's config dir. The placeholder token, set for this call alone, keeps it from
+    refreshing. No daemon can pick the placeholder up, since a listing starts none, even on an account
+    with none running (both measured on Claude Code 2.1.356)."""
+    env = {**_account_env(config_dir), "CLAUDE_CODE_OAUTH_TOKEN": "placeholder-listing-needs-no-sign-in"}
+    try:
+        res = run_bounded([shutil.which("claude") or "claude", "agents", "--json"], timeout=30, env=env,
+                          creationflags=NO_WINDOW)
+        agents = json.loads(res.stdout or "[]") if res.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return agents if isinstance(agents, list) else None
+
+
 def claude_agents():
     """Every Claude session on this machine across every account: the merged `claude agents --json`
     lists, each entry carrying `id` (the short id, background sessions only), `sessionId` (the full
     guid), `kind` (interactive/background), `cwd`, `name`, `pid`/`status` while running, plus
     `configDir` (the account's CLAUDE_CONFIG_DIR, None for main). None when no account's list could
     be read, so a caller can tell "nothing running" from "couldn't look"."""
-    claude = shutil.which("claude") or "claude"
     merged, seen, any_ok = [], set(), False
     for d in account_config_dirs():
-        try:
-            res = run_bounded([claude, "agents", "--json"], timeout=30, env=_account_env(d),
-                              creationflags=NO_WINDOW)
-        except (OSError, subprocess.SubprocessError):
-            continue
-        if res.returncode != 0:
-            continue
-        try:
-            data = json.loads(res.stdout or "[]")
-        except ValueError:
-            continue
-        if not isinstance(data, list):
+        data = list_agents(d)
+        if data is None:
             continue
         any_ok = True
         for a in data:
@@ -1167,6 +1236,31 @@ def orphan_wake_note(agents):
     """The prompt for a session woken after it ended without being closed: ORPHAN_WAKE_INTRO, the
     before-you-start section against `agents` (a `claude agents` scan), then ORPHAN_WAKE_OUTCOMES."""
     return ORPHAN_WAKE_INTRO + duplicate_check_section(agents) + ORPHAN_WAKE_OUTCOMES
+
+
+def linked_worktree(path):
+    """`(worktree root, main checkout)` when the folder `path` is in a linked git worktree, else None."""
+    try:
+        res = run_bounded(["git", "-C", path, "rev-parse", "--path-format=absolute", "--show-toplevel",
+                           "--git-dir", "--git-common-dir"], timeout=30, creationflags=NO_WINDOW)
+    except OSError:
+        return None
+    if res.returncode:
+        return None
+    root, git_dir, common = (os.path.normpath(line) for line in res.stdout.splitlines())
+    return None if _norm(git_dir) == _norm(common) else (root, os.path.dirname(common))
+
+
+def outside_worktree(seed_file):
+    """`seed_file`, or, when it sits in a linked worktree, its copy in `<main checkout>/.tmp/<worktree
+    name>/`: the launching session's close deletes its worktree, and the new session reads the file
+    after that. The file alone is copied, as it is."""
+    tree = linked_worktree(os.path.dirname(seed_file))
+    if not tree:
+        return seed_file
+    dest = os.path.join(tree[1], ".tmp", os.path.basename(tree[0]))
+    os.makedirs(dest, exist_ok=True)
+    return shutil.copy(seed_file, dest)
 
 
 def prompt_seed(prompt_file, lead=""):

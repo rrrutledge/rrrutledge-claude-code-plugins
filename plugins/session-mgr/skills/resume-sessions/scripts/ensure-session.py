@@ -13,6 +13,9 @@ the command line:
                         led by --summary-file's one-line text when given
     --resume GUID       continue an existing session (full guid) with its history, in its own --cwd;
                         add --brief or --prompt-file to hand it a follow-up, or neither to just reopen it
+A brief or prompt file in a linked worktree is launched from a copy in the main checkout's .tmp/, since
+the launching session's close deletes its worktree (bg_session.outside_worktree). The receipt and wake
+note below are written beside that copy.
 
 Usage (via the Bash tool):
     python "<session-mgr>/skills/resume-sessions/scripts/ensure-session.py" --title "<short title>" \
@@ -70,8 +73,8 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bg_session  # noqa: E402
-from bg_session import (add_duplicate_check, ensure_session, paused_record, record_handoff,  # noqa: E402
-                        session_name)
+from bg_session import (add_duplicate_check, ensure_session, outside_worktree, paused_record,  # noqa: E402
+                        record_handoff, session_name)
 import launch_marker  # noqa: E402
 import worker_job  # noqa: E402
 
@@ -282,6 +285,11 @@ def main(argv=None):
     if not a.resume and not (a.model and name):
         print("ensure-session: a fresh launch needs --model and a name (--title or --summary-file).")
         return 1
+
+    if brief:
+        brief = anchor = outside_worktree(brief)
+    elif prompt_file:
+        prompt_file = anchor = outside_worktree(prompt_file)
 
     resume_me = None
     launcher_id = os.environ.get("CLAUDE_CODE_SESSION_ID")

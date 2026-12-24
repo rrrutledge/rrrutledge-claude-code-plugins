@@ -104,7 +104,7 @@ Each kind of call is judged in one place, and the docstrings, comments, and `why
 | A form the hook can't read, or one with a better equivalent | BLOCKs it, naming the form to use | `blocks.json` for a program, subcommand words, a flag or an API endpoint; `enforce.py` for the rest; `"on_use": "block"` entries in `specs/` |
 | A call that passes a flag its program doesn't have | BLOCKs it, naming the flag | `unknown_flags.py` |
 | A call that would prompt, though the hook would approve it as two calls | BLOCKs it, asking for two calls | `find_split_block` in `hook.py` |
-| Write and Edit | Approves trusted locations, and redirects stray temp files to `.tmp/` | `writes.py` |
+| Write and Edit | Approves trusted locations, redirects stray temp files to `.tmp/`, and blocks creating a folder outside the places it names | `writes.py` |
 | MCP tools | Approves read-only and reversible verbs | `mcp.py` |
 | Workflow | Approves saved workflows you name, and has the AI read an inline script's prompts | `workflow.py` |
 | EnterWorktree and ExitWorktree | Approves a new worktree and a leave that loses no work | `worktree_tool.py` |
@@ -148,11 +148,12 @@ A `trusted_script_dirs` entry adds one folder, named by its absolute path; a rel
 | `curl_domains` | Bare domain names (`example.com`) that curl may reach with any method, subdomains included |
 | `mcp_blanket_servers` | MCP servers whose every tool is approved |
 | `mcp_blanket_tools` | Individual MCP tools, by full name, that are approved |
-| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, and which `NODE_PATH` may name |
+| `trusted_script_dirs` | Extra folders whose Python and JavaScript scripts run without the AI check of their contents, which `NODE_PATH` may name, and where Write/Edit may create folders |
 | `trusted_destination_dirs` | Extra folders outside the repo, beyond the built-in `~/Downloads`, that `cp`/`mv`/`ln`/`mkdir`, `unzip -n` and Write/Edit may write to |
 | `recoverable_delete_dirs` | Folders where a deleted file can be brought back, which widen where `rm` is approved (the `_rm_ok` docstring in `program_forms.py`); name each by its absolute or `~` path |
 | `learned_sync_exclude` | Program and subcommand names never proposed in the shared PR |
 | `workflow_blanket_names` | Saved workflow names (`tool_input.name`) to approve |
+| `trusted_marketplaces` | Plugin marketplaces, by name, whose updates are approved (the `plugin_update_target` docstring in `program_forms.py` gives the forms); the `config.py` docstring says when to list one |
 | `auto_explain_repo` | Your local checkout of this repo; turns on [investigations](#investigating-prompts) of deferred calls that prompt |
 | `transcript_approval_general` | `off` (the default), `shadow`, or `on`: whether a call no `transcript_approvable.json` shape covers may run when you asked for it this turn ([Calls you ask for](#calls-you-ask-for)) |
 
@@ -284,7 +285,7 @@ safe_compounds/
   prompts.py             records each deferred call and starts its investigation when it prompts
   transcript_approval.py approves an eligible call you asked for in the current turn
   transcript_approvable.json  the shapes it may approve
-  session_mgr.py         finds session-mgr's scripts for background work
+  session_mgr.py         finds sibling plugins' scripts, above all session-mgr's for background work
   rules.py               per-program rules from tool_rules.json
   scripts.py             node/python script safety analysis (deny-by-default)
   engine.py              the shape engine: judges a program by its spec in specs/

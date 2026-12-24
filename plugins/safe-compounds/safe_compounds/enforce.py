@@ -30,8 +30,9 @@ import tempfile
 from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, rules, terminal_tab
-from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
+from . import engine, rules, session_mgr, terminal_tab
+from .commands import (CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, is_launch_target_safe,
+                       sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -40,8 +41,8 @@ from .paths import (
     is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, writer_outputs
-from .unknown_flags import _find, _run
+from .program_forms import WRITER_SPECS, plugin_update_target, writer_outputs
+from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
@@ -342,14 +343,73 @@ def detect_wrapper_picks_script(command):
 
 def detect_fed_file_names(command):
     """The program, else None, that `xargs` or `find -exec` runs with arguments
-    the hook never sees, when its tool_rules.json rule approves it only by the
-    paths it names (`paths_inside_repo`). Those names decide where it writes
-    (`pdftotext` puts a text file beside each PDF), and the same files named in
-    the command are each checked."""
-    for run in _program_runs(command):
-        program = _program(run.tokens[0])
-        if run.appended and rules.load_rules().get(program, {}).get('paths_inside_repo'):
-            return program
+    the hook never sees, when approving it depends on reading them. Typed out,
+    the same call can be checked.
+
+    - A program whose tool_rules.json rule has `paths_inside_repo`: the file
+      names decide where it writes (`pdftotext` puts a text file beside each
+      PDF).
+    - A program with a spec (`git`): its spec judges the whole call, the folder
+      `-C` names included.
+
+    Both are also found behind a second wrapper under `xargs` that `unwrap`
+    can't read (`xargs -I{} timeout 30 git -C {} status`)."""
+    fed = [_program(run.tokens[0]) for run in _program_runs(command) if run.appended]
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if unwrap(tokens) is False and any(_program(token) == 'xargs' for token in tokens):
+            fed.append(_program(_word_past_wrappers(tokens)))
+    return next((program for program in fed
+                 if program in engine.PROGRAMS or rules.load_rules().get(program, {}).get('paths_inside_repo')),
+                None)
+
+
+def _word_past_wrappers(tokens):
+    """The first word after `tokens`' leading wrappers and their options, else ''."""
+    i = 0
+    while i < len(tokens) and _program(tokens[i]) in WRAPPERS:
+        options = wrapper_options(_program(tokens[i]), tokens[i:])
+        if options is None:
+            return ''
+        i += options[0]
+    return tokens[i] if i < len(tokens) else ''
+
+
+# The git subcommands `xargs` commonly feeds revisions to, each with the
+# `git log` words that print the same thing while reading those revisions from
+# stdin, where git refuses options.
+_STDIN_REVISION_FORMS = {
+    'log': '`git log --stdin` for the history from those revisions, or `git log --no-walk=unsorted --stdin` for '
+           'just those commits (in place of `-1`)',
+    'show': '`git log --no-walk=unsorted --stdin --cc` (`--cc` covers merge commits; add `-p` unless a flag such '
+            'as `--stat` or `-s` already picks the output)',
+}
+
+
+def detect_xargs_git_revisions(command):
+    """The subcommand in `_STDIN_REVISION_FORMS`, else None, of a `git` call
+    that `xargs` hands revisions to: appended at the end, or put where the `-I`
+    replace string is a word of its own. An input line such as `--output=<file>`
+    would then write a file. A written `--` before those words makes them paths,
+    and a replace string inside a longer word (`{}..main`) has no stdin form, so
+    both are left to prompt."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        for run in unwrap(words) or []:
+            tokens = list(run.tokens)
+            wrapping = words[:len(words) - len(tokens)]
+            xargs = next((i for i, word in enumerate(wrapping) if _program(word) == 'xargs'), None)
+            if xargs is None or words[len(wrapping):] != tokens or _program(tokens[0]) != 'git':
+                continue
+            index = engine.read_global_options(engine.load('git'), tokens)
+            if index >= len(tokens) or tokens[index] not in _STDIN_REVISION_FORMS:
+                continue
+            args = tokens[index + 1:]
+            options = wrapper_options('xargs', words[xargs:])
+            replace = options[2] if options else None
+            written = args[:args.index('--')] if '--' in args else args
+            if (replace in written) if replace else ('--' not in args):
+                return tokens[index]
     return None
 
 
@@ -1374,6 +1434,46 @@ def detect_missing_flake8(command):
             and not _has_module('flake8') and _has_module('pyflakes'))
 
 
+def detect_native_process_substitution(command):
+    """Return the name of a native Windows program `command` hands a `<(...)`
+    or `>(...)` path as an argument, else None.
+
+    Git Bash writes such a group as `/proc/<pid>/fd/<n>`, which only its own
+    MSYS programs (`<git>/usr/bin`) can open, so the call fails as written.
+    A program counts as native when `_find` or `_which` locates it anywhere
+    else. A builtin, a function, a name that isn't found or a program given by
+    relative path is left alone, and so is a substitution fed to stdin
+    (`jq . < <(...)`), which any program reads, or one that belongs to a
+    wrapper (`xargs -a <(...)`)."""
+    if os.name != 'nt':
+        return None
+    for body in process_substitution_bodies(command):
+        inner = detect_native_process_substitution(body)
+        if inner:
+            return inner
+        # Emptied, so what is inside neither splits the command around it
+        # nor reads as the outer program's own argument.
+        command = command.replace(f'({body})', '()', 1)
+    for seg in command_segments(command):
+        if not process_substitution_bodies(seg):
+            continue
+        root = _git_root()
+        if not root:
+            return None
+        msys = os.path.normcase(os.path.join(root, 'usr', 'bin'))
+        for words in _launched_runs(seg):
+            if not any('<(' in word or '>(' in word for word in words[1:]):
+                continue
+            if _is_relative_path(words[0]):
+                continue
+            name = _program(words[0])
+            # `_which` also finds a `.cmd` or `.bat` shim, which is as native as an `.exe`.
+            found = _find(name) or _which(name)
+            if found and os.path.normcase(os.path.dirname(found)) != msys:
+                return name
+    return None
+
+
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
 # The `#!` lines treated as running `py`'s default python. `env python3` is one,
 # though `py` searches PATH for `python3` on it, so a different `python3` first
@@ -1467,6 +1567,50 @@ def detect_full_path_program(command):
     return None
 
 
+# Programs with their own argument rules, which `start` may be handed: script
+# interpreters and Notepad. The ones ending in `w` are windowless and drop the
+# output a session needs, so the direct form drops it.
+_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
+
+
+def detect_start_direct_only(command):
+    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
+    hands to `start`, else None: the word as written, and what to run instead.
+    `start` hides the arguments from the checks a direct call gets, and looks
+    in the launch folder for the program before PATH. `&` is the
+    form that stands in for `start`: the process outlives the call, and it is
+    not a background task, which the harness can stop when memory runs low.
+    A first word holding a space, unless it names such a program, is a window
+    title, so the program follows it. A URL or folder named like one,
+    with nothing after it, only opens, so it passes."""
+    for words in _program_words(command):
+        if words[0].lower() != 'start':
+            continue
+        targets = start_positionals(words[1:])
+        if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _DIRECT_ONLY_PROGRAMS:
+            targets = targets[1:]
+        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
+            continue
+        if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            return targets[0], f'"{direct}"' if '/' in direct else direct
+    return None
+
+
+# This repo's marketplace, whose updates go through ship-plugin's sync.
+_OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
+
+
+def detect_own_marketplace_update(command):
+    """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
+    it by hand, else None. None too where ship-plugin isn't installed."""
+    if not any(_program(words[0]) == 'claude' and plugin_update_target(words[1:]) == _OWN_MARKETPLACE
+               for words in _launched_runs(command)):
+        return None
+    path = session_mgr.plugin_file('ship-plugin', os.path.join('skills', 'ship-plugin', 'scripts', 'ship.py'))
+    return path and os.path.normpath(path).replace('\\', '/')
+
+
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1539,6 +1683,21 @@ def enforce_bash(command, written=None):
     if table_block:
         return table_block
 
+    sync_script = detect_own_marketplace_update(command)
+    if sync_script:
+        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
+                f'`python "{sync_script}" --sync-only` as its own command: it '
+                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
+
+    started = detect_start_direct_only(command)
+    if started:
+        written, direct = started
+        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
+                'paths if `start //d` set the folder). To be notified when it '
+                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+                'memory runs low, so use `&` for a server that has to stay up.')
+
     as_module = detect_program_run_as_module(command)
     if as_module:
         module, program = as_module
@@ -1551,6 +1710,15 @@ def enforce_bash(command, written=None):
         return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '
                 'naming the files or using a plain `*` wildcard. It takes no flake8 options and does not '
                 'check line length.')
+
+    native = detect_native_process_substitution(command)
+    if native:
+        return (f'BLOCKED: `{native}` is a native Windows program, and it cannot open the `/proc/...` path Git '
+                'Bash makes for `<(...)` or `>(...)`, so this call fails. Pipe the data instead: '
+                f'`producer | {native} ...` (with `-` where {native} needs it to read stdin), or '
+                f'`{native} ... | consumer` in place of `>(...)`. To compare two outputs, `diff <(a) <(b)` '
+                'works. Where one pipe cannot carry the data, have the producing program write a file in .tmp/ with '
+                'its own output option, or do both steps in a .tmp/ Python script.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
@@ -1703,9 +1871,20 @@ def enforce_bash(command, written=None):
 
     fed = detect_fed_file_names(command)
     if fed:
-        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" file names the hook never sees, and it is '
-                f'approved by the paths it names. Run `{fed}` directly with each path written out, listing the '
-                'files first in a separate call if needed.')
+        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" arguments the hook never sees, so it can\'t '
+                f'check what "{fed}" would do. Run `{fed}` directly with every argument written out, one command '
+                'per line, listing the files or folders first in a separate call if needed. The output comes '
+                'back to you, so no script or pipe is needed to collect it.')
+
+    subcommand = detect_xargs_git_revisions(command)
+    if subcommand:
+        return (f'BLOCKED: `xargs` is handing `git {subcommand}` words the hook never sees, and one such as '
+                '`--output=<file>` would write a file. Pipe the revisions, one per line, to '
+                f'{_STDIN_REVISION_FORMS[subcommand]}, keeping your other flags. That runs unprompted. It reads '
+                'every line in one walk, so when each line needs its own run (a `git log -n` above 1, a `-1` filtered by a '
+                'path,`--grep` or `--author`, a range, a file or blob to show), run one call per line with the value '
+                'written out. If the input is file paths, keep `xargs` and put `--` before them. If it is a '
+                'flag\'s value, attach it to the flag (`-S{}`, `--grep={}`).')
 
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
