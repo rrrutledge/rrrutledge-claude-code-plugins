@@ -7,7 +7,7 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_on_inherited_path, is_one_trusted_folder,
+    is_admin_only_program, is_full_local_path, is_node_path_folder, is_on_inherited_path, is_one_trusted_folder,
     is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
@@ -19,7 +19,7 @@ from .scripts import (
 from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
-    find_redirections, first_word, shell_tokenize, split_leading_assignments, strip_redirections,
+    find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
 )
 from .wildcards import write_out_wildcards
 
@@ -35,31 +35,88 @@ from .wildcards import write_out_wildcards
 #   whatever the job does, which its name can't show, so it runs when Russell asks for it in the turn
 #   (its entry in `transcript_approvable.json`).
 # - `view` can run, retry and cancel.
+# The `gh` entries only print or open a browser page under every flag they have.
+# `ls` is gh's own alias of `list`. Unseen input can reach the server as a search
+# term or a `-R` repository, an exposure accepted for these reads.
 READ_ONLY_FOR_UNSEEN_ARGS = frozenset({
     'basename', 'cat', 'cmp', 'diff', 'dirname', 'du', 'echo', 'false', 'findstr',
     'grep', 'head', 'hexdump', 'jq', 'ls', 'md5sum', 'nl', 'od', 'printf', 'readlink',
     'realpath', 'rev', 'sha1sum', 'sha256sum', 'sha512sum', 'stat', 'strings', 'tac',
     'tail', 'test', 'true', 'wc',
     'glab ci trace', 'glab ci get', 'glab ci list', 'glab ci status',
+    'gh pr list', 'gh pr ls', 'gh pr view', 'gh pr diff', 'gh pr checks', 'gh pr status',
+    'gh issue list', 'gh issue ls', 'gh issue view', 'gh issue status',
+    'gh run list', 'gh run ls', 'gh run view', 'gh run watch',
+    'gh repo list', 'gh repo ls', 'gh repo view',
+    'gh release list', 'gh release ls', 'gh release view',
+    'gh workflow list', 'gh workflow ls', 'gh workflow view',
+    'gh label list', 'gh label ls',
+    'gh search code', 'gh search commits', 'gh search issues', 'gh search prs', 'gh search repos',
 })
 
 
-def _read_only_entry(seg):
-    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with, else None.
+def _match_read_only(seg):
+    """The READ_ONLY_FOR_UNSEEN_ARGS entry the segment starts with and the words
+    that choose the command it runs (the program, any global flags, the entry's
+    words), else None.
     The program is read as `first_word` reads it (a path or `.exe` dropped,
     leading assignments and redirections ignored); an entry of several words
     then needs each later word to match exactly, so a quoted word holding
-    spaces never stands for several."""
+    spaces never stands for several. `gh` may take its global flags
+    (`-R owner/repo`) ahead of them."""
     program = first_word(seg)
     _, body = split_leading_assignments(strip_redirections(seg) or seg)
-    words = shell_tokenize(body)[1:]
-    return next((entry for entry in READ_ONLY_FOR_UNSEEN_ARGS
-                 if entry.split()[0] == program and words[:len(entry.split()) - 1] == entry.split()[1:]), None)
+    words = shell_tokenize(body)
+    start = commands._gh_find_group(words)[0] if program == 'gh' else 1
+    for entry in READ_ONLY_FOR_UNSEEN_ARGS:
+        name, *rest = entry.split()
+        if name == program and words[start:start + len(rest)] == rest:
+            return entry, [words[0], *words[1:start:2], *rest]
+    return None
+
+
+def _read_only_entry(seg):
+    """The entry `_match_read_only` finds, else None."""
+    match = _match_read_only(seg)
+    return match and match[0]
 
 
 def takes_unseen_args(seg):
     """True when the segment starts with an entry of READ_ONLY_FOR_UNSEEN_ARGS."""
-    return _read_only_entry(seg) is not None
+    return _match_read_only(seg) is not None
+
+
+# A file name that means the same to bash and to Python: relative, with no
+# drive letter, `~`, variable or wildcard, and no `..`, which Python drops as
+# text where bash first follows a link before it.
+_PLAIN_RELATIVE_FILE = re.compile(r'(?!.*\.\.)[\w.][\w./-]*')
+
+
+def files_written_by(segments):
+    """The files that `segments` are treated as writing, or None when what one of
+    them writes is unknown. A one-word READ_ONLY_FOR_UNSEEN_ARGS program named bare writes none, and
+    `tee` writes the files it names. Redirections aren't counted: enforce.py
+    blocks every one that writes a file before any approval.
+
+    A python or node script that runs unread counts as writing none. It may
+    write anything, but it is already approved to do whatever a rewritten file
+    could make an earlier call do."""
+    written = []
+    for seg in segments:
+        if is_unread_script_call(strip_redirections(seg) or ''):
+            continue
+        words = literal_words(strip_redirections(seg) or '')
+        if not words:
+            return None
+        if words[0] == 'tee':
+            _, outputs = program_forms.writer_outputs('tee', words[1:])
+            outputs = [path for path in outputs if path != '/dev/null']
+            if not all(map(_PLAIN_RELATIVE_FILE.fullmatch, outputs)):
+                return None
+            written += outputs
+        elif words[0] not in READ_ONLY_FOR_UNSEEN_ARGS:
+            return None
+    return written
 
 
 def leaves_test_files_alone(seg):
@@ -153,6 +210,8 @@ def is_checked_folder_assignment(word):
     """True for an assignment whose name is in the code-loading set but whose
     every folder passes a check, so a script that runs unread may be given it:
 
+    - `NODE_PATH=<folder>` where is_node_path_folder passes the folder.
+
     - `PATH=<folder>[:<folder>...]` where every folder passes _is_path_entry,
       so a name looked up on it finds only what an administrator installed,
       what the session could already find, or what runs unread anyway. A `;`
@@ -163,6 +222,8 @@ def is_checked_folder_assignment(word):
       (_is_trusted_value_folder), so a program loads its user config and
       modules from a trusted location."""
     name, _, value = word.partition('=')
+    if name == 'NODE_PATH':
+        return is_node_path_folder(value)
     if name == 'PATH':
         return ';' not in value and all(_is_path_entry(folder) for folder in value.split(':'))
     return name.upper() in HOME_FOLDER_VARIABLES and _is_trusted_value_folder(value)
@@ -210,11 +271,13 @@ def has_own_checker(word):
     """True when the hook judges `word`, in any spelling Windows runs, with a
     checker of its own. A rule for such a program would let a spelling the
     checker's exact-name dispatch misses (`GIT.exe`) skip that checker, so the
-    hook never applies one and the rule proposer never proposes one."""
+    hook never applies one and the rule proposer never proposes one.
+    `mise` is left out: it is a wrapper only as `mise x --` (wrappers.py), which
+    is judged before any rule, and its other subcommands take rules."""
     name = word.lower().removesuffix('.exe')
     return bool(
         name.endswith(CONTENT_CHECKED_SUFFIXES) or name in OWN_CHECKER_NAMES or name in commands.SUBCOMMAND_TOOLS
-        or name in engine.PROGRAMS or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS
+        or name in engine.PROGRAMS or _program(word) in wrappers.SHELLS or _program(word) in wrappers.WRAPPERS.keys() - {'mise'}
         or name in commands.CWD_FILE_COMMAND_CONFIG or name in commands.HEADLESS_BROWSER_NAMES
         or name in program_forms.CHECKERS
         or archives.tool_name(word) or cloud_tool_name(word))
@@ -341,15 +404,17 @@ def is_run_trusted(run, trusted, words):
     that runs unread from a trusted script folder (is_unread_script_call)
     given only variables outside the code-loading set
     (sets_only_inert_variables): that script is trusted code, and a variable
-    no interpreter reads reaches only it. It may also be given a PATH or
-    home folder variable that passes is_checked_folder_assignment, or one of
+    no interpreter reads reaches only it. It may also be given a NODE_PATH,
+    PATH or home folder variable that passes is_checked_folder_assignment, or one of
     the switch-off settings (is_switch_off_setting).
 
     A command given arguments the hook can't see prompts when it doesn't start
     with an entry of READ_ONLY_FOR_UNSEEN_ARGS and isn't a script that takes
     them unread (takes_appended_args_unread), and so does any program run by
     its path in a trusted location, whatever its name says it reads
-    (`find -execdir` also resolves its path in another folder).
+    (`find -execdir` also resolves its path in another folder). So does an
+    `xargs -I` call whose replace string sits in the program, a global flag or
+    the entry's words, where input would choose the command.
 
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
@@ -379,7 +444,14 @@ def is_run_trusted(run, trusted, words):
     if run.appended:
         if takes_appended_args_unread(run):
             return True
-        if not takes_unseen_args(text) or is_trusted_location_program(text):
+        match = _match_read_only(text)
+        if not match or is_trusted_location_program(text):
+            return False
+        # The replace string is taken from bash's reading, since shlex reads `$'list'` as `$list`.
+        # A wildcard in it matches no word here, yet bash may expand it to one.
+        if run.replace and (words is None or not words.replace
+                            or any(EXPANSIONS[char] in words.replace for char in '*?[')
+                            or any(words.replace in word for word in match[1])):
             return False
     return is_segment_trusted(text, trusted)
 
@@ -496,6 +568,11 @@ def _is_written_segment_trusted(seg, trusted):
     # Ahead of unwrap, whose env options leave out the ones that change folder.
     if program == 'env' and is_env_chdir_safe(seg):
         return True
+    find = wrappers.xargs_find(literal_words(seg))
+    if find:
+        from .enforce import enforce_bash
+        text = shlex.join(find)
+        return not enforce_bash(text) and is_segment_trusted(text, trusted)
     runs = wrappers.unwrap(shell_tokenize(seg))
     if runs is not None:
         if runs is False:

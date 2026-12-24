@@ -615,6 +615,34 @@ def _raise_if_account_refused(res, item_id, what):
         raise UsageLimitReached(f"{item_id}: {what} call refused ({kind}): {message}", kind, retry_at)
 
 
+def remove_older_than(pattern, seconds):
+    """Delete the files matching the glob `pattern` last written over `seconds` ago, and return how many
+    went. A file that can't be read or removed is left for the next call."""
+    removed = 0
+    for path in glob.glob(pattern):
+        with contextlib.suppress(OSError):
+            if time.time() - os.path.getmtime(path) > seconds:
+                os.remove(path)
+                removed += 1
+    return removed
+
+
+# A `claude` command that exits partway through a token refresh leaves a temporary lock-owner file in its
+# account's config dir. Every live session on the account slows down as these files pile up into the
+# thousands. The age limit protects a refresh still running, whose own file is recent. The pattern matches only the leftovers: the lock itself,
+# `.oauth_refresh.lock`, and its `.owner` file coordinate live refreshes.
+LOCK_LEFTOVERS = ".oauth_refresh.lock.owner.tmp.*"
+LOCK_LEFTOVER_MAX_AGE = 600
+
+
+def sweep_lock_leftovers(home=None):
+    """Clear old lock leftovers from every account's config dir (`~/.claude*`), printing the count."""
+    home = glob.escape(home or os.path.expanduser("~"))
+    removed = remove_older_than(os.path.join(home, ".claude*", LOCK_LEFTOVERS), LOCK_LEFTOVER_MAX_AGE)
+    if removed:
+        print(f"lock leftovers: removed {removed}.")
+
+
 @contextlib.contextmanager
 def _brain_file(brain, kind, runtime_dir):
     """Write one cycle's brain to a file under `runtime_dir` and yield its path, removing it on exit.
@@ -628,10 +656,7 @@ def _brain_file(brain, kind, runtime_dir):
     writing a new one under `runtime_dir` also removes brain files there that are over a day old."""
     if runtime_dir:
         os.makedirs(runtime_dir, exist_ok=True)
-        for old in glob.glob(os.path.join(glob.escape(runtime_dir), "*-brain-*.md")):
-            with contextlib.suppress(OSError):
-                if time.time() - os.path.getmtime(old) > 86400:
-                    os.remove(old)
+        remove_older_than(os.path.join(glob.escape(runtime_dir), "*-brain-*.md"), 86400)
     fd, path = tempfile.mkstemp(prefix=f"{kind}-brain-", suffix=".md", dir=runtime_dir)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
@@ -1261,7 +1286,8 @@ def _spawn_scan_diagnostic(repo, runtime_dir, worker_model):
         "run or parse its `claude agents --json` scan. That scan feeds the worker-buffer throttle "
         "(DRAINER_TARGET_REVIEWABLE / DRAINER_MAX_CONCURRENT), so a failed scan means dispatch was held "
         "back entirely on that pass rather than risking an unbounded burst.\n\n"
-        "Diagnose why the scan failed: run the exact command yourself - `claude agents --json` - and see "
+        "Diagnose why the scan failed: run the scan yourself the way `list_agents` in session-mgr's "
+        "`bg_session.py` does, once per account with the command and environment it builds, and see "
         "what happens (hangs, errors, returns something unparseable). Check whether the machine was under "
         "heavy load (many open sessions, high CPU/memory) as a likely cause. If you find a concrete, safe "
         "fix, apply it. Either way, tell Russell plainly what you found and whether it's fixed or still "
@@ -2276,6 +2302,8 @@ def main():
     # CONFIG is read from, so a feature branch left checked out at the real repo root can't make the
     # poller act on stale config. On any git failure ensure_main_worktree returns source_repo (fail-safe).
     source_repo = os.path.abspath(args.repo)
+    if not (args.dry_run or args.channel):
+        sweep_lock_leftovers()  # first, so a cycle that fails later has still swept
     config_repo = ensure_main_worktree(source_repo)
     repo = source_repo  # worker/triage/resume cwd stays the real repo (keeps machine-local settings)
     cfg = read_config(config_repo, runtime_root=source_repo)
@@ -2366,6 +2394,9 @@ def main():
             print(f"{provider.name}: enumerate FAILED [unknown] - {e}. Skipping; other providers continue.")
             continue
         record_health_ok(health, provider.name)
+        if not args.dry_run:
+            for it in provider.skipped():  # never judged or queued; a failed clear lists again next cycle
+                provider.clear(it)
         if args.channel:
             # A thread item's channelType is "thread", so this keeps the DM's top level alone (the header
             # says where thread replies go).
@@ -2982,7 +3013,7 @@ def dispatch_pass(cfg, prov, repo, config_repo, items, channel=None, now=False, 
     # `received` date, descending. Only job-search cards carry a non-neutral value
     # in any band; email/Slack, ordinary Trello cards, and cold Director/VP-level job cards all sit at the
     # shared neutral ranks, so within a priority band those interleave purely by `received` date (an inbox
-    # message's arrival time, a card's Start date, or a Start-less card's creation date). Because level
+    # message's arrival time, or a card's rank date - trello-adapter's _rank_dt). Because level
     # leads referral, an IC-level job card drops below that neutral level and waits (a leadership role
     # without a referral is worked before an IC role even with one); within a level a 🤝 Referral card
     # lifts above and leads.

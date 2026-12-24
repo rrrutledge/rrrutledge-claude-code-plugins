@@ -48,7 +48,7 @@ Each is a complete implementation to copy from:
   Copy this when the sibling skill needs a one-time browser sniff but reads run REST.
 - **`outlook-graph-provider.md`** + **`outlook-graph-adapter.py`** - the **API two-file example** (personal Outlook.com via the Microsoft Graph API through the `ms-graph` skill).
   Adapter: `mail.js --list-inbox --json` enumerate, the Graph id scheme, `--show` capture.
-  Prose: `--delete` clear, `--reply` draft, unsubscribe/rule junk-learning.
+  Prose: `--delete` clear, `--reply-all` draft, unsubscribe/rule junk-learning.
   Copy this when wrapping any pure-API/MCP source.
 - **`teams-provider.md`** + **`teams-adapter.py`** - a **REST-read / browser-clear two-file example** via the `teams` skill's `teams-chat.js`: REST `enumerate`/`messages` reads, but mark-read CLEAR and reply DRAFT stay browser-driven (Teams' `isRead` flips only on a real open; no draft API).
   Includes the Teams footguns and the meeting-recording container case.

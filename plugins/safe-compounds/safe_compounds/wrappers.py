@@ -18,7 +18,11 @@ hook never sees (`xargs` input, the file names `find` puts in `{}`), and
 empty when none), which approve.py judges. The `appended` mark is `'unfixed'`
 when the word after the program may run a different file than the one it names:
 under `find -execdir` or `-okdir`, which run the command in another folder, and
-when the `xargs -I` replace string sits in that word.
+when the `xargs -I` replace string sits in that word. `replace` carries that
+string (None without `-I`), so approve.py can see which words input rewrites.
+
+A `find` run by `xargs -I` is judged as a typed call when input can only be
+the value of a test (`xargs_find`).
 """
 import collections
 import itertools
@@ -40,15 +44,29 @@ WRAPPERS = {
     'nohup': (frozenset(), frozenset()),
     'nice': (_flags('-n --adjustment'), frozenset()),
     'time': (frozenset(), _flags('-p')),
+    'mise': (frozenset(), frozenset()),
 }
+# `mise` is a wrapper only as `mise x -- <command>` or `mise exec -- <command>`,
+# which runs the command with the tool versions and `[env]` the folder's mise
+# config names, installing a missing tool first. That config is trusted as the
+# folder's other content is, the trade a package install makes; its `[env]` is
+# not read. Every other `exec` form prompts: `-c` runs a shell string, `-C`
+# changes folder, a `tool@version` word installs a tool the config didn't pin,
+# and no flag is reviewed. Other mise subcommands are not wrappers.
+MISE_EXEC = frozenset({'x', 'exec'})
 FIND_RUNNERS = ('-exec', '-execdir', '-ok', '-okdir')
+# `find` tests that take exactly one value and only choose which files match.
+FIND_VALUE_TESTS = frozenset({'-maxdepth', '-mindepth', '-type', '-name', '-iname', '-path', '-ipath'})
+# The xargs options that, beside -I, leave input only filling the replace string.
+# -n and -L are not among them: after -I they make xargs append input.
+INPUT_REPLACE_BARE = _flags('-0 --null -r --no-run-if-empty -t --verbose')
 _DURATION = re.compile(r'(\d+(\.\d*)?|\.\d+)[smhd]?')
 
 # Shells and `source` run a script string, file or stdin the hook can't read,
 # and the other runners here launch a command through options not listed in
 # WRAPPERS, so no call is approved, even under a learned or configured name.
-# SCRIPT_SHELLS are the shells that take a script as text after `-c`, a form
-# enforce.py BLOCKs.
+# SCRIPT_SHELLS are the shells that take a script as text after `-c` or on
+# stdin, forms enforce.py BLOCKs.
 SCRIPT_SHELLS = frozenset({'bash', 'sh', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh'})
 SHELLS = SCRIPT_SHELLS | frozenset({
     'source', '.',
@@ -57,7 +75,7 @@ SHELLS = SCRIPT_SHELLS | frozenset({
 })
 
 
-Run = collections.namedtuple('Run', 'tokens appended env_set')
+Run = collections.namedtuple('Run', 'tokens appended env_set replace', defaults=(None,))
 
 
 def join(tokens):
@@ -77,6 +95,37 @@ def unwrap(tokens):
     return _unwrap(command, appended=False, env_set=tuple(tokens[:len(tokens) - len(command)]))
 
 
+def xargs_find(words):
+    """The `find` call an `xargs -I` call runs, when input can't change what it
+    does, else None. `words` are the words bash passes (`shell.literal_words`),
+    since a shlex token can differ from them (a line continuation).
+
+    The call is `find <start paths> (<test> <value>)*`, every test one of
+    FIND_VALUE_TESTS, with the replace string in values alone, and not in a
+    depth. Input then stays one value `find` consumes, so it can't become an
+    action such as `-delete`, name the folder to search, or set how deep the
+    search goes. A word that opens an expression (`(`, `!`)
+    is not a start path, since what follows it would pair up differently."""
+    if not words or words[0] != 'xargs':
+        return None
+    options = wrapper_options('xargs', words)
+    if not options:
+        return None
+    i, _, replace = options
+    given = [w for w in words[1:i] if w not in INPUT_REPLACE_BARE]
+    if not replace or given not in (['-I', replace], [f'-I{replace}']):
+        return None
+    find = words[i:]
+    start = next((j for j, w in enumerate(find) if w.startswith('-')), len(find))
+    paths, tests = find[1:start], find[start::2]
+    depths = [value for test, value in zip(tests, find[start + 1::2]) if test.endswith('depth')]
+    if (find[:1] != ['find'] or len(find[start:]) % 2 or not FIND_VALUE_TESTS.issuperset(tests)
+            or {'(', ')', '!', ','}.intersection(paths)
+            or any(replace in w for w in ['find', *paths, *tests, *depths])):
+        return None
+    return find
+
+
 def _unwrap(tokens, appended, env_set):
     program = _program(tokens[0]) if tokens else ''
     if program == 'find':
@@ -85,6 +134,8 @@ def _unwrap(tokens, appended, env_set):
         return None
     if program == 'command' and tokens[1:2] in (['-v'], ['-V']):
         return []
+    if program == 'mise' and not _calls_mise_exec(tokens):
+        return None
     # Run by xargs, a wrapper naming no command runs what the input names.
     runs_input = appended
     appended = appended or program == 'xargs'
@@ -107,7 +158,18 @@ def _unwrap(tokens, appended, env_set):
     # In the word after the program it can rewrite which script an interpreter runs.
     if replace and any(replace in t for t in tokens[i + 1:i + 2]):
         appended = 'unfixed'
-    return _resolve(tokens[i:], appended, env_set)
+    runs = _resolve(tokens[i:], appended, env_set)
+    if replace and runs:
+        return [run._replace(replace=replace) for run in runs]
+    return runs
+
+
+def _calls_mise_exec(tokens):
+    """True when a `mise` call runs `exec`, first or behind global flags."""
+    words = list(itertools.takewhile(lambda t: t != '--', tokens[1:]))
+    if words[:1] and words[0].startswith('-'):
+        return not MISE_EXEC.isdisjoint(words)
+    return bool(words) and words[0] in MISE_EXEC
 
 
 def wrapper_options(program, tokens):
@@ -115,6 +177,9 @@ def wrapper_options(program, tokens):
     over `timeout`'s duration. Returns (index of the first word after them, the
     assignments `env` makes, the `xargs -I` replace string or None), or None for
     an option outside the wrapper's allowlist or a `timeout` with no duration."""
+    if program == 'mise':
+        exec_form = tokens[1:2] and tokens[1] in MISE_EXEC and tokens[2:3] == ['--']
+        return (3, (), None) if exec_form else None
     value_flags, bare_flags = WRAPPERS[program]
     env_set, replace, i = (), None, 1
     while i < len(tokens):

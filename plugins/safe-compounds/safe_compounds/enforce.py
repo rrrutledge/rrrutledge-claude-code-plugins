@@ -16,8 +16,10 @@ enforce_bash(command) returns a block-reason string, or None to let the command
 proceed to approval. Individual detectors are exposed for unit testing.
 """
 import fnmatch
+import importlib.util
 import itertools
 import os
+import pkgutil
 import re
 import shlex
 import shutil
@@ -28,18 +30,19 @@ import tempfile
 from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
-from . import engine, terminal_tab
-from .commands import CWD_FILE_COMMAND_CONFIG, _dest_allowed, _gh_find_group, sed_has_inplace_flag
+from . import engine, rules, session_mgr, terminal_tab
+from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, _dest_allowed, _gh_find_group,
+                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
     is_in_trusted_location, is_new_loose_project_file, is_within_claude_jobs_dir,
     is_within_alt_job_tmp_dir,
-    local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
+    is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
     stray_root_entry, stray_root_reason,
 )
-from .program_forms import WRITER_SPECS, writer_outputs
-from .unknown_flags import _find, _run
+from .program_forms import WRITER_SPECS, plugin_update_target, writer_outputs
+from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
@@ -338,6 +341,78 @@ def detect_wrapper_picks_script(command):
     return False
 
 
+def detect_fed_file_names(command):
+    """The program, else None, that `xargs` or `find -exec` runs with arguments
+    the hook never sees, when approving it depends on reading them. Typed out,
+    the same call can be checked.
+
+    - A program whose tool_rules.json rule has `paths_inside_repo`: the file
+      names decide where it writes (`pdftotext` puts a text file beside each
+      PDF).
+    - A program with a spec (`git`): its spec judges the whole call, the folder
+      `-C` names included.
+
+    Both are also found behind a second wrapper under `xargs` that `unwrap`
+    can't read (`xargs -I{} timeout 30 git -C {} status`)."""
+    fed = [_program(run.tokens[0]) for run in _program_runs(command) if run.appended]
+    for seg in command_segments(command):
+        tokens = strip_command_prefixes(shell_tokenize(seg.strip()))
+        if unwrap(tokens) is False and any(_program(token) == 'xargs' for token in tokens):
+            fed.append(_program(_word_past_wrappers(tokens)))
+    return next((program for program in fed
+                 if program in engine.PROGRAMS or rules.load_rules().get(program, {}).get('paths_inside_repo')),
+                None)
+
+
+def _word_past_wrappers(tokens):
+    """The first word after `tokens`' leading wrappers and their options, else ''."""
+    i = 0
+    while i < len(tokens) and _program(tokens[i]) in WRAPPERS:
+        options = wrapper_options(_program(tokens[i]), tokens[i:])
+        if options is None:
+            return ''
+        i += options[0]
+    return tokens[i] if i < len(tokens) else ''
+
+
+# The git subcommands `xargs` commonly feeds revisions to, each with the
+# `git log` words that print the same thing while reading those revisions from
+# stdin, where git refuses options.
+_STDIN_REVISION_FORMS = {
+    'log': '`git log --stdin` for the history from those revisions, or `git log --no-walk=unsorted --stdin` for '
+           'just those commits (in place of `-1`)',
+    'show': '`git log --no-walk=unsorted --stdin --cc` (`--cc` covers merge commits; add `-p` unless a flag such '
+            'as `--stat` or `-s` already picks the output)',
+}
+
+
+def detect_xargs_git_revisions(command):
+    """The subcommand in `_STDIN_REVISION_FORMS`, else None, of a `git` call
+    that `xargs` hands revisions to: appended at the end, or put where the `-I`
+    replace string is a word of its own. An input line such as `--output=<file>`
+    would then write a file. A written `--` before those words makes them paths,
+    and a replace string inside a longer word (`{}..main`) has no stdin form, so
+    both are left to prompt."""
+    for seg in command_segments(command):
+        words = strip_command_prefixes(shell_tokenize(seg.strip()))
+        for run in unwrap(words) or []:
+            tokens = list(run.tokens)
+            wrapping = words[:len(words) - len(tokens)]
+            xargs = next((i for i, word in enumerate(wrapping) if _program(word) == 'xargs'), None)
+            if xargs is None or words[len(wrapping):] != tokens or _program(tokens[0]) != 'git':
+                continue
+            index = engine.read_global_options(engine.load('git'), tokens)
+            if index >= len(tokens) or tokens[index] not in _STDIN_REVISION_FORMS:
+                continue
+            args = tokens[index + 1:]
+            options = wrapper_options('xargs', words[xargs:])
+            replace = options[2] if options else None
+            written = args[:args.index('--')] if '--' in args else args
+            if (replace in written) if replace else ('--' not in args):
+                return tokens[index]
+    return None
+
+
 def detect_stdin_script(command):
     """Return the interpreter a segment runs on code read from stdin (`python -`,
     `cat x.py | python`, a bare `node`), wrappers removed, else None. A run that
@@ -362,6 +437,54 @@ def _program_runs(command):
         if runs is None:
             runs = [Run(tokens, False, ())] if tokens else []
         yield from runs or []
+
+
+_STDIN_SHELL_PROMPTS = re.compile(r'\b(curl|wget|case)\b')
+
+
+def detect_stdin_shell(command):
+    """Return the shell that takes its commands from stdin (`jq ... | bash`),
+    wrappers removed, else None. Those commands aren't in the call, so nothing
+    can be checked. A command that mentions curl or wget is left to prompt, so
+    an installer from the internet reaches the user. So is one with a `case`,
+    whose patterns (`sh|bash)`) look like piped shells, and a shell closed by
+    `)` isn't read."""
+    if _STDIN_SHELL_PROMPTS.search(command):
+        return None
+    for segment in command_segments(command):
+        # Cut the `&` of `|&` and the `(` or `{` that opens a group.
+        text = segment.replace('\\\n', '').lstrip(' \t\r\n&({')
+        for run in _program_runs(text):
+            program = _program(run.tokens[0])
+            if not run.appended and program in SCRIPT_SHELLS and _reads_commands_from_stdin(run.tokens[1:]):
+                return program
+    return None
+
+
+def _reads_commands_from_stdin(args):
+    """True when a shell given `args` runs what arrives on stdin: `-s`, or no
+    script operand. `-c` takes its script as text, `-n` only checks syntax."""
+    i = 0
+    while i < len(args):
+        word = args[i]
+        if word in ('-', '--'):
+            i += 1
+            break
+        if word in ('--version', '--help'):
+            return False
+        if word.startswith('--'):
+            i += 2 if word in ('--rcfile', '--init-file') else 1
+            continue
+        if len(word) < 2 or word[0] not in '-+':
+            break
+        if word[0] == '-':
+            if 'c' in word or 'n' in word:
+                return False
+            if 's' in word:
+                return True
+        # Each `o` or `O` in a bundle takes a following word (`-euo pipefail`).
+        i += 1 + word.count('o') + word.count('O')
+    return i >= len(args) or args[i] == '/dev/stdin'
 
 
 def detect_shell_script(command):
@@ -529,13 +652,7 @@ def detect_cd_cwd_prefix(command):
     if not m:
         return False
     target = m.group(2) or m.group(3) or m.group(4)
-    return names_cwd(target, cwd)
-
-
-def names_cwd(target, cwd):
-    """Equal both ways, so any spelling of the working directory (`.`, /c/...) passes."""
-    return (path_under(target, cwd) and
-            path_under(cwd, resolve_against_cwd(target), resolve_cwd=False))
+    return is_same_folder(target, cwd)
 
 
 def detect_cd_compound(command):
@@ -574,7 +691,7 @@ def detect_cd_compound(command):
         if not m:
             return rest.strip()
         target = m.group(2) or m.group(3) or m.group(4) or '~'
-        if not names_cwd(target, cwd):
+        if not is_same_folder(target, cwd):
             return target
     return None
 
@@ -1256,9 +1373,36 @@ def detect_git_dir_script(command):
     return False
 
 
-def detect_py_spy_module(command):
-    """True if python or py runs `-m py_spy`. The py-spy package installs a
-    program and no Python module, so the call fails as written, with any
+# Programs run as `python -m <module>` by mistake, as {module: program}.
+_PROGRAMS_RUN_AS_MODULES = {
+    'py_spy': 'py-spy',
+    **{name: name for name in (
+        'awk', 'cat', 'cut', 'find', 'grep', 'head', 'sed', 'sort', 'tail', 'tee', 'tr', 'uniq', 'wc', 'xargs')},
+}
+
+
+def _has_module(name):
+    """True when `python -m name` could find code: a module this Python has
+    installed, or a module or folder of that name in the working directory."""
+    cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
+    return (importlib.util.find_spec(name) is not None
+            or os.path.isdir(os.path.join(cwd, name))
+            or any(module.name == name for module in pkgutil.iter_modules([cwd])))
+
+
+def _python_module(words, program):
+    """The module `<program> -m` runs in `words`, else None. Read only up to the
+    module name: a redirect or wildcard after it would leave the call unread."""
+    if '-m' not in words:
+        return None
+    kind, value = classify_interpreter_call(join(words[:words.index('-m') + 2]), program)
+    return value[0] if kind == 'module' else None
+
+
+def detect_program_run_as_module(command):
+    """Return `(module, program)` when python or py runs `-m <module>` for a
+    program in _PROGRAMS_RUN_AS_MODULES and no module of that name exists
+    (_has_module), else None. The call then fails as written, with any
     arguments, ones xargs adds included. The `py` launcher's version word
     (`py -3`) is dropped first, since `classify_interpreter_call` doesn't read
     it."""
@@ -1268,10 +1412,66 @@ def detect_py_spy_module(command):
             continue
         if program == 'py' and re.fullmatch(r'-(\d[\d.-]*|V:.+)', ''.join(words[1:2])):
             words = [words[0], *words[2:]]
-        kind, value = classify_interpreter_call(join(words), program)
-        if kind == 'module' and value[0] == 'py_spy':
-            return True
-    return False
+        module = _python_module(words, program)
+        if module in _PROGRAMS_RUN_AS_MODULES and not _has_module(module):
+            return module, _PROGRAMS_RUN_AS_MODULES[module]
+    return None
+
+
+def detect_missing_flake8(command):
+    """True when `command` runs `python -m flake8`, flake8 isn't there to run
+    (_has_module) and pyflakes, which the hook approves, is. The hook can only
+    speak for the `python` it runs as, so a call that may find flake8 elsewhere
+    is left alone: an interpreter under another name or a path, or a command
+    that activates an environment, sets where Python looks, installs something,
+    or runs a tool that can do either."""
+    if re.search(r'activate|install|PATH=|PYTHONHOME=', command):
+        return False
+    runs = list(_program_runs(command))
+    if any(run.tokens[0] in ('source', '.', 'workon', 'pyenv', 'conda', 'uv', 'poetry') for run in runs):
+        return False
+    return (any(run.tokens[0] == 'python' and _python_module(list(run.tokens), 'python') == 'flake8' for run in runs)
+            and not _has_module('flake8') and _has_module('pyflakes'))
+
+
+def detect_native_process_substitution(command):
+    """Return the name of a native Windows program `command` hands a `<(...)`
+    or `>(...)` path as an argument, else None.
+
+    Git Bash writes such a group as `/proc/<pid>/fd/<n>`, which only its own
+    MSYS programs (`<git>/usr/bin`) can open, so the call fails as written.
+    A program counts as native when `_find` or `_which` locates it anywhere
+    else. A builtin, a function, a name that isn't found or a program given by
+    relative path is left alone, and so is a substitution fed to stdin
+    (`jq . < <(...)`), which any program reads, or one that belongs to a
+    wrapper (`xargs -a <(...)`)."""
+    if os.name != 'nt':
+        return None
+    for body in process_substitution_bodies(command):
+        inner = detect_native_process_substitution(body)
+        if inner:
+            return inner
+        # Emptied, so what is inside neither splits the command around it
+        # nor reads as the outer program's own argument.
+        command = command.replace(f'({body})', '()', 1)
+    for seg in command_segments(command):
+        if not process_substitution_bodies(seg):
+            continue
+        root = _git_root()
+        if not root:
+            return None
+        msys = os.path.normcase(os.path.join(root, 'usr', 'bin'))
+        for words in _launched_runs(seg):
+            if not any('<(' in word or '>(' in word for word in words[1:]):
+                continue
+            if _is_relative_path(words[0]):
+                continue
+            name = _program(words[0])
+            # `_which` also finds a `.cmd` or `.bat` shim, which is as native as an `.exe`.
+            found = _find(name) or _which(name)
+            if found and os.path.normcase(os.path.dirname(found)) != msys:
+                return name
+    return None
 
 
 _BARE_PROGRAM_NAME = re.compile(r'^[\w.+-]+$')
@@ -1367,6 +1567,79 @@ def detect_full_path_program(command):
     return None
 
 
+# Programs with their own argument rules, which `start` may be handed: script
+# interpreters and Notepad. The ones ending in `w` are windowless and drop the
+# output a session needs, so the direct form drops it.
+_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
+
+
+def _start_targets(args):
+    """What `start` launches, then that target's arguments. A first word holding
+    a space, unless it names one of _DIRECT_ONLY_PROGRAMS, is a window title, so
+    the program follows it."""
+    targets = start_positionals(args)
+    if len(targets) > 1 and re.search(r'\s', targets[0]) and _program(targets[0]) not in _DIRECT_ONLY_PROGRAMS:
+        return targets[1:]
+    return targets
+
+
+def detect_start_direct_only(command):
+    """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
+    hands to `start`, else None: the word as written, and what to run instead.
+    `start` hides the arguments from the checks a direct call gets, and looks
+    in the launch folder for the program before PATH. `&` is the
+    form that stands in for `start`: the process outlives the call, and it is
+    not a background task, which the harness can stop when memory runs low.
+    A URL or folder named like one, with nothing after it, only opens, so it
+    passes."""
+    for words in _program_words(command):
+        if words[0].lower() != 'start':
+            continue
+        targets = _start_targets(words[1:])
+        if not targets or (len(targets) == 1 and is_launch_target_safe(targets[0])):
+            continue
+        if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
+            direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            return targets[0], f'"{direct}"' if '/' in direct else direct
+    return None
+
+
+def detect_start_image(command):
+    """`(opener, image)` for the first image `command` opens with `start` or
+    `explorer`, else None. Each one leaves a Photos window running until
+    someone closes it. Only the thing opened counts, not a program's arguments.
+    A web URL opens in the browser, and `explorer /select,<image>` only shows
+    the file in its folder. The extension is read from the whole word, so
+    `shot#1.png` counts."""
+    for words in _program_words(command):
+        opener = words[0].lower().removesuffix('.exe')
+        if opener == 'start':
+            targets = _start_targets(words[1:])[:1]
+        elif opener == 'explorer' and len(words) == 2 and not re.match(r'(?i)//?select,', words[1]):
+            targets = words[1:]
+        else:
+            continue
+        for target in targets:
+            if (not re.match(r'(?i)https?://', target)
+                    and os.path.splitext(target)[1].lower() in IMAGE_EXTENSIONS):
+                return opener, target
+    return None
+
+
+# This repo's marketplace, whose updates go through ship-plugin's sync.
+_OWN_MARKETPLACE = 'rrrutledge-claude-code-plugins'
+
+
+def detect_own_marketplace_update(command):
+    """The path of ship-plugin's ship.py when `command` updates this repo's marketplace or a plugin from
+    it by hand, else None. None too where ship-plugin isn't installed."""
+    if not any(_program(words[0]) == 'claude' and plugin_update_target(words[1:]) == _OWN_MARKETPLACE
+               for words in _launched_runs(command)):
+        return None
+    path = session_mgr.plugin_file('ship-plugin', os.path.join('skills', 'ship-plugin', 'scripts', 'ship.py'))
+    return path and os.path.normpath(path).replace('\\', '/')
+
+
 def enforce_bash(command, written=None):
     """Return a block-reason string for `command`, or None to allow it to
     proceed to approval. Mirrors the legacy block ordering exactly.
@@ -1439,10 +1712,49 @@ def enforce_bash(command, written=None):
     if table_block:
         return table_block
 
-    if detect_py_spy_module(command):
-        return ('BLOCKED: `python -m py_spy` fails: the py-spy package installs a program and no Python '
-                'module. Run the program with the same arguments: `py-spy <args>`. If it is not on PATH, '
-                '`pip show -f py-spy` lists where it was installed.')
+    sync_script = detect_own_marketplace_update(command)
+    if sync_script:
+        return (f'BLOCKED: This updates plugins from `{_OWN_MARKETPLACE}` by hand. Run exactly '
+                f'`python "{sync_script}" --sync-only` as its own command: it '
+                'updates every Claude account on this machine and runs each plugin\'s post-update steps.')
+
+    started = detect_start_direct_only(command)
+    if started:
+        written, direct = started
+        return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
+                f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
+                'paths if `start //d` set the folder). To be notified when it '
+                'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
+                'memory runs low, so use `&` for a server that has to stay up.')
+
+    image = detect_start_image(command)
+    if image:
+        opener, target = image
+        return (f'BLOCKED: `{opener}` would open the image "{target}" in a Photos window that stays open and '
+                'keeps using CPU. Send it with the SendUserFile tool (display `render`) instead, with its path '
+                'beside it. In a session without SendUserFile, give the path alone.')
+
+    as_module = detect_program_run_as_module(command)
+    if as_module:
+        module, program = as_module
+        hint = (' If it is not on PATH, `pip show -f py-spy` lists where it was installed.'
+                if module == 'py_spy' else '')
+        return (f'BLOCKED: `python -m {module}` fails: `{program}` is a program and no Python module. '
+                f'Run the program with the same arguments: `{program} <args>`.' + hint)
+
+    if detect_missing_flake8(command):
+        return ('BLOCKED: `python -m flake8` fails: flake8 isn\'t installed. Run `python -m pyflakes <files>`, '
+                'naming the files or using a plain `*` wildcard. It takes no flake8 options and does not '
+                'check line length.')
+
+    native = detect_native_process_substitution(command)
+    if native:
+        return (f'BLOCKED: `{native}` is a native Windows program, and it cannot open the `/proc/...` path Git '
+                'Bash makes for `<(...)` or `>(...)`, so this call fails. Pipe the data instead: '
+                f'`producer | {native} ...` (with `-` where {native} needs it to read stdin), or '
+                f'`{native} ... | consumer` in place of `>(...)`. To compare two outputs, `diff <(a) <(b)` '
+                'works. Where one pipe cannot carry the data, have the producing program write a file in .tmp/ with '
+                'its own output option, or do both steps in a .tmp/ Python script.')
 
     spec_block = detect_spec_block(command)
     if spec_block:
@@ -1593,6 +1905,23 @@ def enforce_bash(command, written=None):
                 'first if needed: `python tests/test_a.py 2>&1; python tests/test_b.py 2>&1`. For a pytest '
                 'suite, run `python -m pytest <files or folder>`.')
 
+    fed = detect_fed_file_names(command)
+    if fed:
+        return (f'BLOCKED: `xargs` or `find -exec` is handing "{fed}" arguments the hook never sees, so it can\'t '
+                f'check what "{fed}" would do. Run `{fed}` directly with every argument written out, one command '
+                'per line, listing the files or folders first in a separate call if needed. The output comes '
+                'back to you, so no script or pipe is needed to collect it.')
+
+    subcommand = detect_xargs_git_revisions(command)
+    if subcommand:
+        return (f'BLOCKED: `xargs` is handing `git {subcommand}` words the hook never sees, and one such as '
+                '`--output=<file>` would write a file. Pipe the revisions, one per line, to '
+                f'{_STDIN_REVISION_FORMS[subcommand]}, keeping your other flags. That runs unprompted. It reads '
+                'every line in one walk, so when each line needs its own run (a `git log -n` above 1, a `-1` filtered by a '
+                'path,`--grep` or `--author`, a range, a file or blob to show), run one call per line with the value '
+                'written out. If the input is file paths, keep `xargs` and put `--` before them. If it is a '
+                'flag\'s value, attach it to the flag (`-S{}`, `--grep={}`).')
+
     # Before the redirection rules, whose `cat file | command` advice would lead here.
     interpreter = detect_stdin_script(command)
     if interpreter:
@@ -1601,6 +1930,11 @@ def enforce_bash(command, written=None):
                 f'Don\'t feed code through stdin: write it to .tmp/<name>.{suffix} with the Write tool and run '
                 f'that file directly: {interpreter} .tmp/<name>.{suffix}. To check the version, run: '
                 f'{interpreter} --version')
+
+    stdin_shell = detect_stdin_shell(command)
+    if stdin_shell:
+        return (f'BLOCKED: "{stdin_shell}" is reading its commands from stdin, which can\'t be '
+                f'safety-checked. {SHELL_SCRIPT_REMEDY}')
 
     shell_script = detect_shell_script(command)
     if shell_script:

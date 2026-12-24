@@ -84,6 +84,8 @@ def _attachment_lines(files, saved, save_cmd):
 
 class Provider(ProviderBase):
     name = "slack"
+    skip_posts = ()  # `providers.slack.skip_posts` entries, set by configure
+    _skipped = ()    # the last listing's conversations holding only skipped posts
 
     def __init__(self):
         self.slackjs = self._find_slack_js()
@@ -95,6 +97,19 @@ class Provider(ProviderBase):
             raise ProviderError("Could not locate the slack skill's slack.js for the slack provider.",
                                 kind="config")
         return path
+
+    def configure(self, cfg):
+        """`providers.slack` in drainer.local.md: `skip_posts`, a list of `<user id>:<text prefix>`
+        entries whose unread messages never become items."""
+        entries = self._list_knob(self._config_block(cfg.get("repo")), "skip_posts")
+        bad = [e for e in entries if not all(e.partition(":")[::2])]
+        if bad:
+            raise ProviderError(f"providers.slack.skip_posts entries must be <user id>:<text prefix>: {bad}",
+                                kind="config")
+        self.skip_posts = entries
+
+    def skipped(self):
+        return list(self._skipped)
 
     def triage_signal(self, item):
         """Merge the base self-email signal with Slack's own `knownContact` flag, so the model's own
@@ -141,7 +156,10 @@ class Provider(ProviderBase):
         return cmd + ([f"--thread-ts={thread_ts}"] if thread_ts else [])
 
     def enumerate(self, limit):
-        res = run_node([self.slackjs, "--list-unread", "--json", f"--top={limit}"])
+        cmd = [self.slackjs, "--list-unread", "--json", f"--top={limit}"]
+        if self.skip_posts:
+            cmd.append(f"--skip-posts={json.dumps(self.skip_posts)}")
+        res = run_node(cmd)
         if res.returncode != 0:
             stderr = res.stderr.strip()[:300]
             # slack.js already tried its own internal auto-refresh and it still didn't clear invalid_auth
@@ -149,14 +167,16 @@ class Provider(ProviderBase):
             # escalating to Russell immediately rather than waiting for the once-a-day digest.
             kind = "auth-unrecoverable" if _UNRECOVERABLE_MARKER in stderr else "auth"
             raise ProviderError(f"slack enumerate failed (auth/token+cookie?): {stderr}", kind=kind)
-        return json.loads(res.stdout or "[]")
+        items = json.loads(res.stdout or "[]")
+        self._skipped = [it for it in items if it.get("skipped")]
+        return [it for it in items if not it.get("skipped")]
 
     def clear(self, item):
-        """Mark an fyi/junk Slack conversation read at triage time (the provider CLEAR: advance the read
+        """Mark a Slack conversation read (the provider CLEAR: advance the read
         cursor via `slack.js --mark`). Reversible and non-destructive - a newer message re-surfaces it.
         Returns True on success, False on failure - see ProviderBase.clear for why the poller can call
-        this safely. Runs on fyi/junk items at triage and on needs-you items right after their worker
-        spawns. The captured item body carries the whole unread span and the open worker session is the
+        this safely. Runs on fyi/junk items at triage, on needs-you items right after their worker
+        spawns, and on `skipped()` entries at listing. The captured item body carries the whole unread span and the open worker session is the
         tracker, so advancing the read cursor here buries no ask: it is the same trade email makes when it
         archives at spawn. Slack marks read in-process over the Web API, so unlike Teams it needs no batch worker."""
         cmd = [self.slackjs, "--mark", f"--channel={item['channel']}", f"--ts={item['ts']}"]
@@ -177,8 +197,8 @@ class Provider(ProviderBase):
         return item.get("ts") if item.get("channelType") == "channel" else ""
 
     def thread_state(self, item):
-        """The conversation's recent history (Russell's own posts marked), any staged draft on it, and the
-        item's permalink."""
+        """The conversation's recent history (Russell's own posts and his reactions marked), any staged
+        draft on it, and the item's permalink."""
         channel = item.get("channel")
         hist_cmd = [self.slackjs, "--history", f"--channel={channel}", "--limit=100", "--json"]
         drafts_cmd = [self.slackjs, "--list-drafts", f"--channel={channel}", "--json"]
@@ -207,7 +227,8 @@ class Provider(ProviderBase):
             has_draft = bool(json.loads(drafts.stdout or "[]"))
         except ValueError:
             return None
-        msgs = [{"fromMe": bool(m.get("isMe")), "sent": m.get("received"), "isDraft": False} for m in history]
+        msgs = [{"fromMe": bool(m.get("isMe")), "sent": m.get("received"), "isDraft": False,
+                 "reactedByMe": any(r.get("mine") for r in m.get("reactions") or [])} for m in history]
         link = ""
         show_cmd = [self.slackjs, "--show", f"--channel={channel}", f"--ts={item.get('ts')}", "--json"]
         if item.get("threadTs"):

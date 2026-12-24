@@ -1662,6 +1662,25 @@ def test_an_auto_sent_reaction_leaves_the_target_until_undone():
     assert scm.target(sc.fold_drafts()[scored["draft_id"]]["outcome"]) == 0
 
 
+def test_a_reaction_is_judged_by_the_log_as_it_stands_when_staged():
+    model = {"version": 3, "binary_terms": [], "value_terms": [], "values": {}, "intercept": [0.0], "beta": [[]]}
+    os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
+    with open(sc.model_path(), "w", encoding="utf-8") as fh:
+        json.dump(model, fh)
+    for i in range(30):
+        ts = f"17617000{i:02d}.000100"
+        scored = _propose(ts=ts)
+        sc.record_outcome(scored["draft_id"], sc.reaction_text("thumbsup", f"C0123ABCD/{ts}"),
+                          discarded=False, edit_nature=[], reason=None)
+    passing = _propose(ts="1761700100.000100")
+    assert (passing["model"]["version"], passing["model"]["support"], passing["model"]["auto_send"]) == (3, 30, True)
+    waiting = _propose(ts="1761700101.000100")
+    sc.record_outcome(passing["draft_id"], None, discarded=True, edit_nature=[], reason="not the right tone")
+    again = _propose(ts="1761700101.000100")
+    assert again["draft_id"] == waiting["draft_id"]
+    assert (again["model"]["support"], again["model"]["auto_send"]) == (31, False)
+
+
 def test_a_reaction_and_a_written_draft_never_supersede_each_other(tmp_path):
     draft_id, _ = _score(tmp_path, channel="slack", recipient="C0123ABCD", thread_ref=None)
     reaction = _propose()
@@ -1692,6 +1711,12 @@ SLOT_DRAFT = "Hi Sam - [Russell fills this in himself]\n\nDo you know anyone on 
 ])
 def test_only_slots_filled(sent, expected):
     assert sc.only_slots_filled(SLOT_DRAFT, sent) is expected
+
+
+@pytest.mark.parametrize("lead_in", ["Hi Sam -", "Hi Sam.", "Hi Sam,"])
+def test_repunctuating_the_lead_in_to_a_slot_is_part_of_the_fill(lead_in):
+    draft = f"{lead_in} [Russell fills this in himself]\n\nRuss"
+    assert sc.only_slots_filled(draft, "Hi Sam! Wondering if you can help.\n\nRuss") is True
 
 
 def test_a_draft_with_a_slot_is_logged_without_a_score(monkeypatch):
@@ -1728,3 +1753,12 @@ def test_discarding_a_draft_with_a_slot_records_unscored():
     draft_id = _seed_scored("d-slot-discard", SLOT_DRAFT, NEUTRAL, score=90)
     result = sc.record_outcome(draft_id, None, discarded=True, edit_nature=[], reason="too stiff")
     assert (result["disposition"], result["miscalibrated"], result["dispatch"]) == ("unscored", False, None)
+
+
+def test_quotes_an_app_curled_on_the_way_out_are_no_edit(tmp_path):
+    body = "You're not missing it, it isn't \"there\"."
+    draft_id = _seed_scored("d-curly", body, NEUTRAL, score=50, channel="slack")
+    result = sc.record_outcome(draft_id, "You\u2019re not missing it, it isn\u2019t \u201cthere\u201d.",
+                               discarded=False, edit_nature=[], reason=None)
+    assert result["edit_distance"] == 0
+    assert result["disposition"] == "sent-as-is"

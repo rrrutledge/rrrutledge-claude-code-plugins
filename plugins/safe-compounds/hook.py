@@ -25,8 +25,9 @@ Decision order (preserved from the original single-file hook):
                        starts jobs with `&` and then `wait`s is denied
                        (BACKGROUND_JOB_REASON gives the reason). A call headed
                        for a defer is denied when it passes a flag its program
-                       doesn't have (unknown_flags.py) or bash can't parse it
-                       (enforce.detect_syntax_error)
+                       doesn't have (unknown_flags.py), bash can't parse it
+                       (enforce.detect_syntax_error), or it would pass as two
+                       calls (find_split_block)
   anything else    -> defer (no output)
 
 A Bash or MCP call headed for a defer is first offered to
@@ -51,25 +52,29 @@ the call's investigation (prompts.on_prompt) and decides nothing.
 Library modules live in safe_compounds/. Set SAFE_COMPOUNDS_DISABLE_AI=1 to
 disable Haiku fallbacks; SAFE_COMPOUNDS_TRUSTED_JSON to pin the trusted set.
 """
+import functools
 import json
 import os
+import re
 import sys
+import tempfile
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from safe_compounds import ai, checks, config, journal, paths, prompts, scripts, transcript_approval  # noqa: E402
 from safe_compounds.approve import (  # noqa: E402
-    find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
+    files_written_by, find_test_beside_change_block, find_unquoted_url_block, is_segment_trusted, leaves_test_files_alone,
     only_harmless_exports,
 )
-from safe_compounds.commands import describe_taskkill, set_runs_alone  # noqa: E402
+from safe_compounds.commands import describe_taskkill, set_written_beside  # noqa: E402
 from safe_compounds.enforce import detect_syntax_error, enforce_bash  # noqa: E402
 from safe_compounds.log import log_debug  # noqa: E402
 from safe_compounds.mcp import classify_mcp_tool  # noqa: E402
+from safe_compounds.program_forms import note_lead_segment  # noqa: E402
 from safe_compounds.shell import (  # noqa: E402
-    first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change, sets_variables,
-    split_segments,
+    SHELL_RESERVED_WORDS, first_word, rewrite_for_judging, set_exports_are_harmless, set_variables_may_change,
+    sets_variables, split_segments, strip_command_prefixes,
 )
 from safe_compounds.tofu_tests import set_test_files_may_change  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -113,6 +118,15 @@ def allow():
 
 
 def deny(reason):
+    # Claude Code itself can refuse a write to .tmp/, so each message that sends work there also names a
+    # place outside the checkout.
+    # The subprocess block judges only scripts in `.tmp/`, so naming another folder there would route around it.
+    if '.tmp/' in reason and 'scratchpad' not in reason and 'subprocess' not in reason:
+        temp = tempfile.gettempdir().replace('\\', '/')
+        reason += (
+            ' If Claude Code refuses a write to .tmp/ because a background job has no worktree yet, use the '
+            f'session scratchpad or a folder under {temp}/, and write its path out in full.'
+        )
     print(json.dumps({'hookSpecificOutput': {
         'hookEventName': 'PreToolUse', 'permissionDecision': 'deny',
         'permissionDecisionReason': reason}}))
@@ -161,6 +175,87 @@ def untrusted_unless_blocked(segments, trusted):
     return None if scripts.get_block_reason() else refused
 
 
+# Commands whose effect on the shell a second call wouldn't have, beyond the
+# ones shell.sets_variables knows. `export` is listed because sets_variables
+# passes the one NODE_PATH form, which a second call would still lose.
+_SHELL_STATE_WORDS = frozenset(
+    {'exec', 'export', 'set', 'shopt', 'trap', 'umask', 'ulimit', 'alias', 'exit', 'return'})
+# A command with more boundaries than this prompts, since each one is tried.
+_MOST_BOUNDARIES = 8
+
+
+def split_call(command):
+    """`(operator, first, second)` for a `&&`, `;` or newline where `command`
+    splits into two calls that would each be approved, else None. None too when
+    two calls wouldn't do what one does: it holds `||` or a compound construct,
+    the first call would change the shell the second runs in, or the second
+    reads `$?`, `$!`, `$_` or `PIPESTATUS`."""
+    found = []
+    stripped = [s.strip() for s in split_segments(command, boundaries=found) if s.strip()]
+    # A boundary with nothing since the one before it, nothing after it, or a
+    # pipe still open before it doesn't end one command and start another.
+    ends = [0] + [end for _, end, _ in found]
+    boundaries = [(start, end, operator) for since, (start, end, operator) in zip(ends, found)
+                  if command[since:start].strip() and command[end:].strip()
+                  and not command[:start].rstrip().endswith(('|', '|&'))]
+    if (len(boundaries) > _MOST_BOUNDARIES
+            or any(operator == '||' for _, _, operator in boundaries)
+            or any(s.lstrip('! ').startswith(('(', '{', '[[')) or s.endswith('{') or s.split()[0] in SHELL_RESERVED_WORDS
+                   for s in stripped)):
+        return None
+    for start, end, operator in reversed(boundaries):
+        first, second = command[:start].strip(), command[end:].strip()
+        if re.search(r'\$\{?[?!_]|PIPESTATUS', second):
+            continue
+        # In `a && b; c`, c runs whatever a does, which "b; c only if a
+        # succeeded" would lose.
+        if operator == '&&' and any(later != '&&' for at, _, later in boundaries if at > start):
+            continue
+        if any(sets_variables(s) or _SHELL_STATE_WORDS.intersection(strip_command_prefixes(s.split())[:1])
+               for s in split_segments(first, process_substitution=True)):
+            continue
+        if passes_in_calls(first) and passes_in_calls(second):
+            return operator, first, second
+    return None
+
+
+@functools.cache
+def passes_in_calls(command):
+    """True when `command`, run as its own call, would be approved, or would be
+    once split again. Cached, since the halves repeat and the hook runs one
+    process per call."""
+    paths.reset_pending_worktree_paths()
+    if enforce_bash(command, written=command):
+        return False
+    passed = untrusted_unless_blocked(*prepare_segments(command)) == []
+    scripts.reset_block_reason()
+    return passed or split_call(command) is not None
+
+
+def find_split_block(command):
+    """A message asking for two calls when `command` is headed for a prompt and
+    two calls would each be approved on the files as they are now, else None.
+    The hook reads files and folders before the first command runs, so it can't
+    approve a later command on a file or folder an earlier one may change; in
+    its own call that later command is judged on what is there. The trial makes
+    no AI call, so a half that needs the AI's verdict counts as refused."""
+    try:
+        with ai.no_calls(), paths.trial():
+            split = split_call(command)
+    finally:
+        prepare_segments(command)  # the trial replaced this command's state
+        scripts.reset_block_reason()
+    if not split:
+        return None
+    operator, first, second = split
+    condition = ' Run the second only if the first succeeds.' if operator == '&&' else ''
+    return (
+        'BLOCKED: this call is headed for a prompt, and the hook would approve it as two calls: the hook checks '
+        'every command before the first one runs. Run it as two calls, split between '
+        f'`{first.splitlines()[-1][-60:]}` and `{second.splitlines()[0][:60]}`.{condition}'
+    )
+
+
 def deny_if_unparseable(command):
     """Deny a command headed for a prompt that bash can't parse."""
     reason = detect_syntax_error(command)
@@ -175,7 +270,8 @@ def prepare_segments(judged):
     non_empty = [s for s in split_segments(judged, process_substitution=True) if s.strip()]
     set_variables_may_change(len(non_empty) > 1 and any(sets_variables(s) for s in non_empty))
     set_exports_are_harmless(only_harmless_exports(non_empty))
-    set_runs_alone(len(non_empty) == 1)
+    set_written_beside(files_written_by(non_empty[1:]))
+    note_lead_segment(non_empty)
     set_test_files_may_change(not all(map(leaves_test_files_alone, non_empty)))
     paths.record_assigned_vars(non_empty)
     return non_empty, get_trusted()
@@ -237,12 +333,18 @@ def handle_bash(command):
         # the fallback.
         block = (scripts.get_block_reason() or find_unquoted_url_block(non_empty)
                  or find_test_beside_change_block(non_empty, trusted)
-                 or ('||' not in command and find_unknown_flag_block(non_empty)))
+                 or ('||' not in judged and find_unknown_flag_block(non_empty)))
         if block:
             log_debug(f"DECISION: Deny (script, URL or flag check): {block[:80]}")
             deny(block)
         deny_if_unparseable(command)
         unsafe = scripts.get_unsafe_reason()
+        # A split inside a group could move output out of the group's pipe.
+        grouped = judged != rewrite_for_judging(command, keep_groups=True)[0]
+        block = not backgrounded and not grouped and find_split_block(judged)
+        if block:
+            log_debug(f"DECISION: Deny (split into two calls): {block[:80]}")
+            deny(block)
         log_debug(f"DECISION: Defer (not all segments trusted){' - script judged unsafe' if unsafe else ''}")
         defer(f"{'script judged unsafe' if unsafe else 'segment not trusted'}: {untrusted[:300]}",
               untrusted, context=unsafe, ask=describe_taskkill(non_empty),

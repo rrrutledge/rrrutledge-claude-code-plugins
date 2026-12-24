@@ -1,10 +1,10 @@
 # Proposing a reaction
 
-A reaction goes through send-confidence like a written draft, so the model learns, from Russell's answers, which reactions can go out without him.
-Whether a message gets a reaction follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native 👍 reaction**; which emoji is the worker's call.
+A reaction goes through send-confidence like a written draft, and the auto-send verdict decides whether it can go out without Russell (`send-confidence.md`, Reactions).
+Whether a message gets a reaction follows worker-core step 3's "Do the work a message implies first" and `message-rules`' **Acknowledge with the channel's native reaction**, which also says what each emoji tells the sender; choose the emoji by it.
 The provider's REACTION-PROPOSAL section has the `propose` command, and the drainer's `reaction.py` script does everything after that.
 
-- **`auto_sent` true:** the model's auto-send test passed, and the script already added the reaction.
+- **`auto_sent` true:** the auto-send test passed, and the script already added the reaction.
   List the reaction among what you did.
   When the reaction and the work in worker-core step 3 were the whole of what the item needed, close out per worker-core §6a with `disposition` `advanced`, recording the printed `draft_id` per `auto-handle.md` step 4's `autoSent` list.
 - **`auto_sent` false:** present the reaction to Russell like a staged draft, with the emoji and the message's permalink, and wait for his answer.

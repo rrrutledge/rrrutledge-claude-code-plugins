@@ -11,11 +11,12 @@ Each heading names the core section its rules extend, and a pointer to a section
   What isn't warmth, however warmly it's phrased, is reminding them of something they haven't agreed to yet — a standing invitation or open ask still sitting unanswered — since restating it puts them in the position of having to say no again, which is uncomfortable for them and, over time, habituates them to saying no to you. The same line would read as genuine warmth once they'd actually agreed to it.
   When their own decline reads as genuinely wanting this to happen and not just a polite close, and a concrete alternative avenue already exists (an event, a program), close by naming that avenue instead of leaning on personal warmth alone. It asks nothing of them, so it reads as accepting the decline, not as a new ask. Skip this on a decline that reads as merely polite; naming an avenue there is pushy, not gracious.
   Defer to their judgment and end.
-  When they checked a lead that didn't pan out, or an introduction or referral they weighed and passed on, close with "No problem ✅" rather than "Good to know" — the former is gracious about their effort — and add a brief "Thanks for checking." for the legwork itself, not "Thanks for asking." (which fits a first ask, not a lead or introduction they went and weighed).
+  When they checked a lead that didn't pan out, or an introduction or referral they weighed and passed on, and the core's **Acknowledge with the channel's native reaction** leaves the reply typed, close with "No problem ✅" rather than "Good to know" — the former is gracious about their effort — and add a brief "Thanks for checking." for the legwork itself, not "Thanks for asking." (which fits a first ask, not a lead or introduction they went and weighed).
 - **When declining an offer or invitation made to you because of a constraint you can't lift, say you'd like to accept before the no, state the constraint plainly, and close with a clear decline and when it could reopen.**
   Give the timeframe as a plain span in everyday words, not a formal date, and state the barrier firmly.
   The wish and the reopening carry the warmth.
   A decline that leaves the idea open follows the group-channel decline bullet in `groups-and-org.md` instead.
+- **Give only the reason they lack:** when the no rests on a mismatch between what was offered and Russell's situation, and the reader already knows his side, state the fact about the offer alone, which serves as the plain statement of the constraint in the bullet above.
 - **When Russell declines a request someone made of him, or grants it only in part, open by saying you're glad of their interest.**
   State the limit plainly, say what they can still have, then close with the no-pressure release from **Core voice** and stop.
   Stopping there keeps the decline free of a new ask: a paid or formal alternative they didn't raise is an offer that hangs on their answer.
@@ -51,13 +52,17 @@ Each heading names the core section its rules extend, and a pointer to a section
 - Under **Answer the question first.**: **Exception — critique delivered as the reason for a decline** (interview feedback, a rejection's stated concerns): acknowledge it generally, as useful input to grow from, rather than itemizing each named weakness back to the sender point by point, which reads as re-litigating the feedback instead of accepting it.
 - **Deliver difficult words as your own experience or a suggestion.**
   Hedge how far the problem goes, hold back any verdict or blame, and aim the words at the change you want.
+- **Raise a doubt as a question.**
+  When you doubt a choice in the recipient's own work, ask whether you have read the choice right.
+  Keep to the one point that matters most, and give your reason as your own guess at why what that choice gives up matters too.
+  The message ends on your reason, since their answer comes next, and this holds over every warm close and the no-pressure release.
 - **When someone reports a problem whose cause isn't actually confirmed, ask them what led to it rather than asserting a diagnosis.** A screenshot or description is evidence, not proof — a genuine "How did you get to that page?" finds the real cause and reads as curious, not defensive, where a stated conclusion ("that page is misconfigured") can turn out wrong and commits you to it in writing.
   **The same holds when you list changes for a colleague's work: each item is the defect as it shows on the page or in the file plus the change wanted, with any cause you inferred left for the owner to find.**
 - Under **Apologize genuinely and briefly**: **When someone points out your mistake in chat, the reply is the apology, the corrected fact, and the consequence others bore**, since the apology already carries the acknowledgment; a cause is stated only once verified, per **Confirming a root cause** under **Asks**.
   When a step the recipient is waiting on caught you unprepared, own that candidly in one plain clause ahead of your plan, even with an arms-length contact, since it honestly explains the pace they're waiting on.
-- Under **Apologize genuinely and briefly**: **Deferring work you had said you'd do:** open on the honest state of it (you started, or you meant to), say another priority needs your focus now, promise only that you'll return to it afterward, and close on a short apology.
+- Under **Apologize genuinely and briefly**: **Deferring work you had said you'd do:** open on the honest state of it (you started, or you meant to), say another priority needs your focus now, and close on a short apology.
 - **Give your own bad news an upside.**
   When you tell someone who helped or is rooting for you that something didn't go your way, say how Russell sees it and close the news on the good that remains, with a `[CONFIRM: …]` for either one no source gives (see **When unsure**).
 - **Answer critical feedback instead of closing warmly.**
-  Credit what they did or took part in one line, acknowledge the barrier or concern in one plain sentence without itemizing each point (as in the critique-as-decline exception above), and state what you will consider changing, committing to nothing beyond what **When unsure** allows.
+  Credit what they did or took part in one line, acknowledge the barrier or concern in one plain sentence without itemizing each point (as in the critique-as-decline exception above), and state what you will consider changing, committing to nothing beyond what **Commitments** in the core allows.
   This holds for critical feedback from anyone, and the reply ends there: every warm close, a sponsor's offer of further help included, belongs to replies that answer no critique.

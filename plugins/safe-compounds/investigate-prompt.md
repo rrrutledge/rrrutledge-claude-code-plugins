@@ -52,7 +52,7 @@ A call is handled when either of these holds:
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it).
-    Then review it and open its PR (step 6, from the review on), record its verdict with `--branch <that branch>` (step 7), and stay open on the PR (step 8).
+    Then review it and open its PR (step 6, from item 5 on), record its verdict with `--branch <that branch>` (step 7), and stay open on the PR (step 8).
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -101,17 +101,20 @@ Talk it through with him in this session and stay open until he decides or says 
 
 When he picks an allow rule, a block rule, or approvable on his word:
 
-1. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
-2. Run `python -m pytest plugins/safe-compounds -q` until it passes.
-3. Commit and push the branch.
+1. Run the `design-review` skill on the rule he picked, before writing any of it.
+   The rule it settles on, with his answers to its questions, is the one the steps below build.
+   When it leaves no rule worth keeping, tell him why and go to step 7 to record `stays-prompt`.
+2. Make the change where [Adding a safe command](README.md#adding-a-safe-command) puts an allow rule or a block rule, or in `transcript_approvable.json` for approvable on his word, and document the behavior where the repo's `CLAUDE.md` says.
+3. Run `python -m pytest plugins/safe-compounds -q` until it passes.
+4. Commit on the branch.
    Write the commit, comments, corpus cases, and PR text with generic commands and paths, since the repo is public.
-4. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
+5. Run the reviews the `git-workflow` skill requires before a PR opens: `pr-code-review` for the code and `writing-review` for the prose.
    Read the rule against [Philosophy](README.md#philosophy) as well: narrow an allow rule until every form it approves is read-only or surely reversible.
    An entry approvable on his word covers an irreversible call by design.
-   Run the tests again, then commit and push what the review changed.
-5. Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
+   Run the tests again, commit what the review changed, squash what isn't pushed yet into one commit, and push.
+6. Open a draft PR from the branch to main, titled `safe-compounds: <what the rule now allows or blocks>`, or keep the open one `gh pr list --head <branch>` shows.
    Its body says what the rule allows or blocks, why that is safe, and an example command.
-   When the review leaves no rule worth keeping, open no PR, tell him why, and record `stays-prompt`.
+   When item 5's checks leave no rule worth keeping, open no PR, tell him why, and record `stays-prompt`.
 
 ## 7. Record the verdict
 
@@ -124,7 +127,7 @@ When you opened no PR, close with the `session-mgr:close` skill.
 
 ## 8. Stay open on the PR
 
-Hand Russell the PR link (`/changes`), saying what the review changed from what he picked, and wait.
+Hand Russell the PR link (`/changes`), saying what the reviews changed from the rule he picked, and wait.
 Answer his questions and push each round of changes as a new commit.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:

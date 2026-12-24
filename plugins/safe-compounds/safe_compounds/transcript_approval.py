@@ -23,8 +23,22 @@ entry, keyed by its shape, holds:
                          carry, each naming what it acts on (default 0)
     required_positionals how many positionals the call must carry (default 0)
     target_options       the options whose value names what the call acts on
-    tool                 an MCP entry instead: the tool's full name
-    target_fields        an MCP entry's input fields that name what it acts on
+    target_kind          how the conversation must name those values:
+                         "repo" (the default) or "name" (a whole name, as
+                         for a branch); a "repo" value is not recorded as
+                         what the call acted on, a "name" value is
+    required_options     options the call must carry, or it is ineligible
+    tool                 an MCP entry instead: the tool's full name, with
+                         `fields` and `fixed_fields` below
+    fields               (MCP) {input field: kind}, the kinds as for an API
+                         entry's `fields` below, or "email", a target the
+                         conversation names as a whole address (or by
+                         the person's name, under `email_by_name`); with
+                         `fixed_fields`, the only
+                         fields the call's input may carry. An `id` field must
+                         also be present, and counts toward "once per turn"
+    fixed_fields         (MCP) {input field: value}, each of which the call's
+                         input must carry exactly
     body_file_options    options whose value is a file the call posts; only a
                          `.tmp` file passes (paths.scratch_text), and its text
                          goes to the AI with the call
@@ -37,9 +51,17 @@ entry, keyed by its shape, holds:
     id_options           options whose value names the thread or comment the
                          call answers; like an <id> below, it counts toward
                          "once per turn" and need not be in the conversation
+    id_positionals       the places, counted from 0, of positionals that name
+                         a comment the call edits; each counts toward "once
+                         per turn" like an `id_options` value, and must come
+                         from earlier in the session, like an API `id` field,
+                         since an edit replaces the comment's text
     resolver             a name in RESOLVERS: finds the target a call naming
                          none acts on, such as the current branch's PR
     tier                 "standard" or "strict", below
+    email_by_name        true: an "email" field also counts as named when
+                         Russell's current words name the person in it and the
+                         session vouches for it (`named_by_person`)
 
 An API entry names a REST call instead of `words` and `options`:
 
@@ -111,6 +133,8 @@ a `strict` entry recording that decision: deletes
 credentials or `SENSITIVE_READ_DIRS`, force pushes, payments, and sends of
 messages to other people (email, Slack, Teams), which the `document-authoring`
 skill gates on its own.
+One MCP delete has such an entry: a Google Calendar event, with no email to
+its guests.
 
 The general path
 ----------------
@@ -179,7 +203,8 @@ How it decides
    included, so a proposal Claude made and Russell approved names it. A repo
    path also matches by its last part, and a host matches by an email address
    at it or at a parent domain. A `strict` entry needs every target in
-   Russell's own current-turn words.
+   Russell's own current-turn words. An `email_by_name` entry also accepts an
+   address `named_by_person` passes.
 2. AI: one Sonnet call reads the call, the lead-up and the current-turn
    messages and answers `AUTHORIZED: <his words>` or `NOT: <reason>`. The quote
    must appear in one of his current-turn messages, or the call prompts.
@@ -213,6 +238,9 @@ APPROVALS_FILE = os.path.expanduser('~/.claude/safe-compounds-transcript-approva
 MODEL = 'claude-sonnet-5-5'
 TIMEOUT = 20
 RESOLVER_TIMEOUT = 5
+_PUBLIC_MAIL = {'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'yahoo.com',
+                'icloud.com', 'me.com', 'aol.com', 'proton.me', 'protonmail.com',
+                'msn.com', 'comcast.net', 'att.net', 'gmx.com', 'mail.com', 'yahoo.co.uk', 'hotmail.co.uk'}
 LEAD_UP_EXCHANGES = 3
 _LEAD_UP_CHARS = 12000
 _MESSAGE_CHARS = 4000
@@ -289,9 +317,9 @@ def _after_words(words, entry):
 
 def _read_args(args, entry):
     """{'targets': [(value, kind)], 'positionals': [...]} for args the entry
-    allows, or None; `kind` is 'positional' or 'repo' (a target option's value)."""
+    allows, or None; `kind` is 'positional', or the entry's `target_kind` ('repo' by default) for a target option's value."""
     options = entry.get('options', {})
-    targets, positionals, body_files, bodies = [], [], [], []
+    targets, positionals, body_files, bodies, seen = [], [], [], [], set()
     i = 0
     while i < len(args):
         arg = args[i]
@@ -309,8 +337,9 @@ def _read_args(args, entry):
                     return None
                 value = args[i]
                 i += 1
+            seen.add(name)
             if name in entry.get('target_options', []):
-                targets.append((value, 'repo'))
+                targets.append((value, entry.get('target_kind', 'repo')))
             if name in entry.get('body_file_options', []):
                 body_files.append(value)
             if name in entry.get('body_options', []):
@@ -321,12 +350,18 @@ def _read_args(args, entry):
         positionals.append(arg)
     if not entry.get('required_positionals', 0) <= len(positionals) <= entry.get('max_positionals', 0):
         return None
+    if not set(entry.get('required_options', [])) <= seen:
+        return None
     if entry.get('body_options') and not bodies:
         return None
     if entry.get('refuse_quick_actions') and any(_commands()._has_quick_action(text) for text in bodies):
         return None
+    places = set(entry.get('id_positionals', []))
+    ids = [word for n, word in enumerate(positionals) if n in places]
+    targets += [(word, 'id') for word in ids]
+    positionals = [word for n, word in enumerate(positionals) if n not in places]
     targets += [(word, 'positional') for word in positionals]
-    return {'targets': targets, 'positionals': positionals, 'body_files': body_files}
+    return {'targets': targets, 'positionals': positionals, 'body_files': body_files, 'ids': ids}
 
 
 def _commands():
@@ -460,12 +495,28 @@ def matches_segment(segment):
 
 
 def _mcp_call(tool, tool_input):
-    entry = load_entries()
-    for shape, e in entry.items():
-        if e.get('tool') == tool:
-            targets = [(str(tool_input[f]), 'positional') for f in e.get('target_fields', [])
-                       if tool_input.get(f) not in (None, '')]
-            return shape, e, {'targets': targets, 'positionals': targets}
+    """(shape, entry, parsed) for an MCP call matching an entry, else None;
+    `parsed` holds `targets`, `positionals` (always empty) and `ids`, as
+    `_read_args` returns them."""
+    for shape, entry in load_entries().items():
+        if entry.get('tool') != tool:
+            continue
+        fields, fixed = entry.get('fields', {}), entry.get('fixed_fields', {})
+        if set(tool_input) - set(fields) - set(fixed):
+            return None
+        if any(tool_input.get(name) != value for name, value in fixed.items()):
+            return None
+        targets, ids = [], []
+        for name, kind in fields.items():
+            value = str(tool_input.get(name) or '')
+            if kind == 'id':
+                if not value:
+                    return None
+                ids.append(value)
+                targets.append((value, 'id'))
+            elif kind in ('name', 'email') and value:
+                targets.append((value, kind))
+        return shape, entry, {'targets': targets, 'positionals': [], 'ids': ids}
     return None
 
 
@@ -596,7 +647,9 @@ def target_named(value, kind, text):
     (`group/project`) also counts when its last part appears. A `name` (a
     branch, tag, label, team or user) also ends where a `.`, `/` or `-` would
     carry it on, so `v1.0` is not found in `v1.0.1`, nor `release` in
-    `release/2.x`; a sentence's closing `.` still ends it. A `url_host` (the host of a
+    `release/2.x`; a sentence's closing `.` still ends it. An `email` also
+    rejects the other characters an address may continue with (`+`, `%`, `'`),
+    so `pat@example.org` is not found in `john+pat@example.org`. A `url_host` (the host of a
     URL the call names) counts only whole, alone or inside a URL or an email
     address: a parent domain can have many owners (`github.io`). A `host` counts
     only when `text` holds an email address at it or at a parent domain
@@ -611,6 +664,8 @@ def target_named(value, kind, text):
         candidates.append(value.rstrip('/').rsplit('/', 1)[-1])
     before, after = {'name': (r'(?<![\w./-])', r'(?![\w/-]|\.\w)'),
                      'url_host': (r'(?<![\w.-])', r'(?![\w-]|\.\w)')}.get(kind, (r'(?<!\w)', r'(?!\w)'))
+    if kind == 'email':
+        before, after = r"(?<![\w.%+'/-])", r'(?![\w+/-]|\.\w)'
     return any(re.search(before + re.escape(c) + after, text, re.IGNORECASE) for c in candidates if c)
 
 
@@ -630,10 +685,11 @@ def quote_source(quote, current):
 
 # ------------------------------------------------------------- the AI --------
 
-def prompt_for(call, lead_up, current, strict, origins=None, general=False):
+def prompt_for(call, lead_up, current, strict, origins=None, general=False, by_name=()):
     """The AI's prompt. `origins` is the earlier output each opaque id in the
     call came from. The `general` path is always strict and also asks the AI
-    to turn away the held-back kinds."""
+    to turn away the held-back kinds. `by_name` lists the addresses Russell
+    named only by the person's name."""
     messages = '\n\n'.join(f'[Russell, message {n}]: {m["text"]}' for n, m in enumerate(current, 1))
     approves_now = ('- Russell\'s current messages approve this action, now. A plain "yes, looks good, do it" '
                     'answering Claude\'s proposal of exactly this action counts.')
@@ -648,6 +704,12 @@ def prompt_for(call, lead_up, current, strict, origins=None, general=False):
                       'or secrets (tokens, API keys, private keys), granting access (a key, webhook, collaborator '
                       'or member), a payment or transfer of money, a push, commit, file change or merge made '
                       'straight to a branch, or sending a message to another person (email, Slack, Teams, chat).')
+    if by_name:
+        extra_rule += (f'\n- The conversation never spells out {", ".join(by_name)}: Russell named a person. '
+                       'He has decided that naming a person approves an address that reads as that name, so the '
+                       'address being absent from the conversation is no reason to refuse. Answer NOT for this '
+                       'only when the address reads as someone else, or the conversation shows he means a '
+                       'different address.')
     if origins or general:
         extra_rule = '\n- The call\'s ids are opaque, so the earlier output shows what each one names.' + extra_rule
         origin_text = f"""
@@ -963,6 +1025,32 @@ def approves_general(data, refused):
 
 # ------------------------------------------------------------- entry ---------
 
+def named_by_person(address, words, sources):
+    """True when `words` (Russell's current turn) name the person in `address`
+    and the session vouches for the address. A capitalized word of three
+    letters or more names the person when it is a part of the local part (`Mia`
+    in `mia.lee`), and one of four or more also when the local part starts with
+    it (`Jeff` in `jeffsmith`). The session vouches for an address it showed
+    whole, or one whose domain isn't a public mail provider (where anyone can
+    take a name) and has an address shown at it or at a parent domain. Only Russell's messages and tool results
+    whose own call didn't carry the value show it; as in `id_origins`, a value
+    Claude writes to a file and reads back still counts.
+    The AI then judges whether the address is plainly that person's."""
+    if not _EMAIL.fullmatch(address):
+        return False
+    local, _, domain = address.casefold().partition('@')
+    local = local.partition('+')[0]     # a tag isn't who gets the mail
+    parts = re.split(r'[._-]', local)
+    names = [w.casefold() for w in re.findall(r'[^\W\d_]{3,}', _EMAIL.sub(' ', words)) if w[0].isupper()]
+    if not any(name in parts or (len(name) >= 4 and local.startswith(name)) for name in names):
+        return False
+
+    def shown(value, kind):
+        return any(target_named(value, kind, text) and not target_named(value, kind, made_by)
+                   for _, text, made_by in sources)
+    return shown(address, 'email') or (domain not in _PUBLIC_MAIL and shown(domain, 'host'))
+
+
 def decide(call, entry, targets, current, lead_up, ids=(), sources=()):
     """The two layers on one call: (the authorizing message, Russell's quoted
     words) when both pass, else (None, why). `ids` are its `id` field values,
@@ -970,13 +1058,16 @@ def decide(call, entry, targets, current, lead_up, ids=(), sources=()):
     strict = entry.get('tier') == 'strict'
     own = '\n'.join(m['text'] for m in current)
     seen = own if strict else own + '\n' + '\n'.join(text for _, text in lead_up)
-    missing = [value for value, kind in targets if kind != 'id' and not target_named(value, kind, seen)]
+    missing = [(value, kind) for value, kind in targets if kind != 'id' and not target_named(value, kind, seen)]
+    by_name = [value for value, kind in missing
+               if kind == 'email' and entry.get('email_by_name') and named_by_person(value, own, sources)]
+    missing = [value for value, _ in missing if value not in by_name]
     if missing:
         return None, f'target {missing[0]} is not in the conversation'
     origins, unseen = id_origins(ids, sources)
     if origins is None:
         return None, f'id {unseen} appears nowhere earlier in the session'
-    return _ai_verdict(prompt_for(call, lead_up, current, strict, origins), current)
+    return _ai_verdict(prompt_for(call, lead_up, current, strict, origins, by_name=by_name), current)
 
 
 def _ai_verdict(prompt, current):

@@ -9,7 +9,7 @@ description: "Gmail and Google Workspace mail without a browser. Use to list, re
 connected to this same mailbox** - for the ISC account (`russ@innersourcecommons.org`), it is. That
 connector has no signature handling and no way to delete a draft it created. **Always draft and reply
 through this skill's `gmail.js`, never the native connector** - `GMAIL_SIGNATURE_HTML` places the
-signature correctly (after the body, before the quoted original) on every `--reply`/`--draft-new`, and
+signature correctly (after the body, before the quoted original) on every `--reply`/`--reply-all`/`--draft-new`, and
 `--delete-draft` cleans up a stray or superseded draft. Reach for the native connector only for
 read-only lookups this skill doesn't cover (e.g. `search_threads` across accounts this skill isn't
 configured for) - never for staging a draft on an account this skill already serves.
@@ -46,13 +46,13 @@ with `filters.js`, that auto-refreshes - nothing to re-enter after the one-time 
    client auto-refreshes the access token). This is the **default account**; further mailboxes are served
    with `--account` - see **Accounts** below.
 4. **Optional signature** - set `GMAIL_SIGNATURE_HTML` to an HTML snippet (e.g.
-   `Name<br>Title<br><a href="...">...</a>`) and `--draft-new`/`--reply` append it to every staged draft
+   `Name<br>Title<br><a href="...">...</a>`) and `--draft-new`/`--reply`/`--reply-all` append it to every staged draft
    automatically. Set it once from whatever your Gmail signature says, and update it by hand if that
    changes. **When `GMAIL_SIGNATURE_HTML` is set, the `--body-file` content must end on its last
    substantive sentence - never add a name/sign-off line of your own (`Russ`, `Thanks, Russ`, etc.).**
    The auto-appended block already names the sender, so a sign-off line above it duplicates the name and
    is the single most common mistake when staging a draft here - check the last line of every
-   `--body-file` against this before running `--reply`/`--draft-new`.
+   `--body-file` against this before running `--reply`/`--reply-all`/`--draft-new`.
 
 **Secrets stay machine-local.** The plugin code is shared via the marketplace; `GMAIL_OAUTH_CLIENT_ID` /
 `GMAIL_OAUTH_CLIENT_SECRET` / `GMAIL_SIGNATURE_HTML` are per-machine, and the cached token lives only on
@@ -118,16 +118,18 @@ Under `scripts/` (run with `node`):
   - List drafts: `node gmail.js --list-drafts [--top=30]` (each with its `draft-id`)
   - Show a draft: `node gmail.js --show-draft=<draft-id> [--out-dir=<dir>]` - the draft as it stands in Drafts, edits made in Gmail included: headers, each inline image and attachment, and the HTML body.
     `--out-dir` saves those files there.
-  - Draft reply (never sends): `node gmail.js --reply --message-id=<id> --body-file=reply.md`
+  - Draft reply (never sends): `node gmail.js --reply-all --message-id=<id> --body-file=reply.md`, or `--reply` when the message is meant for the sender alone.
     (stages a threaded draft with In-Reply-To/References set + the quoted original).
-    `<id>` is looked up across **All Mail**, and `--reply` then resolves that message's thread and threads
+    `--reply` goes to the sender of the message `<id>` names (its `Reply-To` when it has one), threading off that message.
+    Each reply prints the draft's `to:` and `cc:`.
+    `<id>` is looked up across **All Mail**, and `--reply-all` then resolves that message's thread and threads
     off the **newest non-draft, non-emoji-reaction message in it**, printing which one it chose (subject,
     sender, send time in Central). A search shows only the messages that match it, so a
     correspondent-filtered `--search` hides later replies (including the user's own); the `<id>` for
-    `--reply` comes from `--thread=<threadId>` (oldest first, newest last) or from this resolution. Read the printed "threading off" line before reviewing the
+    `--reply-all` comes from `--thread=<threadId>` (oldest first, newest last) or from this resolution. Read the printed "threading off" line before reviewing the
     draft. `--exact-message` threads off the given id as-is.
     When the chosen message is the user's own, the reply keeps its recipients (To/CC)
-    instead of addressing back to the user; otherwise it's a reply-all to the sender + other recipients.
+    instead of addressing back to the user (`--reply` keeps its To alone).
     Gmail emoji-reaction emails (a bare 👍/❤️ sent via Gmail's in-app reaction feature) are skipped
     automatically: Gmail shows them blank when opened, so a reply threaded off one looks empty.
   - **`--body-file` is Markdown** - write the body in Markdown (`**bold**`, `[text](url)`, paragraphs,
@@ -142,42 +144,43 @@ Under `scripts/` (run with `node`):
     A plain Markdown table in the body file is enough; hand-written inline borders are unnecessary.
     **If `GMAIL_SIGNATURE_HTML` is set (see Setup step 4), stop at the last content
     sentence - no sign-off line.**
-  - **`--no-quote` (with `--reply`)** - suppress the auto-appended quoted original while keeping the
+  - **`--no-quote` (with `--reply` / `--reply-all`)** - suppress the auto-appended quoted original while keeping the
     thread's In-Reply-To/References headers. Use it for an **interleaved reply**: the `--body-file`
     supplies its own quote (the sender's text in styled `<blockquote>`s) with responses spliced between
-    their points, instead of a single clean quote at the bottom. Without it, `--reply` always appends
+    their points, instead of a single clean quote at the bottom. Without it, a reply always appends
     the full quoted original.
-  - **`--subject="<text>"` (with `--reply`)** - set the reply's subject to the given text; the default is `Re: <original subject>`.
-    Use it when the reply starts a related topic that the original subject no longer describes, in the form `--subject="<new topic> (was: <original subject>)"`.  - **Images placed in the body (with `--reply` / `--draft-new`)** - write `![alt](photo.jpg)` in the body file where the picture belongs, and it is embedded in the message body at that spot.
+  - **`--subject="<text>"` (with `--reply` / `--reply-all`)** - set the reply's subject to the given text; the default is `Re: <original subject>`.
+    Use it when the reply starts a related topic that the original subject no longer describes, in the form `--subject="<new topic> (was: <original subject>)"`.
+  - **Images placed in the body (with `--reply` / `--reply-all` / `--draft-new`)** - write `![alt](photo.jpg)` in the body file where the picture belongs, and it is embedded in the message body at that spot.
     A relative path resolves against the body file's folder, and a path with spaces goes in angle brackets, `![alt](<my photo.jpg>)`.
     For a set width, write raw HTML instead: `<img src="photo.jpg" width="400" alt="...">`.
-  - **`--inline=<img[,img]>` (with `--reply` / `--draft-new`)** - embed image files in the message body via `cid:` references, placed after the body text, so they render inline rather than as a bottom-of-message attachment.
+  - **`--inline=<img[,img]>` (with `--reply` / `--reply-all` / `--draft-new`)** - embed image files in the message body via `cid:` references, placed after the body text, so they render inline rather than as a bottom-of-message attachment.
     Images render at about half the message width by default; add `--inline-width=<css width>` (any CSS width) when a screenshot needs more room to be readable.
     `--inline` combines with `--attach` for regular files.
     **Default to `--inline` for illustrative screenshots** - a screenshot that illustrates or proves a point the body text is making belongs next to that point.
-  - **`--to=<addr>` (with `--reply`)** - override the computed recipient, for threading a reply off a no-reply relay whose real correspondent is in `Reply-To` (e.g. a Google "shared a file" notification) so the reply reaches the person, not the no-reply box.
-  - **`--exclude=<addr[,addr]>` (with `--reply`)** - remove those addresses from the computed To and CC, so a reply-all leaves those people off.
+  - **`--to=<addr>` (with `--reply` / `--reply-all`)** - override the computed recipient, for threading a reply off a no-reply relay whose real correspondent is in `Reply-To` (e.g. a Google "shared a file" notification) so the reply reaches the person, not the no-reply box.
+  - **`--exclude=<addr[,addr]>` (with `--reply-all`)** - remove those addresses from the computed To and CC, so a reply-all leaves those people off.
     Matching is case-insensitive and uses the bare address, ignoring any display name.
-  - **`--bcc=<addr[,addr]>` (with `--reply` / `--draft-new`)** - put those addresses on BCC.
+  - **`--bcc=<addr[,addr]>` (with `--reply` / `--reply-all` / `--draft-new`)** - put those addresses on BCC.
     On a reply they also come off the computed To and CC.
     For the email hand-off in `document-authoring:message-rules`' **When someone hands you off to a third party** (`situations/outreach-and-introductions.md`), pass `--to=<new contact> --bcc=<introducer>`.
   - Draft new (never sends): `node gmail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md [--cc=c@z] [--bcc=d@w]`
-    (`--reply` and `--draft-new` each print a `draft-id:` line - the staged draft's id. That id
-    is what `--send-draft` and `--delete-draft` take. `--reply` also replaces any prior draft on the same
-    thread, so after a `--reply` the thread carries only that one draft.
+    (`--reply`, `--reply-all`, and `--draft-new` each print a `draft-id:` line - the staged draft's id. That id
+    is what `--send-draft` and `--delete-draft` take. A reply also replaces any prior draft on the same
+    thread, so after a reply the thread carries only that one draft.
     Each staged file prints an `attachment: <path>` line, an inline image marked `(inline)`.
     The reply presenting a draft with `--attach` files or inline images sends those files to Russ, per `document-authoring:writing-flow`'s **Stage** step.)
   - React to a message (never sends): `node gmail.js --react=<message-id> [--emoji=❤️] [--exclude=<addr[,addr]>] [--json]`
     stages a Gmail emoji reaction to that message as a draft and prints its `draft-id`, which `--send-draft` takes.
     To react, follow `document-authoring`'s `send-confidence.md`, **Reactions**, which says when to run this command directly.
     The emoji defaults to 👍.
-    When to acknowledge with a reaction is `message-rules`' **Acknowledge with the channel's native 👍 reaction** rule.
-    A Gmail recipient sees it as the same "👍 1" chip on their message that Gmail's own reaction button produces.
+    When to acknowledge with a reaction, and with which emoji, is `message-rules`' **Acknowledge with the channel's native reaction** rule.
+    A Gmail recipient sees it as the same emoji chip on their message that Gmail's own reaction button produces.
     Outlook shows the fallback, a normal email with a large emoji, "`<name>` reacted via Gmail", and the quoted original.
     In the sending account's own Gmail the thread shows that same fallback as a separate message, because Gmail folds only reactions made in its own UI into the emoji chip there.
     It reacts to the exact message given and goes to its sender plus its other To and Cc recipients (`--exclude` drops some).
     A reaction draft goes out through `--send-draft` alone, because Gmail's compose window rebuilds the message on Send and drops the reaction part.
-    Staging it leaves any other draft on the thread alone, but a later `--reply` on that thread replaces the staged reaction, so send the reaction before staging a reply.
+    Staging it leaves any other draft on the thread alone, but a later reply on that thread replaces the staged reaction, so send the reaction before staging a reply.
   - Send a staged draft (REAL SEND): `node gmail.js --send-draft --draft-id=<draft-id>`
     (sends that one draft and removes it from Drafts; Gmail files the copy in Sent).
     Run it only as **Sending** below allows.
@@ -185,7 +188,7 @@ Under `scripts/` (run with `node`):
     keeps it in **All Mail** - the way mail is cleared: handled and out of the inbox, never discarded)
   - Delete a draft: `node gmail.js --delete-draft=<draft-id>` (discards a staged draft that's no
     longer wanted - e.g. the outreach it belonged to was abandoned. Takes the same `draft-id` that
-    `--reply`/`--draft-new` printed when it was staged. Drafts have no other home, so this isn't
+    `--reply`/`--reply-all`/`--draft-new` printed when it was staged. Drafts have no other home, so this isn't
     recoverable the way `--archive` is - only delete a draft once its underlying card/thread is truly
     closed out, not as a routine cleanup step.)
 
@@ -195,7 +198,7 @@ Whether a staged draft may go out is `document-authoring:document-authoring`'s *
 To send one:
 
 1. Re-show Russ the exact draft text that will go out (or confirm he just saw it).
-2. Run `node gmail.js --send-draft --draft-id=<draft-id>` with the id from the latest staging of the draft he approved, since `--reply` replaces prior drafts on the thread.
+2. Run `node gmail.js --send-draft --draft-id=<draft-id>` with the id from the latest staging of the draft he approved, since a reply replaces prior drafts on the thread.
 
 ## Filter management
 
@@ -238,10 +241,10 @@ If Google declines to return a refresh token, revoke prior access at
 ## Notes
 
 - The load-bearing identifier for a **message** is the **Message-ID header** (`id` in `--json`): pass it
-  to `--show`, `--auth`, `--save-attachments`, `--reply`, `--react`, and `--archive`. It's resolved to Gmail's internal id via an
+  to `--show`, `--auth`, `--save-attachments`, `--reply`, `--reply-all`, `--react`, and `--archive`. It's resolved to Gmail's internal id via an
   `rfc822msgid:` search across All Mail, so it works whether the message is in the inbox, archived, or
   sent.
-- The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--react` / `--draft-new` / `--list-drafts` print:
+- The load-bearing identifier for a **draft** is the **draft-id** that `--reply` / `--reply-all` / `--react` / `--draft-new` / `--list-drafts` print:
   pass it to `--show-draft`, `--send-draft`, and `--delete-draft`.
-- Drafts (`--reply` / `--react` / `--draft-new`) land in **Drafts**.
+- Drafts (`--reply` / `--reply-all` / `--react` / `--draft-new`) land in **Drafts**.
   They go out through `--send-draft` (see **Sending**), or Russ reviews and sends a reply or new draft in Gmail himself.

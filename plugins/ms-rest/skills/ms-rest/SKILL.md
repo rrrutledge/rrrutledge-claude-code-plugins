@@ -44,7 +44,8 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js <command
 | `delete <id>` | Moves the message to **Deleted Items** (reversible). |
 | `token [--force]` | Ensure/refresh the cached token; prints a one-line status. `--force` re-sniffs. |
 | `create-draft --json <path>` | Creates a NEW draft email. Prints `{draftId, webLink, folder:"Drafts", sent:false}`. |
-| `create-reply <id> --json <path>` | Creates a **reply draft** to `<id>` with the quoted original below the new text. Prints `{draftId, webLink, ...}`. |
+| `create-reply-all <id> --json <path> [--exclude=a@x,b@y]` | Creates a **reply draft** to everyone on `<id>`, less the `--exclude` addresses, with the quoted original below the new text. Prints `{draftId, webLink, to, cc, ...}`. |
+| `create-reply <id> --json <path>` | The same, to the sender alone. |
 | `send-draft <id> --yes` | **Sends** an existing draft. Gated - refuses without `--yes`. |
 
 `<id>` everywhere is the Outlook REST message id returned by `enumerate`/`get`.
@@ -56,7 +57,7 @@ HTML bodies go in a JSON file to avoid shell escaping. Write the file (e.g. to `
 ```json
 { "subject": "...", "body": "<p>HTML body</p>", "to": ["a@b.com"], "cc": [], "bodyType": "HTML" }
 ```
-`create-reply` (new text only - the API supplies the quoted original, placed below):
+`create-reply-all` and `create-reply` (new text only - the API supplies the quoted original, placed below):
 ```json
 { "comment": "<p>New reply text on top</p>" }
 ```
@@ -85,7 +86,7 @@ node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-calendar.js <com
 `outlook-calendar.js` can also be used as a Node.js library (`require('./outlook-calendar')`), exporting `{ TZ, calendarView, getSchedule, eventGet, eventCreate, eventMove, eventSetTime, eventDelete }`.
 
 ## Drafting and sending
-`create-draft` and `create-reply` produce **drafts**.
+`create-draft`, `create-reply-all`, and `create-reply` produce **drafts**.
 Sending is a separate, gated step (`send-draft --yes`); load `document-authoring:document-authoring` and run it only as its **When a message sends** allows.
 Drafting lands the message in **Drafts** for Russell to review, edit, and send himself - which also preserves learning from the send (`document-authoring`'s `learn-from-send.md`).
 

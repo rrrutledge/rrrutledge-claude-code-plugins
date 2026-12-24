@@ -42,26 +42,30 @@
 //                (every message in the conversation across all folders, oldest first: id, from, fromMe,
 //                 sent time, isDraft. Read-only; the drainer's acknowledgement sweep reads it to see
 //                 whether Russell already wrote on the thread.)
-// Draft a reply: node mail.js --reply --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png]
-//                (creates a DRAFT reply-all in the thread; never sends; prints
-//                 `draft-id: <id>`, the full id --send-draft takes. --body-file is Markdown -
+// Draft a reply: node mail.js --reply|--reply-all --message-id=<id> --body-file=reply.md [--attach=file1.pdf,file2.png] [--exclude=a@x,b@y]
+//                (creates a DRAFT reply in the thread; never sends. --reply goes to the message's sender
+//                 alone, or to its To recipients when the message is the user's own; --reply-all goes to
+//                 everyone on it. --exclude, with --reply-all, drops those addresses
+//                 from To and Cc (bare address, case-insensitive), for a reply to only some of the people
+//                 that stays in the conversation; prints
+//                 `draft-id: <id>`, the full id --send-draft takes, and the draft's `to:` and `cc:`. --body-file is Markdown -
 //                 blank-line paragraphs, lists, **bold**, and links all render as HTML; raw HTML
 //                 passes through. --attach adds file attachments, same syntax as --draft-new.)
 // Draft new:     node mail.js --draft-new --to="a@x,b@y" --subject="..." --body-file=msg.md \
 //                  [--cc=c@z] [--attach=file1.pdf,file2.png] [--replace] [--text]
 //                (creates a fresh DRAFT to specific recipients; never sends. --body-file is Markdown
-//                 (same as --reply). --attach adds file attachments; --replace, once the new draft
+//                 (same as a reply). --attach adds file attachments; --replace, once the new draft
 //                 is built, deletes the other drafts with the same subject so re-runs don't pile up duplicates; --text
 //                 sends the body-file as literal plain text instead of rendering the Markdown.
-//                 In --reply and --draft-new, an image in the body file whose source is a local file -
+//                 In --reply, --reply-all, and --draft-new, an image in the body file whose source is a local file -
 //                 `![alt](photo.jpg)` or `<img src="photo.jpg" width="400">` - is embedded inline at
 //                 that spot (relative paths resolve against the body file's folder; wrap a path with
-//                 spaces in <>). Both print one `attachment: <absolute path>` line per --attach file,
+//                 spaces in <>). All three print one `attachment: <absolute path>` line per --attach file,
 //                 and one `attachment: <absolute path> (inline)` line per inline image.)
 // Send to self:  node mail.js --send-self --subject="..." --body-file=note.txt
 //                (sends a plain-text mail to your own inbox; handy for phone copy-paste)
 // Send a draft:  node mail.js --send-draft --message-id=<draftId>
-//                (promotes ONE staged draft - from --reply or --draft-new - to a real send via
+//                (promotes ONE staged draft - from --reply, --reply-all, or --draft-new - to a real send via
 //                 Graph's own send action; transmits exactly what's saved in Drafts, then Graph
 //                 auto-files the sent copy in Sent Items. Run it only as the document-authoring
 //                 skill's "When a message sends" allows.)
@@ -103,6 +107,10 @@
 const fs = require('fs');
 const path = require('path');
 const { marked } = require('marked');
+// Markdown reads any run of blank lines as one paragraph break. Each blank line past the first renders as
+// a <br>, so spacing the author wrote, such as above a sign-off name, survives. The data-blank mark
+// tells toText which breaks to keep when it collapses the newlines that stacked tags leave.
+marked.use({ extensions: [{ name: 'space', renderer: t => '<br data-blank>'.repeat(Math.max(0, t.raw.split('\n').length - 3)) }] });
 const { getGraphClient } = require('./graph-client');
 const { contentFiles, savedNames, headerLines } = require('./content-files');
 
@@ -145,7 +153,7 @@ function withDefaultFont(html) {
 // lose the separator before `.tmp`.
 function renderBody(md, baseDir = '.') {
   const slashed = md.replace(/(!\[[^\]\n]*\]\(\s*<?)([^)>\n]+)/g, (m, open, dest) => open + dest.replace(/\\/g, '/'));
-  return inlineImages(withDefaultFont(marked.parse(slashed)), baseDir);
+  return inlineImages(withDefaultFont(marked.parse(slashed.trimEnd())), baseDir);
 }
 
 // The image types mail clients show inline; any other file type arrives as a broken picture.
@@ -202,9 +210,10 @@ const strip = (html) => (html || '')
 
 // Multi-line plain-text view of an HTML body for --show: block boundaries (paragraphs, line breaks,
 // list items, table rows, headings, quoted-reply blocks) become newlines so a reader can see how the
-// message is paragraphed. Runs of blank lines collapse to one.
+// message is paragraphed. Runs of blank lines collapse to one, apart from the ones renderBody marked.
 const toText = (html) => (html || '')
   .replace(/<style[\s\S]*?<\/style>/gi, '')
+  .replace(/<br data-blank[^>]*>/gi, '\0')
   .replace(/<br\s*\/?>/gi, '\n')
   .replace(/<img\b[^>]*\ssrc\s*=\s*"cid:([^"]*)"[^>]*>/gi, (tag, cid) =>
     `[image: ${(tag.match(/\salt\s*=\s*"([^"]+)"/i) || [])[1] || cid}]`)
@@ -216,7 +225,7 @@ const toText = (html) => (html || '')
   .replace(/&quot;/g, '"').replace(/&#0*39;/g, "'")
   .replace(/\r/g, '')
   .replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n')
-  .replace(/\n{3,}/g, '\n\n').trim();
+  .replace(/\n{3,}/g, '\n\n').replace(/\0/g, '\n').trim();
 
 async function listUnread(client) {
   const data = await client.api('/me/mailFolders/inbox/messages')
@@ -251,8 +260,7 @@ async function listInbox(client) {
     // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
     let myAddr = '';
     try {
-      const me = await client.api('/me').select('mail,userPrincipalName').get();
-      myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+      myAddr = await myAddress(client);
     } catch { /* leave myAddr empty */ }
     // hasAttachments is Graph's own flag: true when the message carries a file attachment, false when its
     // only attachments are inline images (a signature logo), so it marks a message that delivers a file.
@@ -292,8 +300,7 @@ async function listJunk(client) {
     // lookup failure myAddr stays empty → fromMe/toMe are false → nothing is treated as own-outbound.
     let myAddr = '';
     try {
-      const me = await client.api('/me').select('mail,userPrincipalName').get();
-      myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+      myAddr = await myAddress(client);
     } catch { /* leave myAddr empty */ }
     console.log(JSON.stringify(msgs.map(m => ({
       id: m.id, conversationId: m.conversationId, subject: m.subject,
@@ -595,20 +602,58 @@ function printAttachmentLines(attach, inline) {
   for (const { file } of inline) console.log(`attachment: ${file} (inline)`);
 }
 
+// A recipient list without the addresses in `exclude` (comma-separated), matched on the bare address,
+// case-insensitive.
+function withoutAddresses(recipients, exclude) {
+  const drop = new Set(String(exclude || '').split(',').map(a => a.trim().toLowerCase()).filter(Boolean));
+  return (recipients || []).filter(r => !drop.has((r.emailAddress?.address || '').toLowerCase()));
+}
+
+// The signed-in mailbox's own address, lower-cased.
+async function myAddress(client) {
+  const me = await client.api('/me').select('mail,userPrincipalName').get();
+  return (me.mail || me.userPrincipalName || '').toLowerCase();
+}
+
 async function reply(client) {
   if (!args['message-id'] || !args['body-file']) {
-    throw new Error('--reply requires --message-id and --body-file');
+    throw new Error('--reply and --reply-all require --message-id and --body-file');
   }
+  // A valueless --exclude would drop nobody and leave on the draft the person it was meant to drop.
+  if (args.exclude !== undefined && (typeof args.exclude !== 'string' || !args.exclude.trim())) {
+    throw new Error('--exclude needs =<addr[,addr]>');
+  }
+  const all = !!args['reply-all'];
+  if (all && args.reply) throw new Error('--reply and --reply-all each choose the recipients; pass one');
+  if (!all && args.exclude !== undefined) throw new Error('--exclude narrows a --reply-all');
   const raw = fs.readFileSync(args['body-file'], 'utf8');
   const { html, inline } = renderBody(raw, path.dirname(args['body-file']));
   const attachments = [...buildAttachments(args.attach), ...inline.map(i => i.attachment)];
-  const draft = await client.api(`/me/messages/${args['message-id']}/createReplyAll`).post({});
+  // Graph's createReply on the user's own message addresses the user, so that reply takes the
+  // message's To recipients instead, as mail apps do.
+  let ownTo;
+  if (!all) {
+    const orig = await client.api(`/me/messages/${args['message-id']}`).select('from,toRecipients').get();
+    if ((orig.from?.emailAddress?.address || '').toLowerCase() === await myAddress(client)) ownTo = orig.toRecipients;
+  }
+  const create = all ? 'createReplyAll' : 'createReply';
+  const draft = await client.api(`/me/messages/${args['message-id']}/${create}`).post({});
   const quoted = draft.body?.content || '';
-  await client.api(`/me/messages/${draft.id}`).patch({ body: { contentType: 'html', content: html + quoted } });
+  const patch = { body: { contentType: 'html', content: html + quoted } };
+  if (ownTo) Object.assign(patch, { toRecipients: ownTo, ccRecipients: [] });
+  // --exclude narrows the reply-all on the draft itself, so the reply stays in the conversation.
+  if (args.exclude !== undefined) {
+    patch.toRecipients = withoutAddresses(draft.toRecipients, args.exclude);
+    patch.ccRecipients = withoutAddresses(draft.ccRecipients, args.exclude);
+  }
+  const saved = await client.api(`/me/messages/${draft.id}`).patch(patch);
   await addAttachments(client, draft.id, attachments);
+  const list = (recipients) => (recipients || []).map(r => r.emailAddress.address).join(', ') || '(none)';
   const extra = attachments.length ? ` with ${attachments.length} attachment(s)` : '';
   console.log(`Draft reply created in thread${extra} (id ${draft.id.slice(0, 20)}...). Review in Outlook Drafts.`);
   console.log(`draft-id: ${draft.id}`);
+  console.log(`to: ${list(saved.toRecipients)}`);
+  console.log(`cc: ${list(saved.ccRecipients)}`);
   printAttachmentLines(args.attach, inline);
 }
 
@@ -624,8 +669,7 @@ async function thread(client) {
     .get();
   let myAddr = '';
   try {
-    const me = await client.api('/me').select('mail,userPrincipalName').get();
-    myAddr = (me.mail || me.userPrincipalName || '').toLowerCase();
+    myAddr = await myAddress(client);
   } catch { /* leave myAddr empty */ }
   const out = (data.value || []).map(m => ({
     id: m.id,
@@ -736,8 +780,7 @@ async function sendSelf(client) {
   if (!args.subject || !args['body-file']) {
     throw new Error('--send-self requires --subject and --body-file');
   }
-  const me = await client.api('/me').select('mail,userPrincipalName').get();
-  const me_addr = me.mail || me.userPrincipalName;
+  const me_addr = await myAddress(client);
   const content = fs.readFileSync(args['body-file'], 'utf8');
   await client.api('/me/sendMail').post({
     message: {
@@ -836,7 +879,7 @@ async function deleteRule(client) {
   console.log(`Deleted rule ${rule ? `"${rule.displayName}"` : id}.`);
 }
 
-module.exports = { createDraft, sentSince, show, getAttachments, args };
+module.exports = { createDraft, sentSince, show, getAttachments, withoutAddresses, reply, args };
 
 // --- CLI (only when run directly, so `require` of this file is side-effect-free) ---
 if (require.main === module) {
@@ -852,7 +895,7 @@ if (require.main === module) {
     if (args.show) return show(client);
     if (args.auth) return auth(client);
     if (args.thread) return thread(client);
-    if (args.reply) return reply(client);
+    if (args.reply || args['reply-all']) return reply(client);
     if (args['draft-new']) return draftNew(client);
     if (args['send-self']) return sendSelf(client);
     if (args['send-draft']) return sendDraft(client);
@@ -865,6 +908,6 @@ if (require.main === module) {
     if (args['create-rule']) return createRule(client);
     if (args['append-rule']) return appendRule(client);
     if (args['delete-rule']) return deleteRule(client);
-    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --recent, --show, --auth, --thread, --reply, --draft-new, --send-self, --send-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
+    throw new Error('Specify --list-unread, --list-inbox, --list-junk, --list-drafts, --search, --recent, --show, --auth, --thread, --reply, --reply-all, --draft-new, --send-self, --send-draft, --delete, --not-junk, --report-phish, --unsubscribe, --get-attachments, --list-rules, --create-rule, --append-rule, or --delete-rule');
   })().catch(e => { console.error('Error:', e.message); process.exit(1); });
 }

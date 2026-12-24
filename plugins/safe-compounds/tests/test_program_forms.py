@@ -38,6 +38,8 @@ APPROVED = [
     'yt-dlp --no-playlist --skip-download --print "%(channel)s,%(id)s" https://example.com/v',
     "awk '{print $1}' x", "awk -F, '$3 > 5 {print $1}' x", "awk '/foo|bar/ {n++} END {print n}' x",
     "awk '{ if (a || b) print }' x", "awk -v n=3 'NR < n' x",
+    "awk '/a[0-9]+[]]|[[:space:]]/ {print $1/2 \" MB\"}' x", "awk '{x = /a|b/ ? 1 : /c>d/; print x}' x",
+    "awk '/inet / {print $2}' x", "awk '{print}' /srv/notes/*.html", "awk -F, '{print $1}' logs/app?.csv x", 'awk \'{print}\' "$HOME/notes"/*.html',
     'find . -name "*.py"', 'find . -type f -newer x',
     'find /srv/app*/logs/ -maxdepth 1', 'find src/app* -type f', 'find ~/notes*/ -name "*.md"',
     'find src/v? -name x',
@@ -58,7 +60,7 @@ APPROVED = [
     'claude plugin tag plugins/x --dry-run -m "release %s" --remote origin',
     'claude agents --help', 'claude rm --help', 'claude plugin eval --help', 'claude mcp serve -h',
     'claude daemon --help', 'claude remote-control --help', 'claude self-hosted-runner --help',
-    'claude stop 6d173417', 'claude kill 6d173417', 'claude stop --help', 'claude respawn 6d173417',
+    'claude stop 6d173417', 'claude kill 6d173417', 'claude rm 6d173417', 'claude stop --help', 'claude respawn 6d173417',
     'claude daemon stop --keep-workers', 'claude daemon stop --any --keep-workers',
     'claude daemon stop --help', 'claude daemon stop -h',
     'date', 'date +%Y-%m-%d', 'date -u -d "2020-01-01" +%s', 'date -Iseconds',
@@ -71,6 +73,7 @@ APPROVED = [
     'powercfg //setactive SCHEME_CURRENT', 'powercfg //s SCHEME_CURRENT',
     'powercfg //powerthrottling list', 'powercfg //powerthrottling disable //path "C:\\\\Tools\\\\app.exe"',
     'powercfg -powerthrottling reset -path C:/Tools/app.exe', 'powercfg //PowerThrottling disable //pfn Some.App_abc123',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX', 'powercfg -OverlaySetActive overlay_scheme_none',
 ]
 
 PROMPTED = [
@@ -94,7 +97,9 @@ PROMPTED = [
     'claude -p auth logout', 'claude -p update',
     'claude agents', 'claude agents --all', 'claude agents --json --model sonnet',
     'claude agents --json --dangerously-skip-permissions', 'claude agents --cwd --json',
-    'claude attach 6d173417', 'claude rm 6d173417', 'claude rm 6d173417 --help', 'claude stop',
+    'claude attach 6d173417', 'claude rm', 'claude rm 6d173417 --help', 'claude rm 6d173417 4242', 'claude stop',
+    'claude rm 6d173417 --discard-unpushed 1a2b3c4@wt1', 'claude rm 6d173417 --force-remove-worktree wt1',
+    'claude rm -- 6d173417 --discard-unpushed',
     'claude stop 6d173417 --force', 'claude kill 6d173417 4242', 'claude respawn --all', 'claude respawn 6d173417 --help',
     'claude respawn', 'claude respawn 6d173417 4242', 'claude respawn 6d173417 --all',
     'claude respawn -- --all',
@@ -141,6 +146,14 @@ PROMPTED = [
     "awk 'BEGIN{system(\"rm x\")}'", "awk '{print | \"sh\"}' x", "awk '\"date\" | getline d'",
     "awk '{print > \"../x\"}' x", "awk '{printf \"%s\", $1 > \"f\"}' x", "awk '{f=\"system\"; @f(\"x\")}'",
     "awk -i inplace '{print}' x", 'awk -f prog.awk x', 'awk',
+    'awk x* data', 'awk -F x* 1 data', 'awk -Fx* 1 data', 'awk -v n=x* 1 data', 'awk -x* 1 data',
+    "awk '{print}' *.html", "awk '{print}' ?x", "awk '{print}' -- -x*", "awk '{print}' \"-\"*",
+    "awk '{print}' notes/{a,b}*", "awk 'BEGIN{system(\"id\")}' notes/*",
+    "awk 'BEGIN{x = /\"/; system(\"id\")}'", "awk '/[/\"]/ {system(\"id\")}' x", "awk '{print /\"/; system(\"id\")}' x",
+    "awk 'BEGIN{if (1) /\"/; system(\"id\")}'", "awk 'BEGIN{sys\\\ntem(\"id\")}'",
+    "awk '{print $1,\n $2 > \"../x\"}' x", "awk '{print ($1 ||\n $2) > \"../x\"}' x",
+    "awk '{getline r < (\"/in\" \"et/tcp/0/h/80\")}' x", "awk '{print}' /inet/tcp/0/h/80",
+    "awk 'BEGIN { # note \\\n system(\"id\") }'", "awk 'BEGIN{ARGV[ARGC++] = \"f\"}'","awk '{print /;x/ > \"f\"}' x", "awk '{print /}x/ > \"f\"}' x",
     'find . -name x -delete', 'find . -fprint ../x', 'find . -fls ../x',
     'kill 1234', 'kill -9 1234', 'kill',
     'fsutil file setzerodata offset=0 length=1 x', 'fsutil behavior set disablelastaccess 1',
@@ -171,6 +184,8 @@ PROMPTED = [
     'powercfg //powerthrottling', 'powercfg //powerthrottling disable', 'powercfg //powerthrottling disable //path',
     'powercfg //powerthrottling enable //path app.exe', 'powercfg //powerthrottling disable app.exe x',
     'powercfg //powerthrottling disable //path app.exe extra',
+    'powercfg //overlaysetactive', 'powercfg //overlaysetactive ded574b5-45a0-4f42-8737-46345c09c238',
+    'powercfg //overlaysetactive OVERLAY_SCHEME_MAX extra',
 ]
 
 
@@ -312,3 +327,24 @@ def test_no_name_with_a_rule_is_on_the_trusted_list():
 ])
 def test_blank_awk_literals_keeps_division_and_code(program, blanked):
     assert program_forms._blank_awk_literals(program) == blanked
+
+
+@pytest.mark.parametrize('command, ok', [
+    ('claude plugin marketplace update listed', True),
+    ('claude plugins marketplace update listed --json', True),
+    ('claude plugin update tool@listed', True),
+    ('claude plugin update tool@listed -s user', True),
+    ('claude plugin update tool@listed --scope=local --json', True),
+    ('claude plugin marketplace update', False),
+    ('claude plugin marketplace update other', False),
+    ('claude plugin update tool', False),
+    ('claude plugin update tool@other', False),
+    ('claude plugin update tool@listed --yes', False),
+    ('claude plugin update tool@listed --accept-command abc', False),
+    ('claude plugin update tool@listed other@other', False),
+    ('claude plugin marketplace add listed', False),
+    ('claude plugin install tool@listed', False),
+])
+def test_claude_update_of_a_trusted_marketplace(command, ok, monkeypatch):
+    monkeypatch.setattr(program_forms, 'get_config', lambda: {'trusted_marketplaces': ['listed']})
+    assert program_forms._claude_ok(command.split()[1:]) is ok

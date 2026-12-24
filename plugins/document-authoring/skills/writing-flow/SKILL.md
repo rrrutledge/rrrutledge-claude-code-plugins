@@ -19,6 +19,11 @@ The middle step is the one that gets dropped under pressure, so carry all three 
    Fold the change into the home that search finds.
    A rule that several steps apply and that has no home yet gets one, a section or file the steps link to.
    When the change alters a rule, edit every other mention the search turned up to point at the home.
+   **When the change goes against a rule the search found, revise that rule.**
+   An existing rule is an earlier version of the same work: Russell's thinking moves on, and practice shows what the first wording missed.
+   Reword it so that a single statement covers the new case and the cases it still gets right, and remove the exceptions that wording absorbs; a separate exception is for when no wording covers both.
+   Show Russell the original rule and why it was made, as its commit or PR records it, beside the new wording and the case that prompted it.
+   A learning session shows him in the report that hands him the PR; any other session, and any session running `design-review`, asks him before making the change.
    After a removal, re-read every touched file and every doc that names the removed thing against the removal test in `authoring-rules`' present-tense rule.
 
 2. **Review.**
@@ -33,6 +38,8 @@ The middle step is the one that gets dropped under pressure, so carry all three 
 
 - **An outward message** - email, Slack, Teams, a Jira or GitHub comment - ends in **Stage**: put the reviewed text where it will be sent, and `document-authoring`'s **When a message sends** decides whether it goes out from there.
   Staging follows the review immediately and precedes showing the text: the reply shows the staged draft, per `document-authoring`'s **Draft text in chat**, and where it lives, and the only question for Russell is whether to send.
+  **An email reply's recipients come from the stage command's output.**
+  The command prints the draft's To and Cc: check them against who should get the reply, and tell Russell who it goes to from those lines.
   **A draft that carries a file shows Russell the file in that same reply.**
   When the staged draft carries any attachment or inline image, the reply that presents it also sends each of those files with the `SendUserFile` tool, so he judges what the recipient will see from whatever device he reads the session on.
   The Gmail, personal Outlook, and Slack stage commands print one `attachment: <absolute path>` line per file they staged; on any other staging path, the files are the ones the session attached.

@@ -16,7 +16,7 @@ Reschedule or otherwise edit an event with the claude.ai connector's `update_eve
 ## Deleting an event
 
 Delete an event with `google-calendar.js --delete-solo` (Commands, below).
-When it reports `left in place` or cannot find the event, delete it with the claude.ai connector's `delete_event`, which asks Russell to approve it.
+When it reports `left in place` or cannot find the event, delete it with the claude.ai connector's `delete_event`.
 Pass that call the event's `calendarId`, and `notificationLevel` `NONE`, or `ALL` once Russell says to notify guests.
 
 ## The Calendar API script

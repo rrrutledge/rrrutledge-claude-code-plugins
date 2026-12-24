@@ -40,7 +40,8 @@ Under `scripts/` (run with `node`):
     exit on auth failure)
   - List unread: `node slack.js --list-unread [--top=50] [--json]` - unread **DMs**, **group DMs**, **unread channel messages (one item per channel, @-mentions of you included)**, and **unread replies in subscribed threads**, newest-first.
     **Muted conversations are skipped** (muting is the user's "stop").
-    `--json` emits a structured array; each item carries `id` (`<channel>:<ts>`), `channel`, `channelType` (`im`/`mpim`/`channel`/`thread`), `ts`, `threadTs` (set for thread items), `from`, `fromId`, `subject`, `channelName`, `received` (ISO), `preview`, `unreadCount`.
+    `--skip-posts='["<user id>:<text prefix>"]'` also leaves out that user's messages starting with the prefix; under `--json`, a conversation holding only those is a bare entry with `skipped: true`.
+    `--json` emits a structured array; each item other than a `skipped` one carries `id` (`<channel>:<ts>`), `channel`, `channelType` (`im`/`mpim`/`channel`/`thread`), `ts`, `threadTs` (set for thread items), `from`, `fromId`, `subject`, `channelName`, `received` (ISO), `preview`, `unreadCount`.
     Channel items: `subject` is `"@mention in #name"` when the unread messages mention you, with `from` the last person who mentioned you, else `"Unread in #name"`.
   - Show one: `node slack.js --show --channel=<C> --ts=<ts> [--thread-ts=<tts>] [--json]` — the message
     text plus a `chat.getPermalink` url. Pass `--thread-ts` to read a threaded reply. `--json` emits
@@ -108,8 +109,9 @@ Under `scripts/` (run with `node`):
     It reaches no one.
     The Send mrkdwn (`<url|anchor text>`, `<@U…>`) becomes real links and mentions; `<#C…>`, `<#G…>` (a private channel or group), `<!here>`, and `<!channel>` do too.
     The staged draft shows the channel name.
-    After saving, `--create-draft` re-reads the draft and, when any raw `<#…>`, `<@…>`, or bare channel/user id is still in its text, deletes it and fails instead of reporting success; `--list-drafts` flags such a draft with a `!! RAW` line (`rawTokens` in `--json`).
-    `*bold*`, `_italic_`, `~strike~`, and `:name:` emoji (custom ones included) render in the draft.
+    After saving, `--create-draft` re-reads the draft and, when any raw `<#…>`, `<@…>`, or bare channel/user id is still in its text outside code, deletes it and fails instead of reporting success; `--list-drafts` flags such a draft with a `!! RAW` line (`rawTokens` in `--json`).
+    `*bold*`, `_italic_`, `~strike~`, `` `code` ``, and `:name:` emoji (custom ones included) render in the draft.
+    So do `>` quote lines, `>>>`, and ``` code blocks.
     The writing-review gate requires a receipt on `--body-file`, the same as any other stage.
     Add `--broadcast` to a `--thread-ts` draft to stage the reply with "Also send to #channel" ticked; `--list-drafts` shows it as `+channel` (`broadcast: true` in `--json`).
     Slack keeps one draft per conversation and one per thread, so a second create fails with `attached_draft_exists`.
@@ -128,10 +130,12 @@ Under `scripts/` (run with `node`):
     `--keep-unread` works as for Send.
     `--json` prints Send's fields plus `status`, `draftDeleted`, and `text`, the plain text posted.
     Run it only as **Sending** below allows.
-  - Open a DM by user ID: `node slack.js --open-dm=<user ID> [--json]` - `conversations.open` on a Slack
+  - Open a DM by user ID: `node slack.js --open-dm=<user ID> [--existing] [--json]` - `conversations.open` on a Slack
     user ID you already have, printing the DM channel id.
-    Use this over `--find-dm` when you're resolving a batch of known member IDs rather than searching by name.
+    `--existing` only looks up a DM that is already there, and prints an empty id when there is none.
+    Use `--open-dm` over `--find-dm` when you're resolving a batch of known member IDs rather than searching by name.
   - Resolve an id to a name: `node slack.js --resolve-name=<user, usergroup, DM, channel, or group DM id> [--json]` - prints the person's name (a DM gives the other member), the usergroup's `@handle`, or the channel's name, and the id itself when Slack has nothing more.
+    For a conversation, `--json` adds its `kind`: `im`, `mpim` (a group DM), `channel`, or `id` when Slack can't say.
   - Find a channel by name: `node slack.js --find-channel=<name fragment> [--json]` - lists every public channel, private channel, and group DM you belong to whose name contains the fragment, each with its id, its name, and whether it is private.
     A group DM's name is Slack's `mpdm-<username>--<username>-1` slug, so find one by a single member's Slack username.
     When several match, read each one's `--history` to pick the right one.
@@ -157,6 +161,7 @@ Under `scripts/` (run with `node`):
   and delete one (`--list-drafts`, `--create-draft`, `--delete-draft`, `--create-draft --replace`, `--send-draft`).
 - `files.info` - name each file a listed draft carries (`--list-drafts`).
 - `files.delete` - remove the files a `--create-draft --file` run uploaded when that draft then fails to save.
+- `conversations.list` - find a DM that is already open (`--open-dm --existing`).
 - `conversations.open` - open or find the existing 1:1 DM for a known user ID (`--open-dm`; also used
   internally by `--find-dm` once it's matched a name to a user).
 - `users.conversations` - backs `--find-channel`.

@@ -39,7 +39,7 @@ For Teams this read-back runs inside the browser subagent (it holds the composer
 **Review gate (mint a receipt for the reviewed body):** every mode is harness-enforced through
 `writing-review`'s stage gate. Compose the final body into a file, run the Verify loop against that file,
 then mint its receipt (invoke the `writing-review` skill for the mint command, in How to run it, step 6).
-For **Outlook**, that file is the `--json` payload the create-draft / create-reply command already uses.
+For **Outlook**, that file is the `--json` payload the create-draft or reply command already uses.
 For **Slack**, it is the `--body-file` the `--create-draft` command already takes.
 For **Teams**, the orchestrator writes the reviewed body to a `.tmp` file and mints its receipt there, then hands that `--body-file` path to the browser subagent (below).
 The subagent invokes every browser-chauffeur run with `--body-file=<that file>` alongside the usual `--cdp-port`, so the gate sees the body on the command line and blocks a composer run whose body has no receipt.
@@ -230,9 +230,9 @@ through the cache glob (run the newest if several are cached) from the repo root
    - Reply: `{ "comment": "<p>…new reply text…</p>" }`
    - New email: `{ "subject": "…", "body": "<p>…</p>", "to": ["a@b.com"], "cc": [] }`
 4. **Create the draft.**
-   - Reply: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-reply <messageId> --json .tmp/outlook-draft.json`
+   - Reply: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-reply-all <messageId> --json .tmp/outlook-draft.json`, or `create-reply` when the message is meant for the sender alone.
    - New: `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js create-draft --json .tmp/outlook-draft.json`
-   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`.
+   It prints `{ draftId, webLink, folder:"Drafts", sent:false }`, and for a reply the draft's `to` and `cc` too.
 5. **Voice gate + read-back.** `node ~/.claude/plugins/cache/*/ms-rest/*/skills/ms-rest/outlook-mail.js get <draftId>` and confirm
    the body reads back correctly (greeting + body + clickable links; for a reply, the quoted original
    below the new text). Re-apply the `message-rules` Conversational rules; if anything was

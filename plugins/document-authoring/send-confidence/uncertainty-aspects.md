@@ -12,7 +12,7 @@ Nothing here names a person, an organization, or quotes a real message.
 ## Rule coverage
 
 How completely and unambiguously the writing rules settle the wording, tone, and structure choices this text makes.
-The writing reviewer rates it from the text alone, after reviewing the text against those rules.
+The writing reviewer rates it after reviewing the text against those rules.
 Rate what the rules settle, not whether the text complies: a choice the rules clearly settle counts as settled even when the text got it wrong, because that is a finding.
 
 - 5 - every choice the text makes is settled by a clear rule.
@@ -74,6 +74,7 @@ The signals of stakes:
 
 How established Russell's voice already is with this recipient.
 Code measures it from the number of other sessions that staged a draft to the same recipient, on a log curve that saturates at 20.
+A Slack reaction's recipients are set by `familiar_by` in the drainer's `reaction.py`, and the highest count among them is used.
 A stage that names no recipient (a reply carries its thread, not its addressee) leaves familiarity unmeasured.
 
 A high count assumes an established register, so it misses warmth risk: one especially warm or appreciative reply to a familiar recipient can still need a heavier rewrite than the count predicts.

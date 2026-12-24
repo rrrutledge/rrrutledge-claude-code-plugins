@@ -15,7 +15,7 @@ sys.path.insert(0, PLUGIN_DIR)
 
 from safe_compounds.shell import (  # noqa: E402
     ASSIGNMENT_ONLY, UNPARSEABLE_SEGMENT, extract_substitutions, first_word,
-    has_unquoted_windows_drive_path, rewrite_for_judging, split_segments, strip_redirections, strip_var_assignment,
+    expand_braces, has_unquoted_windows_drive_path, open_groups, rewrite_for_judging,split_segments, strip_redirections, strip_var_assignment,
 )
 from safe_compounds.approve import is_checked_folder_assignment, is_segment_trusted, runs_unvetted_copy  # noqa: E402
 from safe_compounds.trust import get_trusted  # noqa: E402
@@ -27,6 +27,7 @@ from safe_compounds.commands import (  # noqa: E402
 )
 from safe_compounds.paths import is_safe_read_location  # noqa: E402
 from safe_compounds import paths  # noqa: E402
+from safe_compounds import commands  # noqa: E402
 from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
 from safe_compounds import writes  # noqa: E402
 from safe_compounds import procs  # noqa: E402
@@ -35,10 +36,13 @@ from safe_compounds.enforce import (  # noqa: E402
     detect_complex_bash, detect_simple_expansion, detect_cd_compound, detect_function_definition,
     detect_plugin_cache_reference, detect_claude_jobs_write, detect_global_claude_md_read, detect_raw_trello_write,
     detect_unbounded_wide_find, detect_tool_results_reference, enforce_bash, detect_positional_expansion,
-    _launched_runs,
+    _launched_runs, detect_program_run_as_module, detect_missing_flake8,
 )
 from safe_compounds.blocks import find_block  # noqa: E402
-from safe_compounds.scripts import check_node_segment, check_python_segment, get_block_reason, reset_block_reason  # noqa: E402
+from safe_compounds.scripts import (  # noqa: E402
+    check_node_segment, check_python_segment, get_block_reason, is_env_chdir_safe, is_unread_script_call,
+    reset_block_reason,
+)
 from safe_compounds.shell import bash_words, find_url_with_unquoted_glob  # noqa: E402
 from safe_compounds import ai  # noqa: E402
 from safe_compounds import engine  # noqa: E402
@@ -164,7 +168,7 @@ class TestRewriteForJudging:
         ("node a.js & node b.js & wait", "node a.js ; node b.js ; wait"),
         ("npm run dev &", "npm run dev ;"),
         ("node a.js 2>&1 &\nwait", "node a.js 2>&1 ;\nwait"),
-        ("ls \\\n& shutdown /s", "ls \\\n; shutdown /s"),
+        ("ls \\\n& shutdown /s", "ls ; shutdown /s"),
         ("ls a\\ #b & shutdown /s", "ls a\\ #b ; shutdown /s"),
         ("ls # it's fine\nshutdown /s", "ls \nshutdown /s"),
         ("ls # x \\\nshutdown /s", "ls \nshutdown /s"),
@@ -210,6 +214,82 @@ class TestRewriteForJudging:
     ])
     def test_unreadable_hash_or_ampersand_is_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestAfterAClosedGroup:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("(ls) & (pwd) & wait", "ls  ;  pwd  ; wait"),
+        ("( (ls) ) & pwd", "ls     ; pwd"),
+        ("# note\n( (ls) ) & pwd", "\n  ls     ; pwd"),
+    ])
+    def test_ampersand_is_read(self, cmd, rewritten):
+        text, unsure, backgrounded = rewrite_for_judging(cmd)
+        assert (text.split(), unsure, backgrounded) == (rewritten.split(), False, True)
+
+    @pytest.mark.parametrize("cmd", [
+        "(ls & pwd)",
+        "( (ls) & pwd )",
+        "(ls) | (pwd & ls)",
+        "x=$(ls) & pwd",
+        "((1)) & pwd",
+        "a=(b) & pwd",
+        "rm !(keep) & pwd",
+        "(echo ${x}) & pwd",
+        "(echo ${x:-)} & ls",
+        "[[ x =~ (a) ]] & pwd",
+    ])
+    def test_stays_unsure(self, cmd):
+        assert rewrite_for_judging(cmd)[1] is True
+
+
+class TestLineContinuations:
+    @pytest.mark.parametrize("cmd, rewritten", [
+        ("echo $\\\n(ls)", "echo $(ls)"),
+        ('echo "a\\\nb"', 'echo "ab"'),
+        ("echo 'a\\\nb'", "echo 'a\\\nb'"),
+        ("echo $'a\\\nb'", "echo $'a\\\nb'"),
+        ("ls # a\\\npwd", "ls \npwd"),
+        ("ls &\\\n& pwd", "ls && pwd"),
+    ])
+    def test_dropped_where_bash_drops_them(self, cmd, rewritten):
+        assert rewrite_for_judging(cmd)[0] == rewritten
+
+
+class TestOpenGroups:
+    @pytest.mark.parametrize("cmd, opened", [
+        ("(ls && pwd)", "ls && pwd"),
+        ("a || (b; c) 2>&1 | d", "a ||  b; c  2>&1 | d"),
+        ("! (ls)", "!  ls"),
+        ("ls |& (grep x)", "ls |&  grep x"),
+        ("if ! (ls); then pwd; fi", "if !  ls ; then pwd; fi"),
+        ("( (ls) )", "ls"),
+        ("(echo ')')", "echo ')'"),
+    ])
+    def test_groups_are_opened(self, cmd, opened):
+        assert open_groups(cmd) == opened
+
+    @pytest.mark.parametrize("cmd", [
+        "(python; true) < s.py",
+        "cat <\\\n(ls)",
+        "( (ls); true ) < s.py",
+        "(ls) > out.txt",
+        "(ls) >/dev/nullx",
+        "(ls) <<< x",
+        "((i++))",
+        "echo $(ls)",
+        "diff <(ls) b",
+        "a=(x y)",
+        "rm -f !(keep)",
+        "rm -f \\\n!(keep)",
+        "rm \\; !(keep)",
+        "rm !\\\n(keep)",
+        "f() (ls)",
+        "case x in a) ls;; esac",
+        "(ls",
+        "find . '(' -name x ')'",
+    ])
+    def test_other_parentheses_stay(self, cmd):
+        assert open_groups(cmd) == cmd
 
 
 class TestAnsiQuoting:
@@ -518,6 +598,76 @@ class TestGitEngine:
         for cmd in ("git init ~/elsewhere", "git clone https://example.com/r.git ~/r",
                     "git init --template=t sub", "git init --separate-git-dir=.tmp/g sub"):
             assert git_decision(cmd) == 'prompt', cmd
+
+    @pytest.mark.parametrize('command', [
+        "git clone -q https://github.com/octo-example/widgets.git ~/Dev/octo-example/widgets",
+        "git clone https://github.com/Octo-Example/Widgets/ ~/Dev/octo-example/widgets",
+        "git clone git@github.com:octo-example/widgets.git ~/Dev/octo-example/widgets",
+        "git clone ssh://git@github.com/octo-example/.github ~/Dev/octo-example/.github",
+        "git -C ~/Dev clone https://github.com/octo-example/widgets octo-example/widgets",
+    ])
+    def test_clone_into_the_repos_dev_checkout(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision(command) == 'allow'
+
+    @pytest.mark.parametrize('command', [
+        "git clone https://github.com/octo-example/widgets ~/Dev/widgets",
+        "git clone https://github.com/octo-example/widgets ~/Dev/other/widgets",
+        "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/other",
+        "git clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets/deeper",
+        "git clone https://example.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git clone https://github.com/octo-example/.. ~/Dev/octo-example/..",
+        "git clone -c core.hooksPath=h https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git clone -u x https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "git init ~/Dev/octo-example/widgets",
+        "git -C ~/Dev/octo-example/widgets clone https://github.com/octo-example/widgets",
+        "git -C ~/Documents clone",
+    ])
+    def test_other_clones_into_dev_prompt(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert git_decision(command) == 'prompt'
+
+    def test_a_dev_checkout_that_links_elsewhere_does_not_count(self, tmp_path, monkeypatch):
+        home = tmp_path / 'home'
+        (home / 'Dev' / 'o').mkdir(parents=True)
+        (tmp_path / 'elsewhere').mkdir()
+        monkeypatch.setenv('HOME', str(home))
+        monkeypatch.setenv('USERPROFILE', str(home))
+        url = 'https://github.com/o/r'
+        assert paths.is_dev_checkout('~/Dev/o/r', url)
+        _link(tmp_path / 'elsewhere', home / 'Dev' / 'o' / 'r')
+        assert not paths.is_dev_checkout('~/Dev/o/r', url)
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone https://github.com/octo-example/widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets .tmp/w",
+        "gh repo clone octo-example/widgets",
+        "gh repo clone widgets",
+        "gh repo clone --help",
+    ])
+    def test_gh_clone_passes_as_its_git_clone(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        assert commands.is_gh_command_safe(command)
+
+    @pytest.mark.parametrize('command', [
+        "gh repo clone octo-example/widgets ~/Documents/widgets",
+        "gh repo clone octo-example/widgets ~/Dev/octo-example/widgets -- -q",
+        "gh repo clone -u origin octo-example/widgets .tmp/w -- --depth 1",
+        "gh repo clone octo-example/widgets ~/Documents/widgets --help=false",
+        "gh repo clone octo-example/widgets ~/Documents/widgets -h=false",
+        "gh repo clone octo-example/widgets -u -- -- -c core.sshCommand=x",
+        "gh repo clone octo-example/widgets .tmp/w -- --config core.hooksPath=h",
+        "gh repo clone octo-example/widgets .tmp/w -- -u x",
+        "gh repo clone octo-example/widgets .tmp/w -- --template=t",
+        "gh repo clone widgets ~/Dev/octo-example/widgets",
+        "gh repo clone octo-example/widgets -- ~/Documents/widgets",
+        "gh repo clone -u -h octo-example/widgets ~/Documents/widgets",
+    ])
+    def test_gh_clone_prompts_without_asking_the_judge(self, tmp_path, monkeypatch, command):
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setattr(commands, 'judge_command', lambda *args: True)
+        assert not commands.is_gh_command_safe(command)
 
     def test_apply_outside_a_work_tree_needs_a_report_option(self, tmp_path, monkeypatch):
         monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
@@ -1807,70 +1957,36 @@ class TestTrustedScriptDirsAreAnchored:
         assert get_block_reason() is None
 
 
-class TestScriptBraceArguments:
-    """A plain brace list in a script's arguments expands as bash does, and the
-    script is judged on the words it receives (scripts._expand_script_args)."""
+class TestExpandBraces:
+    """Brace lists and ranges are written out as bash expands them
+    (shell.expand_braces), so every check reads the words the program gets."""
 
-    @pytest.fixture(autouse=True)
-    def _repo(self, tmp_path):
-        set_config()
-        repo = tmp_path / 'repo'
-        (repo / '.git').mkdir(parents=True)
-        (repo / '.git' / 'HEAD').write_text('ref: refs/heads/main\n', encoding='utf-8')
-        (repo / '.tmp').mkdir()
-        (repo / '.tmp' / 'det.py').write_text('print(1)', encoding='utf-8')
-        os.environ['CLAUDE_CWD'] = str(repo)
-
-    @pytest.mark.parametrize('args', [
-        '.tmp/a{1,2,3}.json',
-        '.tmp/a{1,2,3}.json .tmp/b.json .tmp/c{x,y}.json',
-        '.tmp/{a,b}{1,2}.json',
-        '/x/{a,b}.json',
+    @pytest.mark.parametrize('command, expanded', [
+        ('ls a{1,2}.json', 'ls a1.json a2.json'),
+        ('ls {a,b}{1,2}', 'ls a1 a2 b1 b2'),
+        ('ls {src/a,lib/*.py}', 'ls src/a lib/*.py'),
+        ('ls p{1..3} q{3..1} {a..c}', 'ls p1 p2 p3 q3 q2 q1 a b c'),
+        ('ls x{,.bak} {,-r}', 'ls x x.bak -r'),
+        ('ls {x,y}{,.bak}', 'ls x x.bak y y.bak'),
+        ('rm {/,}{,-rf}', 'rm / /-rf -rf'),
+        ('ls a{1,2}{,}', 'ls a1 a1 a2 a2'),
+        ('ls --exclude={a,b}', 'ls --exclude=a --exclude=b'),
+        ('ls "{a,b}" {c,d}', 'ls "{a,b}" c d'),
+        ('{rm,-f} x', 'rm -f x'),
+        ('echo {1,2}>f', 'echo 1 2 >f'),
+        ('ls p{1,2};ls {a,b}|wc', 'ls p1 p2;ls a b|wc'),
+        ('(ls {a,b}) && ls 2>&1 {c,d}', '(ls a b) && ls 2>&1 c d'),
     ])
-    def test_plain_lists_in_arguments_pass(self, args):
-        assert check_python_segment(f'python -I .tmp/det.py {args}', 'python') is True
+    def test_expands_as_bash_does(self, command, expanded):
+        assert expand_braces(command) == expanded
 
-    @pytest.mark.parametrize('args', [
-        '"a|b|c" .tmp/p{1,2,3}.json',
-        '"USA|, [A-Z]{2}\\b|x" .tmp/p-{4,5}-page.json',
-        "'a$b' .tmp/p{1,2}.json",
-        '.tmp/p{1,2}.json "x y"',
+    @pytest.mark.parametrize('command', [
+        'ls {a,b}"c"', 'ls $HOME{a,b}', 'ls ${x,,}', r'ls \{a,b}', 'ls > {a,b}', 'ls 2>x{1,2}',
+        'X={a,b} ls', 'ls {a,{b,c}}', 'ls {a,b', 'ls {01..03}', 'ls {1..9..2}', 'ls {1..1000000000}',
+        'ls {#,x}', 'find . -exec rm {} +', '{FOO=a/run,ls}', '{!,ls}', 'ls >&{a,b}', 'ls ' + '{a,b,c,d,e}' * 4,
     ])
-    def test_quoted_words_stay_literal_beside_lists(self, args):
-        assert check_python_segment(f'python .tmp/det.py {args}', 'python') is True
-
-    @pytest.mark.parametrize('segment', [
-        'python .tmp/det.py "a$HOME" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a`id`" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a\\"b" .tmp/p{1,2}.json',
-        'python .tmp/det.py a"b" .tmp/p{1,2}.json',
-        'python ".tmp/det.py" .tmp/p{1,2}.json',
-        'python .tmp/det.py "a .tmp/p{1,2}.json',
-        'python .tmp/det.py "a" .tmp/p{1,2}.json 2>x',
-    ])
-    def test_unsafe_quote_forms_still_prompt(self, segment):
-        assert check_python_segment(segment, 'python') is False
-
-    def test_node_scripts_expand_the_same_way(self, tmp_path):
-        (tmp_path / 'repo' / '.tmp' / 'det.js').write_text('1', encoding='utf-8')
-        assert check_node_segment('node .tmp/det.js a{1,2}.json') is True
-        assert check_node_segment('node .tmp/det.js "a|b{2}" a{1,2}.json') is True
-        assert check_node_segment('node .tmp/{det,evil}.js a.json') is False
-
-    @pytest.mark.parametrize('segment', [
-        'python -I .tmp/det.py .tmp/a{1..3}.json',
-        'python -I .tmp/det.py .tmp/a{1,{2,3}}.json',
-        'python -I .tmp/det.py $HOME{a,b}',
-        'python -I .tmp/det.py .tmp/{a,b',
-        'python -I .tmp/{det,evil}.py a.json',
-        'python -{I,c} .tmp/det.py a.json',
-        'python .tmp/{det,evil}.py',
-        'python -I .tmp/det.py >{a,b}',
-        'python -I .tmp/det.py 2>x{1,2}',
-        'python -I .tmp/det.py ' + ' '.join('{a,b,c,d,e}{a,b,c,d,e}' for _ in range(9)),
-    ])
-    def test_other_braces_still_prompt(self, segment):
-        assert check_python_segment(segment, 'python') is False
+    def test_other_forms_stay_as_written(self, command):
+        assert expand_braces(command) == command
 
 
 def _git(*args):
@@ -2207,6 +2323,7 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         'node --env-file=.tmp/.env evil.js',
         'node -r .tmp/x.js evil.js',
         'node --import=.tmp/x.mjs evil.js',
+        'node --import //tmp/a/x.mjs .tmp/x.js',
         'node --test --test-reporter-destination .tmp/r.tap evil.js',
         'node -p "process.exit(1)"',
         'python "$HOME/Downloads/x.py"',
@@ -2290,6 +2407,30 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         ):
             assert is_segment_trusted(seg, set()) is False, seg
 
+    @pytest.mark.parametrize('option', ['--require', '-r', '--import'])
+    def test_node_preload_outside_a_trusted_folder_is_judged_like_a_script(self, cwd, monkeypatch, option):
+        (cwd / '.tmp').mkdir()
+        (cwd / '.tmp' / 'live.js').write_text("", encoding="utf-8")
+        (cwd / 'preload.js').write_text("// preload", encoding="utf-8")
+        seg = f'node {option} ./preload.js .tmp/live.js'
+        judged = []
+        verdicts = [True, False, None, False]
+        monkeypatch.setattr('safe_compounds.scripts.ask_ai_about_script',
+                            lambda script, *a, **k: judged.append(script) or (verdicts[len(judged) - 1], ''))
+        assert [check_node_segment(seg) for _ in range(3)] == [True, False, False]
+        # A syntax check runs the preload too.
+        assert check_node_segment(f'node {option} ./preload.js --check .tmp/live.js') is False
+        assert judged == ["// preload"] * 4
+        # An unread script earns no trust for the preload beside it.
+        assert is_unread_script_call(seg) is False
+
+    def test_node_preload_under_env_chdir_prompts(self, cwd):
+        (cwd / '.tmp').mkdir()
+        assert is_env_chdir_safe('env -C .tmp node job.js') is True
+        assert is_env_chdir_safe('env -C .tmp node --require ./x.js job.js') is False
+        assert is_env_chdir_safe('env -C .tmp node job.js -r') is True
+        assert is_env_chdir_safe('env -C .tmp node --title job.js --require ./x.js job.js') is False
+
     @pytest.mark.skipif(os.name != 'nt', reason='Git Bash path mapping')
     def test_node_test_brace_list_giving_a_slash_path_prompts(self, monkeypatch):
         from safe_compounds import wildcards
@@ -2312,12 +2453,16 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         monkeypatch.setenv('SAFE_COMPOUNDS_DISABLE_AI', '1')
         for seg in ('python lib/*.py', 'python -m pytest lib/test_*.py',
                     'python -m py_compile lib/?.py', 'lib/*.py', 'rm .tmp/*.json', 'rm -f lib/*.py 2>&1',
-                    'rm -rf lib/sub/*'):
+                    'rm -rf lib/sub/*', 'python lib//*.py', 'python lib/[ab].py', 'python -m py_compile lib/[a-b].py'):
             assert is_segment_trusted(seg, set()) is True, seg
         for seg in (
             'python *.py',          # a match starting with `-` would be an option
             'python "lib/*.py"',    # quoted, so python gets the pattern itself
-            'python lib/*.nothing', 'python lib/[ab].py', 'rm .*',
+            'python lib/*.nothing', 'rm .*',
+            # A class Python's glob reads differently from bash, one that starts
+            # the word, and one that differs from the file only in case.
+            'python lib/[!b].py', 'python lib/[^b].py', 'python lib/[[:alpha:]].py', 'python [l]ib/a.py',
+            'python lib/[AB].py', 'rm -rf .tmp/[a-z]*',
             # Emptying a folder is judged as deleting it too.
             'rm -rf *', 'rm -rf .tmp/*', 'timeout 5 rm -rf .tmp/*', 'rm -rf */*',
             r'\rm -rf .tmp/*', "'rm' -rf .tmp/*", 'python */a.py',
@@ -2407,6 +2552,21 @@ class TestInterpreterRunsOnlyCheckedCode(object):
         (cwd / planted).write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m json.tool a.json', set()) is False
 
+    @pytest.mark.parametrize('call', [
+        '-m site --user-site', '-m platform', '-m json.tool a.json', '-m py_compile app/__main__.py',
+    ])
+    def test_module_in_a_shadowing_cwd_needs_isolation(self, cwd, call):
+        (cwd / 'argparse.py').write_text("", encoding="utf-8")
+        assert is_segment_trusted(f'python {call}', set()) is False
+        assert is_segment_trusted(f'python -I {call}', set()) is True
+
+    @pytest.mark.parametrize('planted', ['sitecustomize.py', 'usercustomize/__init__.py', 'pth_named_module.py'])
+    def test_site_prompts_when_cwd_holds_any_module(self, cwd, planted):
+        (cwd / planted).parent.mkdir(exist_ok=True)
+        (cwd / planted).write_text("", encoding="utf-8")
+        assert is_segment_trusted('python -m site --user-site', set()) is False
+        assert is_segment_trusted('python -P -m site --user-site', set()) is True
+
     def test_venv_prompts_when_cwd_shadows_the_stdlib_unless_isolated(self, cwd):
         (cwd / 'argparse.py').write_text("", encoding="utf-8")
         assert is_segment_trusted('python -m venv .tmp/env', set()) is False
@@ -2477,6 +2637,31 @@ class TestInterpreterRunsOnlyCheckedCode(object):
     def test_sets_variables(self, seg, sets):
         from safe_compounds.shell import sets_variables
         assert sets_variables(seg) is sets
+
+    def test_cd_into_the_current_folder_does_not_set_variables(self, tmp_path, monkeypatch):
+        from safe_compounds.shell import sets_variables
+        folder = tmp_path / 'Repo'
+        (folder / 'sub').mkdir(parents=True)
+        monkeypatch.setenv('CLAUDE_CWD', str(folder))
+        monkeypatch.setenv('SC_DIR', folder.as_posix())
+        here = folder.as_posix()
+        for seg in (f'cd {here}', f'cd "{here}/"', f"cd '{folder}'", 'cd ./', 'cd ./.', 'cd "$SC_DIR"',
+                    'then cd ./'):
+            assert sets_variables(seg) is False, seg
+        for seg in (f'cd {here}/sub', f'cd {here}/sub/..', f'cd {tmp_path.as_posix()}', 'cd sub', 'cd ""',
+                    f'cd -P {here}', f'cd {here} 2>/dev/null', f'pushd {here}', 'cd "$SC_UNSET"'):
+            assert sets_variables(seg) is True, seg
+        if os.name == 'nt':
+            drive, tail = os.path.splitdrive(here)
+            assert sets_variables(f'cd /{drive[0].lower()}{tail}') is False
+
+    def test_cd_to_a_variable_an_earlier_segment_can_change_sets_variables(self, tmp_path, monkeypatch):
+        from safe_compounds import shell
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setenv('SC_DIR', tmp_path.as_posix())
+        assert shell.sets_variables('cd "$SC_DIR"') is False
+        monkeypatch.setattr(shell, '_variables_may_change', True)
+        assert shell.sets_variables('cd "$SC_DIR"') is True
 
     def test_node_path_in_trusted_location_does_not_set_variables(self, tmp_path, monkeypatch):
         from safe_compounds.shell import sets_variables
@@ -3492,3 +3677,63 @@ def test_env_path_takes_a_folder_only_when_the_session_path_names_it(monkeypatch
 ])
 def test_git_dir_on_a_script_is_told_to_use_env_chdir(command):
     assert 'env -C <checkout>' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('local', ['tail.py', 'tail/__main__.py'])
+def test_python_m_runs_a_working_directory_module_of_a_programs_name(monkeypatch, tmp_path, local):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    assert detect_program_run_as_module('python -m tail') == ('tail', 'tail')
+    (tmp_path / local).parent.mkdir(exist_ok=True)
+    (tmp_path / local).write_text('')
+    assert detect_program_run_as_module('python -m tail') is None
+
+
+def test_python_m_runs_an_installed_module_of_a_programs_name(monkeypatch, tmp_path):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr('importlib.util.find_spec', lambda name: object())
+    assert detect_program_run_as_module('python -m tail') is None
+
+
+def test_python_m_of_a_program_blocks_with_a_redirect_and_wildcard(monkeypatch, tmp_path):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    assert detect_program_run_as_module('python -m tail src/*.py 2>&1') == ('tail', 'tail')
+
+
+def _install_only(monkeypatch, tmp_path, *modules):
+    monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+    monkeypatch.setattr('importlib.util.find_spec', lambda name: object() if name in modules else None)
+
+
+@pytest.mark.parametrize('command', [
+    'python -m flake8 --max-line-length=130 src/*.py 2>&1 | head -20',
+    'python -m flake8',
+    'set -o pipefail; python -m flake8 src/phone[-_]*.py 2>&1 | head -20; git diff --stat',
+    'git diff --stat; timeout 60 python -m flake8 src',
+])
+def test_missing_flake8_blocks_and_names_pyflakes(monkeypatch, tmp_path, command):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    assert 'python -m pyflakes' in enforce_bash(command)
+
+
+@pytest.mark.parametrize('command', [
+    '.venv/Scripts/python -m flake8 src',
+    'py -3.11 -m flake8 src',
+    'source .venv/bin/activate && python -m flake8 src',
+    'PATH=.venv/bin python -m flake8 src',
+    'PYTHONPATH=tools/vendor python -m flake8 src',
+    'pip install flake8 && python -m flake8 src',
+    'source env.sh && python -m flake8 src',
+    'uv sync && python -m flake8 src',
+    'py -m flake8 src',
+    'python3 -m flake8 src',
+    'python -m pyflakes src',
+])
+def test_flake8_block_leaves_other_interpreters_alone(monkeypatch, tmp_path, command):
+    _install_only(monkeypatch, tmp_path, 'pyflakes')
+    assert not detect_missing_flake8(command)
+
+
+@pytest.mark.parametrize('installed', [('flake8', 'pyflakes'), ()])
+def test_flake8_block_needs_flake8_missing_and_pyflakes_installed(monkeypatch, tmp_path, installed):
+    _install_only(monkeypatch, tmp_path, *installed)
+    assert not detect_missing_flake8('python -m flake8 src')

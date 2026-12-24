@@ -1,7 +1,7 @@
 # Learn from the send
 
 Every staged draft Russell sends or discards answers one question: what did the difference between the draft and what he actually sent teach us?
-A send teaches something when the rules had a gap: they were silent on a choice the draft had to make, or could be read more than one way, and his edit shows how he resolves it; the lesson fills that gap in `message-rules`, `authoring-rules`, or this skill's drafting loop.
+A send teaches something when his edit shows a rule the draft broke, a rule that is missing or unclear, or a rule he now sees differently; the lesson goes into `message-rules`, `authoring-rules`, or this skill's drafting loop.
 
 The drafting session's part is short and mechanical; the learning session, spawned right away while the send is fresh, does the thinking.
 
@@ -63,13 +63,14 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
 
 1. **Read the brief, the draft, and the sent text.**
 2. **Diagnose each change by asking which rule governed that choice.**
-   What Russell wrote into a slot the draft left for him is his to write and teaches nothing.
+   What Russell wrote into a slot the draft left for him, and the punctuation he put before it, is his to write and teaches nothing.
    - **A clear rule the draft broke** - the reviewer missed it, so the lesson is sharper rule wording a reviewer can't read past.
      A removed sentence the brief's claims list marks UNSUPPORTED is this case exactly: the drafter invented it, against the Write step's evidence rule, and the estimate had already flagged it.
    - **The rules were silent or ambiguous on it** - a rule gap to fill.
      A change that lands on a spot the reviewer listed as unsettled is this case exactly.
+   - **The draft followed a clear rule, and his edit goes against it in a way that would hold for the next message like it** - revise the rule, per `writing-flow`'s Draft step.
    - **The rules were fine, and the edit was a one-off call about the situation** - nothing to write; when every change lands here, report per step 5 and close.
-3. **Fill each rule gap.**
+3. **Write each rule change.**
    Distill the underlying **rule**, not the transcript.
    It almost always belongs in `message-rules` (the message artifact rubric); a rule about *how you compose* rather than what lands belongs in `document-authoring`'s drafting loop instead.
    **Run the overlap search from `writing-flow`'s Draft step before writing a word of new text - this is the step most often skipped, and skipping it is what produces a duplicate bullet.**
@@ -93,6 +94,7 @@ An unscored draft's brief carries the reviewer's coverage and spots as its whole
    Also state, for each rule added or changed, the overlap search's outcome ("folded into `<bullet>` in `<section>`" or "searched every section and persona - no overlap, new bullet").
    A session that finds the process itself at fault fixes the process instead.
 5. **Report in one line** what was learned and changed, with the PR link.
+   A revised rule is also shown per `writing-flow`'s Draft step.
    A session that found nothing to learn reports that finding in one line instead, and closes itself in the same turn via `session-mgr:close`, because Russell trusts the diagnosis.
    When every change is a slot fill, it closes that way with no report.
    The terminal session is where Russell sees the draft and sent text side by side, so quote them here when the change needs them to make sense.

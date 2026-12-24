@@ -6,6 +6,7 @@ lowercase forward-slash Windows path so the two compare equal.
 """
 import fnmatch
 import itertools
+import contextlib
 import json
 import os
 import re
@@ -141,7 +142,7 @@ def stray_root_reason(entry):
     temp = tempfile.gettempdir().replace('\\', '/')
     return (
         f'BLOCKED: This would create "{os.path.basename(entry)}" directly in your home folder or a drive root. '
-        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full); '
+        f'Put scratch work in .tmp/ in your working repo, or in a folder under {temp}/ (spelled in full), such as the session scratchpad; '
         'otherwise put it inside a git repo. '
         'If the user named this exact path, tell them it needs to go somewhere else or that they should create it themselves.'
     )
@@ -256,6 +257,16 @@ def _on_disk(path):
     return convert_msys_path_to_windows(path) if os.name == 'nt' else path
 
 
+def is_same_folder(target, folder):
+    """True when the text of `target` names `folder`, in any spelling. Links are
+    not followed, since an earlier command can repoint one. Case counts on a
+    filesystem where os.path.normcase keeps it."""
+    def spelled(path):
+        return os.path.normcase(os.path.normpath(_on_disk(path)))
+
+    return spelled(target) == spelled(folder)
+
+
 def file_exists(path):
     return os.path.exists(_on_disk(path))
 
@@ -362,6 +373,24 @@ def reset_pending_worktree_paths():
     _pending_worktree_paths.clear()
 
 
+_in_trial = False
+
+
+@contextlib.contextmanager
+def trial():
+    """Judge commands that aren't about to run: no worktree they would make is
+    recorded as this session's, and the call's own pending ones come back."""
+    global _in_trial
+    before = set(_pending_worktree_paths)
+    _in_trial = True
+    try:
+        yield
+    finally:
+        _in_trial = False
+        _pending_worktree_paths.clear()
+        _pending_worktree_paths.update(before)
+
+
 def note_new_worktree(path):
     """Note a worktree the current call makes at `path`: the rest of the command
     may write into it, and the session is recorded as its maker. A path that
@@ -369,7 +398,7 @@ def note_new_worktree(path):
     _pending_worktree_paths.add(_canonical(path))
     real = real_path_keep_last(path)
     session = _session_id()
-    if not session or not real or os.path.lexists(real):
+    if _in_trial or not session or not real or os.path.lexists(real):
         return
     entry = {'session_id': session, 'path': os.path.normcase(real)}
     try:
@@ -600,7 +629,8 @@ def git_work_tree_top(path, keep_last=False):
     Making a repo is a write: git's `new_repo` role (specs/git.json) lets
     `git init`, `clone` and `worktree add` make one only in the working
     directory or a trusted location, so a command can't turn another folder
-    into a work tree."""
+    into a work tree. `clone` may also make a GitHub repo's own checkout
+    (is_dev_checkout)."""
     if re.search(r'[$%*?\[{`]', path):
         return None
     real = real_path_keep_last(path)
@@ -621,6 +651,26 @@ def git_work_tree_top(path, keep_last=False):
             or is_path_within_trusted_destination(folder)):
         return None
     return folder
+
+
+_GITHUB_REPO = re.compile(r'(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)'
+                          r'([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+?)(?:\.git)?/?')
+
+
+def is_dev_checkout(path, source):
+    """True if `path` is where the GitHub repo at URL `source` gets checked
+    out: `~/Dev/<owner>/<repo>`, names matched without case, as GitHub matches
+    them. Links are followed, so a link leading elsewhere doesn't count. git
+    clones only into a new or empty folder, so a clone there replaces nothing."""
+    match = _GITHUB_REPO.fullmatch(source)
+    real = real_path_keep_last(path)
+    if not match or not real or match[2].endswith('.'):
+        return False
+    owner_folder, repo = os.path.split(os.path.realpath(real))
+    dev, owner = os.path.split(owner_folder)
+    home_dev = os.path.realpath(os.path.expanduser('~/Dev'))
+    return (os.path.normcase(dev) == os.path.normcase(home_dev)
+            and [owner.lower(), repo.lower()] == [match[1].lower(), match[2].lower()])
 
 
 def is_in_git_work_tree(path, keep_last=False):
@@ -775,15 +825,27 @@ def is_full_local_path(path):
                 or re.match(r'^[/\\]{2}', path) or '..' in re.split(r'[/\\]', path))
 
 
-def is_one_trusted_folder(folder):
+def is_one_trusted_folder(folder, is_trusted=is_in_trusted_location):
     """True when `folder`, an environment value as the program receives it,
-    names one folder and it sits in a trusted location. A `$`, `%` or leading
-    `~` is literal to the program while the location check expands it, and a
-    second `:` (beyond a drive letter's) or a `;` can name another folder, so
-    each fails."""
-    if re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder):
+    names one folder and `is_trusted` passes it (by default, it sits in a
+    trusted location). A `$`, `%` or leading `~` is literal to the program
+    while the location check expands it, and a second `:` (beyond a drive
+    letter's) or a `;`, node's separator on Windows, can name another folder,
+    so each fails. So does a `..` part: the location check follows a link
+    before it, while node drops it as text, so the two can read different
+    folders."""
+    if (re.search(r'[$%;]|^~', folder) or ':' in re.sub(r'^[A-Za-z]:(?=[\\/])', '', folder)
+            or '..' in re.split(r'[/\\]', folder)):
         return False
-    return is_in_trusted_location(folder)
+    return is_trusted(folder)
+
+
+def is_node_path_folder(folder):
+    """True when `folder`, a NODE_PATH value, names one folder whose scripts
+    run without a read of their contents (is_in_trusted_script_dir). NODE_PATH
+    only adds a place node looks for modules, so such a folder adds no code
+    that couldn't already run unread."""
+    return is_one_trusted_folder(folder, is_in_trusted_script_dir)
 
 
 def is_on_inherited_path(folder):

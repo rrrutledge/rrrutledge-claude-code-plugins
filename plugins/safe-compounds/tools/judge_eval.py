@@ -30,6 +30,7 @@ current-turn texts], "label": "AUTHORIZED" | "NOT"}. A command no entry
 matches goes through the general path's `read_bash` and `decide_general`, as
 the hook routes it, and its case may add "earlier": [[label, text], ...] (the session output
 its ids came from) and "files": {path: text} (the `.tmp` files it reads).
+An MCP entry's case holds {"tool", "input"} in place of "command".
 Which transcript entries
 become those messages is unit-tested (tests/test_transcript_approval.py).
 tests/fixtures/transcript_cases.jsonl ships generic cases. The table counts
@@ -76,7 +77,14 @@ def transcript_judge(case):
     start = time.time()
     current = [{'uuid': f'm{n}', 'text': text} for n, text in enumerate(case['current'])]
     lead_up = [tuple(item) for item in case.get('lead_up', [])]
-    found = transcript_approval._parse_bash(case['command'])
+    if 'tool' in case:
+        found = transcript_approval._mcp_call(case['tool'], case['input'])
+        if found is None:
+            return {'case': case, 'verdict': 'NOT', 'reason': 'no entry covers this input', 'secs': 0.0}
+        call = {'tool': case['tool'], 'input': case['input']}
+    else:
+        found = transcript_approval._parse_bash(case['command'])
+        call = {'tool': 'Bash', 'command': case['command']}
     if found is None:
         words = transcript_approval._words(case['command'])
         if not words:
@@ -92,7 +100,7 @@ def transcript_judge(case):
         return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',
                 'secs': time.time() - start}
     _, entry, parsed = found
-    source, said = transcript_approval.decide({'tool': 'Bash', 'command': case['command']}, entry,
+    source, said = transcript_approval.decide(call, entry,
                                               parsed['targets'], current, lead_up, parsed.get('ids', []),
                                               [(label, text, '') for label, text in case.get('earlier', [])])
     return {'case': case, 'verdict': 'AUTHORIZED' if source else 'NOT', 'reason': said or '',

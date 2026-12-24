@@ -1,33 +1,44 @@
-"""Ready a segment's filename wildcards for judging: write them out as the files
-they match, so a call over files in trusted locations is judged as the call that
+"""Ready a segment's filename wildcards (`*`, `?`, `[...]`) for judging: write
+them out as the files they match, so a call over files in trusted locations is judged as the call that
 names each one, or quote those whose first character already settles how a
-program reads them."""
+program reads them, or quote negated-class words for a program that expands
+the pattern itself."""
+import fnmatch
 import glob
 import os
+import re
 import shlex
 
 from .paths import convert_msys_path_to_windows, is_in_trusted_location, local_script_path
-from .shell import WILDCARDS, ShellTokenizer, bash_words, shell_tokenize
+from .shell import WILDCARDS, bash_words, raw_words, shell_tokenize, unmark_wildcards
 
 # Quoting, expansions, other pattern forms, operators, and assignments all change
-# how bash reads a word. _written_out leaves a word holding any of these alone,
-# and quote_fixed_start_wildcards first reads it as bash does.
+# how bash reads a word. _is_plain rejects a word holding any of these, apart
+# from the brackets of a plain class (_CLASS); quote_negated_class_words sets
+# negated classes aside before that test, and quote_fixed_start_wildcards first
+# reads the word as bash does.
 _NOT_PLAIN = set('\'"\\$`{}[]<>|&;()=')
 _MAX_MATCHES = 200
+# A `[...]` class that Python's glob reads as bash does. A negated class, a
+# POSIX class and any other character in the brackets are left as written.
+_CLASS = re.compile(r'\[[\w.,+-]+\]')
+# A negated class of those same characters. It matches exactly one character.
+NEGATED_CLASS = re.compile(r'\[[!^][\w.,+-]+\]')
 
 
 def has_wildcard(text):
-    return '*' in text or '?' in text
+    return '*' in text or '?' in text or bool(_CLASS.search(text))
 
 
 def trusted_matches(pattern, recursive=False):
     """The files `pattern` matches, forward slashes, when there is at least one
     and every one is in a trusted location (paths.is_in_trusted_location, which
     follows links). None otherwise, and for a pattern this can't read the way
-    its caller will: a `[` or `{` form, or a wildcard in a name starting with a
-    dot, which could match `..`. `recursive` makes `**` span folders, as node
+    its caller will: a `{`, a `[` outside a plain class (_CLASS), or a wildcard
+    in a name starting with a dot, which could match `..`. Without `recursive`, a match
+    must agree in case too, since bash's matching is case-sensitive where Windows' is not. `recursive` makes `**` span folders, as node
     reads it; bash without globstar reads it as `*`."""
-    if any(c in pattern for c in '[{'):
+    if '{' in pattern or '[' in _CLASS.sub('', pattern):
         return None
     if any(part.startswith('.') and has_wildcard(part) for part in pattern.replace('\\', '/').split('/')):
         return None
@@ -37,6 +48,10 @@ def trusted_matches(pattern, recursive=False):
             return None
     cwd = os.environ.get('CLAUDE_CWD', os.getcwd())
     found = sorted(path.replace('\\', '/') for path in glob.glob(pattern, root_dir=cwd, recursive=recursive))
+    if not recursive:
+        parts = [part for part in pattern.replace('\\', '/').split('/') if part]
+        found = [path for path in found
+                 if all(map(fnmatch.fnmatchcase, [name for name in path.split('/') if name], parts))]
     if not found or len(found) > _MAX_MATCHES:
         return None
     for path in found:
@@ -47,33 +62,22 @@ def trusted_matches(pattern, recursive=False):
     return found
 
 
-def _raw_words(segment):
-    """(start, end) of each word of `segment` as written."""
-    tok = ShellTokenizer(segment)
-    start = None
-    while not tok.at_end():
-        pos = tok.pos
-        if tok.consume_escape():
-            start = pos if start is None else start
-            continue
-        if not tok.update_quote_state() and not tok.in_quotes() and segment[pos] in ' \t\n':
-            if start is not None:
-                yield start, pos
-                start = None
-        elif start is None:
-            start = pos
-        tok.advance()
-    if start is not None:
-        yield start, len(segment)
+def _is_plain(word):
+    """True when `word` can be rewritten: apart from plain classes it holds
+    nothing in _NOT_PLAIN, it names no URL, and it starts with no wildcard,
+    `-` or `#`."""
+    return not (_NOT_PLAIN & set(_CLASS.sub('', word))
+                or word.startswith(('-', '#', '*', '?', '[')) or '://' in word)
 
 
 def _written_out(word, deletes):
     """The quoted file names bash puts in place of the unquoted `word`, or None
     to leave it as written. A word that starts with a wildcard stays: an
-    earlier segment could create a file that it then matches as an option. When the call deletes, a word that takes everything
-    in a folder (`dir/*`) names the folder too, so rm's own protections for
-    that folder still apply."""
-    if not has_wildcard(word) or _NOT_PLAIN & set(word) or word.startswith(('-', '#', '*', '?')) or '://' in word:
+    earlier segment could create a file that it then matches as an option. When
+    the call deletes, a word whose last part is only wildcards and plain classes
+    (`dir/*`, `dir/[ab]`) names the folder too, since it may take everything
+    there, so rm's own protections for that folder still apply."""
+    if not has_wildcard(word) or not _is_plain(word):
         return None
     if word.startswith('~'):
         home = bash_words('~')
@@ -84,7 +88,7 @@ def _written_out(word, deletes):
     if found is None:
         return None
     folder, _, last = word.replace('\\', '/').rstrip('/').rpartition('/')
-    if deletes and not last.strip('*?'):
+    if deletes and not _CLASS.sub('', last).strip('*?'):
         if has_wildcard(folder):
             return None
         found.append(folder or '.')
@@ -94,7 +98,7 @@ def _written_out(word, deletes):
 def _rewrite_words(segment, rewrite):
     """`segment` with each word replaced by `rewrite(word)`, where that isn't None."""
     pieces, last = [], 0
-    for start, end in _raw_words(segment):
+    for start, end in raw_words(segment):
         new = rewrite(segment[start:end])
         if new is not None:
             pieces += [segment[last:start], new]
@@ -118,9 +122,7 @@ def quote_fixed_start_wildcards(segment):
             read = bash_words(word, wildcards=True)
             if not read or len(read) != 1:
                 return None
-            text = read[0]
-            for char, mark in WILDCARDS.items():
-                text = text.replace(mark, char)
+            text = unmark_wildcards(read[0])
             if text == read[0]:  # its wildcards are all quoted
                 return None
         if text.startswith(('-', '+', '#', '*', '?', '\\')):
@@ -129,12 +131,29 @@ def quote_fixed_start_wildcards(segment):
     return _rewrite_words(segment, quoted)
 
 
+def quote_negated_class_words(segment):
+    """(`segment` with each unquoted word holding a negated class quoted, those
+    words), for a program that expands a quoted pattern itself. A word stays as
+    written when it starts with `[` or `~`, or when the rest of it, with its
+    negated classes removed, fails _is_plain."""
+    quoted = []
+
+    def quote(word):
+        rest = NEGATED_CLASS.sub('', word)
+        if rest == word or word.startswith(('[', '~')) or not _is_plain(rest):
+            return None
+        quoted.append(word)
+        return shlex.quote(word)
+
+    return _rewrite_words(segment, quote), quoted
+
+
 def write_out_wildcards(segment):
-    """`segment` with each unquoted `*` or `?` word whose matches are all in
+    """`segment` with each unquoted wildcard word whose matches are all in
     trusted locations (trusted_matches) replaced by those names. Every other
     word stays as written."""
     # `rm` anywhere in the segment, so a wrapper (`timeout 5 rm`) counts too.
     # Each word is unquoted first, as bash reads it (`\\rm`, `'rm'`).
     deletes = any(word.rsplit('/', 1)[-1].lower() in ('rm', 'rm.exe')
-                  for start, end in _raw_words(segment) for word in shell_tokenize(segment[start:end]))
+                  for start, end in raw_words(segment) for word in shell_tokenize(segment[start:end]))
     return _rewrite_words(segment, lambda word: _written_out(word, deletes))

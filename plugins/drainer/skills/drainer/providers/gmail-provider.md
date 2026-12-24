@@ -47,7 +47,7 @@ When the work needs a message's attachments, save them with the gmail skill's "S
 Archiving, not trashing, is the drainer's clear: a drained item has been dealt with, not discarded.
 The poller also runs this through the adapter's `clear`, at triage for fyi/junk and right after launch for needs-you (`../engine/poller-core.md` steps 5-6).
 
-`--reply` looks the original up across All Mail, so it can thread and quote whether the message is still in the inbox or has already been archived - archive order relative to drafting does not matter.
+A reply looks the original up across All Mail, so it can thread and quote whether the message is still in the inbox or has already been archived - archive order relative to drafting does not matter.
 
 ## JUNK-LEARNING (the first-reach rule - Gmail-specific)
 The first-reach stop (per `email-base.md`'s rule-first order, including its show-literal-rule gate): a **Gmail filter**.
@@ -67,7 +67,7 @@ Build it in the `gmail` skill, then wire it here the same way the outlook-graph 
 When a reaction fits, as `../engine/reaction-proposal.md` decides, propose it with this command, then follow the rest of that file:
 
 ```
-python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=👍 --permalink=<url> [--exclude=<addr[,addr]>]
+python <skill>/scripts/reaction.py propose --message-id=<messageId> --emoji=<emoji> --permalink=<url> [--exclude=<addr[,addr]>]
 ```
 
 `--emoji` takes the emoji itself, and `--exclude` leaves the listed addresses off the reaction.
@@ -82,10 +82,13 @@ A link written as `[descriptive text](url)` lands as a clickable anchor; the `gm
 
 **When `GMAIL_SIGNATURE_HTML` is set (see the `gmail` skill's Setup step 4), the `--body-file` content must end on its last substantive sentence - never add a name/sign-off line of your own (`Russ`, `Thanks, Russ`, a full name/title/org block).**
 The auto-appended signature already names the sender, so writing one in too duplicates it - the `gmail` skill's own docs flag this as the single most common mistake when staging a draft here.
-Check the last line of every `--body-file` against this before running `--reply`/`--draft-new`, even when mimicking the signature style of a quoted message earlier in the thread.
+Check the last line of every `--body-file` against this before running `--reply`/`--reply-all`/`--draft-new`, even when mimicking the signature style of a quoted message earlier in the thread.
 
-- **Reply-all on the thread:** `node gmail.js --reply --message-id=<messageId> --body-file=<file>` - sets In-Reply-To/References, appends the quoted original, and CCs all original To+CC recipients.
-  `--reply` resolves the thread's newest real message itself (see the `gmail` skill's `--reply` entry), so any message-id from the thread works and no inbox restore is needed.
-  When the original message's `From` is a relay/group-forwarded address (Google Groups' `'X' via <Group>` rewrite is the common case - e.g. an Eventbrite notification relayed through an ISC Google Group), `--reply`'s computed recipient prefers a `Reply-To` header automatically when one is present.
+- **Reply-all on the thread:** `node gmail.js --reply-all --message-id=<messageId> --body-file=<file>` - sets In-Reply-To/References, appends the quoted original, and CCs all original To+CC recipients.
+  A reply-all resolves the thread's newest real message itself (see the `gmail` skill's `--reply-all` entry), so any message-id from the thread works; `--reply` takes the `messageId` of the person to answer.
+  Neither needs an inbox restore.
+  When the original message's `From` is a relay/group-forwarded address (Google Groups' `'X' via <Group>` rewrite is the common case - e.g. an Eventbrite notification relayed through an ISC Google Group), the computed recipient prefers a `Reply-To` header automatically when one is present.
   If a staged reply still looks like it's going to the relay/group instead of the real person, check the original message's headers and pass the real address explicitly via `--to="<addr>"`.
+  `--exclude=<addr[,addr]>` drops those addresses from the reply-all draft's To and Cc.
+  `--reply` is the plain reply, to the message's sender alone.
 - **Fresh note:** `node gmail.js --draft-new --to="<addr>" --subject="<subj>" --body-file=<file> [--cc="<addrs>"]`

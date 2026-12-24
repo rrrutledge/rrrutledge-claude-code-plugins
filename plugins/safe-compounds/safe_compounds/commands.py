@@ -14,7 +14,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, is_path_within_allowed_edits, is_path_within_claude_plugins,
+    is_admin_only_program, local_script_path, is_path_within_allowed_edits, is_path_within_claude_plugins,
     is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
     is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
 )
@@ -445,6 +445,11 @@ GH_API_WRITES = compile_api_rules([
     *(ApiRule(_GH_EDITS, 'repos/<owner>/<repo>/' + path, allow=False, why=_GH_BRANCH_WHY) for path in (
         'git/refs/heads<rest>', 'branches<rest>/rename', 'pulls/<n>/merge', 'pulls/<n>/update-branch')),
     ApiRule(_GH_EDITS, 'repos/<owner>/<repo>', why='repo settings, set back the same way; a DELETE destroys the repo'),
+    *(ApiRule(frozenset({'PUT'}), f'repos/<owner>/<repo>/{switch}', fields={},
+              why='turns a security feature on, which a DELETE turns off; that DELETE drops a protection, so it prompts')
+      for switch in ('private-vulnerability-reporting', 'vulnerability-alerts', 'automated-security-fixes')),
+    ApiRule(frozenset({'PATCH'}), 'user/repository_invitations/<n>', fields={},
+            why='accepts an invitation to a repo, which you can leave later; a DELETE declines it, so that prompts'),
     ApiRule(_GH_EDITS, 'orgs/<owner>/teams<rest>', why='team membership and settings, set back the same way'),
     *(ApiRule(_GH_EDITS, f'repos/<owner>/<repo>/{family}<rest>', why='creates or edits, which deleting or setting back undoes')
       for family in ('branches', 'labels', 'milestones', 'git/refs')),
@@ -457,7 +462,7 @@ GH_AI_TRUSTED_PAIRS_BASE = {
     '--version:*', 'issue:2>&1', 'label:*', 'org:*', 'pr:merge',
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
-    'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:clone', 'repo:create', 'repo:edit', 'repo:list',
+    'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
     'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
     'workflow:list', 'workflow:view',
 }
@@ -495,12 +500,13 @@ def read_api_call(args, short_names, readable):
     return given.get('--method', default).upper(), positionals[0] if positionals else '', flags, options
 
 
-def _parse_api_call(args, short_names, valued, switches, readable=None):
+def _parse_api_call(args, short_names, valued, switches, readable=None, neutral=()):
     """`read_api_call`, for approving a call: returns (method, endpoint,
     flags), or None for a flag outside `valued` and `switches`, the flags the
-    approval tables know how to judge."""
+    approval tables know how to judge. An option in `neutral`, a (name, value)
+    pair, passes too."""
     method, endpoint, flags, options = read_api_call(args, short_names, readable or valued)
-    if any(name not in valued | switches for name, _ in options):
+    if any(name not in valued | switches and (name, value) not in neutral for name, value in options):
         return None
     return method, endpoint, flags
 
@@ -515,18 +521,32 @@ def read_gh_api(args):
     return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS)
 
 
-_runs_alone = False
+_written_beside = None
 
 
-def set_runs_alone(value):
-    """Record whether the command being judged is a single segment."""
-    global _runs_alone
-    _runs_alone = value
+def set_written_beside(files):
+    """Record what the segments after the first may write
+    (`approve.files_written_by`)."""
+    global _written_beside
+    _written_beside = files
 
 
 # A query file's name that bash can't rewrite. A wrapper's command is rebuilt
-# with each word quoted, so the name itself has to rule that out.
-_PLAIN_QUERY_FILE = re.compile(r'query=@[\w./:-]+')
+# with each word quoted, so the name itself has to rule that out. It holds no
+# `..`, for the reason given at `approve._PLAIN_RELATIVE_FILE`.
+_PLAIN_QUERY_FILE = re.compile(r'query=@(?!.*\.\.)[\w./:-]+')
+
+
+def _left_unwritten(path):
+    """True when no segment after the first counts as writing `path`
+    (`approve.files_written_by` says what counts). A GraphQL call
+    that isn't first fails too, since it is then one of those segments and
+    `files_written_by` can't vouch for it."""
+    if _written_beside is None:
+        return False
+    read = local_script_path(path)
+    return not any(read and other and os.path.exists(read) and os.path.exists(other) and os.path.samefile(read, other)
+                   for other in map(local_script_path, _written_beside))
 
 
 def _graphql_reads_only(flags):
@@ -536,11 +556,14 @@ def _graphql_reads_only(flags):
     and so does any other field that sends a file from outside `.tmp`.
 
     The hook reads a query file before bash runs the command, so
-    `query=@<file>` passes only when the command is a single segment (no earlier
-    one can rewrite the file) and the file's name is plain."""
+    `query=@<file>` passes only when the call leads the command, every later
+    segment is one `approve.files_written_by` accepts as leaving the file alone
+    (a pipeline runs them all at once), and the file's name is plain."""
     for name, value in flags:
         if name == '--field' and value.startswith('query=@'):
-            if not _runs_alone or not _PLAIN_QUERY_FILE.fullmatch(value):
+            if not _PLAIN_QUERY_FILE.fullmatch(value):
+                return False
+            if not _left_unwritten(value.removeprefix('query=@')):
                 return False
     params = _api_params('', flags)
     queries = [text for name, text in params if name == 'query']
@@ -594,6 +617,27 @@ GH_SPECIALS = {
 }
 
 
+def _gh_repo_clone_ok(seg):
+    """`gh repo clone <repo> [<directory>]` runs git clone, so it is judged as
+    that git call, by git's spec. Any flag other than a bare help flag prompts,
+    since this check parses neither gh's flags nor the ones gh passes to git
+    after `--`; use `git clone` for flags. The answer is final, so the AI judge
+    can't approve what the spec refuses."""
+    from .engine import judge, segment_words  # engine imports this module
+    words = segment_words(seg)
+    if not words or 'clone' not in words:
+        return False
+    args = words[words.index('clone') + 1:]
+    if args in (['-h'], ['--help']):
+        return True
+    if not 1 <= len(args) <= 2 or any(arg.startswith('-') for arg in args):
+        return False
+    repo, *directory = args
+    if re.fullmatch(r'[\w.-]+/[\w.-]+', repo):
+        repo = f'https://github.com/{repo}'
+    return judge(['git', 'clone', repo, *directory]).decision == 'allow'
+
+
 # gh global flags that consume the next token as their argument
 GH_GLOBAL_FLAGS_WITH_ARG = {'--repo', '-R', '--hostname', '--cwd'}
 
@@ -627,6 +671,8 @@ def is_gh_command_safe(seg):
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
+        if (group, action) == ('repo', 'clone'):
+            return _gh_repo_clone_ok(seg)
         if action in GH_TRUSTED_SUBCOMMANDS[group]:
             return True
         special = GH_SPECIALS.get(group, {}).get(action)
@@ -648,7 +694,8 @@ def is_gh_command_safe(seg):
 # The `glab api` flags read here. The rest stay unlisted, so they prompt:
 # --input, --form, --placeholder and --header can put text in a request, or
 # change how it is read, in a way the checks below don't see, and --hostname
-# sends it to another server.
+# sends it to another server. `--hostname gitlab.com`, GitLab's own public
+# server, is the exception `is_glab_command_safe` passes.
 _GLAB_API_SHORT_VALUE_FLAGS = {'-X': '--method', '-f': '--raw-field', '-F': '--field'}
 _GLAB_API_VALUE_FLAGS = (set(_GLAB_API_SHORT_VALUE_FLAGS) | set(_GLAB_API_SHORT_VALUE_FLAGS.values())
                          | {'--output'})
@@ -725,15 +772,21 @@ GLAB_API_WRITES = compile_api_rules([
             why='creates a group or subgroup, which starts empty, and deleting it undoes; a group description '
                 'runs no quick actions. Every other field (membership, sharing, settings) changes who can reach '
                 'code, and an omitted visibility takes the instance default, which may be public'),
+    ApiRule(_PUT, 'groups/<group>', fields={
+                'name': _GLAB_TEXT, 'description': _GLAB_TEXT, 'visibility': r'private'},
+            why='renames a group, rewords its description, or makes it private, which setting it back undoes. '
+                'Making an existing group internal lists its name, description and contents to every signed-in '
+                "user, and setting it back can't make them unsee it, so it prompts. `path` stays out, since it moves the URL of every "
+                'project in the group; every field the new-group rule leaves out stays out too'),
     ApiRule(_POST, 'projects/<project>/merge_requests/<n>/blocks',
             why='adds a merge request dependency, which only holds a merge back, and deleting it undoes'),
 ], GLAB_API_PLACEHOLDERS)
 
 
-def parse_glab_api(args):
+def parse_glab_api(args, neutral=()):
     """_parse_api_call with glab's flags."""
     return _parse_api_call(args, _GLAB_API_SHORT_VALUE_FLAGS, _GLAB_API_VALUE_FLAGS, _GLAB_API_SWITCHES,
-                           _GLAB_API_READ_VALUE_FLAGS)
+                           _GLAB_API_READ_VALUE_FLAGS, neutral)
 
 
 def read_glab_api(args):
@@ -863,10 +916,13 @@ def _glab_flags_safe(options, allowed):
 def glab_command_ok(command, args):
     """True when `args`, the words after the subcommand, are a form `command`
     allows. A positional holding `:` is a URL in place of an id or branch, which
-    names its own server, so it prompts. `_glab_flags_safe` reads the flag
-    values."""
+    names its own server, so it prompts. So does a switch given a value
+    (`--confidential=false`), which could turn off what the switch turns on.
+    `_glab_flags_safe` reads the flag values."""
     options, positionals = split_options(args, command.values)
     if len(positionals) > command.positionals or any(':' in word for word in positionals):
+        return False
+    if any(name in command.switches and value for name, value in options):
         return False
     return _glab_flags_safe(options, command.values | command.switches)
 
@@ -922,6 +978,22 @@ GLAB_COMMANDS = {
         positionals=1,
         why='edits a merge request, as `gh pr edit` is approved: each change it names can be set back, and '
             "GitLab keeps a description's history (comparing versions needs Premium or Ultimate)"),
+    # Three of its flags stay unlisted, so they prompt: --attach uploads a file
+    # at once; -p/--public shows a confidential issue to everyone who can see
+    # the project, which setting it back can't take back; and
+    # --remove-time-spent deletes the logged time entries, which nothing
+    # restores.
+    ('issue', 'update'): GlabCommand(
+        values=frozenset({
+            '-t', '--title', '-d', '--description', '--description-file', '-a', '--assignee', '-l', '--label',
+            '-u', '--unlabel', '-m', '--milestone', '--due-date', '-w', '--weight', '--estimate', '--spend',
+            '-R', '--repo'}),
+        switches=frozenset({
+            '-c', '--confidential', '--unassign', '--lock-discussion', '--unlock-discussion', '--remove-estimate',
+            '-h', '--help'}),
+        positionals=1,
+        why='edits an issue, as `glab issue create` and `gh issue edit` are approved: each change it names can '
+            "be set back, and GitLab keeps a description's history"),
 }
 
 
@@ -944,7 +1016,9 @@ def _glab_endpoint_question_mark(words):
 
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows;
-    other `glab api` writes prompt. A subcommand in `GLAB_COMMANDS` is approved
+    other `glab api` writes prompt. `--hostname gitlab.com` changes neither
+    answer, and any other host prompts, since the request, and possibly a
+    token, goes to it. A subcommand in `GLAB_COMMANDS` is approved
     in the forms its entry allows, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -982,7 +1056,7 @@ def is_glab_command_safe(seg):
     words, endpoint_glob = _glab_endpoint_question_mark(words)
     if words is None:
         return False
-    parsed = parse_glab_api(words[2:])
+    parsed = parse_glab_api(words[2:], neutral={('--hostname', 'gitlab.com')})
     if parsed is None or '://' in parsed[1] or (endpoint_glob and parsed[1] != endpoint_glob):
         return False
     method, endpoint, flags = parsed
@@ -1045,11 +1119,14 @@ def is_pkg_manager_safe(seg, manager):
 
 
 # --------------------------------------------------------------- start --------
-START_SAFE_EXTENSIONS = {
+# Raster images, which Windows opens in Photos. enforce.py blocks opening one
+# (detect_start_image).
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+                    '.tif', '.tiff', '.heic'}
+START_SAFE_EXTENSIONS = IMAGE_EXTENSIONS | {
     '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.rtf', '.odt',
     '.md', '.txt', '.csv', '.tsv', '.json', '.log', '.xml', '.yaml', '.yml',
-    '.html', '.htm',
-    '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.tiff',
+    '.html', '.htm', '.svg',
     '.mp4', '.mov', '.webm', '.mp3', '.wav',
 }
 
@@ -1071,11 +1148,10 @@ START_SWITCHES = {'b', 'i', 'min', 'max', 'wait', 'separate', 'shared', 'low', '
 START_SWITCHES_WITH_ARG = {'d', 'node', 'affinity'}
 
 
-def is_start_safe(seg):
-    """Judge the one thing start opens. An empty "" first positional is the
-    window title, so the target follows it; anything more is the target's own
-    arguments, which a viewable file never takes, so it prompts."""
-    tokens = shell_tokenize(seg)[1:]
+def start_positionals(tokens):
+    """The words after `start` that aren't its own switches, an empty ""
+    window title dropped: what it launches, then that target's arguments."""
+    tokens = list(tokens)
     positionals = []
     while tokens:
         tok = tokens.pop(0)
@@ -1089,6 +1165,13 @@ def is_start_safe(seg):
         positionals.append(tok)
     if positionals[:1] == ['']:
         positionals = positionals[1:]
+    return positionals
+
+
+def is_start_safe(seg):
+    """Judge the one thing start opens. Anything after the target is its own
+    arguments, which a viewable file never takes, so it prompts."""
+    positionals = start_positionals(shell_tokenize(seg)[1:])
     return len(positionals) == 1 and is_launch_target_safe(positionals[0])
 
 
@@ -1241,8 +1324,9 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Two shapes get auto-approved, both proven via a live OS process-ancestry
-# walk rather than trusting the argument:
+# Viewer programs are approved by image name (below). A `/PID` target is
+# approved in two shapes, both proven via a live OS process-ancestry walk
+# rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1251,9 +1335,12 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# Only `/PID <n>` (plus `/T` `/F`) is recognized - never `/IM`, `/S`, `/U`,
-# `/P`, `/FI`, ... - and a PID that's neither the tab host nor a proven own
-# descendant defers the whole command to a manual prompt.
+# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
+# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
+# viewer leaves its files on disk and loses at most an unsaved view edit (a
+# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
+# or a PID that's neither the tab host nor a proven own descendant defers the
+# whole command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1273,6 +1360,7 @@ def is_powershell_safe(seg):
 # simple variable expansion (and `for`/`while` loops) upstream and asks for a
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
+TASKKILL_VIEWER_IMAGES = {'photos.exe'}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1284,9 +1372,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
+    viewers = 0
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
+        if flag == '/im':
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+                return False
+            viewers += 1
+            i += 2
+            continue
         if flag == '/pid':
             if i + 1 >= len(tokens) or not tokens[i + 1].isdigit():
                 return False
@@ -1298,7 +1393,7 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return False
+        return viewers > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:

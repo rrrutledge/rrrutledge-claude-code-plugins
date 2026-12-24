@@ -13,20 +13,22 @@ A draft's terms come from its scored event's `attributes` block:
   same way.
 - **Binary terms.** Each is a conjunction of literals: a flag (`short`), a negated flag
   (`!personal`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
-  every kind; the cluster screen adds named three-literal conjunctions.
+  every kind the regression judges; the cluster screen adds named three-literal conjunctions.
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
 The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
-A reaction (an emoji added to a message, on any channel) is a draft of kind `reaction`. It has no text, so its judged
-attributes and its word count don't apply to it: they enter at the center in the fit and the scorer
-alike, never drawn from the population, its flags on them stay 0, and the `kind:reaction` term alone
-carries what sets a reaction apart from a written draft.
-A written draft with a judged attribute missing is different: the attribute applies but went
-unmeasured (a failed reading, or no ask to measure claims against), so the fit and the scorer draw it
-from the population.
+Those terms are the pooled regression. A kind in RECORD_KINDS is judged on its record instead, its past
+drafts on the same channel. One Russell kept counts when no attribute stood better for it than for this
+draft (`standing`), since a harder draft he kept is evidence for an easier one. One he didn't keep counts
+unless it was harder than this draft. A new attribute joins by a row in NUMERIC_FLAGS. The regression
+neither trains on such a kind nor scores it. Reactions are such a kind: a reaction (an emoji added to a
+message, on any channel) has no text for the judged attributes to read.
+
+A written draft with a judged attribute missing went unmeasured (a failed reading, or no ask to measure
+claims against), so the fit and the scorer draw that attribute from the population.
 """
 
 import itertools
@@ -45,8 +47,8 @@ ROUTE_DISCARD_RE = re.compile(
     r"\binstead\b|\bdirectly\b|\bphone\b|in person|\blive\b|reaction|portal|channel|switched|himself|"
     r"already (?:met|replied|handled|answered|sent)", re.IGNORECASE)
 
-# The auto-send test: the floor (5th percentile across coefficient sets) clears AUTO_SEND_FLOOR and
-# at least AUTO_SEND_MIN_SUPPORT resolved drafts share the terms behind the prediction.
+# The auto-send test: the floor (5th percentile of `set_probabilities`) clears AUTO_SEND_FLOOR and
+# `support` is at least AUTO_SEND_MIN_SUPPORT.
 FLOOR_QUANTILE = 0.05
 AUTO_SEND_FLOOR = 0.90
 AUTO_SEND_MIN_SUPPORT = 20
@@ -82,6 +84,13 @@ FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
 STAGER_KINDS = ("reaction",)
 
+# The kinds judged on their record; add a kind here to judge it this way.
+# Each channel keeps its own record: a Gmail reaction is an email, which can't be taken back, and Russell
+# turns it down more often than a Slack one.
+RECORD_KINDS = STAGER_KINDS
+# Enough draws that the sampled floor lands within 0.001 of the exact one.
+RECORD_DRAWS = 40000
+
 
 # --- the target ---
 
@@ -108,8 +117,8 @@ def target(outcome):
     failed) is good when at most NEAR_AS_IS_MAX_DISTANCE of its characters changed.
     A draft discarded for its wording, or restaged after Russell's feedback, is a miss.
     Routing discards, a draft the worker restaged on its own or whose restage the log can't
-    attribute, an outcome with no measured distance, and a reaction the model sent on its own,
-    which Russell never ruled on, leave the target."""
+    attribute, an outcome with no measured distance, and a draft the model sent on its own,
+    which Russell never ruled on, leave the target; `record_rows` counts that last one once he has seen it."""
     disposition = (outcome or {}).get("disposition")
     if disposition in ("sent-as-is", "edited"):
         distance = outcome.get("edit_distance")
@@ -201,15 +210,10 @@ def outcome_class(outcome):
 
 # --- attributes to terms ---
 
-def textless(attrs):
-    """True for a draft with no text for the judge to read: a reaction."""
-    return _kind_label(attrs) in STAGER_KINDS
-
-
 def readings(attrs, name):
-    """A judged attribute's numeric readings; none for a textless draft, whatever it carries."""
+    """A judged attribute's numeric readings."""
     values = attrs.get(name)
-    if values is None or textless(attrs):
+    if values is None:
         return []
     values = values if isinstance(values, list) else [values]
     return [v for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)]
@@ -259,7 +263,7 @@ def binary_row(attrs, terms):
 def default_binary_terms():
     singles = [[f] for f in FLAG_NAMES]
     pairs = [list(p) for p in itertools.combinations(FLAG_NAMES, 2)]
-    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS + STAGER_KINDS]
+    kinds = [[f"kind:{k}"] for k in MESSAGE_KINDS if k not in RECORD_KINDS]
     return singles + pairs + kinds
 
 
@@ -281,6 +285,74 @@ def observed_value(attrs, name):
         return sum(transform(name, v) for v in values) / len(values), len(values)
     value = flag_value(attrs, name)
     return (None, 0) if value is None else (transform(name, value), 1)
+
+
+# --- a kind's own record ---
+
+def record_name(attrs):
+    """The record a draft is judged from, such as "reaction on slack", or None for one the regression judges."""
+    kind = _kind_label(attrs)
+    return f"{kind} on {attrs['channel']}" if kind in RECORD_KINDS else None
+
+
+def standing(attrs):
+    """How well a draft stands on each attribute: 2 with the flag that favors going out as written, 1
+    unmeasured, 0 without it."""
+    on = flags(attrs)
+    return [2 if on[flag] else int(flag_value(attrs, name) is None)
+            for flag, name, _, _ in NUMERIC_FLAGS if flag not in RETIRED_FLAGS]
+
+
+def one_per_body(rows):
+    """The first of `rows` for each draft body."""
+    seen, out = set(), []
+    for r in rows:
+        if r["sha256"] and r["sha256"] in seen:
+            continue
+        seen.add(r["sha256"])
+        out.append(r)
+    return out
+
+
+def record_rows(drafts):
+    """[{"ts", "attrs", "y", "sha256"}] for every draft in `drafts` (a send_confidence.fold_drafts result) judged
+    by its own record that counts toward it: one with a target, or one the model sent on its own that
+    Russell has seen in a digest and left standing. A body counts once, by its newest outcome, so a
+    reaction undone and later approved is kept."""
+    rows = []
+    for d in drafts.values():
+        scored, outcome = d["scored"], d["outcome"]
+        attrs = (scored or {}).get("attributes") or {}
+        if not outcome or not record_name(attrs):
+            continue
+        y = 1 if outcome.get("disposition") == "auto-sent" and d["seen"] else target(outcome)
+        if y is not None:
+            rows.append({"ts": outcome.get("ts") or "", "attrs": attrs, "y": y, "sha256": scored.get("sha256")})
+    return one_per_body(sorted(rows, key=lambda r: r["ts"], reverse=True))
+
+
+def records(rows):
+    """{record name: (kept, missed, drafts)} over `record_rows`, with `drafts` a (standing, y) for each."""
+    out = {}
+    for r in rows:
+        name = record_name(r["attrs"])
+        kept, missed, members = out.get(name, (0, 0, []))
+        out[name] = (kept + r["y"], missed + 1 - r["y"], members + [(standing(r["attrs"]), r["y"])])
+    return out
+
+
+def _record(attrs, model):
+    """(kept, missed) on this draft's record: the kept drafts that stand no better than it on anything, and
+    the missed ones except those that also stand worse on something. A draft never passes where one that
+    stands better would fail."""
+    _, _, members = model["records"].get(record_name(attrs), (0, 0, []))
+    own = standing(attrs)
+    kept = missed = 0
+    for other, y in members:
+        no_better = all(theirs <= mine for theirs, mine in zip(other, own))
+        kept += y and no_better
+        missed += not y and not (no_better and other != own)
+    return kept, missed
 
 
 # --- stage-time scoring from the coefficient file ---
@@ -305,11 +377,18 @@ def quantile(values, q):
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
+    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
+    instead, from a flat prior,
+    with one fixed seed so drafts judged by the same past drafts get the same verdict.
+
     Exact values and judged values with no noise figure enter as measured, a missing one at the
-    center, as does a judged value that doesn't apply to the draft. A judged value with a noise
-    figure is drawn per set from its posterior given that set's population mean and spread, the
-    readings' mean, and the noise shrunk by the number of readings; with no readings it is drawn
-    from the population alone."""
+    center. A judged value with a noise figure is drawn per set from its posterior given that set's
+    population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
+    with no readings it is drawn from the population alone."""
+    if record_name(attrs):
+        kept, missed = _record(attrs, model)
+        rng = random.Random(0)
+        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -319,7 +398,7 @@ def set_probabilities(attrs, model, seed=0):
     for j, name in enumerate(model["value_terms"]):
         spec = values[name]
         obs, k = observed_value(attrs, name)
-        if name in model.get("latent", {}) and not textless(attrs):
+        if name in model.get("latent", {}):
             latent.append((n_binary + j, spec, obs, k, model["latent"][name]))
         else:
             fixed.append((n_binary + j, 0.0 if obs is None else (obs - spec["center"]) / spec["scale"]))
@@ -343,7 +422,10 @@ def support(attrs, model):
     """How many resolved drafts the model was fitted on share every clearly nonzero binary term
     this draft has; with none behind its prediction, how many share every one of its flags.
     The flags compared are the ones the model's drafts carry, so a flag added after the model
-    was fitted leaves its support alone."""
+    was fitted leaves its support alone. A draft judged by its own record has the number of past drafts
+    `_record` counts."""
+    if record_name(attrs):
+        return sum(_record(attrs, model))
     xb = binary_row(attrs, model["binary_terms"])
     clear = set(model.get("clear_binary", []))
     behind = {j for j, v in enumerate(xb) if v and j in clear}
@@ -354,9 +436,10 @@ def support(attrs, model):
 
 
 def score(attrs, model, seed=0):
-    """{"version", "probability", "floor", "support", "auto_send"} for one draft: the mean
-    probability across coefficient sets, its 5th percentile, the support behind it, and whether
-    it passes the auto-send test."""
+    """{"version", "probability", "floor", "support", "auto_send"} for one draft under `model`, which
+    must carry `records` when the draft is judged by its own record: the mean
+    of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
+    auto-send test."""
     probs = set_probabilities(attrs, model, seed)
     mean = sum(probs) / len(probs)
     floor = quantile(probs, FLOOR_QUANTILE)

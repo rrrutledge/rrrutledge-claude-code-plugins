@@ -3,7 +3,7 @@
 A provider for the **outreach** source.
 The card's **Start date IS the queue**: harvested on every run like any other source, it returns the cards that are startable now, not wearing a ⛔ Blocked label, and not on a list their initiative holds.
 A card is startable once its Start has arrived, or immediately when it has no Start; a future Start is the only per-card way to hold a card back - "not okay to begin until this day" - and an initiative can also hold its cards on named lists (see `trello-queue-model.md`, Initiative hold).
-Start is the one date the queue reads (see STARTABLE-TASK MODEL): the "work-on-it / go-live" day, whether the card is an outreach follow-up or a task.
+Start, the "work-on-it / go-live" day, decides when a card is startable (see STARTABLE-TASK MODEL), whether the card is an outreach follow-up or a task.
 It rides the single schedule with no special cadence.
 All Trello reads and mutations go through the **`trello`** skill's `trello_utils.py` - never the Trello REST API directly.
 The credentials sit in the environment, so a raw `curl` to `api.trello.com` is tempting; it skips the shared auth, timeout, and read-after-write verification, and a raw write is blocked by the safe-compounds hook, which points back to `trello_utils`.
@@ -19,8 +19,9 @@ If not, tell the user to set them and stop.
 
 ## STARTABLE-TASK MODEL
 The default posture is **hungry to start**: everything is startable now unless it's genuinely blocked.
-Start is the one date, alongside two labels + a description convention:
-- **Start date = "work-on-it / go-live"** - the day the card resurfaces for a step Russell or a worker takes there (the `trello` skill's Start test, in "Ending a card"), and the only date the queue reads.
+Start is the one date that holds a card back or brings it up, alongside two labels + a description convention:
+- **Start date = "work-on-it / go-live"** - the day the card resurfaces for a step Russell or a worker takes there (the `trello` skill's Start test, in "Ending a card").
+  Queue order also reads a job application's `Posted:` line (`trello-queue-model.md`, ENUMERATE).
   A startable-now card carries **no** Start; a future Start is the only per-card way to hold a card back until a chosen day; a ⏳ Waiting card's Start is its next step's day.
 - **⏳ Waiting** (label) = blocked on a **person's** reply.
   Surfaces on its Start like any card.
@@ -40,7 +41,7 @@ When an upstream card is finished (moved to a terminal/skip list or archived), c
 (Phase 2 will add a second trigger - an inbound reply resolving a ⏳ card - to this same cascade.)
 
 The push only fires when *a worker* finishes the upstream card through this flow, and only looks within that one board - it's blind to a blocker finished any other way (Russell moving it by hand in Trello, a session that forgot the call) or living on a *different* board than the card it blocks (a task on one board blocking a card on another).
-The poller adapter's `_enumerate` therefore also runs `trello_utils.sweep_unblock(board_ids, session)` **once per cycle across every board in the registry** (not per board) as a pull backstop: one combined scan (2 read calls per board, not one per blocker) that frees any card whose *every* named blocker is already done, wherever it lives.
+The poller adapter's `_enumerate` therefore also runs `trello_utils.sweep_unblock(board_ids, session)` **once per cycle across every board in the registry** (not per board) as a pull backstop: one combined scan that frees any card whose *every* named blocker is already done, wherever it lives.
 It's a no-op when nothing needs freeing, so a blocked card is guaranteed to resurface once its blockers finish - no one has to remember to call cascade_unblock, and cross-board blocking just works.
 
 ## CAPTURE (needs-you)
@@ -111,7 +112,7 @@ Map the card's column onto the nearest phase by intent - boards name and sub-div
 
 - **Not yet aware → aware.**
   They don't know about it.
-  Action: send the first-contact intro - what it is, why it matters to them, an invite to talk.
+  Action: send the first-contact intro, per **A first contact builds trust first** (`message-rules`' `situations/outreach-and-introductions.md`) when they don't know Russell yet; otherwise what it is, why it matters to them, an invite to talk.
   (Sending it advances the card.)
 - **Aware → interested.**
   They've heard of it.
@@ -167,7 +168,7 @@ Then the card ends in exactly one of these:
    Do every part you can do alone first (worker-core step 3), then present what Russell needs to do now, in order ("review and merge PR #417, then let's do the bank logins together").
    Its Start stays put, and it never self-closes through worker-core §6a.
 4. **One of the listed events has set a later date that passes the Start test** - set Start to that date, and name in the comment what happened and when.
-   Only new activity in this list counts:
+   Only an event in this list counts:
    - a reply, or an outbound from Russell, that restarts the nudge cadence (what counts is set under "Nudge cadence")
    - an out-of-office or automatic reply, counted from its return date or, when it gives none, from its own date
    - a new date from the other party, such as a rescheduled interview or a stated turnaround
@@ -176,10 +177,11 @@ Then the card ends in exactly one of these:
    - the card's work kept by a live peer session, with the comment and check-back date set per session-mgr's `duplicate-sessions.md` step 6
    - another unanswered ask to the same contact, held under worker-core's "One active ask per person at a time", with Start set to that ask's next check
    - work phone mode parked, with the Start and comment set by session-mgr's `/session-mgr:phone-mode`
+   - `business_days.py` printing a later day for the follow-up, with Start set to it, per worker-core §2's **`business_days.py` picks the day of every nudge**
 
 **A party who hasn't replied gets a follow-up or a decision.**
 On any card, silence from the party who owns the next step ends the card in outcome 1's finish when the Start test finds no follow-up Russell will send for this wait.
-Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact is held (its held-ask bullet).
+Otherwise it ends in outcome 2 or outcome 3, as its cadence and "When the follow-ups are spent" under Nudge cadence set, and in outcome 4 only while another ask to the same contact, or a later day printed by `business_days.py`, holds the follow-up (its held-ask and `business_days.py` bullets).
 
 A `Recurs:` card that has fallen behind - its own records show the last completed occurrence is well past one cadence ago - says so in the result, with how far behind it is, so the backlog is visible instead of rolling forward one occurrence at a time.
 
@@ -209,6 +211,7 @@ This applies to any board, not just outreach: a personal to-do that repeats ("ca
 
 On CLEAR, once the work for this occurrence is done - or launched and running on its own, as a spawned session that IS the occurrence's work - **do not** move a `Recurs:` card to Abandoned or Finished.
 Instead **bump its Start date forward by the stated cadence** (same mechanism as the ordinary **nudge** op above, just driven by the card's own marker instead of a reply-cadence tier) and post the usual dated comment.
+When this occurrence's Start was moved off its schedule, step forward by the cadence from the scheduled date its comment names, and set Start to the first date still ahead.
 The card goes quiet until that new Start arrives, then resurfaces as a fresh drainable item - the id scheme already stamps the Start into the card's id for exactly this reason (see `trello-queue-model.md`), so this occurrence and the next one are never confused in seen-state.
 
 **A missed occurrence is brought forward by a plain-code sweep.**
@@ -222,14 +225,18 @@ A `Recurs:` card is never `stop`ped for being "done" - completing one occurrence
 
 ### Nudge cadence
 
-Every fixed tier below counts in calendar days from the last written message on that wait, from either side.
+Every fixed tier below counts from the last written message on that wait, from either side, in calendar days unless the tier says business days.
 A contact's reply or Russell's later send restarts the count.
+
+**The script turns the interval into a date.**
+Set Start to the day `business_days.py` prints for the interval or date the rules below give, per worker-core §2's **`business_days.py` picks the day of every nudge**, and name the arguments you passed in the dated comment.
 
 **A date that governs the wait beats the fixed tiers below.**
 When a date governs the wait, follow up relative to that date instead of picking a tier:
-- **Someone owes a dated step or undated work** - bump to past its due date plus a reasonable grace period, so Russell's reminder lands once the miss is plain.
-  The due date is the date they gave, for a reply or a piece of work, or a deadline the step carries.
-  For a piece of work beyond a reply with no date named, it is the day you judge the work should reasonably be done.
+- **Someone owes a dated step or undated work** - follow up once the miss is plain.
+  When the contact named the day they will reply or act, use worker-core §2's `--contact-named` form.
+  Otherwise pass the due date to `business_days.py` as `<date>` and a reasonable grace period as `<days>`.
+  The due date is a deadline the step carries or, for a piece of work beyond a reply with no date named, the day you judge the work should reasonably be done.
   When they name no date but say they are doing that work now or will do it soon, set Start one or two days out, grace period included; a promise to reply stays on the tiers below.
 - **Business or process gave an upper-bound estimate** ("may take up to 10 business days") - bump to a little *before* that bound, so the check-in lands inside their stated window instead of waiting for it to expire.
 

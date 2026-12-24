@@ -39,13 +39,16 @@ Dismisses common overlay dialogs (cookie banners, "What's new" modals, etc.) tha
 
 ### `screenshotOnFailure(context, label)`
 
-Takes a diagnostic screenshot when automation fails. Useful in catch blocks.
+Takes diagnostic screenshots when automation fails.
+Useful in catch blocks.
+It captures the tabs this script took with `openTab` or `findTab`, and their popups.
+With no such tab open it saves nothing and logs that.
 
 - **Parameters**: 
-  - `context` - Playwright browser context
+  - `context` - Playwright browser context, or `{ pages: () => [page] }` to capture just `page`
   - `label` - String label for the screenshot file
 - **Returns**: Promise<void>
-- **Saves to**: `.tmp/diag-{label}-{timestamp}.png`
+- **Saves to**: `.tmp/diag-{label}-{timestamp}.png`, adding `-2`, `-3` for further tabs
 
 ### `openTab(context, url)`
 
@@ -83,8 +86,9 @@ Marks a tab **you own** active (the lower-level primitive `findTab` uses). Call 
 
 ### `waitForSiteSlot(url)`
 
-Waits for the next shared page-load slot on `url`'s site when that site is paced (`templates/site-pacing.js` lists the sites and their gaps).
+Waits for the next shared page-load slot on `url`'s site when that site is paced (`templates/sites.json` lists the sites; the header of `templates/site-pacing.js` describes its fields).
 `goto`, `reload`, `goBack`, and `goForward` on a tab from `openTab` or `findTab` already call it; await it yourself before a click that loads a new page on a paced site.
+It throws once the site has put up a human check in this script, or has refused agents (SKILL.md **A human check on a site that asks agents to identify themselves**).
 
 - **Parameters**: `url` - the page the next load lands on
 - **Returns**: Promise<void>

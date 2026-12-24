@@ -107,6 +107,8 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("glab mr note draft publish 42", "glab mr note draft publish"),
     ("glab mr note draft publish", "glab mr note draft publish"),
     ("glab mr approve 42 -R example/widgets 2>&1", "glab mr approve"),
+    ("winget install --id Example.Widget --exact --silent --accept-package-agreements "
+     "--accept-source-agreements --disable-interactivity", "winget install"),
     ("glab ci retry group:plan -p 3202657757 -R example/widgets 2>&1", "glab ci retry"),
     ("gh pr comment 12 --body 'Thanks'", "gh pr comment"),
     ("gh pr review 12 --approve", "gh pr review"),
@@ -115,6 +117,7 @@ def test_unreadable_transcript_is_none(tmp_path):
     ("glab mr note create 42 -m 'Fixed in the last push.'", "glab mr note create"),
     ("glab mr note create --reply abc12345 -m ok -R example/widgets", "glab mr note create"),
     ("glab issue note 7 --message thanks", "glab issue note"),
+    ("glab mr note update 42 12345 -m 'Fixed, see the last push.' -R example/widgets", "glab mr note update"),
     ("gh api repos/example/widgets/pulls/42/comments/123/replies -f body=Fixed",
      "gh api POST repos/<repo>/pulls/<number>/comments/<id>/replies"),
     ("gh api repos/{owner}/{repo}/pulls/42/comments -f body=x -f path=a.py -F line=3 --jq .id",
@@ -163,6 +166,7 @@ def test_eligible_shapes(segment, shape):
 
 
 @pytest.mark.parametrize("segment, targets", [
+    ("winget install --id Example.Widget --exact --silent", [("Example.Widget", "name")]),
     ("gh api -X DELETE repos/example/widgets/branches/release/2.x/protection",
      [("example/widgets", "repo"), ("release/2.x", "name")]),
     ("gh api -X DELETE orgs/example/teams/admins/memberships/someone",
@@ -170,12 +174,20 @@ def test_eligible_shapes(segment, shape):
     ("glab api -X DELETE projects/example%2Fwidgets/repository/branches/feature%2Fx",
      [("example/widgets", "repo"), ("feature/x", "name")]),
     ("glab api -X DELETE projects/:fullpath/milestones/4", [("4", "positional")]),
+    # The note id is opaque, so it is read as an id; the merge request number is read as a positional.
+    ("glab mr note update 42 12345 -m x", [("12345", "id"), ("42", "positional")]),
 ])
 def test_delete_targets(segment, targets):
     assert ta._parse_bash(segment)[2]["targets"] == targets
 
 
 @pytest.mark.parametrize("segment", [
+    "winget install --silent",                 # no package id
+    "winget install --id Example --silent",    # no --exact, so winget matches a substring
+    "winget install Example.Widget",           # a package named by search, not by id
+    "winget install --id Example.Widget --source other",   # an option outside the entry's list
+    "winget install --id Example.Widget --custom '/x'",    # extra installer arguments
+    "winget uninstall --id Example.Widget",
     "gh pr comment 12 --delete-last",          # an option outside the entry's list
     "gh pr comment 12 13 --body x",            # a second target
     "gh issue comment --body x",               # no issue named, and no resolver
@@ -190,6 +202,10 @@ def test_delete_targets(segment, targets):
     "glab mr note create 42 -m 'Done\n/merge'",                 # a quick action
     "glab mr note create 42 -m x --attach shot.png",            # an upload
     "glab issue note -m x",                                     # no issue named
+    "glab mr note update 12345 -m x",                           # one positional: glab's help can't say which it is
+    "glab mr note update 42 12345",                             # no body: an editor or unseen stdin
+    "glab mr note update 42 12345 -m 'Done\n/merge'",           # a quick action
+    "glab mr note update 42 12345 --attach shot.png",           # an upload
     "gh api repos/o/r/pulls/42/comments",                       # a read
     "gh api -X DELETE repos/o/r/issues/comments/9",             # a delete
     "gh api repos/o/r/pulls/42/comments -f body=x -H 'X: y'",   # a header
@@ -427,13 +443,16 @@ def test_hook_collects_refused_segments(command, refused, monkeypatch, trusted_j
 
 def test_eval_cases_run_the_shipped_check(ai_on):
     """Each shipped eval case is a call judge_eval reads: an entry's shape,
-    or a literal command for the general path."""
+    Bash or MCP, or a literal command for the general path."""
     import importlib.util
     spec = importlib.util.spec_from_file_location("judge_eval", os.path.join(FIX, "..", "..", "tools", "judge_eval.py"))
     judge_eval = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(judge_eval)
     for case in judge_eval.load([os.path.join(FIX, "transcript_cases.jsonl")]):
-        assert ta._parse_bash(case["command"]) or (case["id"].startswith("general_") and ta._words(case["command"])), case["id"]
+        if "tool" in case:
+            assert ta._mcp_call(case["tool"], case["input"]), case["id"]
+        else:
+            assert ta._parse_bash(case["command"]) or (case["id"].startswith("general_") and ta._words(case["command"])), case["id"]
         assert judge_eval.transcript_judge(case)["verdict"] in ("AUTHORIZED", "NOT")
 
 
@@ -586,9 +605,128 @@ def test_unsubscribe_from_an_unnamed_domain_prompts(ai_on):
 
 def test_mcp_entry(ai_on, monkeypatch):
     monkeypatch.setattr(ta, "_entries", {"widget publish": {
-        "tool": "mcp__widgets__publish_note", "target_fields": ["mr"], "tier": "standard"}})
+        "tool": "mcp__widgets__publish_note", "fields": {"mr": "name"}, "tier": "standard"}})
     call = {"tool_name": "mcp__widgets__publish_note", "tool_input": {"mr": 42},
             "transcript_path": TRANSCRIPT, "session_id": "s1"}
     assert ta.approves(call) is True
     call["tool_input"] = {"mr": 77}
     assert ta.approves(call) is False
+
+
+def share_session(tmp_path):
+    listing = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "t1", "name": "mcp__claude_ai_Google_Drive__search_files",
+         "input": {"query": "calendar"}}]}}
+    found = {"type": "user", "uuid": "r1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1",
+         "content": "Plan doc, id 1AbcDocId2345; Notes doc, id 1XyzDocId6789"}]}}
+    return write_transcript(tmp_path, [human("u1", "find the docs"), listing, found,
+                                       claude("Share both with pat@example.org?"), human("u2", "Yes, share both.")])
+
+
+def share(transcript, file_id, email="pat@example.org"):
+    return {"tool_name": "mcp__claude_ai_Google_Drive__share_file", "transcript_path": transcript,
+            "session_id": "s1", "tool_input": {"fileId": file_id, "emailAddress": email, "role": "writer"}}
+
+
+def test_share_file_approves_each_listed_file_once(ai_on, tmp_path):
+    ai_on["text"] = 'AUTHORIZED: "Yes, share both."'
+    path = share_session(tmp_path)
+    assert ta.approves(share(path, "1AbcDocId2345")) is True
+    assert "Plan doc" in ai_on["prompts"][0][0]
+    assert ta.approves(share(path, "1XyzDocId6789")) is True
+    assert ta.approves(share(path, "1AbcDocId2345")) is False
+
+
+def named_share(tmp_path, asked, listed_by="calendar"):
+    """A session that showed a domain in a tool result, then Russell's ask."""
+    listing = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "t1", "name": "search", "input": {"query": listed_by}}]}}
+    found = {"type": "user", "uuid": "r1", "message": {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "t1", "content": "Plan doc, id 1AbcDocId2345; owner: me@example.org"}]}}
+    return write_transcript(tmp_path, [human("u1", "find the doc"), listing, found,
+                                       claude("Share it with Pat only?"), human("u2", asked)])
+
+
+@pytest.mark.parametrize("email", ["pat@example.org", "pat.lee@example.org"])
+def test_share_file_approves_a_recipient_named_by_name(ai_on, tmp_path, email):
+    ai_on["text"] = 'AUTHORIZED: "share it with Pat"'
+    path = named_share(tmp_path, "Yes, share it with Pat.")
+    assert ta.approves(share(path, "1AbcDocId2345", email)) is True
+    assert "Russell named a person" in ai_on["prompts"][0][0]
+
+
+@pytest.mark.parametrize("asked, email, listed_by", [
+    ("Yes, share it with Pat.", "sam@example.org", "calendar"),
+    ("Yes, share it with Pat.", "pat@other.example", "calendar"),
+    ("Yes, share it with Pat.", "pat@example.org", "me@example.org"),
+    ("Yes, share it.", "pat@example.org", "calendar"),
+    ("Yes, share it with all of them.", "all@example.org", "calendar"),
+    ("Yes, share it with Pat.", "pat@gmail.com", "calendar"),
+    ("Yes, share it with Pat.", "sam+pat@example.org", "calendar"),
+])
+def test_share_file_prompts_when_the_name_or_domain_is_missing(ai_on, tmp_path, asked, email, listed_by):
+    path = named_share(tmp_path, asked, listed_by=listed_by)
+    assert ta.approves(share(path, "1AbcDocId2345", email)) is False
+    assert ai_on["prompts"] == []
+
+
+def test_a_public_mail_address_needs_to_be_shown_whole():
+    shown = [("output", "pat@gmail.com", "{}")]
+    assert ta.named_by_person("pat@gmail.com", "Send it to Pat", shown)
+    assert not ta.named_by_person("pat.lee@gmail.com", "Send it to Pat", shown)
+
+
+def test_email_target_is_a_whole_address():
+    assert ta.target_named("pat@example.org", "email", "share with <pat@example.org>.")
+    for longer in ("john+pat@example.org", "o'pat@example.org", "pat@example.org.au"):
+        assert not ta.target_named("pat@example.org", "email", longer)
+
+
+@pytest.mark.parametrize("file_id, email", [
+    ("1NeverSeen999", "pat@example.org"),
+    ("1AbcDocId2345", "sam@example.org"),
+    ("1AbcDocId2345", "pat@example"),
+])
+def test_share_file_prompts_for_an_unseen_file_or_recipient(ai_on, tmp_path, file_id, email):
+    assert ta.approves(share(share_session(tmp_path), file_id, email)) is False
+    assert ai_on["prompts"] == []
+
+
+DELETE_EVENT = "mcp__claude_ai_Google_Calendar__delete_event"
+EVENT_ID = "abc123def456ghi789"
+
+
+def delete_data(tmp_path, tool_input):
+    """A delete_event call after a list result showed EVENT_ID and Russell asked."""
+    transcript = write_transcript(tmp_path, [
+        {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [
+            {"type": "tool_use", "id": "t1", "name": "list_events", "input": {}}]}},
+        {"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1",
+             "content": '{"id": "%s", "summary": "Test entry"}' % EVENT_ID}]}},
+        human("u1", "You can delete the calendar test entry.")])
+    return {"tool_name": DELETE_EVENT, "tool_input": tool_input, "transcript_path": transcript,
+            "session_id": "s1"}
+
+
+@pytest.mark.parametrize("extra", [{}, {"calendarId": "primary"}])
+def test_calendar_delete_approved_once_per_event(ai_on, tmp_path, extra):
+    ai_on["text"] = "AUTHORIZED: delete the calendar test entry"
+    call = delete_data(tmp_path, {"eventId": EVENT_ID, "notificationLevel": "NONE", **extra})
+    assert ta.approves(call) is True
+    assert ta.approves(call) is False
+    assert "Test entry" in ai_on["prompts"][0][0]     # the AI sees what the id names
+
+
+@pytest.mark.parametrize("tool_input", [
+    {"eventId": EVENT_ID},                                                 # guests may be emailed
+    {"eventId": EVENT_ID, "notificationLevel": "ALL"},
+    {"eventId": EVENT_ID, "notificationLevel": "NONE", "other": 1},        # a field no entry lists
+    {"notificationLevel": "NONE"},                                         # no event
+    {"eventId": "zzz999yyy888xxx777", "notificationLevel": "NONE"},        # an id the session never saw
+])
+def test_calendar_delete_prompts(ai_on, tmp_path, tool_input):
+    ai_on["text"] = "AUTHORIZED: delete the calendar test entry"
+    assert ta.approves(delete_data(tmp_path, tool_input)) is False
+    assert ai_on["prompts"] == []

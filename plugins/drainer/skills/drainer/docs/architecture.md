@@ -22,7 +22,7 @@ The drainer runs as one long-running process, the **poller**, that holds each so
 - **fyi / junk →** queued for the daily digest's once-a-day review.
 - **A person waiting 48 business hours →** the daily digest's acknowledgement sweep lists the conversation, and an end-of-day review session sends a short ack on the user's approval while the item keeps its place in the queue (`engine/ack-review.md`).
 
-Who clears an item, and when, is `engine/poller-core.md` steps 5-6 for the poller and `engine/worker-core.md` §2d for the worker.
+Who clears an item, and when, is `engine/poller-core.md` steps 3, 5 and 6 for the poller and `engine/worker-core.md` §2d for the worker.
 
 ## The poller is code; AI is judgment
 
@@ -44,7 +44,7 @@ Without this, config was read from whatever branch a human session left checked 
 
 Two things stay anchored to the **real** repo, on purpose:
 
-- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `ack-answered.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json`, `digest-queue.json`, `auto-sent-reported.json`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
+- **Runtime state** (`seen.json` with its `_acks` ledger, `ack-due.json`, `ack-answered.json`, `provider-health.json`, `judged-verdicts.json`, `background-backoff.json`, `digest-queue.json`, `seeds/`, `items/`, `pending/`) - `runtime_dir` resolves against `runtime_root` (the real repo), so switching config to the worktree never migrates state or triggers a re-enumeration burst.
 - **Worker/digest cwd** - worker sessions run in the real repo, keeping its machine-local, gitignored `.claude/settings.local.json` (permission auto-approvals, MCP enablement).
   A worker that must commit branches into its own worktree (per the `git-workflow` skill), so it never disturbs the config worktree.
   Repo-tracked config a worker needs (above all `initiatives/<slug>.md`) is read from the config repo, whose path the worker seed carries.

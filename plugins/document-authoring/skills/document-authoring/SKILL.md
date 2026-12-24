@@ -29,10 +29,10 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    Open the last exchange with them however old it is, since it can show a meeting in person that its date alone leaves out.
    When the message is part of a conversation already under way there, on the same topic - even if it isn't a direct response, and even when the most recent message is one Russell sent himself - word it from where that conversation stands: continue a run of Russell's own posts and build on a tie or exchange already on record.
    When it's unrelated to what's there, write it as a new message that stands on its own: a new channel post, or a new email thread.
-   Two checks are worth holding from the start, since they're the ones most often missed: cold/first-touch outreach opens with the *soft* ask (gauge interest, invite a conversation) and names any hard commitment only lightly and later — **a scheduling link is a hard ask**, so the first cold-touch message links to the event/program itself, lets a reply be the next step, and holds the calendar link as `message-rules`' `situations/scheduling.md` sets; never restate a link, date, or detail already shared upthread; land on one ask; close with "let me/us know", except where `message-rules`' **First introduction via an intermediary** (`situations/outreach-and-introductions.md`) sets the close. And **every named event, program, or document gets its link on first mention, every single time** — including a card or ticket on an internal tracking board when the reader can open it themselves.
+   Two checks are worth holding from the start, since they're the ones most often missed: a first message courting someone who doesn't know Russell yet follows **A first contact builds trust first** (`message-rules`' `situations/outreach-and-introductions.md`), its close included, and first-touch outreach to someone who does opens with the *soft* ask (gauge interest, invite a conversation) and names any hard commitment only lightly and later — **a scheduling link is a hard ask**, so a first-touch message that names an event or program links to the event/program itself, lets a reply be the next step, and holds the calendar link as `message-rules`' `situations/scheduling.md` sets; never restate a link, date, or detail already shared upthread; land on one ask where the message has one; close with "let me/us know", except where **A first contact builds trust first** or **First introduction via an intermediary** (`situations/outreach-and-introductions.md`) sets the close. And **every named event, program, or document gets its link on first mention, every single time** — including a card or ticket on an internal tracking board when the reader can open it themselves.
 2. **Write** — draft the message.
    When the message is a follow-up on an open ask, look for news of your own on the initiative before drafting a question, per `message-rules`' **Follow-up nudges** (`situations/follow-ups.md`).
-   Choose its channel first, per **After two messages in a row go unanswered** in the Stage step.
+   Choose its channel first, per **Email or Slack beats a text message or LinkedIn** and **After two messages in a row go unanswered**, both in the Stage step.
    When the Read step finds the message is part of a conversation already under way, anchor it there so the history stays together: in Teams, use Reply on a message in that topic; in email, reply into the existing thread on that subject.
    **When one template is filled for many recipients, or a reply Russell already sent to someone else is reused as one, run the Read step's conversation check for each person before filling the template, to resolve their form of address and latest personal tie, and word each reply to what that person's own message says.**
    Beyond that check, look at his calendar for a meeting in person and the transcript of any recent meeting with them.
@@ -60,12 +60,14 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    A reaction has its own command, which `send-confidence.md`, **Reactions**, points to; a proposed one is added at once when send-confidence releases it.
    If the UI genuinely can't be driven, show the proposed text in chat for approval instead, in the format **Draft text in chat** gives below.
    **LinkedIn is the standing case of this** - by default, don't draft LinkedIn text at all, since Russell writes these himself; only draft one on his explicit ask, and never automate LinkedIn itself, so it's always handed over in chat rather than staged in the composer. Steps 1-3 (Read, Write, Verify) still run on it in full before it reaches Russell, the same as any other message.
-   **An email address on file beats LinkedIn.**
-   Before drafting a message to a person as LinkedIn text, search for their email address in Russell's personal Outlook (`ms-graph`'s `mail.js --search` and `contacts.js --search`) and in the ISC Gmail (the `gmail` skill's `gmail.js --search`).
+   **Email or Slack beats a text message or LinkedIn.**
+   A session can stage an email or Slack draft, see the reply, and follow up.
+   Before drafting or proposing a text or LinkedIn message to a person, search for their email address in Russell's personal Outlook (`ms-graph`'s `mail.js --search` and `contacts.js --search`) and in the ISC Gmail (the `gmail` skill's `gmail.js --search`).
    An address often carries fewer names than the person's profile, so when the full name finds none, search the first name with each later name part (a middle, maiden, or last name), then the first name alone.
    Confirm a hit from a shorter name form against what you already know about the person.
    The person has no email address on file once no name form turns up one that is theirs.
-   When an address turns up, the message goes by email, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it, until **After two messages in a row go unanswered**, below, moves it to another channel.
+   When an address turns up, the message goes by email, a reply to their text or LinkedIn message included, from the mailbox the global `CLAUDE.md`'s **Identity** section names for it, until **After two messages in a row go unanswered**, below, moves it to another channel.
+   With no address on file, the message goes by Slack when `slack.js --find-dm`, searched with each two-part name form and confirmed the same way, finds them or an earlier Slack exchange with them is on record, and otherwise by text or LinkedIn.
    **After two messages in a row go unanswered on one channel, follow up on another.**
    This holds for every channel.
    Use the channel the person has been answering on, or failing that any other way of reaching them.
@@ -89,7 +91,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    - **GitLab MR comment:** `glab mr note draft list <iid> -R <group/repo>`.
    - **Teams:** the composer, per `message-draft`'s composer invariants.
 5. **Learn** - after he sends or discards a draft that went through a stage command, do the drafting session's part of `learn-from-send.md`: read what he actually sent, record the outcome, and run the spawn command it prints.
-   The learning session it spawns does the rest, filling any gap in the rules in one PR.
+   The learning session it spawns does the rest, folding any lesson into the rules in one PR.
 
 A draft that reaches Russell should already read as his, because you verified it against the specific rules — not because you intended to.
 

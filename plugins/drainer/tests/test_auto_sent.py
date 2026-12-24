@@ -11,7 +11,6 @@ Run directly:
 import argparse
 import datetime
 import importlib.util
-import json
 import os
 import sys
 import tempfile
@@ -25,6 +24,7 @@ os.environ["SEND_CONFIDENCE_JUDGE"] = "off"
 
 import auto_sent  # noqa: E402
 import reaction  # noqa: E402
+from reaction_record import keep_reactions, ship_model  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("run_digest", os.path.join(SCRIPTS, "run-digest.py"))
 digest = importlib.util.module_from_spec(spec)
@@ -42,14 +42,11 @@ def check(name, got, want):
 
 
 reaction.slack = lambda *a: None
+reaction.slack_json = lambda *a: {"fromId": "U0PAT", "channel": "D0PAT", "kind": "channel"}
 sc = reaction.send_confidence()
 PERMALINK = "https://example.slack.com/archives/C0123ABCD/p1761700000000100"
-model = {"version": 3, "fitted_at": "2026-10-28T22:15:00-05:00", "binary_terms": [["kind:reaction"]],
-         "value_terms": [], "values": {}, "latent": {}, "intercept": [0.0] * 4, "beta": [[5.0]] * 4,
-         "clear_binary": [0], "support_rows": [[0]] * 25}
-os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
-with open(sc.model_path(), "w", encoding="utf-8") as f:
-    json.dump(model, f)
+ship_model(sc)
+keep_reactions(sc, "slack", 70)
 
 
 def propose(ts, emoji):
@@ -69,8 +66,8 @@ def fake_slack(*args):
             {"ts": "1761700000.000100", "from": "Jeff Bailey", "text": "later"}]
 
 
-def section(rt, queue=()):
-    return auto_sent.section(sc, rt, list(queue), reaction.undo_command, fake_slack)
+def section(queue=()):
+    return auto_sent.section(sc, list(queue), reaction.undo_command, fake_slack)
 
 
 def now():
@@ -79,16 +76,16 @@ def now():
 
 rt = tempfile.mkdtemp()
 print("with nothing auto-sent, the section says so")
-check("nothing, and nothing to report", section(rt), (auto_sent.NOTHING, []))
+check("nothing, and nothing to report", section(), (auto_sent.NOTHING, []))
 check("send-confidence missing sends nothing",
-      auto_sent.section(None, rt, [], reaction.undo_command), (auto_sent.NOTHING, []))
+      auto_sent.section(None, [], reaction.undo_command), (auto_sent.NOTHING, []))
 
 print("an auto-sent reaction is listed with its emoji, permalink, and undo")
 kept = propose("1761700003.000100", "heart")
 undone = propose("1761700004.000100", "tada")
 check("both went out on their own", (kept["auto_sent"], undone["auto_sent"]), (True, True))
 reaction.cmd_undo(argparse.Namespace(draft_id=undone["draft_id"]))
-block, ids = section(rt)
+block, ids = section()
 check("counts both, oldest first", ("(2):" in block, ids), (True, [kept["draft_id"], undone["draft_id"]]))
 check("names the channel, real emoji, author, and quoted text",
       '**#summit2026planning** - ❤️ on Paul Berschick (' in block
@@ -140,18 +137,18 @@ sc._append_event({"event": "scored", "draft_id": "d-email1", "ts": now(), "messa
                   "channel": "outlook", "recipient": "jane@example.com", "factors": {}})
 sc._append_event({**sc._superseded_event("d-email1", now()), "v": 2, "disposition": "auto-sent"})
 sc._append_event({"event": "outcome", "ts": now(), "disposition": "auto-sent"})
-block, ids = section(rt)
+block, ids = section()
 check("a reply that went out on its own", "**outlook** - sent a reply to jane@example.com" in block, True)
 check("three sends listed", len(ids), 3)
 
 print("a send leaves the section only once a digest reports it")
-check("an unreported digest leaves its sends for the next", section(rt)[1], ids)
+check("an unreported digest leaves its sends for the next", section()[1], ids)
 later = propose("1761700005.000100", "eyes")
-sys.argv = ["auto_sent.py", "reported", rt] + ids
+sys.argv = ["auto_sent.py", "reported"] + ids
 auto_sent.main()
-check("a send logged after the seed still shows next time", section(rt)[1], [later["draft_id"]])
-auto_sent.add_reported(rt, [kept["draft_id"]])
-check("reporting an old send again keeps the newer ones reported", section(rt)[1], [later["draft_id"]])
+check("a send logged after the seed still shows next time", section()[1], [later["draft_id"]])
+sc.record_seen([kept["draft_id"]])
+check("reporting an old send again keeps the newer ones reported", section()[1], [later["draft_id"]])
 
 print("a queued item whose only action was a send is named so it shows once")
 queue = [
@@ -163,7 +160,7 @@ queue = [
                                    "dispositionReason": "Approved a workspace invite"}},
     {"id": "fyi-1", "item": {"triage": "fyi", "autoSent": [later["draft_id"]]}},
 ]
-block = section(rt, queue)[0]
+block = section(queue)[0]
 check("the repeat is named, its send already reported or not", "in an earlier digest: slack-repeat" in block,
       True)
 check("an item that did more, an unrelated item, and an fyi are not",
@@ -174,7 +171,7 @@ orig = auto_sent.section
 auto_sent.section = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("log unreadable"))
 try:
     check("a failure renders as unavailable and lists nothing to report",
-          digest.measure_auto_sent(rt, []), ("Sent without you since the last digest: unavailable this run "
+          digest.measure_auto_sent([]), ("Sent without you since the last digest: unavailable this run "
                                              "(log unreadable).", []))
 finally:
     auto_sent.section = orig

@@ -1,18 +1,19 @@
 """Reaction proposals - every deterministic step of one, from staging to its outcome.
 
 A worker that judges an emoji reaction fits a message proposes it here rather than adding it.
-`propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it
-under the live model. When the model's auto-send test passes, it adds the reaction at once, logs it as
+`propose` stages the reaction with send-confidence as a draft of message type `reaction` and scores it.
+When the auto-send test passes, it adds the reaction at once, logs it as
 auto-sent, which is the record the digest lists it from (`auto_sent.py`), and prints the undo command;
 otherwise it prints the draft id, and the worker puts the reaction in front of Russell like any written
 draft.
 Russell's answer is the reaction's outcome, recorded by `approve` (which adds it, with a different emoji
 if he chose one) or `discard`.
-`undo` takes an auto-sent reaction off and records it as discarded, so the model learns from the undo.
+`undo` records an auto-sent reaction as discarded, a miss on the reaction's record, then takes it off.
 A Gmail reaction is an email, so `undo` can only record the discard.
 
-What differs by channel (where the reaction goes, how it is added and taken off) is that channel's class
-below; everything else is shared.
+What differs by channel (where the reaction goes, whose past drafts make it
+familiar, how it is added and taken off) is that channel's class below;
+everything else is shared.
 Whether a reaction fits the message, and which emoji, stays with the worker
 (engine/reaction-proposal.md).
 Every send-confidence step is fail-open: with document-authoring missing, `propose` reports nothing
@@ -37,6 +38,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 from provider_base import run_skill_script  # noqa: E402
 from ack_sweep import send_confidence  # noqa: E402
+from auto_sent import slack_json  # noqa: E402
 
 
 def slack(verb, channel, ts, emoji):
@@ -76,6 +78,18 @@ class Slack:
     def prepare(self, target, emoji):
         return target
 
+    def familiar_by(self, r):
+        """The ids whose past drafts make this reaction familiar: the channel, and the DM with whoever wrote the
+        message, so a person Russell messages often is familiar anywhere. A group DM counts the person alone,
+        and so does a conversation Slack can't identify."""
+        if r["channel"].startswith("D"):
+            return [r["channel"]]
+        thread = [f"--thread-ts={r['thread_ts']}"] if r["thread_ts"] else []
+        author = slack_json("--show", f"--channel={r['channel']}", f"--ts={r['ts']}", *thread).get("fromId")
+        person = slack_json(f"--open-dm={author}", "--existing")["channel"] or author if author else None
+        kind = slack_json(f"--resolve-name={r['channel']}")["kind"]
+        return [i for i in (r["channel"] if kind == "channel" else None, person) if i]
+
     def release(self, r):
         pass
 
@@ -83,8 +97,8 @@ class Slack:
         return f"{r['channel']}/{r['ts']}"
 
     def staging(self, r):
-        """Who and which thread send-confidence files the reaction under."""
-        return {"recipient": r["channel"], "thread_ref": r["thread_ts"]}
+        """Who and which thread send-confidence files the reaction under, and what makes it familiar."""
+        return {"recipient": r["channel"], "familiar_by": self.familiar_by(r), "thread_ref": r["thread_ts"]}
 
     def add(self, r, emoji):
         slack("--react", r["channel"], r["ts"], emoji)
@@ -215,13 +229,17 @@ def cmd_undo(args):
     sc = send_confidence()
     scored = _scored(sc, args.draft_id)
     r, channel = scored["reaction"], CHANNELS[scored["channel"]]
-    if channel.can_remove:
-        channel.remove(r, r["emoji"])
+    # His no is recorded first, so it counts even when the reaction can't be taken off.
     out = sc.record_outcome(args.draft_id, None, discarded=True, edit_nature=[],
                             reason="Russell undid a reaction the model sent on its own")
     if not channel.can_remove:
         return {"removed": None, "note": "the reaction email already went and can't be unsent; recorded his no",
                 "disposition": out["disposition"]}
+    try:
+        channel.remove(r, r["emoji"])
+    except RuntimeError as e:
+        raise RuntimeError(f"his no is recorded, but the reaction may still be on the message; run the same undo "
+                           f"again to take it off ({e})")
     return {"removed": r["emoji"], "disposition": out["disposition"]}
 
 

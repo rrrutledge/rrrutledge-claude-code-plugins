@@ -11,17 +11,21 @@ write (commands._dest_allowed): the working directory, a trusted location, a
 worktree, ~/.claude/plugins, or a settings.json allowed-edit path. rm has its
 own set, in _rm_ok.
 """
+import json
 import os
 import re
 
 from . import procs
+from .config import get_config
+from .checks import _git_read
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
-    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location,
+    claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
     is_path_within_claude_plugins, is_path_within_cwd, is_own_linked_worktree, local_script_path, path_under, real_path_keep_last, resolve_against_cwd,
     system_temp_roots,
 )
-from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options
+from .process_prompt import _claude_dir
+from .shell import WILDCARDS, bash_words, split_leading_assignments, split_options, strip_redirections
 from .wildcards import quote_fixed_start_wildcards
 
 
@@ -101,6 +105,9 @@ def _holds_protected_root(target):
 
 _RM_NO_RECURSE_FLAGS = {'-f', '-v', '--force', '--verbose'}
 _WILDCARD_MARKS = ''.join(WILDCARDS.values())
+# The owner file Word keeps beside an open document, named `~$` plus the tail
+# of the document's name.
+_WORD_LOCK_FILE = re.compile(r'(.*[\\/])?~\$[^\\/]*\.(?:doc|docx|docm|dot|dotx|dotm|rtf)', re.IGNORECASE | re.DOTALL)
 
 
 def _one_match(target):
@@ -145,7 +152,11 @@ def _rm_ok(args):
     A wildcard over trusted files arrives written out (wildcards.py). Any other
     `*` or `?` passes only with those flags, and in the pattern _one_match reads;
     the folder is then judged as for one file in it. A brace or `[...]` never reaches here
-    (is_program_form_safe)."""
+    (is_program_form_safe).
+
+    A Word lock file (_WORD_LOCK_FILE), with no flag but -f or -v (or --force,
+    --verbose), is judged as a plain file in its folder: the `~` and `$` in its name are literal, since a
+    variable bash would expand has already been expanded or has prompted."""
     opts, targets = split_options(args, set())
     # A wildcard in an option word could match a file named like any option.
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
@@ -158,6 +169,9 @@ def _rm_ok(args):
             target = _one_match(target)
             if target is None:
                 return False
+        lock = _WORD_LOCK_FILE.fullmatch(target)
+        if lock and no_recurse:
+            target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
         if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
@@ -366,13 +380,23 @@ def _ytdlp_ok(args):
 
 # --------------------------------------------------------------- awk ----------
 _AWK_OPTIONS = {'-F', '-v', '--field-separator', '--assign'}
-_REGEX_OPENERS = set('(,~!{};&|\n')
+_REGEX_OPENERS = set('(,~!{};&|=?:\n')
+# The regex pattern fails on an unescaped `/` inside brackets, since awks differ on whether it ends the regex.
+_AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
+                 '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
 
 
 def _blank_awk_literals(program):
     """Return the awk program with comments and string and regex literal
     contents removed, so a `|` or `>` inside "..." or /.../ isn't read as
-    code, and line continuations joined, so one statement stays on one line."""
+    code, and line continuations joined, so one statement stays on one line.
+    A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
+    division. None where that reading could hide code: a backslash-newline
+    that splits a word or ends a comment, a literal with no clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
+    `{` or `}`, since as a regex (`print /;/`) it would hide or split code."""
+    # A backslash joins two halves of a word, but never extends a comment.
+    if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
+        return None
     program = program.replace('\\\n', ' ')
     out = []
     prev = ''
@@ -384,14 +408,15 @@ def _blank_awk_literals(program):
             i = len(program) if end < 0 else end
             continue
         if char == '"' or (char == '/' and (prev == '' or prev in _REGEX_OPENERS)):
-            stops = '"' if char == '"' else '/\n'
-            j = i + 1
-            while j < len(program) and program[j] not in stops:
-                j += 2 if program[j] == '\\' else 1
+            literal = _AWK_LITERALS[char].match(program, i)
+            if not literal:
+                return None
             out.append(char * 2)
             prev = char
-            i = j + 1
+            i = literal.end()
             continue
+        if char == '/' and re.match(r'/[^/\n]*["#;{}][^/\n]*/', program[i:]):
+            return None
         out.append(char)
         if char == '\n' or not char.isspace():
             prev = char
@@ -399,17 +424,38 @@ def _blank_awk_literals(program):
     return ''.join(out)
 
 
+def _input_wildcard_ok(operand):
+    """True for an operand a program only reads that holds no wildcard, or
+    holds one after literal text other than `-`, so no file name it matches
+    can be read as an option."""
+    return not any(mark in operand for mark in _WILDCARD_MARKS) or not operand.startswith(('-', *_WILDCARD_MARKS))
+
+
 def _awk_ok(args):
     """Approve an awk program given on the command line that only reads input
     and prints to stdout. `system()`, a pipe to or from a command, `print >`
     to a file, and gawk's `@` (extensions, includes, indirect calls) prompt, as
-    does every option besides -F and -v (-f program files, -i inplace)."""
+    does every option besides -F and -v (-f program files, -i inplace). gawk
+    opens a network connection for a `/inet/...` file name, so such an input
+    file, every `getline <` (the file name can be built at run time), and ARGV or
+    SYMTAB, which change the files read, prompt too. A
+    wildcard may sit in an input file (_input_wildcard_ok); in an option or
+    the program it prompts, since the matched names would shift what awk runs."""
     opts, positionals = split_options(args, _AWK_OPTIONS)
     if any(name not in _AWK_OPTIONS for name, _ in opts) or not positionals:
         return False
+    if any(mark in word for word in [value for _, value in opts] + positionals[:1] for mark in _WILDCARD_MARKS):
+        return False
+    if not all(map(_input_wildcard_ok, positionals[1:])):
+        return False
     code = _blank_awk_literals(positionals[0])
+    if code is None or any(re.match(r'/inet[46]?/', operand) for operand in positionals[1:]):
+        return False
+    # A line ending in one of these carries its statement on to the next.
+    code = re.sub(r'([,&|?:(])\s*\n', r'\1 ', code)
     return not (re.search(r'\bsystem\s*\(', code) or re.search(r'(?<!\|)\|(?!\|)', code)
-                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or '@' in code)
+                or re.search(r'\bprintf?\b[^;{}\n]*>', code) or re.search(r'\bgetline\b[^;{}\n]*<', code)
+                or re.search(r'\b(ARGV|SYMTAB)\b', code) or '@' in code)
 
 
 # --------------------------------------------------------------- find ---------
@@ -467,6 +513,7 @@ _POWERCFG_READ_COMMANDS = {
     'a', 'devicequery', 'lastwake', 'waketimers', 'requests', 'getsecuritydescriptor', '?', 'help',
 }
 _POWERCFG_VALUE_COMMANDS = {'setacvalueindex', 'setdcvalueindex'}
+_POWERCFG_OVERLAYS = {f'overlay_scheme_{name}' for name in ('current', 'high', 'max', 'min', 'none')}
 # Prompt for everything else, each for what it does:
 #   setacvalueindex, setdcvalueindex outside the current plan's processor settings   can turn off the
 #                                    password on wake, or change what sleep, the lid and the buttons do
@@ -500,6 +547,11 @@ def _powercfg_ok(args):
     changes only that program's speed and battery use, and `reset` undoes
     `disable`.
 
+    Also approve `/overlaysetactive` with one built-in `OVERLAY_SCHEME_*` name.
+    It moves the Windows power mode slider on this machine, which changes only
+    speed and battery use, and setting the old mode again undoes it. `powercfg /?`
+    leaves this command out.
+
     A command or option may be spelled `/x`, `-x`, or `//x` (Git Bash's way to
     pass `/x`)."""
     if not args:
@@ -512,6 +564,8 @@ def _powercfg_ok(args):
             return True
         return (len(rest) == 3 and rest[0] in ('disable', 'reset')
                 and _powercfg_switch(rest[1]) in ('path', 'pfn'))
+    if command == 'overlaysetactive':
+        return len(rest) == 1 and rest[0] in _POWERCFG_OVERLAYS
     if command in ('setactive', 's'):
         return rest == ['scheme_current']
     return (command in _POWERCFG_VALUE_COMMANDS and len(rest) == 4
@@ -611,18 +665,22 @@ _CLAUDE_FLAG_GATED = {
 _CLAUDE_READ_UNLESS_FLAG = {('plugin', 'configure'): '--values-stdin'}
 # `agents` lists sessions with `--json` and opens the dispatching agent view without it:
 _CLAUDE_AGENTS_LIST_FLAGS = {'--json', '--all', '--cwd'}
-# Approved with one session id and no flag. The conversation is kept, and a session stopped or restarted
-# mid-task can recover. `respawn --all` restarts every running session, so blocks.json blocks it:
-_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn'}
+# Approved with one session id and no flag (`rm` also with `--discard-unpushed`, as
+# _discards_only_commits says). The conversation is kept, and a session stopped or restarted
+# mid-task can recover. `rm` keeps the conversation too, and Claude Code refuses to delete a worktree
+# holding unpushed or uncommitted work unless a flag says to.
+# Gitignored files in that worktree go with it, the accepted loss for anything in a Git work tree.
+# `respawn --all` restarts every running session, so blocks.json blocks it:
+_CLAUDE_ONE_ID_COMMANDS = {'stop', 'kill', 'respawn', 'rm'}
 # Prompt for every other subcommand, each for what it does:
 #   agents without --json, attach          interactive views that dispatch or drive sessions
-#   rm                                      removes a session and deletes its worktree
 #   auth login|logout, setup-token          sign in or out, or mint a credential
 #   auto-mode reset                         writes the user settings file
 #   install, update|upgrade                 replace the Claude binary
 #   mcp add*|remove|login|logout|serve|reset-project-choices   change MCP config or run a server
 #   plugin install|uninstall|update|enable|disable|init|prune|restore-set-aside|configure --values-stdin|
 #     marketplace add|remove|update|test|eval|tag                change or run the code Claude loads
+#                                           (an update from a `trusted_marketplaces` marketplace is approved)
 #   daemon run|stop without --keep-workers|logs|uninstall, gateway, remote-control|rc, self-hosted-runner
 #                                           start, stop or expose a server, or never exit
 #                                           (the exact `daemon stop --help|-h` is approved, below)
@@ -655,6 +713,114 @@ _CLAUDE_VALUED = {'--permission-mode', '--output-format', '--input-format', '--m
                   '--session-id', '--add-dir', '--agents', '--name', '--title', '--cwd', '--label', '--profile'}
 
 
+def plugin_update_target(args):
+    """The marketplace a `claude` call updates from, given its words after the program: `plugin
+    marketplace update <name>`, or `plugin update <plugin>@<name>` with an optional `--scope`/`-s`, each
+    with an optional `--json`. None for any other call, so one with no name, or with a flag such as
+    `--yes` or `--accept-command` that accepts a marketplace's own install command, is not an update
+    this reads."""
+    if args[:1] not in (['plugin'], ['plugins']):
+        return None
+    if args[1:3] == ['marketplace', 'update']:
+        rest, valued = args[3:], ()
+    elif args[1:2] == ['update']:
+        rest, valued = args[2:], ('-s', '--scope')
+    else:
+        return None
+    names = []
+    words = iter(rest)
+    for word in words:
+        if word in valued:
+            next(words, None)
+        elif word.startswith('-'):
+            if word != '--json' and not (valued and word.startswith('--scope=')):
+                return None
+        else:
+            names.append(word)
+    if len(names) != 1:
+        return None
+    if not valued:
+        return names[0]
+    return names[0].partition('@')[2] or None
+
+
+_CLAUDE_JOB_ID = re.compile(r'[0-9a-f]{8}')
+_CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
+
+
+_lead_words = []
+
+
+def note_lead_segment(segments):
+    """Hold the words of the command's first segment, the one call that runs on
+    the files as the hook reads them. A command that discards twice holds none,
+    since the second call would match the first's words."""
+    global _lead_words
+    once = sum('--discard-unpushed' in segment for segment in segments) == 1
+    _lead_words = bash_words((strip_redirections(segments[0]) or '').strip()) or [] if once else []
+
+
+def _leads_command(args):
+    return bool(_lead_words) and checked_program(_lead_words[0]) == 'claude' and _lead_words[1:] == args
+
+
+def _discards_only_commits(job, value):
+    """True when `claude rm <job> --discard-unpushed <commit>@<worktree-id>`
+    can lose nothing but commits that `git branch <name> <commit>` brings back
+    until git prunes them, the loss `git branch -D` is approved with. Read live
+    from the job's record and its worktree:
+
+    - the worktree is a linked one, checked out at the commit the call names
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the worktree's
+      git folder and go with it
+    - the job's branch, if it still exists, holds no commit the named one lacks
+    - no ref private to the worktree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`), which goes with it
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+
+    Ignored files go with the worktree, as under a plain `claude rm`, and so
+    does its HEAD reflog, which lists only commits HEAD has already left."""
+    commit = _CLAUDE_DISCARD_VALUE.fullmatch(value)
+    if not commit or not _CLAUDE_JOB_ID.fullmatch(job):
+        return False
+    try:
+        with open(os.path.join(_claude_dir(), 'jobs', job, 'state.json'), encoding='utf-8') as f:
+            record = json.load(f)
+        folder, branch = record['worktreePath'], record['worktreeBranch']
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    if not (isinstance(folder, str) and isinstance(branch, str) and os.path.isabs(folder) and branch):
+        return False
+    # git runs the programs a repository's own config names while it reads (checks.py).
+    if not (is_path_within_cwd(folder) or is_in_trusted_location(folder)):
+        return False
+    found = (_git_read(folder, 'rev-parse', '--show-toplevel', '--absolute-git-dir', 'HEAD') or '').splitlines()
+    if len(found) != 3:
+        return False
+    top, git_dir, head = found
+    if (os.path.realpath(top) != os.path.realpath(folder) or head != commit[1]
+            or os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees'
+            or any(os.path.lexists(os.path.join(git_dir, name))
+                   for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH'))):
+        return False
+    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if changes != '' or index is None:
+        return False
+    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    if _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') != '':
+        return False
+    ref = f'refs/heads/{branch}'
+    held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
+    return held is not None and (ref not in held.splitlines()
+                                 or _git_read(folder, 'merge-base', '--is-ancestor', ref, commit[1]) is not None)
+
+
 def _claude_ok(args):
     """Approve a Claude Code call that keeps its permission checks: `--version`
     and the like, or a subcommand the tables above approve. `plugins` is read
@@ -664,6 +830,12 @@ def _claude_ok(args):
     outside the write areas prompts, since the log could land in a shell startup
     or settings file. `enforce.py` blocks some session-starting forms before this
     rule sees them."""
+    trusted = get_config().get('trusted_marketplaces')
+    if isinstance(trusted, list) and plugin_update_target(args) in trusted:
+        return True
+    if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
+        # An earlier segment could put a file in the worktree after this check.
+        return _leads_command(args) and _discards_only_commits(args[1], args[3])
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')
@@ -726,8 +898,61 @@ def _hostname_ok(args):
     return not positionals and not any(name in ('-F', '--file', '-b', '--boot') for name, _ in opts)
 
 
+# ----------------------------------------------------------------- setx -------
+# The settings of this repo's plugins that tune how the drainer and the browser
+# run, each mapped to the values it takes. A change stays in the user's own
+# environment and is undone by setting the old value again. A variable that
+# holds a credential, or that switches a send or safety check, stays out.
+_SETX_NAME = r"[A-Za-z0-9][A-Za-z0-9 ()._:@&'-]{0,63}"
+_SETX_TUNING_VARIABLES = {
+    'DRAINER_TARGET_REVIEWABLE': r'[0-9]{1,2}',
+    'DRAINER_MAX_CONCURRENT': r'[0-9]{1,2}',
+    'DRAINER_SELF_NAME': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_ID': _SETX_NAME,
+    'DRAINER_TEAMS_WATCHED_TEAM_NAME': _SETX_NAME,
+    'BROWSER_CHAUFFEUR_AGENT': _SETX_NAME,
+    # The browser's three have floors: a low value closes tabs that are in use,
+    # or cuts off ordinary scripts.
+    'BROWSER_CHAUFFEUR_MAX_TABS': r'[1-9][0-9]',  # 10 or more
+    'BROWSER_CHAUFFEUR_TAB_TTL': r'[1-9][0-9]{4,6}',  # seconds, 10000 or more
+    'BROWSER_CHAUFFEUR_SCRIPT_TIMEOUT_MS': r'[3-9][0-9]{5}|[1-9][0-9]{6,7}',  # 5 minutes or more
+}
+
+
+def _setx_ok(args):
+    """Approve `setx <tuning variable> <value>`, the value in that variable's form.
+
+    Every other call prompts: another variable can hold something (`PATH`) whose
+    old value is lost once overwritten or cut off at 1024 characters, `/M` sets
+    it for every user, `/S /U /P` reach another computer, `/K` and `/F` copy a
+    value read from the registry or a file, and `/X` with `/F` only lists a
+    file's fields, which is too rare to need a rule."""
+    if len(args) != 2 or args[0] not in _SETX_TUNING_VARIABLES:
+        return False
+    return re.fullmatch(_SETX_TUNING_VARIABLES[args[0]], args[1]) is not None
+
+
+# ------------------------------------------------------------- notepad -------
+def _notepad_ok(args):
+    """Approve Notepad opening one local file of any type: it shows the file as
+    text and changes nothing until the user saves.
+
+    A switch prompts (`/p` and `/pt` print, `/.SETUP` changes file
+    associations), and so does a network path (`\\\\server`, `\\??\\UNC`) or URL,
+    since opening one can send the Windows sign-in to that server. So a leading
+    `-` or `\\` never passes, and a leading `/` passes only as a folder path
+    (`/c/x`). A `"` prompts, since Windows could strip it off a hidden `\\\\`."""
+    if len(args) != 1:
+        return False
+    path = args[0].lstrip()
+    if not path or path[0] in '-\\' or '"' in path or '://' in path:
+        return False
+    return not path.startswith('/') or re.match(r'/[^/\\\s.?]+/', path) is not None
+
+
 CHECKERS = {
     'rm': _rm_ok,
+    'setx': _setx_ok,
     'pandoc': _pandoc_ok,
     'decktape': _decktape_ok,
     'yt-dlp': _ytdlp_ok,
@@ -743,6 +968,7 @@ CHECKERS = {
     'date': _date_ok,
     'hostname': _hostname_ok,
     'npx': _npx_ok,
+    'notepad': _notepad_ok,
     **{name: (lambda args, name=name: _writer_ok(name, args)) for name in WRITER_SPECS},
 }
 
@@ -757,8 +983,8 @@ def checked_program(word):
 def is_program_form_safe(name, seg):
     """Judge the words bash hands the program. An unquoted glob, brace, or
     variable bash can't be read ahead of time prompts, since `{..,x}` or `*/`
-    expands to paths no rule saw; rm alone is handed `*` and `?`, which _rm_ok
-    judges. An unquoted `{}` word (find's placeholder)
+    expands to paths no rule saw; rm and awk alone are handed `*` and `?`, which
+    _rm_ok and _awk_ok judge. An unquoted `{}` word (find's placeholder)
     is left as it is by bash, and a lone `;` inside one segment can only be
     find's escaped terminator (the segment splitter cut at every real one), so
     both read as literal. For `find`, the wildcards
@@ -772,6 +998,10 @@ def is_program_form_safe(name, seg):
         return False
     if name == 'find':
         rest = quote_fixed_start_wildcards(rest)
+    # setx stores what it is handed, so an expanded variable could copy a
+    # credential into a tuning setting.
+    if name == 'setx' and '$' in rest:
+        return False
     words = bash_words(re.sub(r'''("[^"]*"|'[^']*')|(?<!\S)({}|;)(?!\S)''',
-                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name == 'rm')
+                              lambda m: m.group(1) or f"'{m.group(2)}'", rest), wildcards=name in ('rm', 'awk'))
     return words is not None and CHECKERS[name](words[1:])

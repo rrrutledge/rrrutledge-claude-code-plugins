@@ -21,12 +21,16 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
 Its `model` block is null until a code model ships.
 
 `ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
-its scored row's `draft_id`: `merged-as-is` or `changed`. The session opens a PR with its own work
-already committed and commits to it again only when Russell asks for something, so a commit after
-the scored head, or made after the PR opened (the scorer reads the head a moment after the open),
-makes it `changed`; `later_commits` holds the count. A commit that merges the base branch into the
-PR's branch (as `ship.py` does to a branch that is behind) is never a change. A PR closed unmerged
-gets no outcome, which keeps it out of the fit.
+its scored row's `draft_id`: `merged-as-is` or `changed`. Only a change Russell asked for makes a PR
+`changed`. `later_commits` counts the commits after the scored head or made after the PR opened (the
+scorer reads the head a moment after the open), leaving out merges of the base branch, which
+sessions and `ship.py` make to a branch that is behind. `asked_commits` counts those made after Russell
+first spoke once the PR was open: the earliest message he typed in the session that opened it, or
+answer he gave to one of its question dialogs, or comment or review he left on it. A commit whose
+message quotes him on a `Russell asked:` line counts too, which is how a change he asked for in
+another session is seen. One or more makes it `changed`. What he said isn't judged, so a
+question that a commit follows counts as asking. A PR closed unmerged gets no outcome, which keeps it out of the fit, and neither does one
+with later commits whose session transcript is gone.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -39,6 +43,7 @@ CLI:
 """
 
 import datetime
+import glob
 import hashlib
 import json
 import os
@@ -56,6 +61,15 @@ CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
+SLASH_RE = re.compile(r"<command-(?:name|args)>([\s\S]*?)</command-(?:name|args)>")
+# Slash commands that tend the session and ask it for nothing.
+HOUSEKEEPING_RE = re.compile(
+    r"^/(clear|compact|config|effort|fast|login|logout|mcp|model|plugin|reload-plugins|status|usage)\b")
+# A commit message line carrying what Russell said, in another session, to ask for the commit.
+ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
+# The launcher's own words in a prompt it types into a live session, which Claude Code records as typed
+# by a person (session-mgr's bg_session.py, `prompt_seed` and `brief_seed`).
+LAUNCHER_RE = re.compile(r"Your task instructions are in '|^Resume from the handoff at ")
 
 JUDGE_SYSTEM = """You are estimating, for Russell's ship-confidence system, how likely it is \
 that he will ask for a change to a pull request before merging it. You rate the situation the \
@@ -298,34 +312,106 @@ def cmd_auto_score(job_path):
 # --- the outcome ---
 
 def later_commits(commits, head, opened, base):
-    """The PR's commits after the scored head or made after the PR opened (the scorer reads the
-    head a moment after the open), leaving out merges of the base branch."""
+    """The PR's later commits, as the module docstring defines them."""
     oids = [c.get("oid") for c in commits]
     first = oids.index(head) + 1 if head in oids else len(commits)
     after = [c for i, c in enumerate(commits)
              if i >= first or (sc._parse_ts(c.get("committedDate")) or opened) > opened]
-    base_merge = re.compile(rf"^Merge (?:remote-tracking )?branch '(?:origin/)?{re.escape(base or 'main')}'")
+    base_merge = re.compile(
+        rf"^Merge (?:remote-tracking )?(?:branch )?'?(?:origin/)?(?:main|{re.escape(base or 'main')})(?:$|[';:,]| into | after )")
     return [c for c in after if not base_merge.match(c.get("messageHeadline") or "")]
+
+
+def said_in_transcript(path, after):
+    """(time, words) for each message Russell typed into the transcript at `path` after `after`,
+    and each answer he gave to a question dialog. A message typed while the session works is an
+    attachment record, the rest are user records; an answer is the dialog's tool result."""
+    for line in sc._transcript_lines(path, None):
+        if b'"human"' not in line and b'"answers"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        if e.get("isSidechain"):
+            continue
+        queued, result = e.get("attachment") or {}, e.get("toolUseResult")
+        if (e.get("type") == "user" and isinstance(result, dict)
+                and isinstance(result.get("answers"), dict)):
+            notes = [n.get("notes") or "" for n in (result.get("annotations") or {}).values()]
+            text = "\n".join([str(a) for a in result["answers"].values()] + notes).strip()
+        else:
+            if queued.get("type") == "queued_command":
+                origin, content = queued.get("origin"), queued.get("prompt")
+            elif e.get("type") == "user" and not e.get("isMeta"):
+                origin, content = e.get("origin"), (e.get("message") or {}).get("content")
+            else:
+                continue
+            if (origin or {}).get("kind") != "human":
+                continue
+            raw = sc._block_text(content)
+            # A typed slash command is all tags, so its name and arguments are its words.
+            text = sc._TAG_BLOCK.sub("", raw).strip() or " ".join(SLASH_RE.findall(raw)).strip()
+            if LAUNCHER_RE.search(text) or HOUSEKEEPING_RE.search(text):
+                continue
+        at = sc._parse_ts(e.get("timestamp"))
+        if text and at and at > after:
+            yield at, text
+
+
+def spoke_in_session(session_id, opened):
+    """When Russell typed or answered into the session after `opened`, or None when the session's
+    transcript is gone. Every account's projects folder is searched."""
+    paths = glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+    times = [at for path in paths for at, _text in said_in_transcript(path, opened)]
+    return times if paths else None
+
+
+def spoke_on_pr(pr):
+    """When Russell, who opened the PR, commented on it or reviewed it. An inline comment comes
+    inside a review."""
+    said = [(c, c.get("createdAt")) for c in pr.get("comments") or []]
+    said += [(r, r.get("submittedAt")) for r in pr.get("reviews") or []]
+    return [sc._parse_ts(at) for c, at in said
+            if at and (c.get("author") or {}).get("login") == pr["author"]["login"]]
+
+
+def read_outcome(scored):
+    """The PR's outcome as GitHub and its session's transcript show it now. Returns (status,
+    fields): `merged` with the outcome event's own fields, else `not-merged` or `no-transcript`
+    with None."""
+    pr = json.loads(_gh(["pr", "view", scored["url"], "--json",
+                         "state,commits,createdAt,author,comments,reviews"]))
+    if pr.get("state") != "MERGED":
+        return "not-merged", None
+    opened = sc._parse_ts(pr["createdAt"])
+    later = later_commits(pr.get("commits") or [], scored.get("head"), opened, scored.get("base"))
+    asked = []
+    if later:
+        in_session = spoke_in_session(scored.get("session_id"), opened)
+        if in_session is None:
+            return "no-transcript", None
+        spoke = min(in_session + spoke_on_pr(pr), default=None)
+        asked = [c for c in later if (spoke and sc._parse_ts(c["committedDate"]) > spoke)
+                 or ASKED_RE.search(c.get("messageBody") or "")]
+    return "merged", {"disposition": CHANGED if asked else MERGED_AS_IS,
+                      "later_commits": len(later), "asked_commits": len(asked)}
 
 
 def record_outcome(url):
     """Append the merged PR's outcome. Returns (status, event): status is `recorded`, or why
     nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
-    `not-merged`."""
+    `read_outcome`'s own reason."""
     found = scored_prs().get(url)
     if not found:
         return "unscored", None
     if found["outcome"]:
         return "settled", found["outcome"]
-    pr = json.loads(_gh(["pr", "view", url, "--json", "state,commits,createdAt"]))
-    if pr.get("state") != "MERGED":
-        return "not-merged", None
-    scored = found["scored"]
-    later = later_commits(pr.get("commits") or [], scored.get("head"), sc._parse_ts(pr["createdAt"]),
-                          scored.get("base"))
+    status, fields = read_outcome(found["scored"])
+    if not fields:
+        return status, None
     event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
-             "message_type": CODE, "draft_id": scored.get("draft_id"), "url": url,
-             "disposition": CHANGED if later else MERGED_AS_IS, "later_commits": len(later)}
+             "message_type": CODE, "draft_id": found["scored"].get("draft_id"), "url": url, **fields}
     sc._append_event(event, log_path())
     return "recorded", event
 

@@ -90,12 +90,13 @@ Write them to `<REPO_DIR>/.tmp/` and reference them by that path.
    Quote Russell's request verbatim, and label any requirement you add beyond his words "Inference:", open for the new session to drop.
    The new session treats every stated requirement as binding, so an unlabeled inference grows the build past what Russell asked for.
    Name the outcome Russell wants and leave the implementation open, since the new session builds the design the brief shows it.
+   A brief for building something tells the new session to do the live trial in the `git-workflow` skill's **Try it before Russell reviews it** itself.
 2. Run via the Bash tool:
 ```bash
 python "${CLAUDE_PLUGIN_ROOT}/skills/resume-sessions/scripts/ensure-session.py" --title "<SHORT TITLE>" --cwd "<REPO_DIR>" --brief "<REPO_DIR>/.tmp/handoff-<slug>.md" --model opus
 ```
 `--title` names the session in `claude agents`, the `/resume` picker, and the Claude app's session list.
-The launcher seeds the session with "Resume from the handoff at `<brief>`", prints the new session's short id and full guid, and writes the guid to `<brief>.session` as a record of the launched session's id.
+The launcher prints the new session's short id and full guid.
 Those ids are for commands; when you tell Russell about the session, name it by its `--title`, since the title is all he sees in the Claude UI.
 A drainer worker that already resolves the drainer plugin can call the drainer's `spawn-handoff.py` with the same flags instead; it forwards to the same launcher.
 
