@@ -103,6 +103,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
+  A tool or process set up to make their own work easier is offered per **Keep asks open and tentative** in the core.
   **A group post asking for introductions to an initiative its readers could join also invites the readers:** right after describing it, ask them to say if it interests them, which takes the place of the closing what-do-they-think question and stands beside the introduction request despite **One concrete question or request per message**.
 - Land on a single concrete question or request (see **Asks**, its exceptions included); in a first contact, that is the closing wish to meet.
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
