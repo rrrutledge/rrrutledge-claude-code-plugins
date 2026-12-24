@@ -2,7 +2,7 @@
 
 You are reviewing the design of a code change before any of it is written.
 
-**Inputs:** Russell's request in his own words, the path of the author's design note, and the path of the `design-review` skill file, whose step 1 says what each part of the note settles.
+**Inputs:** Russell's request in his own words, any session's proposal those words agree to, the path of the author's design note, and the path of the `design-review` skill file, whose step 1 says what each part of the note settles.
 Read the repo as needed to see what exists already.
 
 ## Step 1 - sketch your own design first
@@ -23,6 +23,7 @@ Easing the task is usually the best way to the goal, so the sketch overcomes the
 The three settle how to read his words: where they name one form of a result and another form serves the goal better in some case, the sketched feature gives, in each case, the form that best serves the goal among those the feature's data supports, within the rules at the end of this step.
 Where the data supports none, the feature reports empty or unknown.
 The three choose among ways of doing what he asked; his words and the broader-pattern question below set what the change covers.
+Where his words agree to something a session proposed before any design review, they ask for the result the proposal was meant to bring; the way the proposal gets there is the session's inference, and the sketch picks its own.
 
 Then write the smallest change that does what Russell's words ask, less whatever the rules at the end of this step trade away, joined to the existing feature and built the project's existing way, with a rough count of the net lines it adds.
 The sketch carries what Russell's words ask for through every path the changed code runs, each way it starts, stops, and fails as well as its main loop.
@@ -62,6 +63,7 @@ Read the note, then report each of these:
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
+  Step 1 reads a proposal he agreed to in chat the same way.
   Quote the constraint and the code it drives.
 - **An exception where the original should change.** The design works around an existing rule or default, with an exception, an override, or a sentence that switches it off, where Step 1 rewords the original; or it changes one, or adds a separate exception to one, and the note has no answer from Russell on it.
   A fix you propose for another finding is held to this too: when the fix goes against an existing rule, report that rule here.

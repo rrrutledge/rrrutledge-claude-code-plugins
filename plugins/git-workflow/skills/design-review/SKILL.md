@@ -17,6 +17,7 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
 
 1. **Write the design note** to `.tmp/design-note-<branch, with each / as ->.md`:
    - **Russell's words.** His request quoted verbatim from the chat, or from the handoff's quote of him, with his answer to any question this review sends him.
+     When his words agree to something a session proposed before any design review, quote the proposal beside them, marked as the session's inference.
    - **The goal, the task, and the problem.** Name the person who uses what the change makes, then these three, which every later item is settled in the context of:
      - **Goal.** What that person wants to see done in their life, or in the real world they work in.
      - **Task.** What they need to complete to move toward the goal, whatever gets built.
@@ -42,14 +43,15 @@ A refactor stack (`git-workflow`) takes one design review, run on the refactor's
      Read the test tool's documented limits before planning on it, and name the ones that shape the tests.
    - **Constraints and their source.** Every requirement the design serves, each marked with where it came from: Russell's words, the brief, or the session's own inference.
 2. **Log the note:** `<review_miss> log --kind design-note --file <note>`.
-3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
+3. **Dispatch a fresh subagent** with `design-reviewer-prompt.md`, giving it Russell's words with any proposal step 1 quotes beside them, the note's path, and this file's absolute path, and log its reply with `<review_miss> log --kind design-review --file <reply file>`.
 4. **Settle each finding before writing code.**
    Take the smaller design, or keep the note's design and add the reason to the note.
+   When the settled design, with every fix below in it, would behave differently from a proposal step 1 quotes, it goes to Russell as a question, both behaviors side by side; the design waits on his answer.
    A **missed requirement** (`design-reviewer-prompt.md`'s Step 2) gets its fix in the design, here and wherever a later review raises one.
    A **design that misses the goal** gets its fix in the design too; when the fix turns on a goal, task, or problem his words leave open, step 1's question goes to him first.
    When every way of doing what he asked misses the goal, that goes to him as a question too, with what would serve the goal.
    Refactoring, migration, and merging copies that keep the project one consistent whole are part of the design and go ahead without a question, as the first PR of a refactor stack per `git-workflow`.
    Handling a broader pattern, whether the note or the reviewer names it, goes ahead without a question too, inside the change itself, unless it revises an existing rule the request goes against, which takes step 1's question.
-   A constraint Russell never stated that drives extra code goes to him as one short question quoting the brief's or plan's wording of it; the design waits on his answer.
+   A constraint Russell never stated that drives extra code goes to him as one short question quoting its wording in the brief, plan, or proposal; the design waits on his answer.
    An **exception where the original should change** (`design-reviewer-prompt.md`'s Step 2) goes to him as step 1's question on existing rules; the design waits on his answer.
    When the note changed, log it again.
