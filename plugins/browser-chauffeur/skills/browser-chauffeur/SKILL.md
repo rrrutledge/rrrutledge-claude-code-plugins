@@ -45,9 +45,10 @@ Reserve a launched session (a separate background session) for fan-out: many ind
 A browser subagent ends by returning one of two structured results, and it never prompts the user itself.
 
 - **`DONE`** - the task finished.
-  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and, when the task's endpoint is an irreversible action, the paths of the staged-state screenshots and of every file the flow uploaded or attached (staged as below).
+  Return the outcome (pass/fail), any values quoted from the page, a final screenshot path, and any paths that **Screenshots with every button request** calls for.
 - **`HELP_NEEDED`** - the run reached a gate only the user can clear: a login wall, a CAPTCHA (except as **A human check on a site that asks agents to identify themselves** says), MFA to a phone or authenticator app, an unresolvable consent wall, or an in-page action that cannot be done headless.
   Return the reason, the URL and a stable tab locator (the `findTab` predicate, so the same tab is re-findable), exactly what the user must do, and how far the run got.
+  Also return any paths that **Screenshots with every button request** calls for.
   Leave the tab open on the correct page.
   Return `HELP_NEEDED` for such a gate whatever the brief says about asking the user, because returning it is how a subagent asks.
 
@@ -55,12 +56,16 @@ A page still unreachable for everyone after Phase 4's recovery loop, such as an 
 
 A code emailed to a mailbox under **Readable mailboxes** is fetched, not returned as `HELP_NEEDED` (see **Email-delivered MFA codes**).
 
+**Screenshots with every button request.**
+In the same turn that a session reports a form staged, or asks the user to approve or press a button on a form the run has filled any of, the user gets screenshots of that form.
+This covers every button on such a form, whether or not pressing it is irreversible.
+The screenshots show every filled field; take them per **Screenshots for the User's Phone**.
+The screenshots carry the user's personal details, so the session talking to the user sends them to the user alone with `SendUserFile` (display `render`), ahead of any prompt that waits for an answer, and sends fresh ones whenever the form changes.
+Every file the form uploads or attaches goes in that same `SendUserFile` call, so the user reviews all the input together, and goes again when the file changes.
+A run inside a subagent returns the paths of the screenshots and files to the session above it; a session without `SendUserFile` opens each file and gives its path.
+
 **The irreversible final act waits for the user.**
 The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there.
-Its staged-state screenshots show every filled field: a long form gets one image per section, readable at phone size, with no sticky header or logo covering a field; take them per **Screenshots for the User's Phone**.
-In the same turn the subagent reports the flow staged, the orchestrator sends those screenshots, which carry the user's personal details, to the user alone with `SendUserFile` (display `render`) so the user can review every field from a phone, and sends fresh ones whenever the staged form changes.
-Every file the form uploads or attaches goes in that same `SendUserFile` call, so the user reviews all the input together, and goes again when the file changes.
-A run inside a subagent hands the paths up until a session with `SendUserFile` sends them; a session without the tool opens each file and gives its path.
 The user then presses the button, or says to press it.
 An inline run stages and waits the same way.
 
