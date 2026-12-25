@@ -36,6 +36,7 @@ Splitting one flow across several subagents buys almost nothing (a screenshot bi
 Keep the loop together; split only at the seams below.
 
 **Default to an in-process subagent (the Agent tool), not a launched session.**
+Launch it as this plugin's `browser-chauffeur:browser` agent with the `model` parameter left off: the agent's definition picks a model that suits driving a browser from this skill's instructions, and a `model` on the call overrides it.
 It runs in the orchestrator's own process with a separate context window, executes in the background, and can be continued later via SendMessage with its context intact.
 Because it shares the orchestrator's `CLAUDE_PID`, any tab it opens stays owned by the still-alive orchestrator session (Phase 0, **Tying tab ownership to a session**), so the tab survives a pause at a human gate (see the help-channel below).
 Reserve a launched session (a separate background session) for fan-out: many independent browser tasks with no shared login and no mid-run gate, the way the drainer runs one headless worker per inbox item.

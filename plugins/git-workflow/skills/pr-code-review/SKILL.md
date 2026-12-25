@@ -22,7 +22,8 @@ Pass every `<gate>` call the same `--base` and `--head` the PR will use.
    Invoke the `code-review` skill at `medium` effort with the PR's head branch as the target.
    Write its findings to a `.tmp/` file and log them with `<review_miss> log --kind correctness --file <file>`.
 3. **Lean pass.**
-   Dispatch a fresh subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, Russell's request in his own words, the path of the design note `design-review` settled, and the absolute path of `design-review/design-reviewer-prompt.md`.
+   Dispatch a fresh `git-workflow:code-reviewer` subagent with `lean-reviewer-prompt.md`, giving it the base and head refs, the `code:` files, Russell's request in his own words, the path of the design note `design-review` settled, and the absolute path of `design-review/design-reviewer-prompt.md`.
+   The brief holds just these, for the reason in `design-review`'s step 3.
    The reviewer must come to the diff cold, for the same reason `writing-review` gives for its own reviewer.
    Write its reply to a `.tmp/` file and log it with `<review_miss> log --kind lean --file <file>`.
 4. Apply the findings you accept from both passes, run the repo's build and tests (the commands the repo's rule files name, per `git-workflow`), and commit once they pass.
