@@ -125,7 +125,7 @@ def test_binary_row_evaluates_conjunctions_negations_and_kind():
 
 def test_default_terms_are_flags_pairs_and_kinds():
     terms = scm.default_binary_terms()
-    assert len(terms) == 10 + 45 + 6
+    assert len(terms) == 15 + 105 + 6
     assert ["kind:reaction"] not in terms
     assert not any("few_claims" in t or "slack" in t for t in terms)
     assert ["personal"] in terms
