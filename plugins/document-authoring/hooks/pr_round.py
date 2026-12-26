@@ -17,7 +17,6 @@ out all pass. A script that pushes through its own subprocess reaches no hook.
 """
 
 import datetime
-import glob
 import json
 import os
 import re
@@ -191,12 +190,11 @@ def quote_is_his(messages, after):
     quotes = [q for q in quotes if len(q.split()) >= MIN_QUOTE_WORDS]
     if not quotes:
         return False
-    pattern = os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", "*.jsonl")
-    for path in glob.glob(pattern):
+    for path in code_confidence.sc.session_transcripts():
         try:
             if os.path.getmtime(path) <= after.timestamp():
                 continue
-            for _at, text in code_confidence.said_in_transcript(path, after):
+            for _at, text in code_confidence.sc.said_in_transcript(path, after):
                 said = " ".join(text.split()).lower()
                 if any(q in said for q in quotes):
                     return True
@@ -207,9 +205,8 @@ def quote_is_his(messages, after):
 
 def session_post_times(session_id):
     """When the session ran a command that posts a comment or review on a PR."""
-    pattern = os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl")
     times = []
-    for path in glob.glob(pattern):
+    for path in code_confidence.sc.session_transcripts(session_id):
         for line in code_confidence.sc._transcript_lines(path, None):
             if b'"tool_use"' not in line or not POSTS_ON_PR.search(line.decode("utf-8", errors="replace")):
                 continue

@@ -17,12 +17,7 @@ This section lists every send that send-confidence releases without Russell, and
 ## How the gate scores a draft
 
 For a written draft, the gate logs every stage it lets through and writes a scored row, in a background process, for any draft whose content has none yet, so the stage goes through immediately.
-That process builds the whole context itself:
-
-- **From the stage command:** the channel, recipient, thread, and account.
-- **From the review receipt:** the final `writing-review` round's rule coverage rating and the spots the rules didn't settle.
-- **From the session transcript:** the ask (every message Russell or the seed typed), the inputs (the tool results the session saw), and the count of his turns after the first.
-- **From the send-confidence log:** familiarity, as the number of other sessions that staged a draft to the same recipient.
+`send-confidence/send_confidence.py`'s docstring holds what that process reads.
 
 The scored row's draft id stays in the log, so the session records the outcome by the staged body file, per `learn-from-send.md`.
 A message that reaches Russell through no stage command has nothing for the gate to see, so it has no row for `learn-from-send.md`'s outcome step to record against.

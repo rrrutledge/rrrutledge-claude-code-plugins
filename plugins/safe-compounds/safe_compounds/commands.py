@@ -1119,11 +1119,14 @@ def is_pkg_manager_safe(seg, manager):
 
 
 # --------------------------------------------------------------- start --------
-START_SAFE_EXTENSIONS = {
+# Raster images, which Windows opens in Photos. enforce.py blocks opening one
+# (detect_start_image).
+IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico',
+                    '.tif', '.tiff', '.heic'}
+START_SAFE_EXTENSIONS = IMAGE_EXTENSIONS | {
     '.docx', '.doc', '.xlsx', '.xls', '.pptx', '.ppt', '.pdf', '.rtf', '.odt',
     '.md', '.txt', '.csv', '.tsv', '.json', '.log', '.xml', '.yaml', '.yml',
-    '.html', '.htm',
-    '.png', '.jpg', '.jpeg', '.gif', '.svg', '.webp', '.bmp', '.ico', '.tiff',
+    '.html', '.htm', '.svg',
     '.mp4', '.mov', '.webm', '.mp3', '.wav',
 }
 
@@ -1321,8 +1324,9 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Two shapes get auto-approved, both proven via a live OS process-ancestry
-# walk rather than trusting the argument:
+# Viewer programs are approved by image name (below). A `/PID` target is
+# approved in two shapes, both proven via a live OS process-ancestry walk
+# rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1331,9 +1335,12 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# Only `/PID <n>` (plus `/T` `/F`) is recognized - never `/IM`, `/S`, `/U`,
-# `/P`, `/FI`, ... - and a PID that's neither the tab host nor a proven own
-# descendant defers the whole command to a manual prompt.
+# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
+# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
+# viewer leaves its files on disk and loses at most an unsaved view edit (a
+# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
+# or a PID that's neither the tab host nor a proven own descendant defers the
+# whole command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1353,6 +1360,7 @@ def is_powershell_safe(seg):
 # simple variable expansion (and `for`/`while` loops) upstream and asks for a
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
+TASKKILL_VIEWER_IMAGES = {'photos.exe'}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1364,9 +1372,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
+    viewers = 0
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
+        if flag == '/im':
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+                return False
+            viewers += 1
+            i += 2
+            continue
         if flag == '/pid':
             if i + 1 >= len(tokens) or not tokens[i + 1].isdigit():
                 return False
@@ -1378,7 +1393,7 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return False
+        return viewers > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:

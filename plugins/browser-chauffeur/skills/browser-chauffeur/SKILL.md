@@ -62,7 +62,7 @@ This covers every button on such a form, whether or not pressing it is irreversi
 The screenshots show every filled field; take them per **Screenshots for the User's Phone**.
 The screenshots carry the user's personal details, so the session talking to the user sends them to the user alone with `SendUserFile` (display `render`), ahead of any prompt that waits for an answer, and sends fresh ones whenever the form changes.
 Every file the form uploads or attaches goes in that same `SendUserFile` call, so the user reviews all the input together, and goes again when the file changes.
-A run inside a subagent returns the paths of the screenshots and files to the session above it; a session without `SendUserFile` opens each file and gives its path.
+A run inside a subagent returns the paths of the screenshots and files to the session above it; a session without `SendUserFile` gives each image's path, and opens each other file and gives its path.
 
 **The irreversible final act waits for the user.**
 The subagent stages the flow up to the Send/Submit/Pay/Confirm button and stops there.

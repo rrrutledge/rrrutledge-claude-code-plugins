@@ -997,7 +997,14 @@ CASES = [
      "command": "chrome {https://example.com,--load-extension=ext}", "expect": "PROMPT"},
     {"id": "chrome_open_other_path", "tool": "Bash", "command": "./chrome about:blank", "expect": "PROMPT"},
 
-    # --- taskkill (self-close-my-own-tab only; anything else prompts) -------
+    # --- taskkill (own processes and viewer programs; anything else prompts) -
+    {"id": "taskkill_viewer", "tool": "Bash", "command": "taskkill //F //IM Photos.exe", "expect": "ALLOW"},
+    {"id": "taskkill_viewer_then_list", "tool": "Bash", "command": "taskkill /T /F /IM photos.exe; tasklist //FI \"IMAGENAME eq Photos.exe\"", "expect": "ALLOW"},
+    {"id": "taskkill_viewer_wildcard", "tool": "Bash", "command": "taskkill //F //IM \"Photos*\"", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_and_other", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //IM chrome.exe", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_and_foreign_pid", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //PID 4", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_filter", "tool": "Bash", "command": "taskkill //F //IM Photos.exe //FI \"STATUS eq RUNNING\"", "expect": "PROMPT"},
+    {"id": "taskkill_viewer_remote", "tool": "Bash", "command": "taskkill //S otherhost //F //IM Photos.exe", "expect": "PROMPT"},
     # A real self-target ALLOW depends on the live process tree at test time
     # (not a static literal), so it's covered by test_units.py's
     # TestTaskkill/TestSelfTabHostPid instead - these cases pin the negative
@@ -1459,6 +1466,25 @@ CASES = [
      "command": 'start "" "C:/Program Files/nodejs/node.exe" server.js', "expect": "BLOCK"},
     {"id": "start_direct_form_allows", "tool": "Bash", "command": 'python "C:/repo/.tmp/serve.py" &',
      "expect": "ALLOW"},
+    # Opening an image leaves a Photos window running; everything else still opens.
+    {"id": "start_image_blocks", "tool": "Bash", "command": 'start "" "C:\\tmp\\shot.png"', "expect": "BLOCK"},
+    {"id": "start_image_bare_blocks", "tool": "Bash", "command": "start .tmp/photo.JPG", "expect": "BLOCK"},
+    {"id": "start_image_hash_name_blocks", "tool": "Bash", "command": "start .tmp/shot#1.png", "expect": "BLOCK"},
+    {"id": "start_image_titled_blocks", "tool": "Bash", "command": 'start "Review this" shot.webp',
+     "expect": "BLOCK"},
+    {"id": "start_image_chained_blocks", "tool": "Bash", "command": "ls && start shot.gif", "expect": "BLOCK"},
+    {"id": "start_image_subshell_blocks", "tool": "Bash", "command": "(start shot.png)", "expect": "BLOCK"},
+    {"id": "own_start_script_image", "tool": "Bash", "command": "./start logo.png", "expect": "ALLOW"},
+    {"id": "start_image_as_argument", "tool": "Bash", "command": "start mspaint shot.png", "expect": "PROMPT"},
+    {"id": "explorer_select_doubled_slash", "tool": "Bash", "command": "explorer //select,C:/tmp/shot.png",
+     "expect": "PROMPT"},
+    {"id": "start_image_wrapped_blocks", "tool": "Bash", "command": "timeout 5 start shot.png", "expect": "BLOCK"},
+    {"id": "explorer_image_blocks", "tool": "Bash", "command": "explorer.exe shot.jpeg", "expect": "BLOCK"},
+    {"id": "explorer_select_image", "tool": "Bash", "command": 'explorer "/select,C:\\tmp\\shot.png"',
+     "expect": "ALLOW"},
+    {"id": "start_image_url", "tool": "Bash", "command": 'start "" https://example.com/logo.png',
+     "expect": "ALLOW"},
+    {"id": "start_pdf", "tool": "Bash", "command": 'start "" report.pdf', "expect": "ALLOW"},
     {"id": "start_claude_prefill", "tool": "Bash", "command": 'start "claude://code/new?q=hello%20world"', "expect": "ALLOW"},
     {"id": "start_claude_other_path", "tool": "Bash", "command": 'start "claude://code/other?q=hello"', "expect": "PROMPT"},
     # `wt` tab cases; terminal_tab.py says which are approved, prompted and blocked.

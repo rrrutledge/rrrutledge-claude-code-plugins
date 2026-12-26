@@ -103,6 +103,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   When Russell met them after the news came out and no source shows whether it came up, leave a `[CONFIRM: …]` (see **When unsure**).
 - **Inviting someone into a new format or initiative: describe concretely how it works and the payoff it produces, then close by asking what they think of it.**
   **Exception - something you built for them to try:** state what you did and invite them to try it, feedback welcome; whether it works is theirs to judge.
+  A tool or process set up to make their own work easier is offered per **Keep asks open and tentative** in the core.
   **A group post asking for introductions to an initiative its readers could join also invites the readers:** right after describing it, ask them to say if it interests them, which takes the place of the closing what-do-they-think question and stands beside the introduction request despite **One concrete question or request per message**.
 - Land on a single concrete question or request (see **Asks**, its exceptions included); in a first contact, that is the closing wish to meet.
 - Use the collective **"we"** for a committee/team ask, not "I" — including a joint recommendation to peers/co-leads ("I think we should merge these", not "I'd like to merge these"), even in a 1on1-style note to a couple of named people rather than a broad group; a plan of Russell's own put up for colleagues' OK keeps "I" per **Put a plan of your own up for colleagues' OK** in `groups-and-org.md`.
@@ -111,7 +112,7 @@ Each heading names the core section its rules extend, and a pointer to a section
   Trust the context; the ask stands on its own — cut the "your experience in A, B, C is exactly what we need" list.
 - **A first ask to take on a commitment opens soft, for a cold contact or one you know.**
   For a cold contact it comes after the message **A first contact builds trust first** sets, under this file's **Asks**.
-  Name the role and gauge interest ("is this of interest?", "can we talk?"), and leave the time it takes, the dates, and any change in the plan since they last heard of it for after they've engaged, even when your sources have them (the time case of the significant-ask bullet in `money-sponsors-partners.md`).
+  Name the role and gauge interest ("is this of interest?", "can we talk?"), and leave the time it takes and the dates for after they've engaged, even when your sources have them (the time case of the significant-ask bullet in `money-sponsors-partners.md`).
   Ask one thing, not a menu of next steps.
   The same softening governs pivoting an already-warm thread toward a commitment: keep it to one open "is that something we could explore together?" and cut both the concrete call-to-action and the list of benefits — then close with a no-pressure release per **Core voice**, same as any other ask.
   **When that pivot would hand the other person a specific role, go further than a softened direct question: take the harder logistics on yourself and make their part conditional on something they'd already have.** Offering to handle the setup yourself and inviting them to contribute only if they already have something ready reads as an open door; asking them to take on a piece of it, even softened and released, still reads as an assignment.
