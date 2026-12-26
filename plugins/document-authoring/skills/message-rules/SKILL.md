@@ -327,7 +327,7 @@ The specifics that most often separate a message that reads as Russell's from on
   "Russell" is only for third-party references (a formal document header) - a formal or high-stakes recipient still gets `Russ`, since formality of the topic isn't what the exception turns on. Family, spouse, and LDS sign-offs follow `family-friends-church.md`. In a multi-paragraph email, set the sign-off apart with an extra blank line above the name.
 - **Warm, direct, humble.**
   Plain words, short sentences.
-  When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
+  When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, a verbless tag hung after a comma included, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
   The exception is parallel verdicts on items from the same list: a verdict on each of two items someone sent is one idea, so they share one sentence joined by "and".
   A thing called off and what replaces it are likewise one idea, so a short answer states both in one sentence joined by "and".
   A question whose trailing clause adds a second point of the same decision for the reader to settle also splits, into two short questions, unless one open question covers both points, which is then asked once in one sentence.
@@ -498,6 +498,7 @@ His palette:
 |-------|-------------|
 | 🙁 / ☹️ / 😧 | Empathy or mild disappointment, right after an apology or bad news |
 | 👍 | Light acknowledgement, often after "Thanks" |
+| 🙂 | Softening a short, plain welcome or reassurance |
 | ✅ | Marking a logistics item handled: "Will reschedule ✅"; or closing a collaborator's open point as covered by your action; or, as a reaction, acknowledging unwelcome news per **Acknowledge with the channel's native reaction** |
 | 👇 | Pointing at a link or recording just below; or, on a nudge, at an unanswered message below (e.g. a quoted email original) |
 | 👆 | On a nudge, pointing at an unanswered message above (e.g. earlier in a Slack/Teams or text-message thread) |

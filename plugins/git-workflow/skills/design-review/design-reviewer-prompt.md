@@ -41,6 +41,11 @@ When the new code decides whether two records are the same thing, an exact ident
 The sketch names the path the problem Russell names still takes, two records of one thing that carry different identifiers, and leaves that path open.
 Record each event once, at the point where it happens; that one record beats a second path that catches the cases it misses, and the sketch names those cases.
 Things meant to behave alike share one implementation: the sketch brings a special case into the main code path at the earliest point it can, and from there the main path handles it the way it handles everything else, whatever made the case special.
+Each piece of information in a system has one source: one place in the code produces it, and every use reads it from there, so the program itself guarantees that the information is the same at every point where it is used.
+For each piece of information the change uses, the sketch finds where the project already produces it and reads it there; information the project lacks is produced once, where every use can read it.
+Where several places already produce it, the sketch keeps one and moves every use to it; that move is part of the job.
+A decision or a prediction the system makes is information too: parts of the system that settle the same thing share one result, worked out once from one set of inputs, and an input that bears on the result joins that set, since every part that reads the result depends on it.
+A value that could come out differently when worked out again is saved when it is produced, and every use reads the saved value; a use that needs the current state reads it from the one place that holds that state.
 Ask whether the case Russell names is one of a broader pattern: can other similar cases reasonably be foreseen?
 When they can, the sketch handles the pattern, with his case as its first member and the next one a small addition, even when his words name only the one.
 When none can, the sketch handles his case alone.
@@ -59,7 +64,7 @@ A report, digest, or review list of what the automation did on its own, for Russ
 
 Read the note, then report each of these:
 
-- **A bigger design.** The note's design is several times your sketch's size, or adds stored state, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
+- **A bigger design.** The note's design is several times your sketch's size, or adds stored state other than a value Step 1 says to save, refs, files, config, tracking, a report for Russell to read, a model call, a read of a process record, a second recording path, a guard Step 1 leaves out, or a category your sketch has no use for.
   Name your sketch and the lines it saves.
 - **A constraint Russell never stated.** A requirement that is the session's inference, that Russell's words don't carry, and that drives code your sketch doesn't need.
   A requirement the note sources to a brief, handoff, plan, or spec a session wrote is the session's inference, even when Russell approved the document; it carries his words where the document quotes him.
@@ -72,6 +77,8 @@ Read the note, then report each of these:
   Name the existing feature and how the new behavior joins it.
 - **A second way of doing something.** The design does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 defines it, or adds a mechanism beside an established one, or leaves sibling places doing it the old way, or carries a special case on its own code path, against Step 1's rule that things meant to behave alike share one implementation.
   Name the existing way and the files that use it.
+- **The same information from two sources.** The design has information produced in more than one place, by working it out, asking a model for it, or keeping a copy; or works out again a value Step 1 says to save; or settles something another part of the system settles from a different set of inputs, against Step 1's rule that each piece of information has one source.
+  Name the information, every place that produces it, and the one source every use should read.
 - **Docs and code disagree.** What the README or docs set down for a technical job the change does differs from how the code does it across the project.
   Name the docs and the files on each side.
 - **A name that differs from common use.** The design coins a name for a behavior that widely used tools already name, against Step 1's rule on names.
@@ -95,11 +102,11 @@ Read the note, then report each of these:
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.
   Name the check, and the test or the CI job.
 
-Every change is held to one feature per need and one way per technical job across the whole project, whether or not Russell says so.
+Every change is held to one feature per need, one way per technical job, and one source per piece of information across the whole project, whether or not Russell says so.
 
 When your sketch turns out bigger than the note's design, the note's design wins on size; say so, and report every other finding as usual.
 
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, names each behavior the way widely used tools do, keeps each caller's data with that caller, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that departs from the rule, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
+When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, names each behavior the way widely used tools do, keeps each caller's data with that caller, gives each piece of information one source, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that departs from the rule, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
