@@ -39,17 +39,17 @@ from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, SUBCOMMAND_SPE
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
-    is_in_trusted_location, is_new_loose_project_file, is_within_claude_jobs_dir,
-    is_within_alt_job_tmp_dir,
-    is_same_folder, local_script_path, normalize_path_cross_platform, path_under, read_script_file, resolve_against_cwd,
-    stray_root_entry, stray_root_reason,
+    is_in_trusted_location, is_new_loose_project_file, is_null_device, is_same_folder, is_within_alt_job_tmp_dir,
+    is_within_claude_jobs_dir, local_script_path, normalize_path_cross_platform, path_under, read_script_file,
+    resolve_against_cwd, stray_root_entry, stray_root_reason,
 )
 from .program_forms import WRITER_SPECS, _npx_ok, plugin_update_target, writer_outputs
 from .unknown_flags import _find, _git_root, _run, _which
 from .writes import looks_like_temp_file_by_name
 from .wrappers import SCRIPT_SHELLS, WRAPPERS, Run, join, unwrap, wrapper_options
 from .scripts import (PLUGIN_CACHE_INTERPRETERS, classify_interpreter_call, env_chdir_script,
-                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option)
+                      extract_script_filename, has_parent_part, is_unread_script_call, split_chdir_option,
+                      takes_next_word)
 from .shell import (
     ASSIGNMENT_ONLY, CD_WORDS, SHELL_BODY_KEYWORDS, ShellTokenizer, bash_words, command_segments, command_token,
     find_redirections, first_word,
@@ -309,12 +309,13 @@ def detect_inline_script(command):
 
 
 def detect_wrapper_picks_script(command):
-    """True if `xargs` or `find -exec` supplies the script a Python or node
-    interpreter runs: the call names no script (`xargs -n1 python`), or names it
-    with the `-I` replace string (`{}` for find). The hook never sees those file
-    names, while the same scripts named on the command line are each judged. A
-    fixed script or `-m` module that the wrapper only feeds arguments to is left
-    to the trust check, as are the help, version and syntax-check flags."""
+    """True if `xargs` or `find -exec` supplies the script or `-m` module a
+    Python or node interpreter runs: the call names no script
+    (`xargs -n1 python`), or names the script or module with the `-I` replace
+    string (`{}` for find). The hook never sees those names, while the same
+    scripts named on the command line are each judged. A fixed script or module
+    that the wrapper only feeds arguments to is left to the trust check, as are
+    the help, version and syntax-check flags."""
     interpreters = ('python', 'python3', 'py', 'node')
     for seg in command_segments(command):
         words = strip_command_prefixes(shell_tokenize(seg.strip()))
@@ -329,16 +330,22 @@ def detect_wrapper_picks_script(command):
             if not run.appended or _program(run.tokens[0]) not in interpreters:
                 continue
             args = run.tokens[1:]
-            script = next((a for a in args if not a.startswith('-')), None)
-            flags = args if script is None else args[:args.index(script)]
+            language = 'node' if _program(run.tokens[0]) == 'node' else 'python'
+            at = next((i for i, a in enumerate(args)
+                       if not a.startswith('-') and not (i and takes_next_word(args[i - 1], language))), len(args))
+            script = args[at] if at < len(args) else None
+            flags = args[:at]
+            module = next((f[2:] or script or '' for f in flags if f.startswith('-m')), '')
+            if replace and replace in module:
+                return True
             node_version = _program(run.tokens[0]) == 'node' and '-v' in flags
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
             # A script the call certainly names is checked with the words ahead of it. A script file
             # right after the interpreter is certainly the script even when its name can't be read (a
-            # wildcard). Otherwise the placeholder anywhere in the arguments counts: a valued option
-            # (`-W ignore`) or a word with no script suffix (`node inspect`) can hide the script.
+            # wildcard). Otherwise the placeholder anywhere in the arguments counts: an option no table lists
+            # (`--env-file x`) or a word with no script suffix (`node inspect`) can hide the script.
             index = fixed_script_index(run.tokens)
             if index is not None:
                 chosen = run.tokens[1:index + 1]
@@ -593,7 +600,7 @@ def detect_output_redirection(command):
     leaves its segment to the trust check, which prompts on it."""
     for seg in split_segments(command):
         for redirection in find_redirections(seg) or []:
-            if redirection.writes_file() and redirection.word() != '/dev/null':
+            if redirection.writes_file() and not is_null_device(redirection.word()):
                 return True
         if any(detect_output_redirection(body) for body in process_substitution_bodies(seg)):
             return True
@@ -1316,7 +1323,7 @@ def detect_node_report_outside(command):
             if not has_value:
                 value = words[i + 1] if i + 1 < len(words) else ''
             value = _expand_home_spelling(value)
-            if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr'):
+            if value in ('', 'stdout', 'stderr', '/dev/stdout', '/dev/stderr') or is_null_device(value):
                 continue
             if not _dest_allowed(os.path.join(os.path.expanduser(folder), os.path.expanduser(value))):
                 return value
