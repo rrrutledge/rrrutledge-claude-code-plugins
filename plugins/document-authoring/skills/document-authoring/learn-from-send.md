@@ -16,11 +16,10 @@ After Russell sends such a draft (he edited it in the app and clicked Send, or s
 2. **Record the outcome:**
 
    ```
-   python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confidence.py outcome --body-file <staged body> --sent-file <file> [--recipient "<the sent item's To>"]
-   python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confidence.py outcome --body-file <staged body> --discarded --reason "<text>" [--moot]
+   python "<this doc's folder>/../../send-confidence/send_confidence.py" outcome --body-file <staged body> --sent-file <file> [--recipient "<the sent item's To>"]
+   python "<this doc's folder>/../../send-confidence/send_confidence.py" outcome --body-file <staged body> --discarded --reason "<text>" [--moot]
    ```
 
-   (run the newest cached copy if several exist).
    `--body-file` finds the draft's scored row by rehashing the staged body against the log.
    `--recipient` names who the sent item went to, read from the same sent item as the text; a reply's stage command carries no addressee, so without it the learning session's title reads "to unknown".
    A Slack recipient given as an id appears in the title as the person's or channel's name, looked up by the command itself.
@@ -43,7 +42,7 @@ There's no replacement to stage, so `--discarded` is still the right call; `--mo
 A draft that never gets an outcome recorded here is settled by the outcome sweep:
 
 ```
-python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/send_confidence.py sweep [--dry-run] [--json]
+python "<this doc's folder>/../../send-confidence/send_confidence.py" sweep [--dry-run] [--json]
 ```
 
 It reads Russell's sent Gmail, personal Outlook, and Slack history and matches each pending written draft by thread or recipient, send time, and text similarity.
