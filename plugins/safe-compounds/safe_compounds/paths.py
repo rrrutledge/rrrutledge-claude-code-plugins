@@ -726,16 +726,19 @@ def is_in_trusted_location(path):
 # shell's: Claude Code sets them per plugin, so here they name safe-compounds.
 HOOK_ONLY_VARS = {'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA'}
 
+# Each names the folder a program reads its user's config and modules from.
+HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
+
 # Variables the current command assigns, so the hook can't know their value.
 _assigned_vars = set()
 
 
 def record_assigned_vars(segments):
-    """Note every NAME= assignment and `for` / `select` loop variable in this
-    command's segments."""
+    """Note every NAME= or NAME+= assignment, its name quoted or not, and
+    `for` / `select` loop variable in this command's segments."""
     _assigned_vars.clear()
     for seg in segments:
-        _assigned_vars.update(re.findall(r'(?:^|\s)(?:export\s+)?([A-Za-z_]\w*)=', seg))
+        _assigned_vars.update(re.findall(r'(?:^|\s)([A-Za-z_]\w*)\+?=', re.sub(r"""['"\\]""", '', seg)))
         _assigned_vars.update(re.findall(r'(?:^|[\s(])(?:for|select)\s+([A-Za-z_]\w*)', seg))
 
 

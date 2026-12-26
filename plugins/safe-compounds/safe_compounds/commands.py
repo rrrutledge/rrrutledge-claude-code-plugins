@@ -14,7 +14,7 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    HOME_FOLDER_VARIABLES, assigned_vars, from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
     resolve_against_cwd, scratch_text,
@@ -496,13 +496,15 @@ GH_AI_TRUSTED_PAIRS_BASE = {
 
 
 # Every `gh api` flag: the ones that take a value, by short and long name, then
-# the switches.
+# the switches. --hostname, which names the server, is read apart from the
+# others: `parse_gh_api` passes it only as github.com.
 _GH_API_SHORT_VALUE_FLAGS = {
     '-X': '--method', '-f': '--raw-field', '-F': '--field', '-H': '--header',
     '-q': '--jq', '-t': '--template', '-p': '--preview',
 }
 _GH_API_VALUE_FLAGS = (set(_GH_API_SHORT_VALUE_FLAGS) | set(_GH_API_SHORT_VALUE_FLAGS.values())
-                       | {'--input', '--hostname', '--cache'})
+                       | {'--input', '--cache'})
+_GH_API_READ_VALUE_FLAGS = _GH_API_VALUE_FLAGS | {'--hostname'}
 _GH_API_SWITCHES = {'-i', '-h', '--include', '--paginate', '--silent', '--slurp', '--verbose', '--help'}
 _API_FIELD_FLAGS = {'--raw-field', '--field'}
 _GRAPHQL_READ_START = re.compile(r'\s*(query\b|\{)')
@@ -540,12 +542,13 @@ def _parse_api_call(args, short_names, valued, switches, readable=None, neutral=
 
 def parse_gh_api(args):
     """_parse_api_call with gh's flags."""
-    return _parse_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS, _GH_API_SWITCHES)
+    return _parse_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS, _GH_API_SWITCHES,
+                           _GH_API_READ_VALUE_FLAGS, neutral={('--hostname', 'github.com')})
 
 
 def read_gh_api(args):
     """read_api_call with gh's flags."""
-    return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_VALUE_FLAGS)
+    return read_api_call(args, _GH_API_SHORT_VALUE_FLAGS, _GH_API_READ_VALUE_FLAGS)
 
 
 _written_beside = None
@@ -591,13 +594,7 @@ def _graphql_reads_only(flags):
     """True when every query document is a read, written out in the command or
     in a `.tmp` file a `--field` names (`query=@.tmp/q.graphql`). A document
     from any other file, a variable, or --input is unseen here, so it prompts,
-    and so does any other field that sends a file from outside `.tmp`.
-
-    `_sent_scratch_text` says when a query file passes."""
-    for name, value in flags:
-        if (name == '--field' and value.startswith('query=@')
-                and _sent_scratch_text(value.removeprefix('query=@')) is None):
-            return False
+    and so does any other field that sends a file `_sent_scratch_text` refuses."""
     params = _api_params('', flags)
     queries = [text for name, text in params if name == 'query']
     if not queries or any(text is None for _, text in params) or any(name == '--input' for name, _ in flags):
@@ -612,30 +609,63 @@ def gh_api_path(endpoint):
     return re.sub('/+', '/', path).strip('/')
 
 
-def _gh_api_safe(args, seg):
+# The variables that decide which server each CLI sends its API calls to: the
+# server's name, or the folder of the config file that names it.
+_CONFIG_HOME_VARS = HOME_FOLDER_VARIABLES | {'XDG_CONFIG_HOME'}
+_API_HOST_VARS = {
+    'gh': {'GH_HOST', 'GH_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+    'glab': {'GITLAB_HOST', 'GL_HOST', 'GITLAB_URI', 'GITLAB_API_HOST', 'GLAB_CONFIG_DIR'} | _CONFIG_HOME_VARS,
+}
+
+
+def _sets_api_host(program):
+    """True when the command assigns one of `program`'s _API_HOST_VARS, in any
+    letter case, since Windows ignores it."""
+    return any(name.upper() in _API_HOST_VARS[program] for name in assigned_vars())
+
+
+def _gh_api_safe(seg):
     """gh api: reads are fine; writes as `GH_API_WRITES` allows, with any
-    field. GraphQL sends reads and writes alike as a POST, so
-    `_graphql_reads_only` judges its fields. A word that starts with `$` stands
-    for text bash fills in, possibly a flag, so it prompts, and so does a
-    GraphQL call or a write holding a word bash could rewrite
-    (`pulls/${N:-12}/merge`), since that word could add a field or name a path
-    an `allow=False` rule covers. `seg` is the segment `args` came from."""
-    parsed = parse_gh_api(args)
-    if parsed is None or any(arg.startswith('$') for arg in args):
+    field. A read or a write goes only to github.com, whether a flag, a full URL
+    or a variable the command assigns names the server, and sends only a file
+    `_sent_scratch_text` passes. GraphQL sends reads and writes alike as a
+    POST, so `_graphql_reads_only` judges its fields.
+
+    The words are read as bash passes them. A GraphQL call or a write holding a
+    word bash could rewrite (`pulls/${N:-12}/merge`) prompts, since that word
+    could add a field or name a path an `allow=False` rule covers. A read may
+    hold a variable in double quotes, except where it could name a flag, a file
+    to send, or a server, and an unquoted `?`, which starts a query string."""
+    literal = literal_words(seg)
+    words = literal or literal_words(seg, keep_quoted=True)
+    if not words or _sets_api_host('gh') or any(word.startswith('$') for word in words):
+        return False
+    # gh takes the flags of `api` on either side of the word.
+    group_idx, _ = _gh_find_group(words)
+    parsed = parse_gh_api(words[1:group_idx] + words[group_idx + 1:])
+    if parsed is None:
         return False
     method, endpoint, flags = parsed
+    if '://' in endpoint and not endpoint.startswith('https://api.github.com/'):
+        return False
     path = gh_api_path(endpoint)
     if path == 'graphql':
-        return literal_words(seg) is not None and _graphql_reads_only(flags)
-    if method in ('GET', 'HEAD'):
-        return True
-    if '$' in endpoint or literal_words(seg) is None:
+        return literal is not None and _graphql_reads_only(flags)
+    # Every flag but --method, --jq, --silent and the host checked above counts
+    # as a parameter, so a rule that takes none refuses a body or a header.
+    params = _api_params('', flags) + [
+        (name, _sent_scratch_text(value) if name == '--input' else value) for name, value in flags
+        if name not in _API_FIELD_FLAGS | {'--method', '--jq', '--silent', '--hostname'}]
+    if any(text is None for _, text in params):
         return False
-    # Every flag but --method, --jq and --silent counts as a parameter, so a
-    # rule that takes none refuses a body, a header, or another host.
-    params = [value.partition('=')[::2] if name in _API_FIELD_FLAGS else (name, value)
-              for name, value in flags if name not in ('--method', '--jq', '--silent')]
-    return api_write_ok(GH_API_WRITES, method, path, params, lambda name, value: True)
+    if method in ('GET', 'HEAD'):
+        # A variable at the start of the path, or after a scheme's `:`, could
+        # name a server.
+        start = endpoint.removeprefix('https://api.github.com/').split('/')[0]
+        return '$' not in endpoint or not re.search('[$:]', start)
+    if '$' in endpoint or literal is None:
+        return False
+    return api_write_ok(GH_API_WRITES, method, path, params, lambda name, text: True)
 
 
 def _gh_repo_sync_ok(tokens):
@@ -700,7 +730,7 @@ def is_gh_command_safe(seg):
         subs = get_subcommands(seg, skip=group_idx + 1)
         return bool(subs) and subs[0] in ('status', 'token', 'switch')
     if group == 'api':
-        return _gh_api_safe(tokens[group_idx + 1:], seg)
+        return _gh_api_safe(seg)
     if group in GH_TRUSTED_SUBCOMMANDS:
         subs = get_subcommands(seg, skip=group_idx + 1)
         action = subs[0] if subs else ''
@@ -852,8 +882,9 @@ def _has_quick_action(text):
 def _api_params(query, flags):
     """The request's parameters as (name, text) pairs: the query string's,
     decoded as GitLab decodes them, then each field's. A `--field` value
-    `@file` sends that file's content, so its text is the content of a `.tmp`
-    file, and None for any other file. A server may read `;` in a query string
+    `@file` sends that file's content, so its text is what `_sent_scratch_text`
+    reads, None for a file it refuses. A `$` that could fill in the `@` gives None
+    too. A server may read `;` in a query string
     as a separator, and the client drops what follows a `#`, so a query string
     holding either gives None."""
     if ';' in query or '#' in query:
@@ -863,8 +894,10 @@ def _api_params(query, flags):
     for flag, field in flags:
         if flag in _API_FIELD_FLAGS:
             name, _, value = field.partition('=')
-            if flag == '--field' and value.startswith('@'):
-                value = scratch_text(value[1:])
+            if flag == '--field' and '$' in name + value[:1]:
+                value = None
+            elif flag == '--field' and value.startswith('@'):
+                value = _sent_scratch_text(value[1:])
             params.append((name, value))
     return params
 
@@ -1066,8 +1099,8 @@ def _glab_endpoint_question_mark(words):
 def is_glab_command_safe(seg):
     """`glab api` reads are fine, and so are the writes `GLAB_API_WRITES` allows;
     other `glab api` writes prompt. `--hostname gitlab.com` changes neither
-    answer, and any other host prompts, since the request, and possibly a
-    token, goes to it. A subcommand in `GLAB_COMMANDS` is approved
+    answer, and any other host prompts, named by the flag or by a variable the
+    command assigns, since the request, and possibly a token, goes to it. A subcommand in `GLAB_COMMANDS` is approved
     in the forms its entry allows, and the AI judges every other glab command,
     except that adding or listing your own pending review comments is approved
     (`_glab_draft_note_safe`), and so is merging a merge request with `mr merge`
@@ -1099,6 +1132,8 @@ def is_glab_command_safe(seg):
             return False
         return judge_command('glab', seg)
     words = bash_words(seg, wildcards=True)
+    if _sets_api_host('glab'):
+        return False
     if not words or any('$' in word and not (word.startswith('query=') and _GRAPHQL_READ_START.match(word[6:]))
                         for word in words):
         return False

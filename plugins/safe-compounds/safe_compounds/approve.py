@@ -7,7 +7,7 @@ import shlex
 from . import ai, archives, commands, engine, program_forms, rules, terminal_tab, wrappers
 from .cloud import HELP_WORD, _program, cloud_tool_name
 from .paths import (
-    is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
+    HOME_FOLDER_VARIABLES, is_admin_only_program, is_full_local_path, is_node_path_folder, is_null_device, is_on_inherited_path,
     is_one_trusted_folder, is_trusted_location_program, local_script_path,
 )
 from .go_tests import is_go_test_safe
@@ -18,7 +18,7 @@ from .scripts import (
 )
 from . import tofu_tests
 from .shell import (
-    EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
+    BRACE_LIST, EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
     unmark_wildcards,
 )
@@ -207,10 +207,6 @@ def is_help_request(seg):
 
 
 PATH_SETTERS = {'export', 'declare', 'typeset', 'readonly', 'local', 'env'}
-
-
-# Each names the folder a program reads its user's config and modules from.
-HOME_FOLDER_VARIABLES = frozenset({'HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA'})
 
 
 def _is_trusted_value_folder(folder):
@@ -481,6 +477,10 @@ def is_run_trusted(run, trusted, words):
     A CWD_FILE_COMMAND_CONFIG command (cp, mv and the like) is judged on text
     quoted from `words`, variables read, and prompts without them.
 
+    A `gh api` or `glab api` call prompts when bash could make several words of
+    one or its words aren't known: the rebuilt text would quote such a word and
+    hide a flag in it.
+
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
     `words` is known and bash would expand nothing in it, a python or node call
@@ -493,6 +493,9 @@ def is_run_trusted(run, trusted, words):
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
+    if run.tokens and _program(run.tokens[0]) in ('gh', 'glab') and 'api' in run.tokens and (
+            words is None or any(map(BRACE_LIST.search, words.tokens))):
+        return False
     if run.tokens and _program(run.tokens[0]) in commands.CWD_FILE_COMMAND_CONFIG:
         # The paths are judged as bash hands them over: rebuilt text would quote
         # a `$HOME` into a folder name. `*` and `?` are judged as written.
