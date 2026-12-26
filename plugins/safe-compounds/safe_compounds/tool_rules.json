@@ -1,9 +1,45 @@
 {
+  "arp": {
+    "unless_flags": [
+      "--delete",
+      "--file",
+      "--set",
+      "--use-device",
+      "-D",
+      "-Ds",
+      "-S",
+      "-d",
+      "-f",
+      "-s"
+    ]
+  },
   "docx2pdf": {
     "paths_inside_repo": true
   },
+  "eslint": {
+    "unless_flags": [
+      "--cache-location",
+      "--fix",
+      "--fix-dry-run",
+      "--fix-type",
+      "--output-file",
+      "-o"
+    ]
+  },
   "ffmpeg": {
     "paths_inside_repo": true
+  },
+  "gcc": {
+    "paths_inside_repo": true
+  },
+  "go": {
+    "subcommands": [
+      "doc",
+      "env",
+      "list",
+      "version",
+      "vet"
+    ]
   },
   "gofmt": {
     "unless_flags": [
@@ -13,8 +49,54 @@
   "heif-convert": {
     "paths_inside_repo": true
   },
+  "magick": {
+    "paths_inside_repo": true
+  },
+  "mise": {
+    "subcommands": [
+      "config",
+      "current",
+      "doctor",
+      "env",
+      "list",
+      "ls",
+      "ls-remote",
+      "outdated",
+      "version",
+      "where",
+      "which"
+    ],
+    "unless_flags": [
+      "--install",
+      "-i"
+    ]
+  },
   "mktemp": {
     "paths_inside_repo": true
+  },
+  "mypy": {
+    "unless_flags": [
+      "--any-exprs-report",
+      "--cache-dir",
+      "--cobertura-xml-report",
+      "--html-report",
+      "--index-report",
+      "--install-types",
+      "--junit-format",
+      "--junit-xml",
+      "--linecount-report",
+      "--lineprecision-report",
+      "--txt-report",
+      "--xml-report",
+      "--xslt-html-report",
+      "--xslt-txt-report"
+    ]
+  },
+  "nbtstat": {
+    "unless_flags": [
+      "-R",
+      "-RR"
+    ]
   },
   "pdfimages": {
     "paths_inside_repo": true
@@ -31,12 +113,104 @@
   "pdfunite": {
     "paths_inside_repo": true
   },
+  "prettier": {
+    "unless_flags": [
+      "--cache-location",
+      "--write",
+      "-w"
+    ]
+  },
   "rg": {
     "unless_flags": [
       "--hostname-bin",
       "--pre",
       "--search-zip",
       "-z"
+    ]
+  },
+  "ruff": {
+    "subcommands": [
+      "check",
+      "format",
+      "linter",
+      "rule",
+      "version"
+    ],
+    "unless_flags": [
+      "--add-noqa",
+      "--fix",
+      "--fix-only",
+      "--output-file",
+      "--unsafe-fixes"
+    ]
+  },
+  "sc": {
+    "subcommands": [
+      "EnumDepend",
+      "GetDisplayName",
+      "GetKeyName",
+      "qc",
+      "qdescription",
+      "qfailure",
+      "qfailureflag",
+      "qmanagedaccount",
+      "qprivs",
+      "qprotection",
+      "qsidtype",
+      "qtriggerinfo",
+      "query",
+      "queryex"
+    ]
+  },
+  "shellcheck": {
+    "unless_flags": [
+      "--fix"
+    ]
+  },
+  "soffice": {
+    "paths_inside_repo": true
+  },
+  "tailscale": {
+    "subcommands": [
+      "ip",
+      "netcheck",
+      "status",
+      "version",
+      "whois"
+    ]
+  },
+  "typeperf": {
+    "unless_flags": [
+      "-cf",
+      "-config",
+      "-f",
+      "-o",
+      "-q",
+      "-qx",
+      "-s",
+      "-y"
+    ]
+  },
+  "winget": {
+    "subcommands": [
+      "find",
+      "list",
+      "search",
+      "show"
+    ],
+    "unless_flags": [
+      "--log",
+      "--logs",
+      "--open-logs",
+      "--output",
+      "--verbose-logs",
+      "-o"
+    ]
+  },
+  "yq": {
+    "unless_flags": [
+      "--inplace",
+      "-i"
     ]
   }
 }
