@@ -276,13 +276,30 @@ SHELL_SCRIPT_REMEDY = ('Run the commands directly, each as its own Bash call. Fo
                        'own Bash call with run_in_background: true. For tests, run: python -m pytest <files or folder>')
 
 
+def _python_runs_inline_code(args):
+    """True when python's own options in `args` reach `-c` before `-m`.
+    `-` and `--` end the options."""
+    for word in args[:first_operand_index(args, 'python')]:
+        if word in ('-', '--'):
+            break
+        # -W and -X take the rest of their cluster as a value, as does the
+        # py launcher's -V:.
+        switch = re.match(r'-[^-WXVcm]*([cm])', word)
+        if switch:
+            return switch[1] == 'c'
+    return False
+
+
 def detect_inline_script(command):
     """The inline-code flag a python, node or shell segment uses, with its
     rewrite. A shell's script string is code the hook doesn't read, and any
     single-dash flag holding a `c` (`-c`, `-lc`) counts, wherever it follows
     the shell.
-    Words after python's `-m <module>` belong to the module, so a `-c` there
-    (pytest's config file) is not inline code.
+    Python's inline code is a `-c` among the interpreter's own options, alone or
+    in a cluster, with the code attached or in the next word (`-c CODE`,
+    `-cCODE`, `-IcCODE`). A `-c` after the script, or after `-m <module>`
+    (pytest's config file), belongs to that script or module.
+    Node's inline code is `-e` or `-pe`.
     A wrapper segment (`timeout 100 python -c ...`) is read by the command it
     launches. When unwrap can't read what xargs runs, as with a second wrapper
     under `-I` (`xargs -I{} timeout 5 sh -c ...`), the first shell word
@@ -303,13 +320,13 @@ def detect_inline_script(command):
             if word in SCRIPT_SHELLS:
                 if any(re.match(r'-[^-]*c', w) for w in words[1:]):
                     return f'{word} -c', SHELL_SCRIPT_REMEDY
-            elif word in ('python', 'python3', 'py'):
-                if '-m' in words:
-                    words = words[:words.index('-m')]
-                if '-c' in words:
-                    return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
-            elif word == 'node':
-                if '-e' in words:
+            elif word in ('python', 'python3', 'py', 'node'):
+                start = next((i for i, w in enumerate(words) if _program(w) == word), 0)
+                args = words[start + 1:]
+                if word != 'node':
+                    if _python_runs_inline_code(args):
+                        return 'python -c', 'Write a .tmp/script.py using the Write tool, then run: python .tmp/script.py'
+                elif '-e' in words or '-pe' in words:
                     return 'node -e', 'Write a .tmp/script.js using the Write tool, then run: node .tmp/script.js'
     return None, None
 
