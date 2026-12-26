@@ -29,7 +29,7 @@ import string
 import subprocess
 import tempfile
 
-from .approve import SCRIPT_FILE_SUFFIXES, runs_unvetted_copy
+from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_copy
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
@@ -335,11 +335,18 @@ def detect_wrapper_picks_script(command):
             if node_version or any(f in ('--version', '--help', '-V', '-h', '--check') or f.startswith(('-m', '-c'))
                                    for f in flags):
                 continue
-            # A script file right after the interpreter is certainly the script, so only that word is checked.
-            # Otherwise the placeholder anywhere in the arguments counts: a valued option (`-W ignore`) or a
-            # word with no script suffix (`node inspect`) can hide the script.
-            certain = not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES)
-            if script is None or (replace and any(replace in arg for arg in ([script] if certain else args))):
+            # A script the call certainly names is checked with the words ahead of it. A script file
+            # right after the interpreter is certainly the script even when its name can't be read (a
+            # wildcard). Otherwise the placeholder anywhere in the arguments counts: a valued option
+            # (`-W ignore`) or a word with no script suffix (`node inspect`) can hide the script.
+            index = fixed_script_index(run.tokens)
+            if index is not None:
+                chosen = run.tokens[1:index + 1]
+            elif not flags and script is not None and script.endswith(SCRIPT_FILE_SUFFIXES):
+                chosen = [script]
+            else:
+                chosen = args
+            if script is None or (replace and any(replace in arg for arg in chosen)):
                 return True
     return False
 
