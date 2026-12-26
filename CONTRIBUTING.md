@@ -37,7 +37,8 @@ node --test path/to/file.test.js
 ```
 
 JavaScript tests sit beside the code they cover, and some plugins need `npm install` in the folder that holds their `package.json`.
-CI tests the version-bump script and the credential reader, including the plugins' copies of it, so run a plugin's tests yourself and say in the pull request what you ran.
+CI tests safe-compounds, the version-bump script, and the credential reader, including the plugins' copies of it.
+For any other plugin, run its tests yourself and say in the pull request what you ran.
 
 ## Versions
 
