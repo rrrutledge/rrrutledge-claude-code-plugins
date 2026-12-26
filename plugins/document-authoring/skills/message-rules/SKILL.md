@@ -264,6 +264,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Float a candidate tentatively** — "also may be a great fit", not "would be a great fit". The "also" ties them to someone already named and "may" keeps it open; go straight to the person and drop the setup line.
 - **When confirming an ask, give the "why" — not how-to steps.**
   Answer yes/no, then the reason; don't walk through steps they didn't request.
+  A yes to someone asking whether they can still join something open to them takes their welcome in place of the reason (see **Treat the reader as a partner**).
 - **Offer visibility, not a future action.**
   "Let me know if you're blocked" asks to be kept informed and commits Russell to nothing; "let me know and I'll [do X]" promises a step tied to a response that hasn't come in yet.
   The same holds when what's missing is coming from someone else entirely - "I'll build theirs as soon as those come in" ties a deliverable to photos still missing, so name only what's missing now and leave the follow-through unstated.
@@ -326,7 +327,7 @@ The specifics that most often separate a message that reads as Russell's from on
   "Russell" is only for third-party references (a formal document header) - a formal or high-stakes recipient still gets `Russ`, since formality of the topic isn't what the exception turns on. Family, spouse, and LDS sign-offs follow `family-friends-church.md`. In a multi-paragraph email, set the sign-off apart with an extra blank line above the name.
 - **Warm, direct, humble.**
   Plain words, short sentences.
-  When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
+  When a reply covers more than one idea, give each its own sentence of even weight rather than chaining them into one long run-on - whether the join is a comma, an "and", or a dash or colon bolting a trailing clause onto an already-complete sentence, a verbless tag hung after a comma included, and including a ", so thanks..." that welds a thank-you onto the fact that prompted it.
   The exception is parallel verdicts on items from the same list: a verdict on each of two items someone sent is one idea, so they share one sentence joined by "and".
   A thing called off and what replaces it are likewise one idea, so a short answer states both in one sentence joined by "and".
   A question whose trailing clause adds a second point of the same decision for the reader to settle also splits, into two short questions, unless one open question covers both points, which is then asked once in one sentence.
@@ -341,6 +342,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Treat the reader as a partner.**
   Where **Register** calls for warmth, say what is good about their taking part and how it adds to what you're creating together.
   Where a narrower rule limits a message's length or leaves this praise out, that rule holds.
+  **Answer someone asking whether they can still join something open to them with just the yes and their welcome.**
 - **Open with warmth** - open on a short thanks or positive reaction to the person, what they sent, or what they've already done on the matter, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it, apart from the long-gap acknowledgment below.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
     Admiration for how they live names that specific thing too; when no source shows what it is, leave a `[CONFIRM: …]` per **When unsure**.
@@ -496,6 +498,7 @@ His palette:
 |-------|-------------|
 | 🙁 / ☹️ / 😧 | Empathy or mild disappointment, right after an apology or bad news |
 | 👍 | Light acknowledgement, often after "Thanks" |
+| 🙂 | Softening a short, plain welcome or reassurance |
 | ✅ | Marking a logistics item handled: "Will reschedule ✅"; or closing a collaborator's open point as covered by your action; or, as a reaction, acknowledging unwelcome news per **Acknowledge with the channel's native reaction** |
 | 👇 | Pointing at a link or recording just below; or, on a nudge, at an unanswered message below (e.g. a quoted email original) |
 | 👆 | On a nudge, pointing at an unanswered message above (e.g. earlier in a Slack/Teams or text-message thread) |
