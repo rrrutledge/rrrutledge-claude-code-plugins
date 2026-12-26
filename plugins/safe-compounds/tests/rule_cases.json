@@ -406,5 +406,41 @@
   "tool": "Bash",
   "command": "mise run build",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_allow_1",
+  "tool": "Bash",
+  "command": "sc query ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_2",
+  "tool": "Bash",
+  "command": "sc queryex ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_3",
+  "tool": "Bash",
+  "command": "sc qc ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_prompt_1",
+  "tool": "Bash",
+  "command": "sc stop ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_2",
+  "tool": "Bash",
+  "command": "sc delete ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_3",
+  "tool": "Bash",
+  "command": "sc config ExampleService start= disabled",
+  "expect": "PROMPT"
  }
 ]

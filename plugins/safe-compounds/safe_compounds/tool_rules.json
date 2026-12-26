@@ -65,6 +65,15 @@
       "version"
     ]
   },
+  "sc": {
+    "subcommands": [
+      "GetDisplayName",
+      "GetKeyName",
+      "qc",
+      "query",
+      "queryex"
+    ]
+  },
   "tailscale": {
     "subcommands": [
       "ip",
