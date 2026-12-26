@@ -231,5 +231,26 @@ check("undo records a discard and sends nothing",
       (u["removed"], u["disposition"], len(mail)), (None, "discarded", before))
 check("and the undone message takes no second email", refused(message_id="four@mail.example.com", emoji="👍"), True)
 
+
+
+def lost_reply(*argv):
+    out = fake_gmail(*argv)
+    if argv[0] == "--send-draft":
+        raise RuntimeError("connection reset")
+    return out
+
+
+reaction.gmail = lost_reply
+p = gm("propose", message_id="seven@mail.example.com", emoji="👍")
+check("a send that raised is reported, not counted as sent", (p["auto_sent"], p["error"]), (False, "connection reset"))
+reaction.gmail, sent = fake_gmail, len(sends())
+q = gm("propose", message_id="seven@mail.example.com", emoji="🎉")
+check("no second one goes on its own, since the first may have gone",
+      ("may already have gone" in q["waits"], len(sends())), (True, sent))
+gm("undo", draft_id=p["draft_id"])
+q = gm("propose", message_id="seven@mail.example.com", emoji="🎊")
+check("nor after his no, which can't bring it back", ("may already have gone" in q["waits"], len(sends())), (True, sent))
+check("his own yes still sends it", (gm("approve", draft_id=p["draft_id"])["disposition"], len(sends())), ("sent-as-is", sent + 1))
+
 print(f"\n{'FAILED: ' + ', '.join(failures) if failures else 'all checks passed'}")
 sys.exit(1 if failures else 0)

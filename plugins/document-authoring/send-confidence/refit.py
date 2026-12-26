@@ -50,8 +50,8 @@ One run:
 Every run builds a record for the weekly report, and every run but a dry run appends it to
 `refit-runs.jsonl`. The record holds the split, both log losses, the verdict and why a fit was
 held back, the back-test (fields in `backtest`'s docstring), passing and kept counts per kind
-and cluster under the model live after the run (in a dry run, the one that would be), each draft
-judged by its own record counted under that record, each cluster's verdict, the noise figures, and
+and cluster under the model live after the run (in a dry run, the one that would be), every artifact
+judged by its own record, a pull request included, counted under that record, each cluster's verdict, the noise figures, and
 the new fit's clearly nonzero effects.
 
 CLI:
@@ -492,8 +492,7 @@ def run(*, now=None, dry_run=False, fit_fn=None, sampler=None):
     `dry_run`; writes the next model version when the new fit passes the gate and the back-test."""
     fit_fn = fit_fn or fit
     now = now or datetime.datetime.now().astimezone()
-    drafts = sc.fold_drafts()
-    rows, own = gather(drafts), scm.record_rows(drafts)
+    rows, own = gather(sc.fold_drafts()), scm.record_rows(sc.fold_drafts(sc.load_events(sc.EVERY_LOG)))
     noise = pooled_noise()
     # A model file that exists but can't be read fails the run, so no fit replaces a model it
     # wasn't back-tested against.

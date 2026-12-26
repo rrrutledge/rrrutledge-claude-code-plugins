@@ -1656,7 +1656,7 @@ def test_a_reaction_outcome_is_all_or_nothing_and_never_labelled(monkeypatch):
 def test_an_auto_sent_reaction_leaves_the_target_until_undone():
     import send_confidence_model as scm
     scored = _propose()
-    sc.record_auto_sent(scored["draft_id"])
+    sc.record_auto_sent(scored)
     assert scm.target(sc.fold_drafts()[scored["draft_id"]]["outcome"]) is None
     sc.record_outcome(scored["draft_id"], None, discarded=True, edit_nature=[], reason="undid an auto-sent reaction")
     assert scm.target(sc.fold_drafts()[scored["draft_id"]]["outcome"]) == 0
@@ -1769,8 +1769,13 @@ def test_quotes_an_app_curled_on_the_way_out_are_no_edit(tmp_path):
 class Releaser:
     """Any type's releaser, recording what `release` and `undo` ask of it."""
 
-    def __init__(self, fails=False):
-        self.fails, self.did = fails, []
+    def __init__(self, changed=None, fails=False):
+        self.changed, self.fails, self.did = changed, fails, []
+
+    def why_changed(self, scored):
+        if isinstance(self.changed, Exception):
+            raise self.changed
+        return self.changed
 
     def send(self, scored):
         self.did.append("send")
@@ -1782,52 +1787,77 @@ class Releaser:
         return "taken back"
 
 
-def _stored(draft_id, outcome=None, kind="reaction"):
+RULE_ATTRS = {"areas": ["plugins/safe-compounds"], "recommended": "allow-rule", "response": "accepted",
+              "as_recommended": True, "matches_answer": True}
+KINDS_OF_WORK = {
+    "reaction": {"kind": {"label": "reaction"}, "channel": "slack"},
+    "code": RULE_ATTRS,
+}
+
+
+def _stored(draft_id, message_type, outcome=None):
+    path = sc.log_path(message_type)
     sc._append_event({"event": "scored", "draft_id": draft_id, "ts": "2026-12-01T10:00:00+00:00", "sha256": draft_id,
-                      "message_type": "reaction", "attributes": {"kind": {"label": kind}, "channel": "slack"}})
+                      "message_type": message_type, "attributes": KINDS_OF_WORK[message_type]}, path)
     if outcome:
-        sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": "2026-12-01T11:00:00+00:00", **outcome})
+        sc._append_event({"event": "outcome", "draft_id": draft_id, "ts": "2026-12-01T11:00:00+00:00", **outcome}, path)
 
 
-@pytest.fixture
-def waiting():
-    """A reaction, scored and waiting, with a record of 60 kept."""
+@pytest.fixture(params=list(KINDS_OF_WORK))
+def waiting(request):
+    """An artifact of each type in the list, scored and waiting, with a record of 60 kept."""
     os.makedirs(os.path.dirname(sc.model_path()), exist_ok=True)
     with open(sc.model_path(), "w", encoding="utf-8") as fh:
         json.dump({"version": 3}, fh)
+    kept = {"reaction": {"disposition": "sent-as-is", "edit_distance": 0.0}, "code": {"disposition": "merged-as-is"}}
     for i in range(60):
-        _stored(f"past-{i}", {"disposition": "sent-as-is", "edit_distance": 0.0})
-    _stored("mine")
+        _stored(f"past-{i}", request.param, kept[request.param])
+    _stored("mine", request.param)
+    return request.param
 
 
 def _mine():
-    return sc.fold_drafts()["mine"]
+    return sc.fold_drafts(sc.load_events(sc.EVERY_LOG))["mine"]
 
 
-def test_it_goes_out_once_and_comes_back_as_a_miss(waiting):
+def test_every_type_goes_out_and_comes_back_the_same_way(waiting):
     releaser = Releaser()
     assert sc.release("mine", releaser) is None
-    assert _mine()["outcome"]["disposition"] == "auto-sent"
+    assert _mine()["outcome"]["disposition"] == "auto-sent" and _mine()["unsettled"] is None
     assert "already has an outcome" in sc.release("mine", releaser)
     assert sc.undo("mine", releaser) == "taken back"
     assert releaser.did == ["send", "take back"]
     assert _mine()["outcome"]["disposition"] == "discarded"
+    assert all(e["event"] != "release" for e in sc.load_events(sc.EVERY_LOG) if e not in sc.load_events(
+        "code-log-*.jsonl" if waiting == "code" else "log-*.jsonl"))
+
+
+@pytest.mark.parametrize("changed, reason", [("he spoke", "he spoke"), (OSError("down"), "could not be read (OSError: down)")])
+def test_an_artifact_that_changed_or_cannot_be_checked_waits(waiting, changed, reason):
+    releaser = Releaser(changed)
+    assert reason in sc.release("mine", releaser)
+    assert releaser.did == [] and _mine()["outcome"] is None and _mine()["unsettled"] is None
 
 
 def test_the_verdict_is_the_log_s_at_the_moment_of_sending(waiting):
+    miss = {"reaction": {"disposition": "edited", "edit_distance": 1.0}, "code": {"disposition": "changed"}}[waiting]
     for i in range(5):
-        _stored(f"miss-{i}", {"disposition": "edited", "edit_distance": 1.0})
+        _stored(f"miss-{i}", waiting, miss)
     assert "is under the bar" in sc.release("mine", Releaser())
 
 
-def test_a_send_that_raised_stays_pending(waiting):
+def test_a_send_that_raised_is_unsettled_and_never_sent_twice(waiting):
     with pytest.raises(RuntimeError):
         sc.release("mine", Releaser(fails=True))
     assert _mine()["outcome"] is None
+    releaser = Releaser()
+    assert _mine()["unsettled"] and "may have gone out" in sc.release("mine", releaser)
+    assert releaser.did == []
 
 
 def test_work_that_matches_no_record_waits():
-    _stored("mine", kind="nudge")
+    sc._append_event({"event": "scored", "draft_id": "mine", "ts": "2026-12-01T10:00:00+00:00", "message_type": "code",
+                      "attributes": {**RULE_ATTRS, "matches_answer": None}}, sc.log_path("code"))
     assert "matches no record" in sc.release("mine", Releaser())
     assert "never scored" in sc.release("gone", Releaser())
 

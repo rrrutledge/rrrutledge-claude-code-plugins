@@ -340,7 +340,31 @@ def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
     assert explain.settled_cover(ledger, 'mcp__cal__delete_event', call_) is None
 
 
+@pytest.mark.parametrize('verdict, logged', [
+    ('allow-rule', [('allow-rule', 'b')]), ('stays-prompt', [('stays-prompt', 'b')]), ('covered', []), ('timing', [])])
+def test_record_logs_the_choice_of_a_verdict_russell_decided(env, monkeypatch, verdict, logged):
+    seen = []
+    monkeypatch.setattr(explain, 'log_choice', lambda v, branch: seen.append((v, branch)))
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', verdict,
+                                      '--reason', 'r', '--branch', 'b'])
+    explain.main()
+    assert seen == logged
+
+
+def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeypatch, capsys):
+    def hang(*a, **k):
+        raise explain.subprocess.TimeoutExpired('x', 1)
+
+    monkeypatch.setattr(explain.session_mgr, 'plugin_file', lambda *a: 'rule_choice.py')
+    monkeypatch.setattr(explain.subprocess, 'run', hang)
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', 'allow-rule', '--reason', 'r'])
+    explain.main()
+    assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'allow-rule'
+    assert 'waits for Russell' in capsys.readouterr().out
+
+
 def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch, capsys):
+    monkeypatch.setattr(explain, 'log_choice', lambda *a: None)
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 'taskkill', '--verdict', 'stays-prompt',
                                       '--reason', 'r', '--covers', r'taskkill //PID \d+'])
     explain.main()
@@ -479,16 +503,22 @@ def test_waiting_branches_are_the_unmerged_lesson_branches_with_an_open_pr(monke
     assert explain.waiting_branches('repo', None) == []
 
 
-def test_earlier_branches_are_same_shape_launches_with_no_verdict(monkeypatch):
+def test_earlier_branches_are_same_shape_launches_that_never_finished(monkeypatch):
     held = {'origin/safe-compounds-lesson/live', 'origin/safe-compounds-lesson/dead',
             'origin/safe-compounds-lesson/judged', 'origin/safe-compounds-lesson/other',
-            'origin/safe-compounds-lesson/noid'}
+            'origin/safe-compounds-lesson/noid', 'origin/safe-compounds-lesson/no-pr', 'origin/safe-compounds-lesson/dropped'}
 
     def git(repo, *args):
         code = (0 if args[-1] in held else 1) if args[0] == 'rev-parse' else 1
         return type('R', (), {'returncode': code})()
     monkeypatch.setattr(explain, 'git', git)
-    ledger = [{'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/live', 'session_id': 'aaaa'},
+    monkeypatch.setattr(explain, 'had_pr', lambda repo, branch: branch.endswith('/judged'))
+    ledger = [{'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/no-pr', 'session_id': 'ffff'},
+              {'status': 'allow-rule', 'shape': 'S', 'branch': 'safe-compounds-lesson/no-pr'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/dropped', 'session_id': 'ffff'},
+              {'status': 'allow-rule', 'shape': 'S', 'branch': 'safe-compounds-lesson/dropped'},
+              {'status': 'stays-prompt', 'shape': 'S', 'branch': 'safe-compounds-lesson/dropped'},
+              {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/live', 'session_id': 'aaaa'},
               {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/dead', 'session_id': 'bbbb'},
               {'status': 'launched', 'shape': 'S', 'branch': 'safe-compounds-lesson/judged', 'session_id': 'cccc'},
               {'status': 'allow-rule', 'shape': 'S', 'branch': 'safe-compounds-lesson/judged'},
@@ -498,5 +528,6 @@ def test_earlier_branches_are_same_shape_launches_with_no_verdict(monkeypatch):
     assert explain.earlier_branches('repo', ledger, 'S', {'aaaa-full-id'}) == [
         ('safe-compounds-lesson/dead', 'bbbb', 'gone'),
         ('safe-compounds-lesson/live', 'aaaa', 'live'),
+        ('safe-compounds-lesson/no-pr', 'ffff', 'gone'),
         ('safe-compounds-lesson/noid', '', 'unknown')]
     assert explain.earlier_branches('repo', ledger, 'S', None)[0] == ('safe-compounds-lesson/dead', 'bbbb', 'unknown')
