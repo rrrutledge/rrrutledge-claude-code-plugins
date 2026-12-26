@@ -10,6 +10,16 @@ A personal-friend reply that shares a life update of your own closes on a questi
 **Once a personal-friend email is moving as fast as a chat thread** (several replies back and forth with that friend within the same day), the greeting drops outright too, the same as a chat-style channel - the immediate, in-progress feel that normally only a Slack/Teams thread carries is what licenses dropping it, not the medium itself. (**Core voice**'s "Replying to someone who just messaged" bullet holds the email default and its exceptions; a personal-friend email at this fast-thread pace also drops the greeting the way that bullet reserves for chat.)
 - Under **1:1s often open with no greeting at all, or the person's name.**: **Exception - a personal-friend contact keeps a greeting by name over email too, chat drops it outright** (in the forms the personal-friend rules above give) - unless that email exchange is itself moving at chat speed (several same-day replies with that friend), in which case the greeting drops outright there too, per the fast-thread carve-out above.
 
+## Asks
+
+- Under **Name the concrete need, not the options.**: **Exception - an ask of a spouse leaves to Russell every part of the task that he can do.**
+  Give them what they need to know, or ask, as a question, only for what they alone can supply so that he can do the rest.
+  When a step has to be theirs and they wouldn't take it unprompted, hint at it by saying only what's so or what's needed.
+  Word a habit or action to stop as one you share ("we shouldn't ..."), which holds over the preference for "can" over "should" under **Keep asks open and tentative**.
+  A decision the two of you share stays a joint question, per that same rule.
+  Leave out every unasked line about what they should do for their own good, whether it is worded as advice or as a wish.
+  This spouse exception holds over **When asking someone to do something** and over every rule, in the core or in `situations/`, that words a request or an imperative to them or has you say you want their help.
+
 ## Core voice
 
 - Under **Sign off as "Russ" in email — no sign-off in any chat-style composer.**: In a warm, personal LDS-context message where the relationship itself is the point (writing to a missionary he supports, for instance), sign off as `Bro. [Lastname]`.
