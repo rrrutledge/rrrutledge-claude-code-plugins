@@ -21,7 +21,7 @@ from .paths import (
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
-    strip_redirections, variables_may_change,
+    strip_redirections, unmark_wildcards, variables_may_change,
 )
 
 # ---------------------------------------------------------------- curl --------
@@ -1491,17 +1491,23 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod/mkdir only when every destination passes
+    """Approve cp/mv/touch/ln/chmod/mkdir only when every path it writes passes
     _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
-    Sources may also come from safe read locations."""
+    mv removes its sources, so it also writes each one and the folder holding
+    it: the folder catches a link or a whole allowed folder that sits in a
+    read-only place. Every source must also come from a place it may be read
+    (_source_allowed).
+
+    The paths judged are the ones bash hands the program (bash_words), so `$HOME`
+    is read as the folder it names, and a word bash can't be read ahead of time
+    prompts. `*` and `?` are judged as written."""
     if command not in CWD_FILE_COMMAND_CONFIG:
         return False
-    tokens = shell_tokenize(seg)
-    if not tokens or tokens[0].replace('.exe', '') != command:
+    words = bash_words(seg, wildcards=True)
+    if not words or words[0].replace('.exe', '') != command:
         return False
 
-    dests, sources = file_operands(command, tokens[1:])
-    dests = [d.strip('"\'') for d in dests]
+    dests, sources = file_operands(command, [unmark_wildcards(word) for word in words[1:]])
     copies = command in ('cp', 'mv', 'ln')
     if not dests or copies and not sources:
         return False
@@ -1514,13 +1520,15 @@ def check_cwd_file_command(seg, command):
         # replaces the device, so both prompt.
         return command == 'cp'
 
-    for dest in dests:
-        if not (_dest_allowed(dest)
-                or (copies or command == 'mkdir') and is_path_within_trusted_destination(dest)):
-            log_debug(f"{command} destination outside allowed areas: {dest}")
+    removed = sources if command == 'mv' else []
+    folders = [os.path.dirname(src.rstrip('/\\')) or '.' for src in removed]
+    for path in dests + removed + folders:
+        if not (_dest_allowed(path)
+                or (copies or command == 'mkdir') and is_path_within_trusted_destination(path)):
+            log_debug(f"{command} would write outside allowed areas: {path}")
             return False
     for src in sources:
-        if not _source_allowed(src.strip('"\'')):
+        if not _source_allowed(src):
             log_debug(f"{command} source outside allowed areas: {src}")
             return False
     return True
