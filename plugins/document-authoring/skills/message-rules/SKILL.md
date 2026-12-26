@@ -236,6 +236,7 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Stay warm but understated.**
   In outreach re-engagement, lead with one open question; the invitation to participate carries the ask on its own, and the long-gap check-in (**Persona modes**, `1on1`) sits beside it.
   Say the thing plainly rather than reaching for a punchy interjection, a colorful idiom, or a dry aside — "she had a tough first week", not "she got a rude awakening" followed by "so that was interesting."
+  That holds for a thanks naming someone's effort for Russell, even where the drafting ask or their own message put the effort jokingly.
   When a warm contact wraps their own news in jokes or wordplay, react to the news itself with plain enthusiasm rather than volleying their wordplay back.
   The plain-speech rule above targets decorating a description, not a genuine reaction to someone else's good news — that's **Warm exclamations used genuinely**, below.
 - **Confirming a factual yes/no is where the helper tail bites hardest** (the rule itself is in `authoring-rules`).
@@ -342,6 +343,9 @@ The specifics that most often separate a message that reads as Russell's from on
 - **Treat the reader as a partner.**
   Where **Register** calls for warmth, say what is good about their taking part and how it adds to what you're creating together.
   Where a narrower rule limits a message's length or leaves this praise out, that rule holds.
+- **Announce a requested channel move first.**
+  A message that moves the exchange to a channel they asked for opens by saying so, so they connect it to the conversation they left.
+  This line holds over **Open a reply on the reaction itself** under **Brevity** and goes ahead of the thanks or other warm opener, after any long-gap acknowledgment or delay apology.
 - **Open with warmth** - open on a short thanks or positive reaction to the person, what they sent, or what they've already done on the matter, before the business, regardless of persona, why they reached out, or whether the other person did anything special; **Register** decides whose messages get it, and its neutral exceptions open without it, apart from the long-gap acknowledgment below.
   - **Aim the warm line at the person or their intent** - whether it opens or closes the message: affirm the specific, genuine thing they're actually doing or thinking about, rather than restating the deliverable as the thing you're glad of.
     Admiration for how they live names that specific thing too; when no source shows what it is, leave a `[CONFIRM: …]` per **When unsure**.
@@ -360,6 +364,7 @@ The specifics that most often separate a message that reads as Russell's from on
     A message that follows up on what was discussed at that meeting words it per **A written follow-up to a live discussion** in `outreach-and-introductions.md`.
   - **When the recipient is heading away (travel, leave), a major holiday is close, or the message reaches them over a holiday weekend or break, the end-of-year one included, the closing warm line is a short well-wish for the trip, leave, or holiday, and only one even when more than one applies;** a holiday wish also acknowledges that you're writing into their time off, so a business or favor ask takes it too, and any follow-up on getting together once they return is worded per **"We" for coordinating follow-up**.
     **A holiday that has just passed still takes the closing line, worded as a hope that they enjoyed it.**
+    **For the first few days after a holiday, the closing line is about that holiday, even when the next one is close.**
     **Wish a holiday the recipient observes:** Christmas and the end of the year are marked in much of the world, while a national holiday, a US one included, is wished only to someone in that country.
     **An ask that already leaves the next step until after the holiday takes no holiday wish,** since the words putting it after the holiday already acknowledge their time off and close the message.
     **Wish it again when an earlier message of yours on the thread already did, yesterday's included,** since each message takes its own close, and the repeated wish is still the closing warm line.
