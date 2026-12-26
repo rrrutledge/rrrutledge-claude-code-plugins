@@ -9,8 +9,8 @@ auto-send verdict (see the reactions section below). The stage gate handles ever
 has no `scored` row yet, launches a detached `auto-score` process (a draft with a slot left to fill gets its row with no score). That process builds the
 context itself - channel, recipient, thread, and account from the stage command; the reviewer's
 rule coverage and uncertain spots from the review receipt; the ask, the inputs, and the turn
-count from the session transcript; familiarity from earlier stages in this log - and calls
-`score_and_log`. Scoring is fail-open (a scorer exception never blocks the stage), so this
+count from the session transcript; familiarity from earlier stages in this log; the exchange around
+the draft from the transcript and this log (`exchange.py`) - and calls `score_and_log`. Scoring is fail-open (a scorer exception never blocks the stage), so this
 module must never raise past its own CLI entry points.
 
 The scored event stores each attribute's raw value (`attributes`), the raw inputs a model fit
@@ -19,8 +19,8 @@ cold Haiku judge that reads `uncertainty-aspects.md` whole and runs three times 
 1, so each judged attribute keeps three readings (kind keeps its majority label and how many
 readings agreed), plus the total claim count, which only a model fitted with it reads; rule
 coverage is the writing reviewer's one rating, carried on the receipt;
-turn count, familiarity, word count, an unfilled placeholder, voice, and channel come from plain
-code and are exact.
+turn count, familiarity, word count, an unfilled placeholder, voice, channel, and the three attributes of
+the exchange around the draft (`exchange.py`) come from plain code and are exact.
 
 The scored event's `model` block is the draft's score under the live coefficient file the weekly
 refit writes (`refit.py`), with the fields `send_confidence_model.score` defines. It is null
@@ -35,7 +35,8 @@ and familiarity. The weekly report reads the `score`.
 The log is an append-only JSONL file per machine under `SEND_CONFIDENCE_DIR`
 (`~/OneDrive/Claude/send-confidence` by default - see the module-level path helpers). Nothing
 is ever rewritten in place, which is what keeps concurrent per-machine appends over a synced
-folder safe; a reader folds each draft's `scored` event with its newest `outcome` event and any `seen` event.
+folder safe; a reader folds each draft's `scored` event with its newest `outcome` event and any `seen` or
+`measured` event.
 
 CLI:
     python send_confidence.py outcome (--draft-id <id> | --body-file <staged body>) \
@@ -44,6 +45,7 @@ CLI:
         --discarded [--reason "<text>"] [--moot]
     python send_confidence.py sweep [--dry-run] [--json]
     python send_confidence.py judge-past [--dry-run]   (a one-time backfill; rerun it to retry failed calls)
+    python send_confidence.py measure-past [--dry-run]   (fills in the exchange attributes past drafts lack)
     python send_confidence.py weights-suggest
     python send_confidence.py show <draft_id>
     python send_confidence.py auto-score <job.json>   (launched by the stage gate, not by hand)
@@ -422,6 +424,7 @@ def measure_attributes(body, ctx, readings):
     A reaction has no readings and no words: its kind is the stager's "reaction" and its word
     count and placeholder are None, so it never reads as a very short written draft."""
     reaction = ctx.get("message_type") == REACTION
+    exchange = ctx.get("exchange") or {}
     grounded = bool(ctx.get("ask") or ctx.get("inputs"))
     sent_count = ctx.get("sent_count")
     coverage = ctx.get("rule_coverage")
@@ -446,6 +449,9 @@ def measure_attributes(body, ctx, readings):
         "placeholder": None if reaction else has_placeholder(body),
         "voice": voice(ctx.get("channel"), ctx.get("account")),
         "channel": CHANNEL_CLASSES.get(ctx.get("channel"), "other") if ctx.get("channel") else None,
+        "kept_similarity": exchange.get("kept_similarity"),
+        "minutes_since_spoke": exchange.get("minutes_since_spoke"),
+        "approval": exchange.get("approval"),
     }
 
 
@@ -579,14 +585,17 @@ def _normalize_factors(factors):
 
 def fold_drafts(events=None):
     """{draft_id: {"scored": event, "outcome": event_or_None, "seen": bool}}, each draft's scored
-    event folded with its newest outcome event, its factors under their current names, and whether
+    event folded with its newest outcome event, its factors under their current names, the attributes
+    `exchange.measure_past` found for it later, and whether
     Russell has seen it listed as sent without him (`record_seen`). An id is read without the
     whitespace around it, since a seen mark's id can carry a trailing carriage return."""
     events = events if events is not None else load_events()
-    drafts = {}
+    drafts, measured = {}, {}
     for e in events:
         did = (e.get("draft_id") or "").strip()
         kind = e.get("event")
+        if kind == "measured":
+            measured.setdefault(did, {}).update(e["attributes"])
         if not did or kind not in ("scored", "outcome", "seen"):
             continue
         d = drafts.setdefault(did, {"scored": None, "outcome": None, "seen": False})
@@ -596,6 +605,10 @@ def fold_drafts(events=None):
             d["scored"] = {**e, "factors": _normalize_factors(e.get("factors"))}
         elif d["outcome"] is None or e.get("ts", "") >= d["outcome"].get("ts", ""):
             d["outcome"] = e
+    for did, found in measured.items():
+        if did in drafts and drafts[did]["scored"]:
+            scored = drafts[did]["scored"]
+            scored["attributes"] = {**(scored.get("attributes") or {}), **found}
     _backfill_feedback(drafts)
     return drafts
 
@@ -991,6 +1004,7 @@ def record_stage(text, sha256, meta, wait=False):
         "ask": meta.get("ask"), "inputs": (meta.get("inputs") or "")[-INPUTS_CHAR_CAP:] or None,
     }
     job = {"sha256": sha256, "body": scoring_body(text, meta.get("body_format")), "ctx": ctx,
+           "staged_at": datetime.datetime.now().astimezone().isoformat(),
            "transcript_path": meta.get("transcript_path")}
     path = os.path.join(pending_dir(), f"{sha256}.json")
     if not _claim_job(path, job):
@@ -1003,9 +1017,8 @@ def record_stage(text, sha256, meta, wait=False):
 
 
 def cmd_auto_score(job_path):
-    """The detached scorer: fill in the context the stage command couldn't carry (the ask,
-    the inputs, and the turn count from the transcript; familiarity from the log), score the
-    queued draft unless a row for its hash landed in the meantime, then remove the job.
+    """The detached scorer: fill in the context the stage command couldn't carry (module
+    docstring), with the exchange read as of the stage, score the queued draft unless a row for its hash landed in the meantime, then remove the job.
     Always exits 0 - nobody is waiting on it."""
     try:
         with open(job_path, "r", encoding="utf-8") as fh:
@@ -1025,6 +1038,12 @@ def cmd_auto_score(job_path):
                 ctx["turns_before_draft"] = found.get("turns_before_draft")
                 ctx["session_kind"] = found.get("session_kind") or ctx.get("session_kind")
             ctx["sent_count"] = prior_session_count(ctx.get("recipient"), ctx.get("session_id"))
+            try:
+                import exchange
+                ctx["exchange"] = exchange.measure_staged(job["body"], ctx, job.get("transcript_path"),
+                                                          _parse_ts(job["staged_at"]))
+            except Exception:
+                pass
             score_and_log(job["body"], job["sha256"], ctx)
     except Exception:
         pass
@@ -1990,6 +2009,15 @@ def cmd_judge_past(argv):
     return 1 if result["failed"] else 0
 
 
+def cmd_measure_past(argv):
+    import exchange
+    dry_run = "--dry-run" in argv
+    result = exchange.measure_past(dry_run=dry_run)
+    print(f"measure-past{' (dry run - nothing written)' if dry_run else ''}: {len(result['measured'])} drafts "
+          f"measured, {len(result['no_transcript'])} with no transcript left")
+    return 0
+
+
 def cmd_show(draft_id):
     d = fold_drafts().get(draft_id)
     if not d or not d["scored"]:
@@ -2002,7 +2030,7 @@ def cmd_show(draft_id):
 def main():
     argv = sys.argv[1:]
     if not argv:
-        print("usage: send_confidence.py outcome|sweep|judge-past|weights-suggest|show|auto-score ...",
+        print("usage: send_confidence.py outcome|sweep|judge-past|measure-past|weights-suggest|show|auto-score ...",
               file=sys.stderr)
         return 2
     verb, rest = argv[0], argv[1:]
@@ -2010,6 +2038,8 @@ def main():
         return cmd_outcome(rest)
     if verb == "judge-past":
         return cmd_judge_past(rest)
+    if verb == "measure-past":
+        return cmd_measure_past(rest)
     if verb == "auto-score":
         return cmd_auto_score(rest[0]) if rest else 0
     if verb == "sweep":
