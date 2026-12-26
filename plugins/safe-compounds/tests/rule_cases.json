@@ -694,5 +694,29 @@
   "tool": "Bash",
   "command": "sc config ExampleService start= disabled",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_allow_1",
+  "tool": "Bash",
+  "command": "arp -a",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_2",
+  "tool": "Bash",
+  "command": "arp -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_prompt_1",
+  "tool": "Bash",
+  "command": "arp -s 192.0.2.1 00:11:22:33:44:55",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_2",
+  "tool": "Bash",
+  "command": "arp -d 192.0.2.1",
+  "expect": "PROMPT"
  }
 ]

@@ -1,4 +1,17 @@
 {
+  "arp": {
+    "unless_flags": [
+      "--delete",
+      "--device",
+      "--file",
+      "--set",
+      "-Ds",
+      "-d",
+      "-f",
+      "-i",
+      "-s"
+    ]
+  },
   "docx2pdf": {
     "paths_inside_repo": true
   },
