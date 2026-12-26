@@ -33,8 +33,8 @@ from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_cop
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
-from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, SUBCOMMAND_SPECS, _dest_allowed,
-                       _extract_subcommand, _gh_find_group, is_launch_target_safe, sed_has_inplace_flag,
+from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
+                       SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, is_launch_target_safe, sed_has_inplace_flag,
                        start_positionals)
 from .log import log_debug
 from .paths import (
@@ -1731,9 +1731,9 @@ def detect_full_path_program(command):
 
 
 # Programs with their own argument rules, which `start` may be handed: script
-# interpreters and Notepad. The ones ending in `w` are windowless and drop the
-# output a session needs, so the direct form drops it.
-_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
+# interpreters, Notepad, and the browsers. The interpreters ending in `w` are
+# windowless and drop the output a session needs, so the direct form leaves off the `w`.
+_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'} | HEADLESS_BROWSER_NAMES
 
 
 def _start_targets(args):
@@ -1746,9 +1746,28 @@ def _start_targets(args):
     return targets
 
 
+def _app_path(name):
+    """The file Windows' `App Paths` registry key names for `name`, or None. The
+    machine-wide entry comes first, since only an install in an admin-only
+    folder runs unprompted by its path."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key = rf'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}.exe'
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            return winreg.QueryValue(hive, key).strip('"') or None
+        except OSError:
+            continue
+    return None
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
+    A browser's folder is usually off Git Bash's PATH, so for a browser named
+    bare the message names its installed file.
     `start` hides the arguments from the checks a direct call gets, and looks
     in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
@@ -1763,6 +1782,10 @@ def detect_start_direct_only(command):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            name = _program(direct)
+            if name in HEADLESS_BROWSER_NAMES and '/' not in direct:
+                path = _app_path(name)
+                direct = path.replace('\\', '/') if path else f'<full path of {name}>'
             return targets[0], f'"{direct}"' if '/' in direct else direct
     return None
 
@@ -1884,11 +1907,13 @@ def enforce_bash(command, written=None):
     started = detect_start_direct_only(command)
     if started:
         written, direct = started
+        page = (' Write a local page as a `file:///` URL.'
+                if _program(written) in HEADLESS_BROWSER_NAMES else '')
         return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
                 f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
                 'paths if `start //d` set the folder). To be notified when it '
                 'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
-                'memory runs low, so use `&` for a server that has to stay up.')
+                f'memory runs low, so use `&` for a server that has to stay up.{page}')
 
     image = detect_start_image(command)
     if image:
