@@ -135,7 +135,7 @@ def kill_tree(proc):
 
 
 def run(runtime_dir, dispatch, feed_cmd, *, dispatch_interval=60, feed_interval=300, feed_timeout=1800,
-        first_feed_wait=600, max_age=4 * 3600, max_rss_mb=600, should_recycle=None, clock=time.monotonic,
+        first_feed_wait=120,max_age=4 * 3600, max_rss_mb=600, should_recycle=None, clock=time.monotonic,
         log=None, popen=subprocess.Popen):
     """Run the keeper until it recycles. Returns "locked" when another keeper holds the lock, else the
     recycle reason."""
