@@ -13,8 +13,7 @@ Net lines added well beyond the note's count for this PR (its share under the no
 Code that does a technical job differently from the project's existing way, as the **Implementation** bullet in Step 1 of the design-reviewer prompt defines it, or leaves a sibling place the note names doing it the old way, is a finding too: name the project's existing way and the files that use it.
 So is new code for a job existing code already does that leaves out a kind of input, state, or failure the existing code handles, per **A second way of doing something** in the design-reviewer prompt: name what it leaves out.
 So is one edit repeated across several copies of the same job, per **The same edit made to several copies** in the design-reviewer prompt: name the copies and the one function the edit belongs in.
-So is a value only one caller needs inside code several callers share, per **One caller's data in shared code** in the design-reviewer prompt: name the value and the caller's home it moves to.
-So is a tool that settles whether it should take its own action, even when the note puts that decision there, per **A decision inside the tool that acts** in the design-reviewer prompt: name the decision and the step before the tool that it moves to.
+So is a module that reaches outside its task, even when the note designs it that way, per **A module that reaches outside its task** in the design-reviewer prompt: name what it reaches for, decides, or knows, and the caller or deciding module that takes it over.
 So is information that has a second source, or a value acted on after it may have stopped being true, per **The same information from two sources** in the design-reviewer prompt: name each place that produces it and the one source every use should read, or what can change the value before it is used.
 So is code that handles one case of a broader pattern, per **A one-off where more are coming** in the design-reviewer prompt: name the pattern and where the next case is added.
 So is a name the code coins, per **A name that differs from common use** in the design-reviewer prompt: name the common term.
@@ -31,7 +30,7 @@ A parser or handler is used when something in the system produces the input it h
 ## Check 3 - the change is the smallest that does the job
 
 Measured against Russell's words and the note, every line in the diff is one the job needs.
-Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the rules its existing-rules item rewords, the names its names item changes, the uses its information item moves to one source, the copies Check 1 merges, the sources Check 1 unites, nor the caller values and decisions Check 1 moves reach, and a longer construction where a shorter one reads as clearly.
+Look for an existing helper the change could call in place of a new one, an abstraction with a single caller, configuration nothing sets, a refactor of code that neither Russell's words, the places the note's existing-way item names to refactor or migrate, the rules its existing-rules item rewords, the names its names item changes, the uses its information item moves to one source, the copies Check 1 merges, the sources Check 1 unites, nor the lookups, decisions, and caller knowledge Check 1 moves out of a module reach, and a longer construction where a shorter one reads as clearly.
 What handles a pattern the note names or Check 1 asks for is needed by the job, even while the pattern has one case.
 
 ## Check 4 - a wait ends on its event
