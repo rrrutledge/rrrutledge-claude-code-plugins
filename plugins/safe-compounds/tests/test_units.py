@@ -25,7 +25,7 @@ from safe_compounds.commands import (  # noqa: E402
     is_curl_safe, is_output_redirection_safe, is_sed_command_safe, is_start_safe,
     is_taskkill_safe, check_cwd_file_command, _curl_has_write_flag,
 )
-from safe_compounds.paths import is_safe_read_location  # noqa: E402
+from safe_compounds.paths import is_safe_read_location, path_under  # noqa: E402
 from safe_compounds import paths  # noqa: E402
 from safe_compounds import commands  # noqa: E402
 from safe_compounds.program_forms import is_program_form_safe  # noqa: E402
@@ -2920,6 +2920,20 @@ class TestSensitiveReadDirsExcluded:
         os.environ['CLAUDE_CWD'] = str(tmp_path)
         src = os.path.expanduser("~/notes.txt")
         assert check_cwd_file_command(f'cp "{src}" ".tmp/notes.txt"', "cp") is True
+
+    def test_mv_of_link_in_read_only_folder_not_approved(self, tmp_path, monkeypatch):
+        repo, read_only = tmp_path / "repo", tmp_path / "read-only"
+        repo.mkdir()
+        read_only.mkdir()
+        (repo / "target").write_text("x")
+        try:
+            os.symlink(repo / "target", read_only / "shortcut")
+        except OSError:
+            pytest.skip("this account can't make symlinks")
+        os.environ['CLAUDE_CWD'] = str(repo)
+        monkeypatch.setattr(commands, "_dest_allowed", lambda path: path_under(path, str(repo)))
+        link = (read_only / "shortcut").as_posix()
+        assert check_cwd_file_command(f'mv "{link}" moved', "mv") is False
 
     def test_cp_to_downloads_approved_by_default(self, tmp_path):
         os.environ['CLAUDE_CWD'] = str(tmp_path)
