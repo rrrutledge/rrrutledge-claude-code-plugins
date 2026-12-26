@@ -256,6 +256,11 @@ A later prompt for that program then means a form nobody reviewed, and the last 
 
 A program judged for the first time also gets its flag-check decision in the same change, as the [`unknown_flags.py` docstring](safe_compounds/unknown_flags.py) describes.
 
+A rule for a GitHub or GitLab action covers both hosts and every form of the command in the same change.
+That holds for every kind of rule: an allow, a block, and an entry approvable on your word.
+The forms include the `gh api` or `glab api` call, its field and `--input` spellings, and any first-class subcommand.
+Say in the rule's comment which host or form has no counterpart or stays a prompt, and why.
+
 For a change to the source, add a corpus case in `tests/corpus_def.py` for the new decision, run the tests, and open a PR.
 
 ### Rule or code
