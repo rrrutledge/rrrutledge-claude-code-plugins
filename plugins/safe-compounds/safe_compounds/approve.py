@@ -20,6 +20,7 @@ from . import tofu_tests
 from .shell import (
     EXPANSIONS, SHELL_BODY_KEYWORDS, SHELL_RESERVED_WORDS, SHELL_STRUCTURE_ONLY, command_token, find_url_with_unquoted_glob,
     find_redirections, first_word, literal_words, shell_tokenize, split_leading_assignments, strip_redirections,
+    unmark_wildcards,
 )
 from .wildcards import write_out_wildcards
 
@@ -459,6 +460,9 @@ def is_run_trusted(run, trusted, words):
     what runs (the script and every word ahead of it, or the program, a global
     flag and the entry's words), where input would choose the command.
 
+    A CWD_FILE_COMMAND_CONFIG command (cp, mv and the like) is judged on text
+    quoted from `words`, variables read, and prompts without them.
+
     A program with a spec is judged by the shape engine on `words`, the same
     run read from the words bash hands over, so its quoting holds. When
     `words` is known and bash would expand nothing in it, a python or node call
@@ -471,7 +475,13 @@ def is_run_trusted(run, trusted, words):
             return False
         return not run.appended and words is not None and engine.allows(words.tokens, alone=False)
     from .enforce import enforce_bash
-    if (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
+    if run.tokens and _program(run.tokens[0]) in commands.CWD_FILE_COMMAND_CONFIG:
+        # The paths are judged as bash hands them over: rebuilt text would quote
+        # a `$HOME` into a folder name. `*` and `?` are judged as written.
+        if words is None or any(EXPANSIONS[char] in word for word in words.tokens for char in '[{}'):
+            return False
+        text = shlex.join(map(unmark_wildcards, words.tokens))
+    elif (words is not None and _program(run.tokens[0]) in ('node', 'python', 'python3', 'py')
             and not any(mark in word for word in words.tokens for mark in EXPANSIONS.values())
             and not any(re.search(r'[$~]', token) for token in run.tokens)):
         text = shlex.join(words.tokens)
