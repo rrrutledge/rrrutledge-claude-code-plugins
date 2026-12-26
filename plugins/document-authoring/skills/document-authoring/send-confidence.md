@@ -43,7 +43,7 @@ The same docstring holds what each PR outcome means, how it is decided, and what
 The coefficient file that scores every message with no record of its own comes from the weekly refit, a plain-code job:
 
 ```
-python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/refit.py [--dry-run] [--json]
+python "<this doc's folder>/../../send-confidence/refit.py" [--dry-run] [--json]
 ```
 
 The refit needs PyMC (`pip install pymc`) and samples with nutpie when it's installed (`pip install nutpie`); scoring reads the file with plain arithmetic and needs nothing beyond Python.
