@@ -464,7 +464,7 @@ GH_AI_TRUSTED_PAIRS_BASE = {
     'help:*',
     'issue:list', 'issue:status', 'issue:view',
     'pr:checkout', 'pr:checks', 'pr:diff', 'pr:list', 'pr:status', 'pr:update-branch', 'pr:view', 'project:*', 'repo:create', 'repo:edit', 'repo:list',
-    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:list', 'run:view', 'run:watch',
+    'release:download', 'release:list', 'release:view', 'repo:set-default', 'repo:view', 'run:download', 'run:list', 'run:view', 'run:watch',
     'workflow:list', 'workflow:view',
 }
 

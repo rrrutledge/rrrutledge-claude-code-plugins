@@ -244,5 +244,509 @@
   "tool": "Bash",
   "command": "ffmpeg -y -i in.mp4 ../outside.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_allow_1",
+  "tool": "Bash",
+  "command": "tailscale version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_allow_2",
+  "tool": "Bash",
+  "command": "tailscale status",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_tailscale_prompt_1",
+  "tool": "Bash",
+  "command": "tailscale down",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_2",
+  "tool": "Bash",
+  "command": "tailscale up",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_tailscale_prompt_3",
+  "tool": "Bash",
+  "command": "tailscale logout",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_allow_1",
+  "tool": "Bash",
+  "command": "winget search editor",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_2",
+  "tool": "Bash",
+  "command": "winget show --id Vendor.App",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_3",
+  "tool": "Bash",
+  "command": "winget list",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_prompt_1",
+  "tool": "Bash",
+  "command": "winget install --id Vendor.App",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_2",
+  "tool": "Bash",
+  "command": "winget uninstall --id Vendor.App",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_3",
+  "tool": "Bash",
+  "command": "winget upgrade --all",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_set_allow_1",
+  "tool": "Bash",
+  "command": "set -o pipefail",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_set_allow_2",
+  "tool": "Bash",
+  "command": "set -eu",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_1",
+  "tool": "Bash",
+  "command": "ruff version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_2",
+  "tool": "Bash",
+  "command": "ruff rule E501",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_3",
+  "tool": "Bash",
+  "command": "ruff linter",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_prompt_1",
+  "tool": "Bash",
+  "command": "ruff check --fix in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_2",
+  "tool": "Bash",
+  "command": "ruff format in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_3",
+  "tool": "Bash",
+  "command": "ruff clean",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_1",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -sc 5 -o out/report.csv",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_typeperf_prompt_2",
+  "tool": "Bash",
+  "command": "typeperf Processor_Total -o ../outside.txt -y",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_allow_1",
+  "tool": "Bash",
+  "command": "mise version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_allow_2",
+  "tool": "Bash",
+  "command": "mise ls",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_allow_3",
+  "tool": "Bash",
+  "command": "mise current",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mise_prompt_1",
+  "tool": "Bash",
+  "command": "mise install node",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_prompt_2",
+  "tool": "Bash",
+  "command": "mise exec node -- node app.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mise_prompt_3",
+  "tool": "Bash",
+  "command": "mise run build",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_allow_1",
+  "tool": "Bash",
+  "command": "sc query ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_2",
+  "tool": "Bash",
+  "command": "sc queryex ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_3",
+  "tool": "Bash",
+  "command": "sc qc ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_prompt_1",
+  "tool": "Bash",
+  "command": "sc stop ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_2",
+  "tool": "Bash",
+  "command": "sc delete ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_3",
+  "tool": "Bash",
+  "command": "sc config ExampleService start= disabled",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_yq_allow_1",
+  "tool": "Bash",
+  "command": "yq -o json in.yml",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_yq_allow_2",
+  "tool": "Bash",
+  "command": "yq .a in.yml",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_yq_prompt_1",
+  "tool": "Bash",
+  "command": "yq -i .a=1 in.yml",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_yq_prompt_2",
+  "tool": "Bash",
+  "command": "yq --inplace .a=1 in.yml",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_go_allow_1",
+  "tool": "Bash",
+  "command": "go version",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_go_allow_2",
+  "tool": "Bash",
+  "command": "go list ./...",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_go_prompt_1",
+  "tool": "Bash",
+  "command": "go test ./...",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_go_prompt_2",
+  "tool": "Bash",
+  "command": "go build -o ../outside.txt ./...",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_gcc_allow_1",
+  "tool": "Bash",
+  "command": "gcc -c in.c -o out/in.o",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gcc_allow_2",
+  "tool": "Bash",
+  "command": "gcc -c in.c",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_gcc_prompt_1",
+  "tool": "Bash",
+  "command": "gcc -c in.c -o ../outside.o",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_gcc_prompt_2",
+  "tool": "Bash",
+  "command": "gcc in.c -o ../outside.txt",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_shellcheck_allow_1",
+  "tool": "Bash",
+  "command": "shellcheck in.sh",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_shellcheck_allow_2",
+  "tool": "Bash",
+  "command": "shellcheck -x in.sh",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_shellcheck_prompt_1",
+  "tool": "Bash",
+  "command": "shellcheck --fix in.sh",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_allow_4",
+  "tool": "Bash",
+  "command": "ruff check .",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_allow_5",
+  "tool": "Bash",
+  "command": "ruff rule E501",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_ruff_prompt_4",
+  "tool": "Bash",
+  "command": "ruff check --fix .",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_ruff_prompt_5",
+  "tool": "Bash",
+  "command": "ruff check --output-file ../outside.txt .",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mypy_allow_1",
+  "tool": "Bash",
+  "command": "mypy in.py",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mypy_allow_2",
+  "tool": "Bash",
+  "command": "mypy --strict in.py",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_mypy_prompt_1",
+  "tool": "Bash",
+  "command": "mypy --junit-xml ../outside.xml in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_mypy_prompt_2",
+  "tool": "Bash",
+  "command": "mypy --html-report ../outside in.py",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_eslint_allow_1",
+  "tool": "Bash",
+  "command": "eslint in.js",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_eslint_allow_2",
+  "tool": "Bash",
+  "command": "eslint --quiet in.js",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_eslint_prompt_1",
+  "tool": "Bash",
+  "command": "eslint --fix in.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_eslint_prompt_2",
+  "tool": "Bash",
+  "command": "eslint -o ../outside.txt in.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_prettier_allow_1",
+  "tool": "Bash",
+  "command": "prettier in.js",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_prettier_allow_2",
+  "tool": "Bash",
+  "command": "prettier --check in.js",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_prettier_prompt_1",
+  "tool": "Bash",
+  "command": "prettier --write in.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_prettier_prompt_2",
+  "tool": "Bash",
+  "command": "prettier -w in.js",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_magick_allow_1",
+  "tool": "Bash",
+  "command": "magick in.png out/out.jpg",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_magick_allow_2",
+  "tool": "Bash",
+  "command": "magick in.png -resize 50 out.png",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_magick_prompt_1",
+  "tool": "Bash",
+  "command": "magick in.png ../outside.jpg",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_soffice_allow_1",
+  "tool": "Bash",
+  "command": "soffice --headless --convert-to pdf --outdir out in.docx",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_soffice_prompt_1",
+  "tool": "Bash",
+  "command": "soffice --headless --convert-to pdf --outdir ../outside in.docx",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_allow_4",
+  "tool": "Bash",
+  "command": "sc query ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_5",
+  "tool": "Bash",
+  "command": "sc qc ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_allow_6",
+  "tool": "Bash",
+  "command": "sc qfailure ExampleService",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_sc_prompt_4",
+  "tool": "Bash",
+  "command": "sc stop ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_5",
+  "tool": "Bash",
+  "command": "sc delete ExampleService",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_sc_prompt_6",
+  "tool": "Bash",
+  "command": "sc config ExampleService start= disabled",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_allow_1",
+  "tool": "Bash",
+  "command": "arp -a",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_allow_2",
+  "tool": "Bash",
+  "command": "arp -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_arp_prompt_1",
+  "tool": "Bash",
+  "command": "arp -s 192.0.2.1 00:11:22:33:44:55",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_arp_prompt_2",
+  "tool": "Bash",
+  "command": "arp -d 192.0.2.1",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_nbtstat_allow_1",
+  "tool": "Bash",
+  "command": "nbtstat -A 192.0.2.10",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_allow_2",
+  "tool": "Bash",
+  "command": "nbtstat -n",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_allow_3",
+  "tool": "Bash",
+  "command": "nbtstat -c",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_nbtstat_prompt_1",
+  "tool": "Bash",
+  "command": "nbtstat -R",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_nbtstat_prompt_2",
+  "tool": "Bash",
+  "command": "nbtstat -RR",
+  "expect": "PROMPT"
  }
 ]
