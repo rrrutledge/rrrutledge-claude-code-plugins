@@ -57,6 +57,12 @@ from .shell import (
     split_segments, strip_command_prefixes, strip_redirections, strip_var_assignment,
 )
 
+_POWERSHELL_PROGRAMS = ('powershell', 'pwsh')
+_POWERSHELL_REASON = (
+    'BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
+    'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
+    'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
+
 POWERSHELL_CMDLETS = {
     'Get-ChildItem': 'ls (list) or find (recursive search)',
     'Set-Location': 'cd',
@@ -2022,12 +2028,10 @@ def enforce_bash(command, written=None):
 
     for seg in command_segments(command):
         word = first_word(seg.strip())
-        if word.lower().removesuffix('.exe') in ('powershell', 'pwsh'):
+        if word.lower().removesuffix('.exe') in _POWERSHELL_PROGRAMS:
             from .commands import is_powershell_safe
             if not is_powershell_safe(seg):
-                return ('BLOCKED: PowerShell (pwsh / powershell) run from Bash. The hook can\'t check what a '
-                        'PowerShell command does, while it has approval rules for bash commands. Rewrite this '
-                        'as bash commands, or as a Python script in .tmp/ for anything Windows-specific.')
+                return _POWERSHELL_REASON
         if terminal_tab.is_terminal_program(word) and terminal_tab.is_refused_powershell(seg):
             return ('BLOCKED: PowerShell run in a Windows Terminal tab (wt). The hook can\'t check what a '
                     f'PowerShell command does. Use {terminal_tab.ALLOWED_FORMS}.')
@@ -2182,4 +2186,66 @@ def enforce_bash(command, written=None):
                 f'from what is written. For a literal dollar sign, write \\{positional} or single-quote '
                 'the argument.')
 
-    return None
+    # After every block on the call as written, so those messages come first.
+    return detect_wrapped_block(command)
+
+
+def detect_wrapped_block(command):
+    """The block reason for a command that a wrapper or shell keyword runs
+    (`timeout 5 git ...`, `then ...`), else None. A wrapper splits a call the
+    way `&&` does, and the blocks, most of which read a segment's first word,
+    apply to what follows it. Each wrapped segment is swapped for what it runs
+    and the whole call is judged again, so the check for a shell reading stdin
+    still sees the `curl` that feeds it: `curl ... | timeout 60 bash` prompts,
+    as `curl ... | bash` does.
+
+    PowerShell is refused behind any wrapper the hook can read. A segment given
+    a variable or run under `env -C` is otherwise left as written, since the
+    blocks would judge it without the variable or the folder change. `xargs` and
+    `find` stay in the segment, for the checks on what they feed."""
+    unwrapped = command
+    for seg, words in zip(split_segments(command), command_segments(command)):
+        words = words.replace('\\\n', '')
+        written = shell_tokenize(words)
+        inner = words.strip().lstrip(' \t\r\n&({')
+        # A `)` with no `(` left to match closes a group around the command.
+        while inner.endswith(')') and inner.count(')') > inner.count('('):
+            inner = inner[:-1].rstrip()
+        rest, plain = _peel_wrappers(shell_tokenize(inner))
+        if not rest:
+            continue
+        if _program(written[0]) not in _POWERSHELL_PROGRAMS and any(
+                _program(run.tokens[0]) in _POWERSHELL_PROGRAMS for run in _program_runs(shlex.join(rest))):
+            return _POWERSHELL_REASON
+        if plain and rest != written:
+            unwrapped = unwrapped.replace(seg.strip(), shlex.join(rest), 1)
+    return enforce_bash(unwrapped) if unwrapped != command else None
+
+
+def _peel_wrappers(words):
+    """(`words` past leading shell keywords, group openers, assignments and
+    wrappers other than `xargs`, False when one of those set a variable or
+    changed folder)."""
+    plain = True
+    while words:
+        program = _program(words[0])
+        if words[0][:1] in ('(', '{'):
+            opened = words[0].lstrip('({')
+            words = [opened, *words[1:]] if opened else words[1:]
+        elif re.match(r'\w+\+?=', words[0]):
+            words, plain = words[1:], False
+        elif program in WRAPPERS and program != 'xargs':
+            options = wrapper_options(program, words)
+            if options is None:
+                folder, inner = _split_env_chdir(words)
+                if not folder:
+                    break
+                words, plain = inner, False
+            else:
+                i, env_set, _ = options
+                words, plain = words[i:], plain and not env_set
+        elif program not in WRAPPERS and strip_command_prefixes(words) != words:
+            words = words[1:]
+        else:
+            break
+    return words, plain

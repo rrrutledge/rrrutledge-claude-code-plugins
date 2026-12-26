@@ -1317,10 +1317,9 @@ def is_powershell_safe(seg):
     powershell -NoProfile -Command "[System.Environment]::GetEnvironmentVariable('NAME')"
     The hook can't check what any other PowerShell command does, so enforce.py
     BLOCKs every other segment that starts with `pwsh`/`powershell` (any
-    letter case, with or without `.exe`), and a PowerShell name is never
-    taken from a settings.json allow entry. A PowerShell run
-    behind a trusted wrapper (`env pwsh ...`) slips past the block, the same
-    wrapper gap `approve.runs_unvetted_copy` describes."""
+    letter case, with or without `.exe`), one a wrapper launches included
+    (`enforce.detect_wrapped_block`, which refuses the env read there too), and a
+    PowerShell name is never taken from a settings.json allow entry."""
     return bool(POWERSHELL_ENV_PATTERN.match(seg.strip()))
 
 
