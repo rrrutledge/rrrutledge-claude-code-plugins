@@ -138,8 +138,8 @@ from . import checks
 from .cloud import _program
 from .commands import _dest_allowed
 from .log import log_debug
-from .paths import (convert_msys_path_to_windows, is_dev_checkout, is_in_trusted_location, is_path_within_cwd,
-                    note_new_worktree)
+from .paths import (convert_msys_path_to_windows, from_folder, is_dev_checkout, is_in_trusted_location,
+                    is_path_within_cwd, note_new_worktree)
 from .shell import EXPANSIONS, bash_words
 
 SPEC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'specs')
@@ -220,9 +220,7 @@ class Call:
     def located(self, path):
         """`path` as the program reads it, relative ones from the chdir folder."""
         path = os.path.expanduser(path)
-        if self.chdirs and not (os.path.isabs(path) or path.startswith(('/', '\\'))):
-            return os.path.join(self.folder(), path)
-        return path
+        return from_folder(path, self.folder()) if self.chdirs else path
 
 
 def _read_options(spec, table, words, i, stop_at_positional, call, owner, lenient=False):

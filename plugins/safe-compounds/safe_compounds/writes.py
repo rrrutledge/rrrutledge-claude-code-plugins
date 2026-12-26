@@ -223,7 +223,7 @@ def decide_write_edit(file_path):
             'themselves.'
         )
 
-    # The same places cp/mv/ln/mkdir may write outside the repo. A dir the user already covered with an
+    # The same places cp/mv/ln/link/mkdir may write outside the repo. A dir the user already covered with an
     # Edit/Write allow rule is theirs to have granted. A trusted destination dir (~/Downloads plus
     # config extras) takes a Write or Edit of a file that already exists as well as a new one:
     # cp and mv may already overwrite a file there, so a Write or Edit is as reversible as they are.

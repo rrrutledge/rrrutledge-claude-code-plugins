@@ -104,15 +104,16 @@ def shell_tokenize(text):
         return text.split()
 
 
-def split_options(args, valued):
+def split_options(args, valued, switches=frozenset()):
     """Split args into ([(name, value)], positionals) the way getopt reads them.
 
     `valued` names the options that take a value, as `-o FILE`, `-oFILE`,
     `--output FILE` or `--output=FILE`. A long option written as an unambiguous
-    prefix of a long name in `valued` is reported under the full name, since GNU
-    tools accept `--out` for `--output`. Short options may be clustered (`-rf`).
+    prefix of a long name in `valued` or `switches` (options that take no value)
+    is reported under the full name, since GNU tools accept `--out` for
+    `--output`. Short options may be clustered (`-rf`).
     Everything after `--` is positional."""
-    long_names = {n for n in valued if n.startswith('--')}
+    long_names = {n for n in (*valued, *switches) if n.startswith('--')}
     opts, positionals = [], []
     i = 0
     while i < len(args):

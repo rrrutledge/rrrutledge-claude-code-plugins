@@ -49,8 +49,10 @@ Open the PR once every part of the work is done: side jobs finished, reviews run
 Then, on a finished GitHub PR he hasn't ruled on, run this as a background command; the score decides, so run it whatever the PR changes:
 
 ```
-python ~/.claude/plugins/cache/*/document-authoring/*/send-confidence/code_confidence.py auto-merge --pr <n>
+python "<writing-flow base directory>/../../send-confidence/code_confidence.py" auto-merge --pr <n>
 ```
+
+`<writing-flow base directory>` is the folder the `document-authoring:writing-flow` skill names when it loads; load that skill first if this session has not.
 
 When it prints `WAITS`, hand Russell the link and wait.
 Otherwise it shipped the PR with the `ship-plugin` skill's script, so handle its output by that skill, from step 2 on.

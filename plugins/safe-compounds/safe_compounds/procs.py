@@ -176,6 +176,16 @@ def is_absent(pid, snapshot=None):
         return False
 
 
+def image_name(pid):
+    """The lowercase exe name `pid` is running, or None when it isn't in the
+    process list or the list can't be read."""
+    try:
+        entry = _snapshot().get(pid)
+        return entry[1] if entry else None
+    except Exception:
+        return None
+
+
 def windows_pid_for_bash_pid(pid):
     """Return the Windows PID behind a Git Bash process number, as Git Bash's
     own `ps` reports it (its WINPID column), or None when ps is missing,

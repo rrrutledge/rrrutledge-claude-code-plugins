@@ -1,6 +1,6 @@
 """Per-command safety checkers for commands that need more than name-trust:
 gh write-protection, curl destination rules, sed -i, package managers,
-start launchers, and CWD-scoped file operations (cp/mv/touch/ln/chmod/mkdir).
+start launchers, and CWD-scoped file operations (cp/mv/touch/ln/link/chmod/mkdir).
 """
 import json
 import os
@@ -14,10 +14,10 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    from_folder, is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
     is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
     is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
-    scratch_text,
+    resolve_against_cwd, scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
@@ -1327,9 +1327,9 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Viewer programs are approved by image name (below). A `/PID` target is
-# approved in two shapes, both proven via a live OS process-ancestry walk
-# rather than trusting the argument:
+# Viewer and restartable programs have their own rules (below). Any other
+# `/PID` target is approved in two shapes, both proven via a live OS
+# process-ancestry walk rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1338,12 +1338,17 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
-# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
-# viewer leaves its files on disk and loses at most an unsaved view edit (a
-# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
-# or a PID that's neither the tab host nor a proven own descendant defers the
-# whole command to a manual prompt.
+# A target is a `/PID <n>` or an `/IM <name>`, with `/T` `/F` as the only other
+# flags. Beyond the two PID shapes above:
+#   - `/IM` may name a viewer in TASKKILL_VIEWER_IMAGES. Closing a viewer
+#     leaves its files on disk and loses at most an unsaved view edit (a crop
+#     or filter).
+#   - `/IM`, or the `/PID` of a process running it, may name a program in
+#     TASKKILL_RESTARTABLE_IMAGES: ending it loses no saved work and starting
+#     it again resumes where it was. Not with `/T`, which would also end
+#     whatever the program launched.
+# `/S`, `/U`, `/P`, `/FI`, a wildcard, or any other target defers the whole
+# command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1364,6 +1369,7 @@ def is_powershell_safe(seg):
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
 TASKKILL_VIEWER_IMAGES = {'photos.exe'}
+TASKKILL_RESTARTABLE_IMAGES = {'onedrive.exe'}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1375,14 +1381,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
-    viewers = 0
+    named = 0
+    tree = any(_normalize_taskkill_flag(token) == '/t' for token in tokens)
+    restartable = set() if tree else TASKKILL_RESTARTABLE_IMAGES
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
         if flag == '/im':
-            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES | restartable:
                 return False
-            viewers += 1
+            named += 1
             i += 2
             continue
         if flag == '/pid':
@@ -1396,12 +1404,14 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return viewers > 0
+        return named > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:
         # is_absent goes last: a target can exit while the ancestry walk runs.
-        if not (pid == host_pid or procs.is_own_descendant(pid) or procs.is_absent(pid)):
+        if not (pid == host_pid or procs.is_own_descendant(pid)
+                or procs.image_name(pid) in restartable
+                or procs.is_absent(pid)):
             log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
             return False
     return True
@@ -1450,21 +1460,25 @@ CWD_FILE_COMMAND_CONFIG = {
     'mv':    _COPY_VALUED,
     'cp':    _COPY_VALUED | {'--sparse', '--no-preserve'},
     'ln':    _COPY_VALUED,
+    'link':  set(),
     'touch': {'-r', '--reference', '-d', '--date', '-t', '--time'},
     'mkdir': {'-m', '--mode'},
     'chmod': {'--reference'},
 }
+_HAS_SOURCES = ('cp', 'mv', 'ln', 'link')
+# The long options _linked_paths reads for each command that can link.
+_LINK_SWITCHES = {'cp': {'--link', '--symbolic-link'}, 'ln': {'--symbolic', '--relative'}, 'link': set()}
 # A dash word holding one of these is a chmod mode (`-w`, `-Rx`), not a switch.
 _CHMOD_MODE_CHARS = set('rwxXstugoa,+=01234567')
 
 
 def file_operands(command, args):
     """(destinations, sources) of a CWD_FILE_COMMAND_CONFIG command's arguments.
-    cp/mv/ln write to the folder -t/--target-directory names, else to the last
+    cp/mv/ln/link write to the folder -t/--target-directory names, else to the last
     positional. touch/mkdir write every positional, and chmod every positional
     after the mode, which an option may already have given."""
     options, positionals = split_options(args, CWD_FILE_COMMAND_CONFIG[command])
-    if command in ('cp', 'mv', 'ln'):
+    if command in _HAS_SOURCES:
         folders = [value for name, value in options if name in _TARGET_DIRECTORY]
         if folders:
             return folders, positionals
@@ -1473,6 +1487,29 @@ def file_operands(command, args):
             name == '--reference' or name[1] in _CHMOD_MODE_CHARS for name, _ in options):
         positionals = positionals[1:]
     return positionals, []
+
+
+def _linked_paths(command, args, dests, sources):
+    """The files a command's links would name, or [] when it makes no link.
+    `ln` and `link` always link, and `cp` does with -l or -s.
+
+    `ln -s` without -r stores a relative source as written, and the system reads
+    it from the folder the link sits in. That folder is the destination when -t,
+    several sources or a trailing slash make it one. Otherwise it is the
+    destination or its parent, depending on what is on disk when `ln` runs, and
+    this returns the source as read from each."""
+    if command not in _LINK_SWITCHES:
+        return []
+    options, _ = split_options(args, CWD_FILE_COMMAND_CONFIG[command], _LINK_SWITCHES[command])
+    names = {name for name, _ in options}
+    if command == 'cp' and not names & {'-l', '--link', '-s', '--symbolic-link'}:
+        return []
+    if command != 'ln' or not names & {'-s', '--symbolic'} or names & {'-r', '--relative'}:
+        return sources
+    folders = list(dests)
+    if not (names & _TARGET_DIRECTORY or len(sources) > 1 or dests[0].endswith('/')):
+        folders.append(os.path.dirname(dests[0]) or '.')
+    return [from_folder(os.path.expanduser(src), f'{folder}/') for src in sources for folder in folders]
 
 
 def _dest_allowed(path):
@@ -1493,11 +1530,13 @@ def _source_allowed(path):
 
 
 def check_cwd_file_command(seg, command):
-    """Approve cp/mv/touch/ln/chmod/mkdir only when every path it writes passes
-    _dest_allowed; cp/mv/ln/mkdir may also write to a trusted destination dir.
-    mv removes its sources, so it also writes each one and the folder holding
-    it: the folder catches a link or a whole allowed folder that sits in a
-    read-only place. Every source must also come from a place it may be read
+    """Approve cp/mv/touch/ln/link/chmod/mkdir only when every path it writes passes
+    _dest_allowed; cp/mv/ln/link/mkdir may also write to a trusted destination dir.
+    mv removes its sources, and a later write through a link changes the file it
+    names (_linked_paths). So each source mv removes and each file a link names
+    needs write permission, as does the folder holding it: checking the folder
+    catches an existing link, or a whole allowed folder, that sits in a read-only
+    place. Every source must also come from a place it may be read
     (_source_allowed).
 
     The paths judged are the ones bash hands the program (bash_words), so `$HOME`
@@ -1509,27 +1548,30 @@ def check_cwd_file_command(seg, command):
     if not words or words[0].replace('.exe', '') != command:
         return False
 
-    dests, sources = file_operands(command, [unmark_wildcards(word) for word in words[1:]])
-    copies = command in ('cp', 'mv', 'ln')
+    args = [unmark_wildcards(word) for word in words[1:]]
+    dests, sources = file_operands(command, args)
+    copies = command in _HAS_SOURCES
     if not dests or copies and not sources:
         return False
+    linked = _linked_paths(command, args, dests, sources)
 
     if copies and len(dests) == 1 and is_null_device(dests[0]):
         # Content copied to /dev/null is discarded, never written or
         # exposed anywhere -- the source-location check exists to stop
         # sensitive files from landing somewhere readable, which can't
-        # happen here, so skip it. `mv` removes its source and `ln -f`
-        # replaces the device, so both prompt.
-        return command == 'cp'
+        # happen here, so skip it. `mv` removes its source, and `ln -f` and
+        # `cp -lf` replace the device, so those prompt.
+        return command == 'cp' and not linked
 
-    removed = sources if command == 'mv' else []
-    folders = [os.path.dirname(src.rstrip('/\\')) or '.' for src in removed]
-    for path in dests + removed + folders:
+    # A write through a link to the null device changes no file.
+    changed = sources if command == 'mv' else [path for path in linked if not is_null_device(path)]
+    folders = [os.path.dirname(os.path.normpath(resolve_against_cwd(path))).replace('\\', '/') for path in changed]
+    for path in dests + changed + folders:
         if not (_dest_allowed(path)
                 or (copies or command == 'mkdir') and is_path_within_trusted_destination(path)):
             log_debug(f"{command} would write outside allowed areas: {path}")
             return False
-    for src in sources:
+    for src in linked or sources:
         if not _source_allowed(src):
             log_debug(f"{command} source outside allowed areas: {src}")
             return False
