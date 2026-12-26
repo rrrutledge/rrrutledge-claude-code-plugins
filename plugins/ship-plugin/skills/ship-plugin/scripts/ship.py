@@ -773,8 +773,10 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     p.add_argument('--pr', type=int, help='PR number (default: the open PR for the current branch)')
     p.add_argument('--repo', help="path to a checkout of the PR's repo (default: from cwd)")
-    p.add_argument('--admin', action='store_true', help='override branch protection when merging')
-    p.add_argument('--unattended', action='store_true', help='merge only when the PR may merge without Russell')
+    # Overriding branch protection takes Russell's word, and an unattended run has none.
+    who = p.add_mutually_exclusive_group()
+    who.add_argument('--admin', action='store_true', help='override branch protection when merging')
+    who.add_argument('--unattended', action='store_true', help='merge only when the PR may merge without Russell')
     p.add_argument('--sync-only', action='store_true', help='only refresh the plugin cache')
     args = p.parse_args(argv)
     if args.sync_only:

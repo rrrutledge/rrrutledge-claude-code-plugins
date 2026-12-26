@@ -291,6 +291,13 @@ def is_new_loose_project_file(path):
     return len(segs) >= 4 and segs[-4:-2] == ['.claude', 'projects'] and not file_exists(path)
 
 
+def is_null_device(path):
+    """True for /dev/null, as bash passes it to the program. It discards what it
+    is given, so a check that judges an output file treats it as no output file,
+    and calls this before joining the path to a folder."""
+    return path == '/dev/null'
+
+
 def is_within_any_tmp_dir(path):
     """True if `.tmp` appears as its own path segment, anywhere -- not just
     under the current repo's CWD. `.tmp/` is the user's universal scratch

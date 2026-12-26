@@ -101,6 +101,10 @@ Read the note, then report each of these:
   Name the operation and the smallest thing that covers it.
 - **Proof that departs from the rule.** The design departs from what **The proof** in the same step asks, or plans a test the tool can't run.
   Name the check, and the test or the CI job.
+- **Refactor and behavior in one PR.** The design rearranges existing code and adds behavior, and **The PRs** in the same step puts both in one PR or doesn't say, against the rule on stacked PRs in `../git-workflow/SKILL.md`, beside the skill file's folder.
+  Name the existing code the refactor PR rearranges, and the behavior left for the second PR.
+- **A step 1 item left out.** The note is silent on an item the skill file's step 1 lists.
+  Name the item.
 
 Every change is held to one feature per need, one way per technical job, and one source per piece of information across the whole project, whether or not Russell says so.
 
@@ -109,4 +113,4 @@ When your sketch turns out bigger than the note's design, the note's design wins
 ## Output
 
 Your sketch, in a few sentences with its net line count, then one entry per finding.
-When the note's design is as small as your sketch, joins the existing feature and the project's existing way at both levels, finds docs and code in agreement on each job it does, names each behavior the way widely used tools do, keeps each caller's data with that caller, gives each piece of information one source, handles the broader pattern wherever one can be foreseen, settles each existing rule the request goes against the way Step 1 does, with Russell's answer on it, lets each exact identifier decide wherever both records carry it, names the person, goal, task, and problem Step 1 finds, leaves no missed requirement, moves the person toward the goal in every case your sketch covers, has no operation without a way back and no proof that departs from the rule, and has no constraint Russell never stated that drives code your sketch doesn't need, reply `CLEAN` after the sketch.
+When Step 2 gives no finding, reply `CLEAN` after the sketch.

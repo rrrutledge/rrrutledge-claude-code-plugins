@@ -33,9 +33,9 @@ from . import ai, config, wildcards
 from .log import log_debug
 from .cloud import _program
 from .paths import (
-    assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_path_within_cwd,
-    is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path, read_script_file,
-    stray_root_entry,
+    assigned_vars, convert_msys_path_to_windows, is_in_trusted_location, is_in_trusted_script_dir, is_null_device,
+    is_path_within_cwd, is_script_missing, is_within_any_tmp_dir, local_script_path, overlaps_sensitive_read_path,
+    read_script_file, stray_root_entry,
 )
 from .shell import (
     ASSIGNMENT_ONLY, EXPANSIONS, WILDCARDS, bash_words, brace_words, raw_words, exports_are_harmless, has_unquoted_windows_drive_path,
@@ -213,6 +213,16 @@ _INTERPRETER_OPTIONS = {
         },
     },
 }
+
+
+def takes_next_word(word, language):
+    """True when the interpreter option `word` reads the word after it as its
+    value: a 'valued' option, a node preload, or a python bundle ending in `-W`
+    or `-X` (`-uX utf8`)."""
+    if language == 'python' and re.fullmatch(r'-[^-WX]*[WX]', word):
+        return True
+    return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
+
 
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
 # These pick, order, or set up tests, stop early, shape output, list what
@@ -406,7 +416,7 @@ def _pytest_value_passes(name, value, folder):
         # pytest expands `$`, `%` and `~` in a --junitxml path, so such a name is not
         # the file it writes. Every write option gets the same test.
         # Git Bash's /dev/null names no folder on Windows, so it is matched as written.
-        if value == '/dev/null':
+        if is_null_device(value):
             return True
         if not value or re.search(r'[$%]|^~', value):
             return False
@@ -580,9 +590,9 @@ def _json_tool_writes_only_scratch(seg, args):
     """True when `python -m json.tool args` uses only the options above and
     `--indent N`, nothing in CWD can load in place of the standard library
     (_runs_installed_module), and it either
-    prints its result or writes it to an output file in a `.tmp` folder. Any
-    other output file prompts, since json.tool overwrites it (the input file
-    itself included). An input that could be a credential file may be printed,
+    prints its result or writes it to /dev/null or to an output file in a `.tmp`
+    folder. Any other output file prompts, since json.tool overwrites it (the
+    input file itself included). An input that could be a credential file may be printed,
     and prompts when there is an output file to copy it into."""
     opts, files = split_options(args, {'--indent'})
     if any(not (re.fullmatch(r'\d+', value) if name == '--indent' else name in _JSON_TOOL_FLAGS)
@@ -590,7 +600,7 @@ def _json_tool_writes_only_scratch(seg, args):
         return False
     if len(files) > 2 or not _runs_installed_module(seg, args):
         return False
-    if len(files) < 2:
+    if len(files) < 2 or is_null_device(files[1]):
         return True
     source, output = map(local_script_path, files)
     if source is None or output is None:
@@ -624,9 +634,8 @@ def _runs_isolated(seg, args):
     """True when the interpreter options of `python <options> -m module args`
     hold -P or -I, which keep CWD off the module search path."""
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
-    # option's value, not the flag.
-    return any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+    # A `-P` right after an option that takes a value is that value, not the flag.
+    return any(flag in ('-P', '-I') and not takes_next_word(previous, 'python')
                for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
 
 

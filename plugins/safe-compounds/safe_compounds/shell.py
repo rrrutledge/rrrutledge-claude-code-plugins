@@ -8,6 +8,8 @@ import os
 import re
 import shlex
 
+from .paths import is_null_device
+
 # Sentinel returned by first_word for a pure variable assignment (no command).
 ASSIGNMENT_ONLY = '__assignment__'
 
@@ -1009,7 +1011,7 @@ class Redirection:
     def feeds_input(self):
         """True when it hands the program input the hook never reads: a file
         other than /dev/null, a here-string, or a here-document."""
-        if self.word() == '/dev/null':
+        if is_null_device(self.word()):
             return False
         return self.operator in _INPUT_OPERATORS or (self.operator == '<&' and not self._copies_stream())
 

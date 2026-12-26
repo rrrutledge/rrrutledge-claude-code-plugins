@@ -7,7 +7,9 @@ A call passes when all of these hold:
 - The whole repo holds no build input git doesn't track (Go, cgo and assembly sources, `go.mod`, `go.work`), so scratch code written moments ago does not pass.
   A nested repo or submodule, whose files git doesn't list, and a `go.work` above the repo fail too.
 - Every option only picks tests, shapes output, sets a limit, or turns on a build tag or built-in check (`-tags`, `-race`, `-vet`, `-cover`).
-  `-exec`, `-toolexec`, `-o`, `-overlay`, `-modfile`, `-C` past the first place, the profile and trace options (they write files), and `-args` all fail.
+  `-exec`, `-toolexec`, `-overlay`, `-modfile`, `-C` past the first place, and `-args` all fail.
+  `-o`, `-coverprofile` and `-trace` write a file, so they pass only with /dev/null.
+  `-cpuprofile`, `-memprofile`, `-blockprofile` and `-mutexprofile` fail even with /dev/null, since they also leave the test binary in the folder.
 - Every package argument is `.` or a `./`-relative pattern with no `..`, so no import path is fetched and no package outside the folder runs.
   A bare `...` fails, since it matches every package in the module graph.
 
@@ -21,7 +23,7 @@ import subprocess
 from pathlib import Path
 
 from .log import log_debug
-from .paths import is_in_trusted_location, is_path_within_cwd, local_script_path
+from .paths import is_in_trusted_location, is_null_device, is_path_within_cwd, local_script_path
 from .scripts import command_words
 
 _GO_BARE_FLAGS = {'-race', '-v', '-short', '-json', '-failfast', '-cover'}
@@ -30,6 +32,7 @@ _GO_VALUED_FLAGS = {
     '-count': r'\d+', '-parallel': r'\d+', '-p': r'\d+', '-shuffle': r'on|off|\d+',
     '-timeout': r'\d+(\.\d+)?(ns|us|ms|s|m|h)?', '-covermode': r'set|count|atomic',
 }
+_GO_OUTPUT_FLAGS = {'-o', '-coverprofile', '-trace'}
 _GO_PACKAGE = re.compile(r'(\.|\./[^\s]*)')
 
 
@@ -96,11 +99,15 @@ def is_go_test_safe(segment):
         name, has_value, value = ('-' + arg.lstrip('-')).partition('=')
         if name in _GO_BARE_FLAGS and not has_value:
             continue
-        if name not in _GO_VALUED_FLAGS or (not has_value and i >= len(args)):
+        if name not in _GO_VALUED_FLAGS.keys() | _GO_OUTPUT_FLAGS or (not has_value and i >= len(args)):
             return False
         if not has_value:
             value = args[i]
             i += 1
+        if name in _GO_OUTPUT_FLAGS:
+            if not is_null_device(value):
+                return False
+            continue
         check = _GO_VALUED_FLAGS[name]
         if check and not re.fullmatch(check, value):
             return False

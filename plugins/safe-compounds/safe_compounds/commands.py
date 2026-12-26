@@ -14,9 +14,10 @@ from . import journal
 from .log import log_debug
 from .standard import JUDGE_EFFORT, VERDICT_FORMAT, standard
 from .paths import (
-    is_admin_only_program, local_script_path, is_path_within_allowed_edits, is_path_within_claude_plugins,
-    is_path_within_cwd, is_path_within_git_worktree, is_path_within_trusted_destination,
-    is_in_trusted_location, is_safe_read_location, overlaps_sensitive_read_path, scratch_text,
+    is_admin_only_program, is_in_trusted_location, is_null_device, is_path_within_allowed_edits,
+    is_path_within_claude_plugins, is_path_within_cwd, is_path_within_git_worktree,
+    is_path_within_trusted_destination, is_safe_read_location, local_script_path, overlaps_sensitive_read_path,
+    scratch_text,
 )
 from .shell import (
     WILDCARDS, bash_words, find_redirections, get_subcommands, literal_words, shell_tokenize, split_options,
@@ -1454,8 +1455,8 @@ def _dest_allowed(path):
     """Where a command may write a file: the working directory, a trusted
     location (paths.is_in_trusted_location), a worktree the same command
     creates with `git worktree add`, a settings.json allowed-edit path,
-    ~/.claude/plugins/, and /dev/null, which discards what it is given."""
-    if path.strip().strip('"\'') == '/dev/null':
+    ~/.claude/plugins/, and the null device (paths.is_null_device)."""
+    if is_null_device(path.strip().strip('"\'')):
         return True
     return (is_path_within_cwd(path) or is_in_trusted_location(path) or is_path_within_git_worktree(path)
             or is_path_within_allowed_edits(path) or is_path_within_claude_plugins(path))
@@ -1501,12 +1502,13 @@ def check_cwd_file_command(seg, command):
 
     if command in ('cp', 'mv', 'ln') and len(paths) >= 2:
         dest = paths[-1].strip('"\'')
-        if dest == '/dev/null':
+        if is_null_device(dest):
             # Content copied to /dev/null is discarded, never written or
             # exposed anywhere -- the source-location check exists to stop
             # sensitive files from landing somewhere readable, which can't
-            # happen here, so skip it.
-            return True
+            # happen here, so skip it. `mv` removes its source and `ln -f`
+            # replaces the device, so both prompt.
+            return command == 'cp'
         if not (_dest_allowed(dest) or is_path_within_trusted_destination(dest)):
             log_debug(f"{command} destination outside allowed areas: {dest}")
             return False
@@ -1539,7 +1541,7 @@ def is_output_redirection_safe(segment):
         target = redirection.word()
         if target is None:
             return False
-        if target == '/dev/null':
+        if is_null_device(target):
             continue
         # The path checks resolve `..`, so `.tmp/../x` is judged as the x it lands on.
         if not (is_path_within_cwd(target) or is_in_trusted_location(target)):

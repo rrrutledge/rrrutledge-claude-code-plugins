@@ -514,6 +514,10 @@ class WholeChain(Base):
         self.assertEqual(names, ['checks', 'ready', 'merge', 'outcome'])
         self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[0][-2:], ['--match-head-commit', 'newhead'])
 
+    def test_an_unattended_run_cannot_override_branch_protection(self):
+        with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            ship.main(['--pr', '7', '--unattended', '--admin'])
+
     def test_an_unattended_merge_is_never_queued(self):
         ship.run = FakeRun([(['gh', 'pr', 'merge'], done(returncode=1, stderr='head moved'))])
         with self.assertRaises(ship.ShipError):
