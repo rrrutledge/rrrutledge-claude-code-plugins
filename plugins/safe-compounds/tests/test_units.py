@@ -241,6 +241,20 @@ class TestAfterAClosedGroup:
     def test_stays_unsure(self, cmd):
         assert rewrite_for_judging(cmd)[1] is True
 
+    def test_group_jobs_reads_a_group_ampersand(self):
+        text, unsure, backgrounded = rewrite_for_judging("(ls & pwd & wait)", group_jobs=True)
+        assert (text.split(), unsure, backgrounded) == (['ls', ';', 'pwd', ';', 'wait'], False, True)
+        for cmd in ("(echo ${x} & wait)", "x=$(ls & wait)", "{ (ls & wait); }"):
+            assert rewrite_for_judging(cmd, group_jobs=True)[1] is True, cmd
+
+    def test_grouped_fan_out_the_model_approves_is_blocked(self, tmp_path, monkeypatch, capsys):
+        import hook
+        monkeypatch.setenv('CLAUDE_CWD', str(tmp_path))
+        monkeypatch.setattr('safe_compounds.commands.is_unknown_command_safe', lambda *a: True)
+        with pytest.raises(SystemExit):
+            hook.dispatch({'tool_name': 'Bash', 'tool_input': {'command': '(mytool a & mytool b & wait)'}})
+        assert hook.BACKGROUND_JOB_REASON[:40] in capsys.readouterr().out
+
 
 class TestLineContinuations:
     @pytest.mark.parametrize("cmd, rewritten", [
