@@ -61,10 +61,9 @@ def sandbox(registry=None, stdout=f"backgrounded · {SHORT} · name\n", returnco
 
     saved_attrs = {name: getattr(bg_session, name) for name in (
         "run_bounded", "_user_env", "_user_env_all", "DEFAULT_CONFIG_DIR", "ACCOUNTS_PATH", "claude_agents",
-        "REGISTRY_PATH", "WAKES_PATH", "PAUSED_PATH", "stop_session", "list_agents", "_carry_history")}
+        "REGISTRY_PATH", "PAUSED_PATH", "stop_session", "list_agents", "_carry_history")}
     bg_session.PAUSED_PATH = os.path.join(tmp, "paused.json")
     bg_session.REGISTRY_PATH = os.path.join(tmp, "live-sessions.json")
-    bg_session.WAKES_PATH = os.path.join(tmp, "wakes.json")
     bg_session.ACCOUNTS_PATH = os.path.join(tmp, "accounts.json")
     with open(bg_session.ACCOUNTS_PATH, "w", encoding="utf-8") as f:
         json.dump([backup_dir], f)
@@ -345,12 +344,12 @@ def write_job(account_dir, guid=GUID, flags=("--remote-control", "--permission-m
     job = os.path.join(account_dir, "jobs", guid.split("-")[0])
     os.makedirs(job, exist_ok=True)
     with open(os.path.join(job, "state.json"), "w", encoding="utf-8") as f:
-        json.dump({"sessionId": guid, "state": "done", "respawnFlags": list(flags), **fields}, f)
+        json.dump({"sessionId": guid, "state": "done", "bridgeSessionId": "cse_x", "respawnFlags": list(flags), **fields}, f)
 
 
 def test_resume_wakes_background_job_in_place():
-    print("test: reopening a background job of the current account with nothing queued wakes it in place - the bare "
-          "`claude --bg --resume <guid>` on that account - and logs the wake")
+    print("test: reopening a background job of the current account with nothing queued wakes it in place - "
+          "`claude respawn <short id>` on that account")
     with sandbox() as s:
         s.registry["CLAUDE_CONFIG_DIR"] = s.backup
         write_transcript(s.backup)
@@ -360,12 +359,11 @@ def test_resume_wakes_background_job_in_place():
         short = bg_session.spawn_bg(None, None, s.tmp, "Ignored title", resume=GUID)
         args, kw = s.calls[0]
         check("returns the short id", short == SHORT, f"got {short}")
-        check("bare resume, no other flag", args == ["claude", "--bg", "--resume", GUID], args)
+        check("one respawn, nothing launched", [c[0] for c in s.calls] == [["claude", "respawn", SHORT]], s.calls)
         check("on the job's account", kw["env"].get("CLAUDE_CONFIG_DIR") == s.backup,
               kw["env"].get("CLAUDE_CONFIG_DIR"))
         leaked = [k for k in bg_session._SESSION_ENV if k in kw["env"]]
         check("session env vars cleared", not leaked, leaked)
-        check("wake logged", GUID in bg_session.load_wakes(), bg_session.load_wakes())
         with open(bg_session.REGISTRY_PATH, encoding="utf-8") as f:
             check("same id continues, so the registry entry stays", GUID in json.load(f))
 
@@ -386,7 +384,6 @@ def test_resume_copies_when_wake_does_not_fit():
             args = s.calls[0][0]
             check(f"{label}: --remote-control added", "--remote-control" in args, args)
             check(f"{label}: --resume guid", flag_value(args, "--resume") == GUID, args)
-            check(f"{label}: no wake logged", not bg_session.load_wakes(), bg_session.load_wakes())
 
 
 def test_continuation_keeps_name_and_guard_setting():
@@ -477,27 +474,6 @@ def test_resume_adds_report_to_note():
         check("missing report -> still resumes", rc == 0 and len(s.calls) == 3, f"rc {rc}")
 
 
-def test_wake_that_copies_the_job_is_replaced():
-    print("test: a wake that comes back as a new job with no saved flags is stopped and the session "
-          "continued with every flag")
-    with sandbox(stdout="backgrounded · deadbeef · name\n") as s:
-        write_transcript(s.main)
-        write_job(s.main)
-        copy = os.path.join(s.main, "jobs", "deadbeef")
-        os.makedirs(copy)
-        with open(os.path.join(copy, "state.json"), "w", encoding="utf-8") as f:
-            json.dump({"sessionId": "deadbeef-0", "respawnFlags": ["--model", "sonnet"]}, f)
-        stopped = []
-        bg_session.stop_session = lambda short, cfg: stopped.append(short)
-        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
-        check("the copy is stopped", stopped == ["deadbeef"], stopped)
-        check("two launches: the wake, then the full-flag continuation", len(s.calls) == 2, s.calls)
-        full = s.calls[1][0]
-        check("continuation carries --remote-control and manual mode",
-              "--remote-control" in full and flag_value(full, "--permission-mode") == "manual", full)
-        check("continuation resumes the same guid", flag_value(full, "--resume") == GUID, full)
-
-
 def test_respawn_session_runs_claude_respawn():
     print("test: respawn_session runs `claude respawn <short id>` on the job's account")
     with sandbox() as s:
@@ -509,12 +485,35 @@ def test_respawn_session_runs_claude_respawn():
 
 
 def test_failed_wake_returns_none():
-    print("test: a wake that fails returns None and logs nothing")
+    print("test: a restart that fails, or a session list that can't be read, returns None and launches no copy")
     with sandbox(returncode=1) as s:
         write_transcript(s.main)
         write_job(s.main)
         check("None", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) is None)
-        check("no wake logged", not bg_session.load_wakes())
+        check("only the respawn ran", [c[0] for c in s.calls] == [["claude", "respawn", SHORT]], s.calls)
+        s.calls.clear()
+        bg_session.list_agents = lambda config_dir: None
+        check("None when it can't tell what is running", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) is None)
+        check("runs nothing", not s.calls, s.calls)
+
+
+def test_job_without_a_link_is_continued():
+    print("test: a job with no Remote Control link is continued with every flag, since a respawn reconnects none")
+    with sandbox() as s:
+        write_transcript(s.main)
+        write_job(s.main, bridgeSessionId=None)
+        bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
+        check("launched with --resume and --remote-control", flag_value(s.calls[0][0], "--resume") == GUID
+              and "--remote-control" in s.calls[0][0], s.calls)
+
+
+def test_wake_leaves_a_running_session_alone():
+    print("test: reopening a session that is already running restarts nothing")
+    with sandbox(agents=[{"id": SHORT, "sessionId": GUID, "pid": 1}]) as s:
+        write_transcript(s.main)
+        write_job(s.main)
+        check("returns its id", bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID) == SHORT)
+        check("runs nothing", not s.calls, s.calls)
 
 
 def test_accounts_discovered_not_named():
@@ -588,7 +587,7 @@ def test_failed_launch_says_why():
         write_transcript(s.main)
         write_job(s.main)
         bg_session.spawn_bg(None, None, s.tmp, None, resume=GUID)
-        check("a failed wake says why", bg_session.last_launch_error == "claude exited 1: wake refused",
+        check("a failed wake says why", bg_session.last_launch_error == f"claude respawn {SHORT} exited 1: wake refused",
               repr(bg_session.last_launch_error))
     with sandbox() as s:
         def missing(args, timeout, **kw):
@@ -745,9 +744,10 @@ if __name__ == "__main__":
     test_continuation_keeps_name_and_guard_setting()
     test_resume_keeps_guard_setting_after_job_removed()
     test_resume_adds_report_to_note()
-    test_wake_that_copies_the_job_is_replaced()
     test_respawn_session_runs_claude_respawn()
     test_failed_wake_returns_none()
+    test_job_without_a_link_is_continued()
+    test_wake_leaves_a_running_session_alone()
     test_accounts_discovered_not_named()
     test_launch_env_takes_user_vars_from_registry()
     test_short_id_parsing()

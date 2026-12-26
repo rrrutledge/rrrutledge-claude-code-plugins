@@ -22,7 +22,6 @@ import session_registry  # noqa: E402
 
 def use_records_in(folder):
     bg_session.PAUSED_PATH = os.path.join(folder, "paused.json")
-    bg_session.WAKES_PATH = os.path.join(folder, "wakes.json")
     bg_session.RECORDS_LOCK_PATH = os.path.join(folder, "records.lock")
     session_registry.REGISTRY_PATH = os.path.join(folder, "live-sessions.json")
 
