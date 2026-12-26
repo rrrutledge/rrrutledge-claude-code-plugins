@@ -309,6 +309,7 @@ The specifics that most often separate a message that reads as Russell's from on
   👍 says he is happy with it, so it goes on good or routine news.
   ✅ says he has seen it, so it goes on news he would rather have had turn out differently, a favor that came up empty included.
   On Gmail, use the emoji-reaction reply: the bare emoji, no body, proposed as `document-authoring`'s `send-confidence.md`, **Reactions**, says.
+  Personal Outlook (outlook.live.com) has no reactions, so an acknowledgment there is a short typed reply, or nothing when no reply is owed.
   **Exception - the message asks Russell to act a reaction alone would leave it unanswered, and the act can't be finished before replying:** type a casual bare acknowledgment instead ("Will take a look 👀"), since "I'm on it" is stock phrasing he doesn't use.
   **Exception - a heartfelt message:** when they share what Russell, the relationship, or the time together has meant to them, it gets a written reply as personal as theirs, even when they ask nothing and the matter is closed.
 - **Reassurance about a side detail the recipient only flagged in passing comes out** (the general rule is in `authoring-rules`).
