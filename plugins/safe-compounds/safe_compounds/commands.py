@@ -1324,9 +1324,9 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Viewer programs are approved by image name (below). A `/PID` target is
-# approved in two shapes, both proven via a live OS process-ancestry walk
-# rather than trusting the argument:
+# Viewer and restartable programs are approved by image name (below). Any other
+# `/PID` target is approved in two shapes, both proven via a live OS
+# process-ancestry walk rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
 #      process (see plugins/drainer/skills/drainer/engine/worker-core.md) -
 #      every PID equals this session's own tab host.
@@ -1335,12 +1335,17 @@ def is_powershell_safe(seg):
 #      every PID is a live descendant of this session's own claude.exe,
 #      confirmed by `procs.is_own_descendant` (ancestry walk + a creation-time
 #      check on each hop, to rule out a reused PID faking the chain).
-# A target is either a `/PID <n>` as above or `/IM <name>` naming a viewer in
-# TASKKILL_VIEWER_IMAGES, with `/T` `/F` as the only other flags. Closing a
-# viewer leaves its files on disk and loses at most an unsaved view edit (a
-# crop or filter). `/S`, `/U`, `/P`, `/FI`, a wildcard, any other image name,
-# or a PID that's neither the tab host nor a proven own descendant defers the
-# whole command to a manual prompt.
+# A target is a `/PID <n>` or an `/IM <name>`, with `/T` `/F` as the only other
+# flags. Beyond the two PID shapes above:
+#   - `/IM` may name a viewer in TASKKILL_VIEWER_IMAGES. Closing a viewer
+#     leaves its files on disk and loses at most an unsaved view edit (a crop
+#     or filter).
+#   - `/IM`, or the `/PID` of a process running it, may name a program in
+#     TASKKILL_RESTARTABLE_IMAGES: ending it loses no saved work and starting
+#     it again resumes where it was. Not with `/T`, which would also end
+#     whatever the program launched.
+# `/S`, `/U`, `/P`, `/FI`, a wildcard, or any other target defers the whole
+# command to a manual prompt.
 #
 # A PID absent from the live process table also passes: the target already
 # exited, so taskkill just prints "not found". Between the Stop-hook report and
@@ -1361,6 +1366,7 @@ def is_powershell_safe(seg):
 # `.tmp/` Python script instead.
 TASKKILL_NO_ARG_FLAGS = {'/t', '/f'}
 TASKKILL_VIEWER_IMAGES = {'photos.exe'}
+TASKKILL_RESTARTABLE_IMAGES = {'onedrive.exe'}
 
 
 def _normalize_taskkill_flag(flag):
@@ -1372,14 +1378,16 @@ def is_taskkill_safe(seg):
     if len(tokens) < 2:
         return False
     pids = []
-    viewers = 0
+    named = 0
+    tree = any(_normalize_taskkill_flag(token) == '/t' for token in tokens)
+    restartable = set() if tree else TASKKILL_RESTARTABLE_IMAGES
     i = 1
     while i < len(tokens):
         flag = _normalize_taskkill_flag(tokens[i])
         if flag == '/im':
-            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES:
+            if i + 1 >= len(tokens) or tokens[i + 1].lower() not in TASKKILL_VIEWER_IMAGES | restartable:
                 return False
-            viewers += 1
+            named += 1
             i += 2
             continue
         if flag == '/pid':
@@ -1393,12 +1401,14 @@ def is_taskkill_safe(seg):
             continue
         return False
     if not pids:
-        return viewers > 0
+        return named > 0
     from . import procs
     host_pid = procs.self_tab_host_pid()
     for pid in pids:
         # is_absent goes last: a target can exit while the ancestry walk runs.
-        if not (pid == host_pid or procs.is_own_descendant(pid) or procs.is_absent(pid)):
+        if not (pid == host_pid or procs.is_own_descendant(pid)
+                or procs.image_name(pid) in restartable
+                or procs.is_absent(pid)):
             log_debug(f"taskkill: PID {pid} not approved: {procs.ownership_gap(pid)}")
             return False
     return True

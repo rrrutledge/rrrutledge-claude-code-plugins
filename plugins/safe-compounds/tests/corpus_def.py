@@ -1049,7 +1049,10 @@ CASES = [
      "command": "chrome {https://example.com,--load-extension=ext}", "expect": "PROMPT"},
     {"id": "chrome_open_other_path", "tool": "Bash", "command": "./chrome about:blank", "expect": "PROMPT"},
 
-    # --- taskkill (own processes and viewer programs; anything else prompts) -
+    # --- taskkill (own processes, viewers, restartable programs; else prompts) -
+    {"id": "taskkill_restartable", "tool": "Bash", "command": "taskkill //F //IM OneDrive.exe; tasklist | grep -i onedrive", "expect": "ALLOW"},
+    {"id": "taskkill_restartable_tree", "tool": "Bash", "command": "taskkill //F //T //IM OneDrive.exe", "expect": "PROMPT"},
+    {"id": "taskkill_restartable_and_other", "tool": "Bash", "command": "taskkill //F //IM OneDrive.exe //IM chrome.exe", "expect": "PROMPT"},
     {"id": "taskkill_viewer", "tool": "Bash", "command": "taskkill //F //IM Photos.exe", "expect": "ALLOW"},
     {"id": "taskkill_viewer_then_list", "tool": "Bash", "command": "taskkill /T /F /IM photos.exe; tasklist //FI \"IMAGENAME eq Photos.exe\"", "expect": "ALLOW"},
     {"id": "taskkill_viewer_wildcard", "tool": "Bash", "command": "taskkill //F //IM \"Photos*\"", "expect": "PROMPT"},
