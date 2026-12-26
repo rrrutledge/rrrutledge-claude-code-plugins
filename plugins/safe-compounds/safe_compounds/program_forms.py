@@ -384,6 +384,10 @@ _REGEX_OPENERS = set('(,~!{};&|=?:\n')
 # The regex pattern fails on an unescaped `/` inside brackets, since awks differ on whether it ends the regex.
 _AWK_LITERALS = {'"': re.compile(r'"(?:\\.|[^"\\\n])*"'),
                  '/': re.compile(r'/(?:\\.|\[\^?\]?(?:\\.|\[:[a-z]+:\]|[^]\\/\n])*\]|[^/\\[\n])*/')}
+# The text before a `/` ends in `]`, a whole name, or a whole number.
+_AWK_VALUE_END = re.compile(r'(\]|(?<![\w.])(?:[A-Za-z_]\w*|(?:\d+\.)?\d+))[ \t]*\Z')
+# The words a regex can directly follow, so a `/` after one is no sure division.
+_AWK_KEYWORDS = {'print', 'printf', 'return', 'case', 'else', 'do', 'in', 'exit', 'getline', 'delete'}
 
 
 def _blank_awk_literals(program):
@@ -392,8 +396,12 @@ def _blank_awk_literals(program):
     code, and line continuations joined, so one statement stays on one line.
     A `/` after one of _REGEX_OPENERS opens a regex, and any other is read as
     division. None where that reading could hide code: a backslash-newline
-    that splits a word or ends a comment, a literal with no clear end, or a "division" whose span to the next `/` holds `"`, `#`, `;`,
-    `{` or `}`, since as a regex (`print /;/`) it would hide or split code."""
+    that splits a word or ends a comment, a literal with no clear end, or an
+    unsure "division" whose span to the next `/` holds `"`, `#`, `;`, `{` or
+    `}`, or ends in one of _REGEX_OPENERS, since as a regex (`print /;/`,
+    `print /,/`) it would hide or split code. A division is sure when it
+    follows a value (`]`, a number, or a name outside _AWK_KEYWORDS) and no
+    unsure one comes before it on its line."""
     # A backslash joins two halves of a word, but never extends a comment.
     if re.search(r'\w\\\n\w|#[^\n]*\\\n', program):
         return None
@@ -401,6 +409,7 @@ def _blank_awk_literals(program):
     out = []
     prev = ''
     i = 0
+    unsure = False  # an unsure division earlier on this line
     while i < len(program):
         char = program[i]
         if char == '#':
@@ -415,8 +424,15 @@ def _blank_awk_literals(program):
             prev = char
             i = literal.end()
             continue
-        if char == '/' and re.match(r'/[^/\n]*["#;{}][^/\n]*/', program[i:]):
-            return None
+        if char == '/':
+            value = _AWK_VALUE_END.search(''.join(out))
+            if unsure or not value or value[1] in _AWK_KEYWORDS:
+                unsure = True
+                span = re.match(r'/([^/\n]*)/', program[i:])
+                if span and (re.search(r'["#;{}]', span[1]) or span[1].rstrip()[-1:] in _REGEX_OPENERS):
+                    return None
+        if char == '\n':
+            unsure = False
         out.append(char)
         if char == '\n' or not char.isspace():
             prev = char
