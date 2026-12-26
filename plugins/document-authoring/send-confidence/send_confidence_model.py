@@ -6,17 +6,20 @@ fit and the scorer build every term from one definition.
 
 A draft's terms come from its scored event's `attributes` block:
 
-- **Value terms.** Each numeric attribute, transformed and standardized with the center and scale
-  the fit stored. The three judged attributes (the unsupported claim count, content latitude,
+- **Value terms.** Each attribute in JUDGED and EXACT, transformed and standardized with the center
+  and scale the fit stored. The three judged attributes (the unsupported claim count, content latitude,
   stakes) are errors-in-variables terms: the fit treats each draft's true value as a latent
   observed through its readings with the attribute's pooled noise, and the scorer draws it the
   same way.
 - **Binary terms.** Each is a conjunction of literals: a flag (`short`), a negated flag
   (`!personal`), or a kind (`kind:scheduling`). The defaults are every flag, every pair of flags, and
   every kind the regression judges; the cluster screen adds named three-literal conjunctions.
+  The attributes of the exchange around the draft (`exchange.py`) enter only as flags.
 
 A flag reads the low median of a judged attribute's readings, so it sits on the integer scale the
 judge rates on; a missing attribute leaves its flag at 0 and the "no value" markers carry it.
+`exchange_missing` marks a draft whose session couldn't be read, so a 0 on `spoke_recently`,
+`approved_unseen`, and `approved_seen` there means unmeasured rather than that Russell was silent.
 The `personal` flag is set when the draft speaks in Russell's personal voice (`send_confidence.voice`).
 Some inputs are read only for a model fitted with them (RETIRED_JUDGED, RETIRED_FLAGS).
 
@@ -33,6 +36,7 @@ claims against), so the fit and the scorer draw that attribute from the populati
 
 import itertools
 import math
+import operator
 import random
 import re
 import statistics
@@ -66,6 +70,7 @@ TRANSFORMS = {"claims_total": "raw", "claims_unsupported": "raw", "content_latit
               "stakes": "raw", "turn_count": "log1p", "familiarity": "log1p",
               "rule_coverage": "raw", "word_count": "log1p"}
 
+COMPARISONS = {"<=": operator.le, ">=": operator.ge, "==": operator.eq}
 # (flag, attribute, comparison, cut)
 NUMERIC_FLAGS = (
     ("few_claims", "claims_total", "<=", 2),
@@ -76,9 +81,13 @@ NUMERIC_FLAGS = (
     ("familiar", "familiarity", ">=", 5),
     ("high_coverage", "rule_coverage", ">=", 4),
     ("short", "word_count", "<=", 60),
+    ("like_kept", "kept_similarity", ">=", 0.5),
+    ("spoke_recently", "minutes_since_spoke", "<=", 5),
+    ("approved_unseen", "approval", "==", 1),
+    ("approved_seen", "approval", "==", 2),
 )
 FLAG_NAMES = [f for f, _, _, _ in NUMERIC_FLAGS if f not in RETIRED_FLAGS] + [
-    "personal", "familiarity_missing", "rule_coverage_missing"]
+    "personal", "familiarity_missing", "rule_coverage_missing", "exchange_missing"]
 # The judge labels a written draft's kind from its text; the stager sets a reaction's, since an
 # emoji has no text to read.
 MESSAGE_KINDS = ("scheduling", "thanks-ack", "info-request", "decline", "nudge", "substantive-reply")
@@ -232,11 +241,12 @@ def flags(attrs):
     out = {}
     for flag, name, op, cut in NUMERIC_FLAGS:
         value = flag_value(attrs, name)
-        out[flag] = 0 if value is None else int(value <= cut if op == "<=" else value >= cut)
+        out[flag] = 0 if value is None else int(COMPARISONS[op](value, cut))
     out["slack"] = int(attrs.get("channel") == "slack")
     out["personal"] = int(attrs.get("voice") == "personal")
     out["familiarity_missing"] = int(bool(attrs.get("familiarity_missing")))
     out["rule_coverage_missing"] = int(bool(attrs.get("rule_coverage_missing")))
+    out["exchange_missing"] = int(attrs.get("approval") is None)
     out["placeholder"] = int(attrs.get("placeholder") is True)
     return out
 
