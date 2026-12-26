@@ -1324,7 +1324,7 @@ def is_powershell_safe(seg):
 
 
 # ------------------------------------------------------------ taskkill --------
-# Viewer and restartable programs are approved by image name (below). Any other
+# Viewer and restartable programs have their own rules (below). Any other
 # `/PID` target is approved in two shapes, both proven via a live OS
 # process-ancestry walk rather than trusting the argument:
 #   1. A drainer worker closing its own tab by killing the terminal's hosting
