@@ -1641,12 +1641,12 @@ def _orphan_session_name(session_id, home=None):
 
 
 def spawn_resume(session_id, cwd, repo):
-    """Dispatch an orphan-sessions item: reopen an existing session in the background via `claude --bg
-    --resume <session_id>`, in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
+    """Dispatch an orphan-sessions item: reopen an existing session in the background (spawn_bg),
+    in ITS OWN original `cwd` (not the drainer's repo) - unlike every other
     source, there's no prompt seed to write; the session already has its full history. The resumed session
     keeps the orphan's own name (so a later re-crash still reads it back); a session with no recorded name
     is titled `Resume: <cwd basename>`. A background session the service retired can be woken in place
-    under its own id and name instead (spawn_bg says when). Returns the short id the launch printed, or None."""
+    under its own id and name instead (spawn_bg says when). Returns the session's short id, or None."""
     base = os.path.basename((cwd or "").rstrip("/\\")) or session_id[:8]
     own = _orphan_session_name(session_id)
     title = _session_title(own or f"Resume: {base}", f"resume:{session_id[:8]}")
@@ -1659,13 +1659,14 @@ def spawn_resume(session_id, cwd, repo):
 
 # ---------------------------------------------------------------------------- the orphan wake note
 #
-# Every orphan the drainer wakes then gets a wake note once it is reachable, since a plain wake hands the
-# session no prompt and it would carry on from stale context. The note is session-mgr's orphan_wake_note
-# (bg_session), built around the same before-you-start section every launch prompt carries, written to a
-# file at wake time; the session is sent a pointer to it, led by WAKE_MARK.
+# An orphan the drainer wakes gets a wake note once it is reachable, unless it is waiting on
+# Russell, since a plain wake hands the session no prompt and it would carry on from stale context. A waiting
+# one already said what it needs from Russell, and his answer is its next prompt. The note is session-mgr's
+# orphan_wake_note (bg_session), built around the same before-you-start section every launch prompt carries,
+# written to a file at wake time; the session is sent a pointer to it, led by WAKE_MARK.
 
 # The lead of the pointer a woken session is sent (prompt_seed, the launch seed's own pointer), and the words
-# its transcript shows once the pointer reached it. session-mgr owns it, so its message count can leave it out.
+# its transcript shows once the pointer reached it.
 WAKE_MARK = getattr(bg_session, "ORPHAN_WAKE_LEAD", "The drainer woke this session.")
 wake_note = getattr(bg_session, "orphan_wake_note", None)  # None on a session-mgr from before wake notes
 
@@ -1676,7 +1677,6 @@ WAKE_NOTES_OWED_FILE = "orphan-wake-notes-owed.json"
 WAKE_NOTE_TTL = timedelta(minutes=30)
 # One send (up to 90s) per pass keeps the dispatch lock under DISPATCH_LOCK_WAIT for an on-demand run.
 WAKE_NOTE_SENDS_PER_PASS = 1
-record_note = getattr(bg_session, "record_note", lambda session_guid, turns: None)
 
 
 def _load_wake_notes_owed(runtime_dir):
@@ -1698,27 +1698,28 @@ def _notes_in_transcript(session_guid):
 
 
 def wake_baseline(session_id):
-    """`(guid, pointers, typed)` for the session a wake of `session_id` resumes, read before the wake: an
-    orphan continued earlier under a new id resumes the newest (latest_session), and the counts are what its
-    transcript holds now, so the note's arrival and any later reply show as increases."""
+    """`(guid, pointers)` for the session a wake of `session_id` resumes, read before the wake: an orphan
+    continued earlier under a new id resumes the newest (latest_session), and the count is what its
+    transcript holds now, so the note's arrival shows as an increase."""
     resumed = bg_session.latest_session(session_id)
-    return resumed, _notes_in_transcript(resumed), bg_session.human_turns(resumed)
+    return resumed, _notes_in_transcript(resumed)
 
 
 def owe_wake_note(runtime_dir, short_id, it, agents, baseline):
     """Write the wake note for the session just woken as `short_id` for item `it`, with the duplicate check
     built from `agents` (this pass's `claude agents` scan), and record that it is owed, with `baseline`
-    (wake_baseline). Does nothing on a session-mgr that predates wake notes."""
-    if wake_note is None:
+    (wake_baseline). Does nothing for a session waiting on Russell, or on a session-mgr that
+    predates wake notes."""
+    if wake_note is None or it.get("waiting"):
         return
     note_file = os.path.join(runtime_dir, "seeds", f"wake-{short_id}.md")
     os.makedirs(os.path.dirname(note_file), exist_ok=True)
     with open(note_file, "w", encoding="utf-8") as f:
         f.write(wake_note(agents))
     owed = _load_wake_notes_owed(runtime_dir)
-    resumed, notes, typed = baseline
+    resumed, notes = baseline
     owed[short_id] = {"session_id": resumed, "item": it["_id"], "note_file": note_file,
-                      "woken_at": datetime.now(timezone.utc).isoformat(), "notes": notes, "typed": typed}
+                      "woken_at": datetime.now(timezone.utc).isoformat(), "notes": notes}
     write_json_atomic(os.path.join(runtime_dir, WAKE_NOTES_OWED_FILE), owed)
 
 
@@ -1726,9 +1727,7 @@ def deliver_wake_notes(runtime_dir, repo, agents, now):
     """Send the wake-note pointer to the woken sessions still owed their wake note that are reachable now, at most
     WAKE_NOTE_SENDS_PER_PASS per pass, since each send is a `claude -p` call made under the dispatch lock.
     An entry is settled once the note shows up in the session's transcript, so a send whose confirmation
-    was lost is never repeated. Each landing is logged with session-mgr (record_note), with the session's
-    typed-message count as of the wake, which find-orphans reads to hold the session. A note that
-    hasn't landed within WAKE_NOTE_TTL is given up on; the wake backoff spaces out the next try. An entry
+    was lost is never repeated. A note that hasn't landed within WAKE_NOTE_TTL is given up on. An entry
     that isn't a complete record is dropped."""
     owed = _load_wake_notes_owed(runtime_dir)
     if not owed:
@@ -1745,9 +1744,6 @@ def deliver_wake_notes(runtime_dir, repo, agents, now):
             expired = True
         landed = _notes_in_transcript(guid) > entry.get("notes", 0)
         if landed:
-            # The pointer isn't a typed message, so a reply Russell sent before this pass still lifts the hold.
-            for sid in {guid, entry["session_id"]}:
-                record_note(sid, entry.get("typed", 0))
             print(f"wake note: {entry['item']} - delivered to woken session {short_id}.")
             continue  # its file stays, since the session may not have opened it yet
         if expired:
@@ -2579,7 +2575,7 @@ def main():
                     claimed_convs.add(key)
             hold_label = "HOLD (same correspondent)" if corr_held else "HOLD (buffer full)"
             if it["_source"] == "orphan-sessions":
-                action = hold_label if held else "resume in background, then send the wake note"
+                action = hold_label if held else "resume in background, then send any wake note it is owed"
                 print(f"    [{it['_source']:20}] {it['_id']}  ->  {action}\n"
                       f"        {it.get('received')} | cwd={it.get('cwd')} | session={it.get('session_id')}")
                 continue

@@ -47,6 +47,7 @@ Skipping a step is what leaks the patterns these rules ban: reading once then co
    **Check that every time-bound statement will still hold when Russell sends.**
    A staged draft can wait hours for him, so test the plan, offer, or deadline it names against the earliest plausible send time, and when the moment it was about may already have passed, say so in the hand-over.
 3. **Verify** — dispatch the `writing-review` skill on your actual draft text, marked as an outward message so the reviewer checks it against both `authoring-rules` and `message-rules`.
+   **Give the reviewer Russell's answer to a question of yours as plain fact,** since a reviewer told of your doubt asks the message to resolve it for a recipient who never had it.
    This step is a cold, independent check, not a self-walk - for why a separate dispatched reviewer is required rather than a re-read of the rules, see `writing-review`.
    Revise and re-review per `writing-review`'s **How to run it**, which sets the round limit.
    When the loop ends, mint the review receipt on the exact body file you'll stage (see `writing-review`'s **The stage gate**): the mail-staging commands are gated and refuse a draft that has no fresh receipt for its content, which is what makes this step contractual rather than a documented "should."

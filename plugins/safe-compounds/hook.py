@@ -22,7 +22,8 @@ Decision order (preserved from the original single-file hook):
   Bash             -> shell.rewrite_for_judging, then enforce.enforce_bash (deny),
                        then a defer if the rewrite is unsure, then per-segment
                        trust (allow), except that a trusted command that
-                       starts jobs with `&` and then `wait`s is denied
+                       starts jobs with `&` and then `wait`s is denied,
+                       inside a subshell group too
                        (BACKGROUND_JOB_REASON gives the reason). A call headed
                        for a defer is denied when it passes a flag its program
                        doesn't have (unknown_flags.py), bash can't parse it
@@ -307,6 +308,10 @@ def on_permission_request(data):
     prompts.on_prompt(data)
 
 
+def waits(segments):
+    return any(first_word(s) == 'wait' for s in segments)
+
+
 def handle_bash(command):
     if not command:
         defer('empty Bash command')
@@ -314,6 +319,13 @@ def handle_bash(command):
     log_debug(f"=== Hook evaluating command: {command[:200]}")
 
     judged, unsure, backgrounded = rewrite_for_judging(command)
+    if unsure:
+        # `(a & b & wait)` is judged as `a & b & wait`, so it gets the same
+        # decision as those jobs without the parentheses. A trusted one is then
+        # denied (BACKGROUND_JOB_REASON).
+        text, in_doubt, _ = rewrite_for_judging(command, group_jobs=True)
+        if not in_doubt and waits(split_segments(text)):
+            judged, unsure, backgrounded = text, False, True
     reason = enforce_bash(judged, written=command)
     if reason:
         log_debug(f"DECISION: Deny (enforce): {reason[:80]}")
@@ -356,7 +368,7 @@ def handle_bash(command):
     # single-file hook carried a substitution-trust loop here that was therefore
     # unreachable; extract_substitutions remains in shell.py as a tested helper.)
 
-    if backgrounded and any(first_word(s) == 'wait' for s in non_empty):
+    if backgrounded and waits(non_empty):
         log_debug("DECISION: Deny (background jobs then wait): Claude Code's own check can prompt anyway")
         deny(BACKGROUND_JOB_REASON)
 

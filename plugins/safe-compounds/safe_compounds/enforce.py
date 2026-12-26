@@ -33,9 +33,9 @@ from .approve import SCRIPT_FILE_SUFFIXES, fixed_script_index, runs_unvetted_cop
 from .blocks import block_message
 from .cloud import _program, cloud_tool_name
 from . import engine, rules, session_mgr, terminal_tab
-from .commands import (CWD_FILE_COMMAND_CONFIG, IMAGE_EXTENSIONS, SUBCOMMAND_SPECS, _dest_allowed,
-                       _extract_subcommand, _gh_find_group, is_launch_target_safe, sed_has_inplace_flag,
-                       start_positionals)
+from .commands import (CWD_FILE_COMMAND_CONFIG, HEADLESS_BROWSER_NAMES, IMAGE_EXTENSIONS,
+                       SUBCOMMAND_SPECS, _dest_allowed, _extract_subcommand, _gh_find_group, file_operands,
+                       is_launch_target_safe, sed_has_inplace_flag, start_positionals)
 from .log import log_debug
 from .paths import (
     LOOSE_PROJECT_FILE_REMEDY, PLUGIN_CACHE_PATTERN, SAVED_FILE_PATTERN, first_name_under_home, is_folder,
@@ -954,8 +954,6 @@ def _expand_home_spelling(token):
     return re.sub(r'^\$\{?HOME\}?(?=/|\\|$)', '~', token)
 
 
-_WRITERS_ALL_ARGS = {'mkdir', 'touch', 'chmod'}
-_WRITERS_DEST_ARG = {'cp', 'mv', 'ln'}
 # xxd's options that take the next word as a value, each matched as a whole
 # word. The block needs them; the comment on xxd in program_forms.WRITER_SPECS
 # says why the approval reads none.
@@ -972,9 +970,10 @@ def _xxd_outputs(args):
 
 def _written_paths(command):
     """Yield (program, destination, sources) for each path a segment creates or
-    writes: every argument of mkdir/touch/chmod, the destination of cp/mv/ln
-    (the only programs with sources), and the output files of the programs in
-    WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on their own."""
+    writes: the destinations file_operands reads for cp/mv/ln (the only
+    programs with sources) and mkdir/touch/chmod, and the output files of the
+    programs in WRITER_SPECS (tee, sort -o, ...). Redirections are blocked on
+    their own."""
     for seg in command_segments(command):
         tokens = strip_command_prefixes(shell_tokenize(split_leading_assignments(seg)[1]))
         while tokens and re.match(r'\w+\+?=', tokens[0]):  # `time VAR=value cp ...`
@@ -987,34 +986,12 @@ def _written_paths(command):
             for path in outputs:
                 yield word, _expand_home_spelling(path), []
             continue
-        if word not in _WRITERS_ALL_ARGS | _WRITERS_DEST_ARG:
+        if word not in CWD_FILE_COMMAND_CONFIG:
             continue
-        args = []
-        dest_flag_value = None
-        i = 1
-        while i < len(tokens):
-            t = tokens[i]
-            if word == 'mkdir' and t in CWD_FILE_COMMAND_CONFIG['mkdir']['flags_with_args']:
-                i += 2
-                continue
-            if t in ('-t', '--target-directory') and i + 1 < len(tokens):
-                dest_flag_value = tokens[i + 1]
-                i += 2
-                continue
-            if t.startswith('--target-directory='):
-                dest_flag_value = t.partition('=')[2]
-            elif not t.startswith('-'):
-                args.append(t)
-            i += 1
-        args = [_expand_home_spelling(a) for a in args]
-        if word in _WRITERS_DEST_ARG:
-            if dest_flag_value:
-                yield word, _expand_home_spelling(dest_flag_value), args
-            elif args:
-                yield word, args[-1], args[:-1]
-        else:
-            for path in args + ([_expand_home_spelling(dest_flag_value)] if dest_flag_value else []):
-                yield word, path, []
+        dests, sources = file_operands(word, tokens[1:])
+        sources = [_expand_home_spelling(s) for s in sources]
+        for dest in dests:
+            yield word, _expand_home_spelling(dest), sources
 
 
 def detect_claude_jobs_write(command):
@@ -1731,9 +1708,9 @@ def detect_full_path_program(command):
 
 
 # Programs with their own argument rules, which `start` may be handed: script
-# interpreters and Notepad. The ones ending in `w` are windowless and drop the
-# output a session needs, so the direct form drops it.
-_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'}
+# interpreters, Notepad, and the browsers. The interpreters ending in `w` are
+# windowless and drop the output a session needs, so the direct form leaves off the `w`.
+_DIRECT_ONLY_PROGRAMS = {'python', 'python3', 'py', 'pythonw', 'pyw', 'node', 'notepad'} | HEADLESS_BROWSER_NAMES
 
 
 def _start_targets(args):
@@ -1746,9 +1723,28 @@ def _start_targets(args):
     return targets
 
 
+def _app_path(name):
+    """The file Windows' `App Paths` registry key names for `name`, or None. The
+    machine-wide entry comes first, since only an install in an admin-only
+    folder runs unprompted by its path."""
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key = rf'SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{name}.exe'
+    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+        try:
+            return winreg.QueryValue(hive, key).strip('"') or None
+        except OSError:
+            continue
+    return None
+
+
 def detect_start_direct_only(command):
     """`(program, direct)` for the first of _DIRECT_ONLY_PROGRAMS `command`
     hands to `start`, else None: the word as written, and what to run instead.
+    A browser's folder is usually off Git Bash's PATH, so for a browser named
+    bare the message names its installed file.
     `start` hides the arguments from the checks a direct call gets, and looks
     in the launch folder for the program before PATH. `&` is the
     form that stands in for `start`: the process outlives the call, and it is
@@ -1763,6 +1759,10 @@ def detect_start_direct_only(command):
             continue
         if _program(targets[0]) in _DIRECT_ONLY_PROGRAMS:
             direct = re.sub(r'(?i)w(?=(\.exe)?$)', '', targets[0].replace('\\', '/'))
+            name = _program(direct)
+            if name in HEADLESS_BROWSER_NAMES and '/' not in direct:
+                path = _app_path(name)
+                direct = path.replace('\\', '/') if path else f'<full path of {name}>'
             return targets[0], f'"{direct}"' if '/' in direct else direct
     return None
 
@@ -1884,11 +1884,13 @@ def enforce_bash(command, written=None):
     started = detect_start_direct_only(command)
     if started:
         written, direct = started
+        page = (' Write a local page as a `file:///` URL.'
+                if _program(written) in HEADLESS_BROWSER_NAMES else '')
         return (f'BLOCKED: `start` runs `{written}` where the hook can\'t check its arguments. Run it directly: '
                 f'`{direct} <the same arguments> &` keeps it running after the call returns (give full '
                 'paths if `start //d` set the folder). To be notified when it '
                 'finishes, drop the `&` and set `run_in_background: true`; the harness can stop such a task when '
-                'memory runs low, so use `&` for a server that has to stay up.')
+                f'memory runs low, so use `&` for a server that has to stay up.{page}')
 
     image = detect_start_image(command)
     if image:
