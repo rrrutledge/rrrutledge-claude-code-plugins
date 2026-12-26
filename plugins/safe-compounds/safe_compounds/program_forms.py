@@ -17,7 +17,7 @@ import re
 
 from . import procs
 from .config import get_config
-from .checks import _git_read
+from .checks import _git_read, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
@@ -768,19 +768,24 @@ _CLAUDE_DISCARD_VALUE = re.compile(r'([0-9a-f]{40})@[0-9a-f]{32}')
 
 
 _lead_words = []
+_later_segments = []
 
 
 def note_lead_segment(segments):
     """Hold the words of the command's first segment, the one call that runs on
-    the files as the hook reads them. A command that discards twice holds none,
-    since the second call would match the first's words."""
-    global _lead_words
-    once = sum('--discard-unpushed' in segment for segment in segments) == 1
-    _lead_words = bash_words((strip_redirections(segments[0]) or '').strip()) or [] if once else []
+    the files as the hook reads them, and the segments after it."""
+    global _lead_words, _later_segments
+    first = segments[0] if segments else ''
+    _lead_words = bash_words((strip_redirections(first) or '').strip()) or []
+    _later_segments = list(segments[1:])
 
 
-def _leads_command(args):
-    return bool(_lead_words) and checked_program(_lead_words[0]) == 'claude' and _lead_words[1:] == args
+def _leads_command(program, args, once):
+    """True when `program args` is the command's first segment and no later
+    segment holds the word `once`, since that later call could have the same
+    words and would run on files the hook never read."""
+    return (bool(_lead_words) and checked_program(_lead_words[0]) == program and _lead_words[1:] == args
+            and not any(once in segment for segment in _later_segments))
 
 
 def _discards_only_commits(job, value):
@@ -790,15 +795,9 @@ def _discards_only_commits(job, value):
     from the job's record and its worktree:
 
     - the worktree is a linked one, checked out at the commit the call names
-    - no uncommitted or untracked file, and no file marked assume-unchanged or
-      skip-worktree, whose edits `git status` hides
-    - no submodule, whose unpushed commits are stored inside the worktree's
-      git folder and go with it
+    - nothing only the worktree has (checks.holds_no_local_work), since that
+      goes with it
     - the job's branch, if it still exists, holds no commit the named one lacks
-    - no ref private to the worktree (`refs/worktree`, `refs/bisect`,
-      `refs/rewritten`), which goes with it
-    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
-      the git folder points at
 
     Ignored files go with the worktree, as under a plain `claude rm`, and so
     does its HEAD reflog, which lists only commits HEAD has already left."""
@@ -822,17 +821,7 @@ def _discards_only_commits(job, value):
     top, git_dir, head = found
     if (os.path.realpath(top) != os.path.realpath(folder) or head != commit[1]
             or os.path.basename(os.path.dirname(os.path.normpath(git_dir))) != 'worktrees'
-            or any(os.path.lexists(os.path.join(git_dir, name))
-                   for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH'))):
-        return False
-    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
-    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
-    index = _git_read(folder, 'ls-files', '-v', '--stage')
-    if changes != '' or index is None:
-        return False
-    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
-        return False
-    if _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') != '':
+            or not holds_no_local_work(folder, git_dir)):
         return False
     ref = f'refs/heads/{branch}'
     held = _git_read(folder, 'for-each-ref', '--format=%(refname)', ref)
@@ -854,7 +843,8 @@ def _claude_ok(args):
         return True
     if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
         # An earlier segment could put a file in the worktree after this check.
-        return _leads_command(args) and _discards_only_commits(args[1], args[3])
+        return (_leads_command('claude', args, '--discard-unpushed')
+                and _discards_only_commits(args[1], args[3]))
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
         name, eq, joined = flag.partition('=')

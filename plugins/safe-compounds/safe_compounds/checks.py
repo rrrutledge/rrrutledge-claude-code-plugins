@@ -134,6 +134,41 @@ def remote_branch_held(call):
     return True, 'every deleted branch tip stays held or is your own pushed work'
 
 
+def repo_paths(folder):
+    """(work tree top, common git folder) as git reports them in `folder`, links
+    followed, or None when git can't read a repository there."""
+    found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
+                       '--git-common-dir') or '').splitlines()
+    if len(found) != 2:
+        return None
+    return tuple(os.path.normcase(os.path.realpath(p)) for p in found)
+
+
+def holds_no_local_work(folder, git_dir):
+    """True when the work tree at `folder`, whose git folder is `git_dir`, holds
+    nothing that only it has, apart from commits on refs and ignored files:
+
+    - no uncommitted or untracked file, and no file marked assume-unchanged or
+      skip-worktree, whose edits `git status` hides
+    - no submodule, whose unpushed commits are stored inside the git folder
+    - no ref private to the work tree (`refs/worktree`, `refs/bisect`,
+      `refs/rewritten`)
+    - no rebase, `am`, or autostashed merge under way, whose stashed edits only
+      the git folder points at
+    """
+    if any(os.path.lexists(os.path.join(git_dir, name))
+           for name in ('modules', 'rebase-merge', 'rebase-apply', 'MERGE_AUTOSTASH')):
+        return False
+    changes = _git_read(folder, '--no-optional-locks', 'status', '--porcelain', '--untracked-files=all')
+    # `ls-files -v --stage`: a status letter, then the file mode. `H` is a plain tracked file.
+    index = _git_read(folder, 'ls-files', '-v', '--stage')
+    if changes != '' or index is None:
+        return False
+    if any(not line.startswith('H ') or line.startswith('H 160000 ') for line in index.splitlines()):
+        return False
+    return _git_read(folder, 'for-each-ref', 'refs/worktree', 'refs/bisect', 'refs/rewritten') == ''
+
+
 def throwaway_clone(call):
     """A command that discards work or deletes refs passes when git, run where
     the call acts, uses a repository that lives wholly in a temp folder: the
@@ -147,11 +182,10 @@ def throwaway_clone(call):
     refused = False, f'{folder} is not in a clone that lives wholly in a temp folder'
     if not (os.path.isdir(folder) and is_in_temp_location(folder)):
         return refused
-    found = (_git_read(folder, 'rev-parse', '--path-format=absolute', '--show-toplevel',
-                       '--git-common-dir') or '').splitlines()
-    if len(found) != 2:
+    found = repo_paths(folder)
+    if not found:
         return refused
-    top, git_dir = (os.path.normcase(os.path.realpath(p)) for p in found)
+    top, git_dir = found
     if git_dir != os.path.normcase(os.path.join(top, '.git')) or not is_in_temp_location(top):
         return refused
     return True, 'changes only a clone in a temp folder'
