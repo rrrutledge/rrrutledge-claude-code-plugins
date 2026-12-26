@@ -183,7 +183,13 @@ def test_agents_unreadable_reports_nothing():
     with sandbox(None) as (seed, write_transcript, _b):
         seed(sid)
         write_transcript(sid, [ran("claude stop " + sid[:8])])
-        check("no orphans", find_orphans.find_confirmed_orphans() == [])
+        check("the scan has no answer", find_orphans.find_confirmed_orphans() is None)
+        try:
+            find_orphans.main()
+            code = 0
+        except SystemExit as e:
+            code = e.code
+        check("and the script fails rather than printing an empty list", bool(code), code)
         check("entry not pruned", sid in find_orphans.load_registry())
 
 
@@ -353,6 +359,32 @@ def test_job_time_bounds():
         ids = orphan_ids()
         check("pre-cutoff job left alone", old not in ids, f"got {ids}")
         check("just-touched job waits for the next run", fresh not in ids, f"got {ids}")
+
+
+def test_just_stamped_job_after_a_restart():
+    print("test: a just-stamped job is listed at once when its session has been quiet since before the "
+          "Windows sign-in, and waits out the grace otherwise")
+    now = datetime.now(timezone.utc)
+    interrupted, launched, closed = new_id(), new_id(), new_id()
+    real = find_orphans.signed_in_at
+    try:
+        with sandbox([]) as (_, write_transcript, _b):
+            for sid in (interrupted, launched, closed):
+                write_job(bg_session.DEFAULT_CONFIG_DIR, sid, state="working", updated=ago(minutes=1))
+                write_transcript(sid, [ran("claude stop " + sid[:8]) if sid == closed else said("hi")])
+            before = (now - timedelta(minutes=20)).timestamp()
+            for sid in (interrupted, closed):
+                os.utime(bg_session.transcript_file(sid), (before, before))
+            find_orphans.signed_in_at = lambda: (now - timedelta(minutes=5)).timestamp()
+            ids = orphan_ids()
+            check("the interrupted session is listed", interrupted in ids, f"got {ids}")
+            check("one launched since the sign-in waits", launched not in ids, f"got {ids}")
+            check("one that closed itself stays closed", closed not in ids, f"got {ids}")
+            find_orphans.signed_in_at = lambda: 0
+            check("with no known sign-in, every session waits", orphan_ids() == set())
+    finally:
+        find_orphans.signed_in_at = real
+    check("the real sign-in time is found, and is past", 0 < real() < now.timestamp(), real())
 
 
 def test_job_self_closed_or_without_transcript_not_orphan():
@@ -574,6 +606,7 @@ if __name__ == "__main__":
     test_retired_blocked_job_is_orphan()
     test_job_label_does_not_matter()
     test_job_time_bounds()
+    test_just_stamped_job_after_a_restart()
     test_job_self_closed_or_without_transcript_not_orphan()
     test_retired_verdict_cached_per_turn()
     test_job_in_backup_account_is_orphan()
