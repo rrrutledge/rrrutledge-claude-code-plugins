@@ -32,7 +32,7 @@ Park the gate where Russell already looks, the worker's own open session and tab
 4. **Leave the source item uncleared.**
    The task isn't done, and clearing it here would drop it the way worker-core §2d warns against.
 5. **Keep this session open.**
-   A staged gate is squarely the "waiting on an answer from him" case worker-core §6's session-closing guidance carves out: nothing else will reliably bring this item back to Russell besides him going to this exact session and clearing the gate.
+   A staged gate is squarely the "waiting on an answer from him" case worker-core §6b carves out: nothing else will reliably bring this item back to Russell besides him going to this exact session and clearing the gate.
    Closing the session now would also cost you the browser tab you just left open: a launched session like this one owns its tabs by its own PID (see browser-chauffeur's **Tying tab ownership to a session**), and the sweep reaps an owned tab the moment its owning session ends.
    End your turn here instead of closing up.
    Phone mode turning on while this gate waits sends it through that same check.
@@ -40,7 +40,7 @@ Park the gate where Russell already looks, the worker's own open session and tab
 Russell resumes this the same way he'd continue any open session.
 He finds this session waiting in his worker tabs, clears the gate, and tells it so.
 From there, resume exactly like message-draft's own `HELP_NEEDED` flow describes: re-find the tab with the `findTab` predicate, re-orient with a fresh read to confirm you're past the gate (browser-chauffeur's **After the user resolves the blocker** covers a tab left on the next sign-in step), and continue the flow from where you stopped.
-Then finish normally: complete the remaining work, draft any reply, clear the item per worker-core §6, and close up per §6's closing rules once your part and his are both done.
+Then finish normally: complete the remaining work, draft any reply, clear the item per worker-core §6, and close up per §6b once your part and his are both done.
 
 ## A site that times out
 

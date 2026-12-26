@@ -213,7 +213,7 @@ The hand-over itself is session-mgr's too: an item routed to a live worker launc
 When a needs-you item launches a worker that claims its conversation, every later pending needs-you item sharing its key launches in that same worker, up to `BATCH_MAX` items, and the rest wait on the pending list.
 Each item in the batch is captured, recorded seen, and given a receipt naming the worker, the way a handed-over item is, and the worker's seed lists every item; the batch takes one slot in the worker buffer.
 A screen-flagged item gets its own worker, and an item held by correspondent waits for the open worker on its identity, as either would alone.
-The worker runs a batch by worker-core's "Working a batch".
+The worker runs a batch by `engine/batch.md`.
 
 A source keys a batch of like items on one conversation and names it through `batch_title()`, which also titles the session.
 Forwarding into a named batch's live worker holds a later item back by the batch cap, so one session's context stays bounded, and, for a source that holds by correspondent, by its identity's open worker outside the batch; both holds are at `BATCH_MAX` in `run-poller.py`.
