@@ -17,7 +17,7 @@ import re
 
 from . import procs
 from .config import get_config
-from .checks import _git_read, holds_no_local_work
+from .checks import _git_read, can_be_cloned_again, holds_no_local_work
 from .commands import _dest_allowed, is_runner_package_safe
 from .paths import (
     claude_temp_dirs, from_folder, is_in_git_work_tree, is_in_recoverable_delete_dir, is_in_temp_location, is_in_trusted_location,
@@ -48,37 +48,51 @@ def _is_bare_repo(dirs, files):
     return 'HEAD' in files and 'objects' in dirs and 'refs' in dirs
 
 
-def _takes_no_repo(path, limit):
-    """True if deleting `path` takes no repo with it: it holds no `.git` and no
-    bare repo (HEAD, objects/ and refs/ together) at any depth, so it is
-    neither a repo's top folder nor a folder holding a nested repo or linked
-    worktree, and it holds no more than `limit` entries. A folder the scan
-    can't read counts as holding a repo, since one could be inside it. The
-    path is read through paths.real_path_keep_last."""
+def _repos_under(path, limit):
+    """The folders at or under `path` that hold a `.git`, so are a repo's work
+    tree, or None when that can't be told: a bare repo (HEAD, objects/ and
+    refs/ together) is in there, a folder can't be read, or there are more than
+    `limit` entries. A `.git` folder's own contents are left unread. The path
+    is read through paths.real_path_keep_last."""
     real = real_path_keep_last(path)
     if not real:
-        return False
+        return None
 
     def stop(error):
         raise error
 
-    seen = 0
+    seen, repos = 0, []
     try:
-        for _, dirs, files in os.walk(real, onerror=stop):
+        for folder, dirs, files in os.walk(real, onerror=stop):
             seen += len(dirs) + len(files)
-            if (seen > limit or _is_bare_repo(dirs, files)
-                    or any(name.lower() == '.git' for name in dirs + files)):
-                return False
+            if seen > limit or _is_bare_repo(dirs, files):
+                return None
+            if any(name.lower() == '.git' for name in dirs + files):
+                repos.append(folder)
+                dirs[:] = [name for name in dirs if name.lower() != '.git']
     except OSError:
-        return os.path.isfile(real) or not os.path.lexists(real)
-    return True
+        return [] if os.path.isfile(real) or not os.path.lexists(real) else None
+    return repos
 
 
-def _deletable(path):
+def _temp_delete_ok(path, leads):
+    """True if deleting `path`, in a temp folder, takes no repo with it, or
+    only repos that can be cloned again (checks.can_be_cloned_again). A repo is
+    read before the command runs, so it passes only when `leads`: the delete is
+    the command's first segment, and no later segment names rm."""
+    repos = _repos_under(path, _TEMP_SCAN_LIMIT)
+    if not repos:
+        return repos == []
+    target = real_path_keep_last(path)
+    return leads and all(can_be_cloned_again(repo, target) for repo in repos)
+
+
+def _deletable(path, leads):
     """The working directory, the plugins folder, a temp folder
-    (paths.is_in_temp_location), and the inside of any git work tree, the last
-    two only when the delete takes no repo with it and is small enough to
-    check (_takes_no_repo). A link is judged as the link, which is what rm
+    (paths.is_in_temp_location), and the inside of any git work tree. In a temp
+    folder the delete may take only repos that can be cloned again
+    (_temp_delete_ok); in a work tree it takes no repo, and is small enough to
+    check (_repos_under). A link is judged as the link, which is what rm
     removes. The settings.json allowed-edit paths don't count by themselves,
     since they can cover folders outside any repo, and neither does a worktree
     the same command adds, since `git worktree add <dir>; rm -rf <dir>` names
@@ -86,8 +100,8 @@ def _deletable(path):
     if is_path_within_cwd(path) or is_path_within_claude_plugins(path):
         return True
     if is_in_temp_location(path):
-        return _takes_no_repo(path, _TEMP_SCAN_LIMIT)
-    return is_in_git_work_tree(path, keep_last=True) and _takes_no_repo(path, _REPO_SCAN_LIMIT)
+        return _temp_delete_ok(path, leads)
+    return is_in_git_work_tree(path, keep_last=True) and _repos_under(path, _REPO_SCAN_LIMIT) == []
 
 
 _RM_PROTECTED_ROOTS = ('~/.claude/plugins', '~/.claude/jobs', '~/.claude-backup/jobs')
@@ -129,16 +143,17 @@ def _one_match(target):
     return folder + 'wildcard-match'
 
 
-def _is_own_worktree_tmp(target):
+def _is_own_worktree_tmp(target, leads):
     """True if `target` is the `.tmp` folder at the top of a linked worktree of
-    this session's (paths.is_own_linked_worktree) and holds no repo. Links are
-    followed, so a `.tmp` linking elsewhere is judged where it lands."""
+    this session's (paths.is_own_linked_worktree) and may go as a temp folder
+    (_temp_delete_ok). Links are followed, so a `.tmp` linking elsewhere is
+    judged where it lands."""
     local = local_script_path(os.path.expanduser(target))
     if not local:
         return False
     real = os.path.realpath(local)
     return (os.path.normcase(os.path.basename(real)) == '.tmp' and is_own_linked_worktree(os.path.dirname(real))
-            and _takes_no_repo(target, _TEMP_SCAN_LIMIT))
+            and _temp_delete_ok(target, leads))
 
 
 def _rm_ok(args):
@@ -162,6 +177,8 @@ def _rm_ok(args):
     if not targets or any(mark in name + value for name, value in opts for mark in _WILDCARD_MARKS):
         return False
     no_recurse = all(name in _RM_NO_RECURSE_FLAGS for name, _ in opts)
+    # `rm` as a word of its own, so a flag such as `--rm` doesn't count.
+    leads = _leads_command('rm', args, r'(?<![-\w])rm(?![-\w])')
     for target in targets:
         if any(mark in target for mark in _WILDCARD_MARKS):
             if not no_recurse:
@@ -174,10 +191,10 @@ def _rm_ok(args):
             target = (lock.group(1) or '') + 'word-lock-file'
         if _holds_protected_root(target):
             return False
-        if not (_deletable(target) or (no_recurse and is_in_recoverable_delete_dir(target))):
+        if not (_deletable(target, leads) or (no_recurse and is_in_recoverable_delete_dir(target))):
             return False
         parts = [p.lower() for p in re.split(r'[\\/]+', target.rstrip('/\\'))]
-        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target)):
+        if '.git' in parts or (parts[-1] == '.tmp' and not _is_own_worktree_tmp(target, leads)):
             return False
         # Windows also opens a folder by its 8.3 short name (GIT~1) or with a
         # trailing dot or space, which would slip past the name checks above.
@@ -780,10 +797,17 @@ def note_lead_segment(segments):
 
 def _leads_command(program, args, once):
     """True when `program args` is the command's first segment and no later
-    segment holds the word `once`, since that later call could have the same
-    words and would run on files the hook never read."""
-    return (bool(_lead_words) and checked_program(_lead_words[0]) == program and _lead_words[1:] == args
-            and not any(once in segment for segment in _later_segments))
+    segment's words match the pattern `once`, since that later call could have
+    the same words and would run on files the hook never read. Case is ignored,
+    as it is for the program name, and a segment whose words can't be read is
+    searched as written."""
+    if not (_lead_words and checked_program(_lead_words[0]) == program and _lead_words[1:] == args):
+        return False
+    for segment in _later_segments:
+        words = bash_words((strip_redirections(segment) or '').strip())
+        if re.search(once, segment if words is None else ' '.join(words), re.IGNORECASE):
+            return False
+    return True
 
 
 def _discards_only_commits(job, value):
@@ -841,7 +865,7 @@ def _claude_ok(args):
         return True
     if len(args) == 4 and args[0] == 'rm' and args[2] == '--discard-unpushed':
         # An earlier segment could put a file in the worktree after this check.
-        return (_leads_command('claude', args, '--discard-unpushed')
+        return (_leads_command('claude', args, r'--discard-unpushed')
                 and _discards_only_commits(args[1], args[3]))
     # Read from the raw args: as a valued option, split_options would take `--debug` for its prefix.
     for flag, value in zip(args, args[1:] + ['']):
