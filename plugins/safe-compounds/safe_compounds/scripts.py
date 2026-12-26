@@ -214,6 +214,16 @@ _INTERPRETER_OPTIONS = {
     },
 }
 
+
+def takes_next_word(word, language):
+    """True when the interpreter option `word` reads the word after it as its
+    value: a 'valued' option, a node preload, or a python bundle ending in `-W`
+    or `-X` (`-uX utf8`)."""
+    if language == 'python' and re.fullmatch(r'-[^-WX]*[WX]', word):
+        return True
+    return word in _INTERPRETER_OPTIONS[language]['valued'] or (language == 'node' and word in _NODE_PRELOADS)
+
+
 # pytest's and pytest-xdist's own options, judged from `pytest --help` (9.1).
 # These pick, order, or set up tests, stop early, shape output, list what
 # exists, run local worker processes, or clear pytest's own cache. An option in
@@ -624,9 +634,8 @@ def _runs_isolated(seg, args):
     """True when the interpreter options of `python <options> -m module args`
     hold -P or -I, which keep CWD off the module search path."""
     interpreter_flags = command_words(seg)[1:-(len(args) + 2)]
-    # A `-P` right after `-W` or `-X`, alone or ending a bundle (`-BW`), is that
-    # option's value, not the flag.
-    return any(flag in ('-P', '-I') and not re.fullmatch(r'-[^-WX]*[WX]', previous)
+    # A `-P` right after an option that takes a value is that value, not the flag.
+    return any(flag in ('-P', '-I') and not takes_next_word(previous, 'python')
                for previous, flag in zip(['', *interpreter_flags], interpreter_flags))
 
 
