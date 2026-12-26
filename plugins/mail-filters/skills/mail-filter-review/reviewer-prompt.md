@@ -5,9 +5,8 @@ Dispatch a subagent with this prompt. The reviewer must not have participated in
 The checks live in the `mail-filters` skill, and this template does not restate them.
 
 ```
-Subagent (general-purpose):
+Subagent (document-authoring:reviewer):
   description: "Mail-filter review: [the junk type]"
-  model: [MODEL - a mid-tier model is sufficient; the rubric does the work]
   prompt: |
     You are reviewing a proposed mail-filter phrase against a fixed rubric. You
     did not propose this phrase and have no stake in it. Your only job is to
@@ -61,4 +60,3 @@ Subagent (general-purpose):
 **Placeholders:**
 - `[RUBRIC_PATH]` - REQUIRED: absolute path to the `mail-filters` skill's `SKILL.md`
 - `[PHRASES]`, `[FIELD]`, `[ACTION]`, `[RULE_OR_QUERY]` - REQUIRED: the proposal under review
-- `[MODEL]` - the reviewer model
