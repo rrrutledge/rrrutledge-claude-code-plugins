@@ -191,6 +191,7 @@
   },
   "winget": {
     "subcommands": [
+      "find",
       "list",
       "search",
       "show"

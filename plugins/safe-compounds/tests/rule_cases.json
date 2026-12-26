@@ -874,5 +874,41 @@
   "tool": "Bash",
   "command": "winget show some.package -o out/report.txt",
   "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_allow_7",
+  "tool": "Bash",
+  "command": "winget find name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_8",
+  "tool": "Bash",
+  "command": "winget list",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_allow_9",
+  "tool": "Bash",
+  "command": "winget search name",
+  "expect": "ALLOW"
+ },
+ {
+  "id": "rule_winget_prompt_7",
+  "tool": "Bash",
+  "command": "winget install name",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_8",
+  "tool": "Bash",
+  "command": "winget list --output out.txt",
+  "expect": "PROMPT"
+ },
+ {
+  "id": "rule_winget_prompt_9",
+  "tool": "Bash",
+  "command": "winget uninstall name",
+  "expect": "PROMPT"
  }
 ]
