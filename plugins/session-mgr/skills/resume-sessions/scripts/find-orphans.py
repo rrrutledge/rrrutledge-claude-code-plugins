@@ -54,8 +54,9 @@ SELF_CLOSE_RE = re.compile(
 # The `claude agents` statuses that mean a listed session is over even though it is still listed.
 ENDED_STATES = {"stopped", "done"}
 
-# Job states that are never resumed from the job record. "stopped" is an executed `claude stop` - by
-# the session closing itself or by Russell - so a deliberate close.
+# Job states that are never resumed from the job record. "stopped" is an executed `claude stop`: a
+# deliberate close by the session itself or by Russell, or bg_session.spawn_bg stopping a job whose
+# session it continued on another account.
 JOB_STATES_LEFT_ALONE = {"stopped"}
 # Live background sessions in these states get their Remote Control bridge repaired - by
 # bridgeless_orphans when the job record has no bridgeSessionId, by stale_bridge_respawns when the
@@ -251,7 +252,7 @@ def retired_job_orphans(jobs, active, now=None):
     """Background sessions the service has stopped running without anyone closing them: every job
     record in `jobs` (bg_session.job_records) whose session isn't live, whose state isn't one left
     alone (JOB_STATES_LEFT_ALONE), and that the service last touched since JOBS_SINCE and outside
-    the settle grace - minus any whose transcript shows an executed self-close or is missing
+    the settle grace - minus any a resume continued under a new id, which has its own job, any whose transcript shows an executed self-close or is missing
     (nothing to resume), any the drainer sent its orphan wake note that Russell hasn't typed into
     since, and any still inside its wake backoff."""
     now = now or datetime.now(timezone.utc)
@@ -264,10 +265,10 @@ def retired_job_orphans(jobs, active, now=None):
     job_ids = {job["sessionId"] for _, job in jobs}
     # Copies, so an entry filled in below still differs from the cache and gets saved.
     verdicts = {sid: dict(v) for sid, v in cached.items() if sid in job_ids and isinstance(v, dict)}
-    orphans, seen = [], set()
+    orphans, seen, latest = [], set(), bg_session.session_resolver()
     for _, job in jobs:
         sid = job["sessionId"]
-        if (sid in active or sid in seen or sid not in transcripts
+        if (sid in active or sid in seen or sid not in transcripts or latest(sid) != sid
                 or job.get("state") in JOB_STATES_LEFT_ALONE):
             continue
         ended = _parse_time(job.get("updatedAt") or job.get("lastTerminalAt") or job.get("createdAt"))
