@@ -81,11 +81,38 @@ held.release()
 print("\nrun: dispatches repeatedly, feeds repeatedly, and recycles once it has run max_age")
 rt = tempfile.mkdtemp(prefix="keeper-")
 calls, dispatch, popen = harness()
-reason = keeper.run(rt, dispatch, ["feed"], popen=popen, log=calls["log"].append, max_age=0.4, **FAST)
+reason = keeper.run(rt, dispatch, ["feed"], popen=popen, log=calls["log"].append, max_age=1, **FAST)
 check("the reason names the age", reason.startswith("ran "), True)
 check("several dispatch passes ran", calls["dispatch"] >= 3, True)
 check("several feed cycles ran", len(calls["feeds"]) >= 2, True)
 check("the lock is free afterwards", keeper.InstanceLock(os.path.join(rt, keeper.LOCK_FILE)).acquire(), True)
+
+print("\nrun: the first dispatch pass waits for the first feed cycle to end, however it ends")
+
+
+class SlowProc(Proc):
+    def wait(self, timeout=None):
+        time.sleep(0.5)
+        return 0
+
+
+def first_two(popen, **kw):
+    """The first two of the keeper's dispatch passes and feed-cycle ends, in order."""
+    order = []
+    keeper.run(tempfile.mkdtemp(prefix="keeper-"), lambda: order.append("dispatch"), ["feed"], popen=popen,
+               log=order.append, max_age=0.6, dispatch_interval=0.02, feed_interval=0.05, **kw)
+    return ["dispatch" if e == "dispatch" else "feed ended" for e in order
+            if e == "dispatch" or e.startswith("feed cycle")][:2]
+
+
+def no_start(cmd, **kw):
+    raise OSError("no such file")
+
+
+check("after one that takes a while", first_two(lambda cmd, **kw: SlowProc()), ["feed ended", "dispatch"])
+check("after one that fails to start", first_two(no_start)[0], "feed ended")
+check("a slow one holds it only for first_feed_wait",
+      first_two(lambda cmd, **kw: SlowProc(), first_feed_wait=0.05)[0], "dispatch")
 
 print("\nrun: a hung feed cycle is killed and the next one starts")
 rt = tempfile.mkdtemp(prefix="keeper-")
@@ -93,6 +120,7 @@ calls, dispatch, popen = harness(hang=True)
 keeper.run(rt, dispatch, ["feed"], popen=popen, log=calls["log"].append, max_age=0.4, **FAST)
 check("every hung cycle was killed", all(p.killed for p in calls["feeds"]), True)
 check("cycles kept starting", len(calls["feeds"]) >= 2, True)
+check("dispatch goes ahead", calls["dispatch"] >= 1, True)
 check("the kill is logged", any("killed" in line for line in calls["log"]), True)
 
 print("\nrun: a failing dispatch pass is logged and the loop carries on")
@@ -106,7 +134,7 @@ def flaky():
     raise RuntimeError("boom")
 
 
-keeper.run(rt, flaky, ["feed"], popen=popen, log=calls["log"].append, max_age=0.2, **FAST)
+keeper.run(rt, flaky, ["feed"], popen=popen, log=calls["log"].append, max_age=1, **FAST)
 check("passes kept running", count[0] >= 3, True)
 check("the failure is logged", any("dispatch pass failed: RuntimeError: boom" in line for line in calls["log"]), True)
 
