@@ -137,7 +137,7 @@ blanket-approved, etc.).
 }
 ```
 
-A script in a [trusted location](#trusted-locations), the Claude config folder, or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
+A script in a [trusted location](#trusted-locations), the Claude config folder, another account's plugin cache (`~/.claude-<name>/plugins/cache`), or a `trusted_script_dirs` folder runs without the AI check of its contents, and so do tests there, in the forms the `scripts.py` and `go_tests.py` docstrings allow.
 Any other script gets the check.
 
 A `trusted_script_dirs` entry adds one folder, named by its absolute path; a relative entry adds nothing, since a folder inside a repo is already trusted.
