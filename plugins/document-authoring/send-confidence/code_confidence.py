@@ -21,7 +21,10 @@ The scored event's `attributes` hold the raw inputs a model fit reads:
 Its `model` block is null until a code model ships.
 
 `ship.py` records each scored PR's `outcome` event right after merging it, keyed by its `url` and
-its scored row's `draft_id`: `merged-as-is` or `changed`. Only a change Russell asked for makes a PR
+its scored row's `draft_id`: `merged-as-is` or `changed`, or `auto-sent` for one that merged without
+Russell (`merged_on_clearance`). `undo` turns any of them into `discarded`, a miss.
+`settle_cleared`, run by the drainer's digest, records the outcome of a cleared PR whose ship run died after
+the merge. Only a change Russell asked for makes a PR
 `changed`. `later_commits` counts the commits after the scored head or made after the PR opened (the
 scorer reads the head a moment after the open), leaving out merges of the base branch, which
 sessions and `ship.py` make to a branch that is behind. `asked_commits` counts those made after Russell
@@ -29,8 +32,9 @@ first spoke once the PR was open: the earliest message he typed in the session t
 answer he gave to one of its question dialogs, or comment or review he left on it. A commit whose
 message quotes him on a `Russell asked:` line counts too, which is how a change he asked for in
 another session is seen. One or more makes it `changed`. What he said isn't judged, so a
-question that a commit follows counts as asking. A PR closed unmerged gets no outcome, which keeps it out of the fit, and neither does one
-with later commits whose session transcript is gone.
+question that a commit follows counts as asking. A PR closed unmerged gets an outcome
+only when Russell dropped it and `undo` recorded that, and a PR with later commits whose session transcript
+is gone gets none. A PR with no outcome stays out of the fit.
 
 The log is its own append-only JSONL file per machine, `code-log-<host>.jsonl`, in the
 send-confidence folder, so the message readers' `log-*.jsonl` pattern never picks up a PR. The
@@ -40,6 +44,8 @@ send-confidence's own (`send_confidence.py`).
 CLI:
     python code_confidence.py auto-score <job.json>   (launched by the review gate, not by hand)
     python code_confidence.py outcome --url <PR url>   (ship.py runs it)
+    python code_confidence.py undo --url <PR url>   (records that Russell took back or dropped a PR, and
+                                                     opens the PR that reverts a merged one)
 """
 
 import datetime
@@ -60,6 +66,9 @@ CODE = "code"
 CODE_KINDS = ("fix", "feature", "rule-lesson", "prose", "config")
 PR_URL_RE = re.compile(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+")
 MERGED_AS_IS, CHANGED = "merged-as-is", "changed"
+# The message log's own names for a send that went out without Russell, and one he took back.
+AUTO_SENT, DISCARDED = "auto-sent", "discarded"
+MERGE_WINDOW = datetime.timedelta(minutes=10)
 # A commit message line carrying what Russell said, in another session, to ask for the commit.
 ASKED_RE = re.compile(r'^Russell asked: "(.*?)"[ \t\r]*$', re.M | re.S)
 
@@ -115,7 +124,7 @@ def familiarity(url, areas, events=None):
     """How many other PRs in this PR's repo touched one of `areas` and merged as-is."""
     return sum(1 for other, pr in scored_prs(events).items()
                if other != url and repo_of(other) == repo_of(url)
-               and (pr["outcome"] or {}).get("disposition") == MERGED_AS_IS
+               and (pr["outcome"] or {}).get("disposition") in (MERGED_AS_IS, AUTO_SENT)
                and set(areas) & set((pr["scored"].get("attributes") or {}).get("areas") or []))
 
 
@@ -353,22 +362,75 @@ def read_outcome(scored):
                       "later_commits": len(later), "asked_commits": len(asked)}
 
 
+def _append_outcome(scored, **fields):
+    event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
+             "message_type": CODE, "draft_id": scored.get("draft_id"), "url": scored["url"], **fields}
+    sc._append_event(event, log_path())
+    return event
+
+
+def merged_on_clearance(url, events):
+    """The outcome fields of a PR that merged on `rule_confidence.py`'s yes: at the commit it cleared, and
+    within MERGE_WINDOW of the yes, since one left open after that is Russell's to merge. Else None."""
+    cleared = [e for e in events if e.get("event") == "cleared" and e.get("url") == url]
+    if not cleared:
+        return None
+    pr = json.loads(_gh(["pr", "view", url, "--json", "state,title,headRefOid,mergedAt"]))
+    merged = sc._parse_ts(pr.get("mergedAt")) if pr["state"] == "MERGED" else None
+    if merged and any(e["head"] == pr["headRefOid"] and abs(merged - sc._parse_ts(e["ts"])) <= MERGE_WINDOW
+                      for e in cleared):
+        return {"disposition": AUTO_SENT, "title": pr["title"]}
+    return None
+
+
 def record_outcome(url):
     """Append the merged PR's outcome. Returns (status, event): status is `recorded`, or why
     nothing was - `unscored`, `settled` (an outcome exists; the event is that one), or
     `read_outcome`'s own reason."""
-    found = scored_prs().get(url)
+    events = load_events()
+    found = scored_prs(events).get(url)
     if not found:
         return "unscored", None
     if found["outcome"]:
         return "settled", found["outcome"]
-    status, fields = read_outcome(found["scored"])
+    status, fields = "merged", merged_on_clearance(url, events)
+    if not fields:
+        status, fields = read_outcome(found["scored"])
     if not fields:
         return status, None
-    event = {"event": "outcome", "v": 1, "ts": _now().isoformat(), "machine": socket.gethostname(),
-             "message_type": CODE, "draft_id": found["scored"].get("draft_id"), "url": url, **fields}
-    sc._append_event(event, log_path())
-    return "recorded", event
+    return "recorded", _append_outcome(found["scored"], **fields)
+
+
+def settle_cleared():
+    """Record the outcome of each PR cleared to merge without Russell that has none, so one whose ship run
+    died after the merge still reaches his digest. One that can't be read waits for the next call."""
+    events = load_events()
+    prs = scored_prs(events)
+    for url in {e["url"] for e in events if e.get("event") == "cleared"}:
+        if url in prs and not prs[url]["outcome"]:
+            try:
+                record_outcome(url)
+            except Exception:
+                continue
+
+
+def cmd_undo(argv):
+    found = scored_prs().get(sc._flag_value(argv, "--url"))
+    if not found:
+        print("undo: --url must name a scored PR", file=sys.stderr)
+        return 2
+    url = found["scored"]["url"]
+    # His no is recorded first, so it counts even when the revert PR can't be opened.
+    _append_outcome(found["scored"], disposition=DISCARDED)
+    try:
+        if json.loads(_gh(["pr", "view", url, "--json", "state"]))["state"] != "MERGED":
+            print("undo: recorded; the PR never merged, so there is nothing to revert")
+        else:
+            print(f"undo: recorded; the PR that reverts it is {_gh(['pr', 'revert', url]).strip()}")
+    except subprocess.CalledProcessError as e:
+        print(f"undo: recorded, but no revert PR opened, so the change is still merged - {(e.stderr or '').strip()}")
+        return 1
+    return 0
 
 
 def cmd_outcome(argv):
@@ -394,6 +456,8 @@ def main():
         return cmd_auto_score(argv[1])
     if argv[:1] == ["outcome"]:
         return cmd_outcome(argv[1:])
+    if argv[:1] == ["undo"]:
+        return cmd_undo(argv[1:])
     print(__doc__.split("CLI:")[1].rstrip(), file=sys.stderr)
     return 2
 

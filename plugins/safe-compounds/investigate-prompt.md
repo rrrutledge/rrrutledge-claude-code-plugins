@@ -52,7 +52,7 @@ A call is handled when either of these holds:
     Stand down: record nothing, tell Russell in one line which session holds it, and close.
   - **gone** or **unknown**: you adopt the branch.
     Verify it by running `python -m pytest plugins/safe-compounds -q` on that branch (a worktree on it).
-    Then review it and open its PR (step 6, from item 5 on), record its verdict with `--branch <that branch>` (step 7), and stay open on the PR (step 8).
+    Then review it and open its PR (step 6, from item 5 on), record its verdict with `--branch <that branch>` (step 7), and go on to step 8.
     A branch whose tests fail, or whose rule does not decide the call, stays unhandled: continue to step 4.
 
 Each of these leaves the call unhandled, whatever a replay says:
@@ -125,13 +125,16 @@ For `stays-prompt`, add `--covers "<the pattern>"` when he agreed to the covers 
 
 When you opened no PR, close with the `session-mgr:close` skill.
 
-## 8. Stay open on the PR
+## 8. Ship the PR, or stay open on it
 
-Hand Russell the PR link (`/changes`), saying what the reviews changed from the rule he picked, and wait.
+Run the `ship-plugin` skill with `--unattended`, which merges the PR or says why it waits for Russell.
+When it merges, close with the `session-mgr:close` skill.
+When it prints `WAITS`, hand Russell the PR link (`/changes`), saying why it waits and what the reviews changed from the rule he picked, and wait.
 Answer his questions and push each round of changes as a new commit.
 When he says ship it, run the `ship-plugin` skill, then close with the `session-mgr:close` skill.
 When he drops the rule:
 
 1. Run `gh pr close <n> --delete-branch -R <owner/repo>` (`-R` keeps `gh` from switching this worktree's branch).
-2. Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "<why he dropped it>"`, so later calls of the shape see his decision.
-3. Close with the `session-mgr:close` skill.
+2. Run `python plugins/document-authoring/send-confidence/code_confidence.py undo --url <PR url>`.
+3. Run `explain.py record --shape "<shape from the brief>" --verdict stays-prompt --reason "<why he dropped it>"`, so later calls of the shape see his decision.
+4. Close with the `session-mgr:close` skill.

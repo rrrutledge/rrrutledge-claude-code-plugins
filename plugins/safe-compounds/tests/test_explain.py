@@ -340,7 +340,31 @@ def test_a_non_bash_call_matches_against_its_input_unless_cut_short():
     assert explain.settled_cover(ledger, 'mcp__cal__delete_event', call_) is None
 
 
+@pytest.mark.parametrize('verdict, logged', [
+    ('allow-rule', [('allow-rule', 'b')]), ('stays-prompt', [('stays-prompt', 'b')]), ('covered', []), ('timing', [])])
+def test_record_logs_the_choice_of_a_verdict_russell_decided(env, monkeypatch, verdict, logged):
+    seen = []
+    monkeypatch.setattr(explain, 'log_choice', lambda v, branch: seen.append((v, branch)))
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', verdict,
+                                      '--reason', 'r', '--branch', 'b'])
+    explain.main()
+    assert seen == logged
+
+
+def test_a_choice_that_cannot_be_logged_leaves_the_verdict_recorded(env, monkeypatch, capsys):
+    def hang(*a, **k):
+        raise explain.subprocess.TimeoutExpired('x', 1)
+
+    monkeypatch.setattr(explain.session_mgr, 'plugin_file', lambda *a: 'rule_confidence.py')
+    monkeypatch.setattr(explain.subprocess, 'run', hang)
+    monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 's', '--verdict', 'allow-rule', '--reason', 'r'])
+    explain.main()
+    assert prompts.read_lines(prompts.ledger_path())[-1]['status'] == 'allow-rule'
+    assert 'waits for Russell' in capsys.readouterr().out
+
+
 def test_record_keeps_the_covers_pattern_and_refuses_a_bad_one(env, monkeypatch, capsys):
+    monkeypatch.setattr(explain, 'log_choice', lambda *a: None)
     monkeypatch.setattr(sys, 'argv', ['explain.py', 'record', '--shape', 'taskkill', '--verdict', 'stays-prompt',
                                       '--reason', 'r', '--covers', r'taskkill //PID \d+'])
     explain.main()

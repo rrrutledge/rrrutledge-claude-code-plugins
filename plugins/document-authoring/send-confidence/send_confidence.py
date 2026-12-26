@@ -554,6 +554,10 @@ def _iter_log_files(pattern="log-*.jsonl"):
     return sorted(glob.glob(os.path.join(d, pattern)))
 
 
+# The message logs and every other artifact's.
+EVERY_LOG = "*log-*.jsonl"
+
+
 def load_events(pattern="log-*.jsonl"):
     """Every event in the logs matching `pattern`, the message logs unless a caller reads
     another artifact's."""
@@ -872,6 +876,31 @@ def transcript_context(path, upto=None):
 def session_transcripts(session_id="*"):
     """The transcript files of one session, or of every session, in every account's projects folder."""
     return glob.glob(os.path.join(os.path.expanduser("~"), ".claude*", "projects", "*", f"{session_id}.jsonl"))
+
+
+EPOCH = datetime.datetime.fromtimestamp(0, datetime.timezone.utc)
+
+
+def shown_in_transcript(path):
+    """(time, words) for each reply and each question dialog the session showed Russell in the transcript at
+    `path`."""
+    for line in _transcript_lines(path, None):
+        if b'"assistant"' not in line:
+            continue
+        try:
+            e = json.loads(line.decode("utf-8", errors="replace"))
+        except ValueError:
+            continue
+        at = _parse_ts(e.get("timestamp"))
+        if e.get("type") != "assistant" or e.get("isSidechain") or not at:
+            continue
+        for block in (e.get("message") or {}).get("content") or []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("name") == "AskUserQuestion":
+                yield at, re.sub(r"\\[nrt]", "\n", json.dumps(block.get("input"), ensure_ascii=False))
+            elif block.get("type") == "text" and (block.get("text") or "").strip():
+                yield at, block["text"].strip()
 
 
 def said_in_transcript(path, after):

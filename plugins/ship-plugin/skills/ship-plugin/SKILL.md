@@ -5,7 +5,7 @@ description: "Merge a PR in any repo and sync the checkout. Use on \"ship it\", 
 
 # ship-plugin
 
-Invoking this skill **is** Russell's authorization to merge the PR, mark it ready if it's a draft, and leave the session's worktree to sync the main checkout.
+Russell's word to ship, or a PR of a kind he approved to merge on its own (step 1's `--unattended`), authorizes this skill to merge the PR, mark it ready if it's a draft, and leave the session's worktree to sync the main checkout.
 
 ## The goal
 
@@ -27,6 +27,7 @@ The session handles the two calls a script can't make: leaving a worktree throug
    `python "<base directory>/scripts/ship.py" --pr <n>`, or with no `--pr` for the open PR on the current branch.
    Add `--repo <path to a local checkout>` when the PR lives in a repo other than the one holding the session's working directory.
    Add `--admin` only when Russell explicitly says to override branch protection.
+   Add `--unattended` when Russell hasn't said to merge this PR and it is a kind `document-authoring`'s `send-confidence.md` lists under **Which sends go out on their own**.
    Run it as a background command (`run_in_background`): the merge waits on checks and the version bump, and the cache sync can outlast the shell's foreground timeout, so a foreground run gets moved to the background mid-way.
    The harness notifies you when it exits.
 2. **On exit code 3, leave the worktree and rerun.**
@@ -36,7 +37,10 @@ The session handles the two calls a script can't make: leaving a worktree throug
 3. **On exit code 1, handle the `ERR` line.**
    A merge conflict is resolved by merging `origin/main` into the branch, fixing the conflicts, and pushing; then rerun.
    Any other `ERR` goes to Russell as printed.
-4. **Relay the result.**
+4. **On exit code 4, hand Russell the PR.**
+   The `WAITS` line says why it didn't merge without him.
+   The run may have merged the base branch into the PR branch, so pull before the next commit.
+5. **Relay the result.**
    Pass on the script's `PR`, `outcome`, `pulled`, `version`, `live`, and `note` lines.
 
 A PR Russell merged himself still gets its main checkout synced, and for a plugin PR its cache refreshed, by running step 1 on it.

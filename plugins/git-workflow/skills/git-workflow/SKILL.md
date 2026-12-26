@@ -43,9 +43,10 @@ That gate reads GitHub PRs, so on GitLab the session runs both reviews itself be
 ## Auto Branch/Commit/PR
 **HARD RULE: Never push directly to main. All changes go through a PR - no exceptions.**
 
-**Russell decides when every PR merges** - by doing it himself or by saying to.
-Create the branch/commit/PR, hand Russell the link, and wait.
-Drive the work right up to "PR is open and green," then stop.
+**Russell decides when every PR merges** - by doing it himself, by saying to, or by approving a kind of PR to merge once it passes a test.
+`document-authoring`'s `send-confidence.md` lists those kinds under **Which sends go out on their own**.
+Create the branch/commit/PR, and drive the work right up to "PR is open and green."
+Then run the `ship-plugin` skill with `--unattended` on a PR of a listed kind; for any other, or when that run says `WAITS`, hand Russell the link and wait.
 Open the PR as the last step, when every part of the work is done: side jobs finished, reviews run, commits squashed.
 
 **Each round of review feedback is exactly one pushed commit, holding everything changed since Russell last gave feedback.**
@@ -113,7 +114,7 @@ git worktree add .claude/worktrees/<name> -b <branch-name> main
 - **More work is coming** - the conversation suggests it
 
 **Merging and syncing main run through the `ship-plugin` skill, in any repo.**
-Run it when Russell says to ship or merge a PR, and on a PR he merged himself.
+Run it when Russell says to ship or merge a PR, on a PR he merged himself, and with `--unattended` on a PR of a kind he approved to merge on its own (**Auto Branch/Commit/PR**, above).
 
 ## GitHub
 - **Repo deletion**: Always use browser chauffeur to delete repos through the GitHub UI (Settings → Delete this repository).

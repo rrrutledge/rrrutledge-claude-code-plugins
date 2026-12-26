@@ -13,6 +13,8 @@ What happens once he sends or discards a written draft is `learn-from-send.md`.
 This section lists every send that send-confidence releases without Russell, and a new kind is recorded here.
 
 - **A proposed Slack or Gmail reaction** that passes the auto-send test (**Reactions**, below).
+- **A safe-compounds rule PR** whose recommendation Russell took as made, when it passes the test in `send-confidence/rule_confidence.py`'s docstring.
+  `ship.py --unattended` runs that test and merges the PR.
 
 ## How the gate scores a draft
 
@@ -35,7 +37,7 @@ His answer is the outcome, one of three: approving the emoji as proposed counts 
 
 A pull request is a draft too, with message type `code`; the gate scores every PR a `gh pr create` opens, reading the ask from the session transcript, so a code review's mint takes no `--rule-coverage`.
 `send-confidence/code_confidence.py`'s docstring holds what it measures and where its log lives, and `send-confidence/code-aspects.md` holds the judge's scales.
-A PR's outcome is recorded by `ship.py` at merge, with no session step; the same docstring holds what each outcome means and how it is decided.
+The same docstring holds what each PR outcome means, how it is decided, and what records it.
 
 ## The model and its weekly refit
 

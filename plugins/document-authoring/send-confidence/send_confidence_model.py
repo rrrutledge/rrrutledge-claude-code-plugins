@@ -351,6 +351,24 @@ def records(rows):
     return out
 
 
+def record_probabilities(kept, missed):
+    """Draws of the kept rate behind a record, from a flat prior, with one fixed seed so the same record
+    always gets the same verdict."""
+    rng = random.Random(0)
+    return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+
+
+def record_score(kept, missed):
+    """The auto-send test on a record alone: {"probability", "floor", "support", "auto_send"}."""
+    return _verdict(record_probabilities(kept, missed), kept + missed)
+
+
+def _verdict(probs, n_support):
+    floor = quantile(probs, FLOOR_QUANTILE)
+    return {"probability": round(sum(probs) / len(probs), 4), "floor": round(floor, 4), "support": n_support,
+            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+
+
 def _record(attrs, model):
     """(kept, missed) on this draft's record: the kept drafts that stand no better than it on anything, and
     the missed ones except those that also stand worse on something. A draft never passes where one that
@@ -387,18 +405,15 @@ def quantile(values, q):
 def set_probabilities(attrs, model, seed=0):
     """The draft's probability of a good outcome under each coefficient set.
 
-    A draft judged by its own record takes draws of the kept rate among the past drafts `_record` counts
-    instead, from a flat prior,
-    with one fixed seed so drafts judged by the same past drafts get the same verdict.
+    A draft judged by its own record takes `record_probabilities` over the past drafts `_record` counts
+    instead.
 
     Exact values and judged values with no noise figure enter as measured, a missing one at the
     center. A judged value with a noise figure is drawn per set from its posterior given that set's
     population mean and spread, the readings' mean, and the noise shrunk by the number of readings;
     with no readings it is drawn from the population alone."""
     if record_name(attrs):
-        kept, missed = _record(attrs, model)
-        rng = random.Random(0)
-        return [rng.betavariate(kept + 1, missed + 1) for _ in range(RECORD_DRAWS)]
+        return record_probabilities(*_record(attrs, model))
     rng = random.Random(seed)
     xb = binary_row(attrs, model["binary_terms"])
     active = [j for j, v in enumerate(xb) if v]
@@ -450,10 +465,5 @@ def score(attrs, model, seed=0):
     must carry `records` when the draft is judged by its own record: the mean
     of `set_probabilities`, its 5th percentile, the support behind it, and whether it passes the
     auto-send test."""
-    probs = set_probabilities(attrs, model, seed)
-    mean = sum(probs) / len(probs)
-    floor = quantile(probs, FLOOR_QUANTILE)
-    n_support = support(attrs, model)
-    return {"version": model.get("version"), "probability": round(mean, 4), "floor": round(floor, 4),
-            "support": n_support,
-            "auto_send": floor >= AUTO_SEND_FLOOR and n_support >= AUTO_SEND_MIN_SUPPORT}
+    return {"version": model.get("version"),
+            **_verdict(set_probabilities(attrs, model, seed), support(attrs, model))}

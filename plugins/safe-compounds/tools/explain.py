@@ -23,6 +23,9 @@ record --shape S --verdict V --reason R [--branch B] [--question Q] [--covers C]
     `fixed-on-main` as a synonym for `covered`. C, given with a `stays-prompt`
     verdict, is the regex Russell agreed covers the calls that verdict
     settles (`settled_cover`).
+    A verdict that settles a choice Russell made also logs how he took the
+    recommendation, for the auto-merge test in document-authoring's
+    rule_confidence.py.
 
 trace CALL_FILE
     Runs one call (a JSON file holding tool_name, tool_input, cwd, and session_id) through
@@ -78,6 +81,8 @@ LESSON_PREFIX = 'safe-compounds-lesson/'
 RULE_VERDICTS = ('allow-rule', 'block-rule', 'transcript-rule')
 # `covered`: main or a waiting branch already handles the call.
 VERDICTS = RULE_VERDICTS + ('stays-prompt', 'timing', 'covered')
+# The verdicts that record a choice Russell made; the others settle without one.
+CHOICE_VERDICTS = RULE_VERDICTS + ('stays-prompt',)
 # A repeat call that session-mgr handed to the investigation of its shape still running, in place of a
 # launch. The ledger keeps it as the record of each duplicate absorbed, for whoever audits the ledger.
 HANDED_OVER = 'handed-over'
@@ -567,6 +572,21 @@ def record(args):
                            'reason': args.reason, 'branch': args.branch or '',
                            'question': args.question or '', 'covers': args.covers or ''})
     print(f'Recorded {args.verdict} for {args.shape}.')
+    if args.verdict in CHOICE_VERDICTS:
+        log_choice(args.verdict, args.branch or '')
+
+
+def log_choice(verdict, branch):
+    """Log how Russell answered the recommendation. A failure leaves the verdict recorded and the PR his."""
+    script = session_mgr.plugin_file('document-authoring', os.path.join('send-confidence', 'rule_confidence.py'))
+    if not script:
+        return
+    try:
+        result = subprocess.run([sys.executable, script, 'choice', '--verdict', verdict, '--branch', branch],
+                                capture_output=True, text=True, encoding='utf-8', timeout=180)
+        print((result.stdout or result.stderr).strip())
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f'choice: not logged ({type(e).__name__}), so its PR waits for Russell')
 
 
 def trace(args):

@@ -201,6 +201,7 @@ class BeforeTheMerge(Base):
         fake = self.fake([(['gh', 'api'], done(json.dumps({'behind_by': 3}))),
                           (['gh', 'pr', 'checks'], done('[]'))])
         with contextlib.redirect_stdout(io.StringIO()):
+            ship.mark_ready(pr_data(draft=True))
             ship.make_mergeable(pr_data(draft=True))
         self.assertTrue(fake.ran(['gh', 'pr', 'ready', '7']))
         self.assertTrue(fake.ran(['gh', 'pr', 'update-branch', '7']))
@@ -459,6 +460,37 @@ class WholeChain(Base):
         self.assertEqual(code, 0, out)
         self.assertEqual(fake.ran([sys.executable])[0][2:], ['outcome', '--url', pr_data()['url']])
         self.assertIn('outcome: changed (judge)', out)
+
+    def unattended(self, verdict):
+        self.cached_outcome_script().with_name('rule_confidence.py').write_text('')
+        moved = dict(pr_data(draft=True), headRefOid='newhead')
+        fake = self.chain([done(json.dumps(pr_data(draft=True))), done(json.dumps(moved)),
+                           done(json.dumps(pr_data('MERGED', merge_sha='m1')))], in_worktree=False)
+        fake.script.insert(0, ([sys.executable], lambda cmd: verdict if cmd[2] == 'can-auto-merge' else done('outcome: auto-sent\n')))
+        code, out = self.run_ship(['--pr', '7', '--unattended'])
+        return fake, code, out
+
+    def test_an_unattended_no_leaves_the_draft_as_it_was(self):
+        fake, code, out = self.unattended(done('can-auto-merge: no - he has spoken\n', returncode=1))
+        self.assertEqual(code, ship.WAITS, out)
+        self.assertIn('WAITS: he has spoken', out)
+        self.assertFalse(fake.ran(['gh', 'pr', 'ready']) or fake.ran(['gh', 'pr', 'merge']))
+
+    def test_an_unattended_yes_marks_it_ready_and_merges_the_commit_the_test_saw(self):
+        fake, code, out = self.unattended(done('can-auto-merge: yes\n'))
+        self.assertEqual(code, 0, out)
+        names = [c[2] for c, _ in fake.calls if c[0] == sys.executable or c[:3] in (['gh', 'pr', 'checks'], ['gh', 'pr', 'ready'], ['gh', 'pr', 'merge'])]
+        self.assertEqual(names, ['checks', 'can-auto-merge', 'ready', 'merge', 'outcome'])
+        self.assertEqual(fake.ran(['gh', 'pr', 'merge'])[0][-2:], ['--match-head-commit', 'newhead'])
+
+    def test_an_unattended_merge_is_never_queued(self):
+        ship.run = FakeRun([(['gh', 'pr', 'merge'], done(returncode=1, stderr='head moved'))])
+        with self.assertRaises(ship.ShipError):
+            ship.merge(pr_data(), False, unattended=True)
+        self.assertEqual(len(ship.run.ran(['gh', 'pr', 'merge'])), 1)
+
+    def test_without_the_test_in_the_cache_the_pr_waits(self):
+        self.assertIn('no auto-merge test', ship.why_waits('u'))
 
     def test_outcome_failure_is_a_note_and_the_ship_goes_on(self):
         self.cached_outcome_script()
